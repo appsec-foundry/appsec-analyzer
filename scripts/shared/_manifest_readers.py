@@ -138,13 +138,8 @@ def manifest_display_name(pkg: dict[str, Any]) -> str | None:
 
 def _read_pyproject_toml(ctx: RenderContext) -> dict[str, Any]:
     """PEP 621 [project] block."""
-    try:
-        import tomllib  # Python 3.11+
-    except ImportError:
-        try:
-            import tomli as tomllib  # type: ignore
-        except ImportError:
-            return {}
+    import tomllib
+
     for root in _repo_root_candidates(ctx):
         p = root / "pyproject.toml"
         if not p.is_file():
@@ -197,13 +192,8 @@ def _read_pyproject_toml(ctx: RenderContext) -> dict[str, Any]:
 
 
 def _read_cargo_toml(ctx: RenderContext) -> dict[str, Any]:
-    try:
-        import tomllib
-    except ImportError:
-        try:
-            import tomli as tomllib  # type: ignore
-        except ImportError:
-            return {}
+    import tomllib
+
     for root in _repo_root_candidates(ctx):
         p = root / "Cargo.toml"
         if not p.is_file():

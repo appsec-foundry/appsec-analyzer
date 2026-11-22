@@ -1,5 +1,5 @@
 # Adapt in the assessed application's trusted pipeline, not in an untrusted MR.
-# Runner requirements: protected shell runner, Python 3.10, Git, supported Claude
+# Runner requirements: protected shell runner, Python 3.12, Git, supported Claude
 # executable/authentication, and a read-only mount of the approved release.
 stages: [security]
 

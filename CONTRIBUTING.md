@@ -4,7 +4,7 @@ AppSec Analyzer is a standalone Python CLI with an extracted analysis engine. St
 
 ## Development environment
 
-Use an isolated environment. Python 3.10+ and Git are required. Runtime dependencies are declared in `setup.py`; the requirements extra supplies retained catalog tooling. For development:
+Use an isolated environment. Python 3.12+ and Git are required. Runtime dependencies are declared in `setup.py`; the requirements extra supplies retained catalog tooling. For development:
 
 ```sh
 python3 -m venv .venv

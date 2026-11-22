@@ -2,7 +2,7 @@
 
 [![Version](https://img.shields.io/badge/version-0.1.0a0-orange.svg)](engine.json)
 [![Status](https://img.shields.io/badge/status-alpha-orange.svg)](#appsec-analyzer)
-[![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](setup.py)
+[![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](setup.py)
 [![Codecov](https://codecov.io/gh/appsec-foundry/appsec-analyzer/branch/main/graph/badge.svg)](https://app.codecov.io/gh/appsec-foundry/appsec-analyzer)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![SARIF](https://img.shields.io/badge/SARIF-v2.1.0-blue.svg)](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html)
@@ -20,7 +20,7 @@ In Claude Code, use it as the plugin [AppSec Advisor](https://github.com/appsec-
 
 ## Quick start
 
-This example assesses the intentionally vulnerable [OWASP Juice Shop](https://github.com/juice-shop/juice-shop). You need Python 3.10+, Git, [pipx](https://pipx.pypa.io/stable/), and a set-up [model provider](#model-provider).
+This example assesses the intentionally vulnerable [OWASP Juice Shop](https://github.com/juice-shop/juice-shop). You need Python 3.12+, Git, [pipx](https://pipx.pypa.io/stable/), and a set-up [model provider](#model-provider).
 
 1. **Install Analyzer** from GitHub (preview):
 
@@ -109,7 +109,7 @@ Analyzed repositories are untrusted input: their content cannot authorize tools 
 pipx install git+https://github.com/appsec-foundry/appsec-analyzer.git
 ```
 
-pipx puts `appsec-analyzer` on your `PATH` in its own virtual environment. The repository must be reachable for your GitHub account. The package is not yet on PyPI.
+pipx puts `appsec-analyzer` on your `PATH` in its own virtual environment. The repository must be reachable for your GitHub account. The package is not yet on PyPI. Analyzer needs Python 3.12 or later; if pipx uses an older Python, add `--python python3.12` to the command.
 
 ### Update
 

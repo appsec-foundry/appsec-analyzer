@@ -6,7 +6,7 @@ The default assessment uses Claude, standard depth, a USD 20 limit, and Markdown
 
 ## Build and install
 
-Use Python 3.10 or later and Git. Start from a copy of this directory in your own organization repository. Build the matching Analyzer wheel from a reviewed upstream checkout first. The engine dependency and `src/nordlicht_appsec/organization.yaml` both select `0.1.0a0`.
+Use Python 3.12 or later and Git. Start from a copy of this directory in your own organization repository. Build the matching Analyzer wheel from a reviewed upstream checkout first. The engine dependency and `src/nordlicht_appsec/organization.yaml` both select `0.1.0a0`.
 
 Create a build environment and use your approved package index to install the pinned build tools:
 
@@ -33,7 +33,7 @@ cp /tmp/nordlicht-dist/*.whl /tmp/nordlicht-wheelhouse/
 /tmp/nordlicht-runtime/bin/python -m pip check
 ```
 
-`requirements.lock` includes the pinned public dependencies from `requirements-dependencies.lock`. Private engine and organization wheels are copied from the reviewed builds; their names are never resolved against a public index. This is an example runtime lock for Python 3.10 on Linux. Review it and resolve a fresh lock for your supported runner platforms before releasing your own distribution. Review dependency advisories when updating. Build tools are pinned separately in `requirements-build.lock`.
+`requirements.lock` includes the pinned public dependencies from `requirements-dependencies.lock`. Private engine and organization wheels are copied from the reviewed builds; their names are never resolved against a public index. This is an example runtime lock for Python 3.12 on Linux. Review it and resolve a fresh lock for your supported runner platforms before releasing your own distribution. Review dependency advisories when updating. Build tools are pinned separately in `requirements-build.lock`.
 
 ## Check the installation without model calls
 

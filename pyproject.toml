@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py312"
 extend-exclude = [
     ".agents",
     ".appsec-cache",
@@ -36,13 +36,14 @@ ignore = [
     "B904",   # raise-without-from-inside-except — chains exist via context.error
     "B905",   # zip-without-explicit-strict — pre-existing
     "F841",   # unused-variable — kept for readability of intermediate names
-    "UP007",  # non-pep604-annotation-union — Optional[X] is fine on py310
+    "UP007",  # non-pep604-annotation-union — Optional[X] is fine on py312
+    "UP017",  # datetime-timezone-utc — timezone.utc is fine; no mass rewrite to datetime.UTC
     "UP031",  # printf-string-formatting — one logging string
     "UP035",  # deprecated-import — typing.* re-exports still allowed
     "UP038",  # non-pep604-isinstance — deprecated by ruff itself (0.12+); the
               # `X | Y` form is slower at runtime than the tuple. Ignored so the
               # gate agrees across ruff versions (older ruff still flags it).
-    "UP045",  # non-pep604-optional — Optional[X] is fine on py310
+    "UP045",  # non-pep604-optional — Optional[X] is fine on py312
 ]
 
 [tool.ruff.lint.per-file-ignores]

@@ -105,6 +105,7 @@ skills/check-appsec-requirements/config.local.json
 # ----------------------------------------------------------------------------
 # Python & venvs
 # ----------------------------------------------------------------------------
+.venv/
 scripts/venv/
 scripts/.venv/
 .venv-tests/

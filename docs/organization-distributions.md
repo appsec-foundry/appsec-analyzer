@@ -50,7 +50,7 @@ The package name is supplied by your launcher. Analyzer does not search the appl
 
 ## Before you start
 
-Use Python 3.10 or later, Git, and a shell. The supplied dependency lock is for Python 3.10 on Linux. For another runner platform, resolve and review a lock for that platform. Build and runtime tools are installed into separate virtual environments.
+Use Python 3.12 or later, Git, and a shell. The supplied dependency lock is for Python 3.12 on Linux. For another runner platform, resolve and review a lock for that platform. Build and runtime tools are installed into separate virtual environments.
 
 You need a reviewed Analyzer source checkout. The current engine is an unpublished `0.1.0a0` preview, so this guide builds its wheel locally instead of assuming a public package release exists. Installation and the configuration checks below make no model calls. A full assessment requires provider setup and explicit approval to use model budget or plan allowance; see [provider configuration](profiles.md).
 
@@ -269,7 +269,7 @@ Collect output on failure as well as success. Reports and retained runtime state
 
 ### GitLab example
 
-The example package contains `ci/gitlab-ci.yml.example`. Copy its job into the assessed application's reviewed pipeline configuration. It requires GitLab 18.4 or later for `artifacts:access: maintainer`, a protected shell runner tagged `appsec-trusted`, Python 3.10, Git, a supported Claude executable and authentication, and a read-only copy of the approved release at `/opt/appsec-releases/nordlicht-1.0.0`. Adjust these paths and the runner tag for your installation. No container image or external CI action is downloaded by the example.
+The example package contains `ci/gitlab-ci.yml.example`. Copy its job into the assessed application's reviewed pipeline configuration. It requires GitLab 18.4 or later for `artifacts:access: maintainer`, a protected shell runner tagged `appsec-trusted`, Python 3.12, Git, a supported Claude executable and authentication, and a read-only copy of the approved release at `/opt/appsec-releases/nordlicht-1.0.0`. Adjust these paths and the runner tag for your installation. No container image or external CI action is downloaded by the example.
 
 The job is manual and restricted to protected refs outside merge-request pipelines. Configure the runner as protected and keep provider credentials in protected CI variables or the runner's approved credential mechanism. A manual button alone is not an authorization boundary; control who may change or run the protected pipeline. GitLab documents [merge-request secret exposure](https://docs.gitlab.com/ci/pipelines/merge_request_pipelines/) and the [pipeline rules and artifact settings](https://docs.gitlab.com/ci/yaml/).
 

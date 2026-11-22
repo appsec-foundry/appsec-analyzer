@@ -1,4 +1,4 @@
-# Public runtime dependencies for the example Python 3.10/Linux release.
+# Public runtime dependencies for the example Python 3.12/Linux release.
 Jinja2==3.1.6
 MarkupSafe==2.1.5
 PyYAML==6.0.2

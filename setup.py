@@ -150,7 +150,7 @@ setup(
     url="https://github.com/appsec-foundry/appsec-analyzer",
     author="AppSec Foundry",
     license="Apache-2.0",
-    python_requires=">=3.10",
+    python_requires=">=3.12",
     packages=find_packages(include=["appsec_analyzer", "appsec_analyzer.*"]),
     include_package_data=True,
     install_requires=["PyYAML>=6,<7", "jsonschema>=4.20,<5", "Jinja2>=3.1,<4"],
