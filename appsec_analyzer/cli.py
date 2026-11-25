@@ -1882,12 +1882,14 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
 
             return repo_profile(["--repo", ns.repo, *(["--json"] if ns.json else [])])
         if ns.command in ("assess", "preflight"):
-            if not getattr(ns, "console_log", None):
-                return _assess(ns)
-            from appsec_analyzer.assessment.console import console_log
+            # The controller takes SIGTERM over while it runs; before and after, it unwinds like Ctrl-C.
+            with _sigterm_as_interrupt():
+                if not getattr(ns, "console_log", None):
+                    return _assess(ns)
+                from appsec_analyzer.assessment.console import console_log
 
-            with console_log(mode=ns.console_log):
-                return _assess(ns)
+                with console_log(mode=ns.console_log):
+                    return _assess(ns)
         if ns.command in ("status", "progress", "stop", "results"):
             return _inspect(ns)
         if ns.command == "export":

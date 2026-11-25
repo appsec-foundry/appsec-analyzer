@@ -7,9 +7,9 @@ that still reference the resolved env-vars by name — i.e. the agent
 definitions and compact runtimes that dispatch sub-agents with these model
 parameters. Touching any of:
 
-    * scripts/runtime/resolve_config.py                  (source of truth)
-    * skills/appsec-analyzer/SKILL.md            (must mention the flag)
-    * scripts/orchestrator/orchestration_controller.py        (must own role routing)
+    * scripts/runtime/resolve_config.py          (source of truth)
+    * appsec_analyzer/model_roles.py             (maps roles to the resolved model keys)
+    * docs/security-assessment.md                (must mention the flag)
     * docs/model-selection.md                    (user-facing model choices)
 
 without updating the others will surface here.
@@ -23,9 +23,12 @@ from pathlib import Path
 
 import pytest
 
+from appsec_analyzer.model_roles import SEMANTIC_ROLE_MODEL_KEYS
+
 ROOT = Path(__file__).parent.parent
 SKILL_MD = ROOT / "skills" / "appsec-analyzer" / "SKILL.md"
 MODEL_SELECTION_MD = ROOT / "docs" / "model-selection.md"
+ASSESSMENT_GUIDE_MD = ROOT / "docs" / "security-assessment.md"
 RESOLVE_CONFIG_PY = ROOT / "scripts" / "runtime/resolve_config.py"
 CONTROLLER_PY = ROOT / "scripts" / "orchestrator/orchestration_controller.py"
 
@@ -42,12 +45,6 @@ def _load_resolver():
 
 
 @pytest.fixture(scope="module")
-def skill_text() -> str:
-    """The appsec-analyzer skill, which documents the assessment flags."""
-    return SKILL_MD.read_text()
-
-
-@pytest.fixture(scope="module")
 def skill_router_text() -> str:
     """SKILL.md alone — for tests that specifically target the router stub."""
     return SKILL_MD.read_text()
@@ -59,8 +56,8 @@ def skill_router_text() -> str:
 
 
 class TestFlagDocumented:
-    def test_flag_appears_in_skill_md(self, skill_text):
-        assert "--reasoning-model" in skill_text, "SKILL.md must document --reasoning-model"
+    def test_flag_appears_in_the_assessment_guide(self):
+        assert "--reasoning-model" in ASSESSMENT_GUIDE_MD.read_text(), "the guide must document --reasoning-model"
 
     def test_controller_delegates_to_resolve_config(self):
         assert "import runtime.resolve_config as resolve_config" in CONTROLLER_PY.read_text()
@@ -286,29 +283,27 @@ class TestPerStageModelFlags:
 
 
 # ---------------------------------------------------------------------------
-# Orchestrator handoff + sub-agent dispatch threading (agent markdown checks)
+# Orchestrator handoff + role routing (appsec_analyzer/model_roles.py)
 # ---------------------------------------------------------------------------
 
 
 class TestOrchestratorHandoff:
-    def test_controller_accepts_all_three_config_keys(self):
-        text = CONTROLLER_PY.read_text()
-        for key in ("stride_model", "triage_model", "merger_model"):
-            assert f'"{key}"' in text
+    def test_role_routing_uses_all_three_config_keys(self):
+        assert {"stride_model", "triage_model", "merger_model"} <= set(SEMANTIC_ROLE_MODEL_KEYS.values())
+
+    def test_controller_routes_roles_through_model_roles(self):
+        assert "SEMANTIC_ROLE_MODEL_KEYS" in CONTROLLER_PY.read_text()
 
 
 class TestDispatchThreading:
     def test_stride_dispatch_uses_stride_model(self):
-        text = CONTROLLER_PY.read_text()
-        assert '"stride_analyzer": "stride_model"' in text
+        assert SEMANTIC_ROLE_MODEL_KEYS["stride_analyzer"] == "stride_model"
 
     def test_triage_dispatch_uses_triage_model(self):
-        text = CONTROLLER_PY.read_text()
-        assert '"triage_validator": "triage_model"' in text
+        assert SEMANTIC_ROLE_MODEL_KEYS["triage_validator"] == "triage_model"
 
     def test_merger_dispatch_uses_merger_model(self):
-        text = CONTROLLER_PY.read_text()
-        assert '"threat_merger": "merger_model"' in text
+        assert SEMANTIC_ROLE_MODEL_KEYS["threat_merger"] == "merger_model"
 
 
 class TestModelSelectionDocumentsFlag:

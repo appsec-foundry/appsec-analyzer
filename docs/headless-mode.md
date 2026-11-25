@@ -56,7 +56,7 @@ Exit codes of `assess`:
 | `0` | The assessment completed and the selected gate passed. |
 | `20` | The assessment completed, but the findings gate failed. Keep the reports. |
 | `3` | The run paused or stopped before completion, also after one Ctrl+C, `SIGTERM`, or `stop`. Keep the output and resume. |
-| `130` | Interrupted at once by a second Ctrl+C. |
+| `130` | Interrupted at once by a second Ctrl+C, or by Ctrl+C or `SIGTERM` before the analysis started, for example while cloning. Temporary checkouts are removed. |
 | `1` or `2` | Operational, configuration, or invocation error. |
 
 ## Commands without an assessment

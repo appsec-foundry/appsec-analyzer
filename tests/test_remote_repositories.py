@@ -356,41 +356,72 @@ def test_insecure_or_symlinked_temporary_directory_is_refused(tmp_path):
         remote._private_directory(link)
 
 
-def test_headless_routes_urls_before_authentication_and_preserves_argv(tmp_path):
-    plugin = tmp_path / "plugin"
-    (plugin / ".claude-plugin").mkdir(parents=True)
-    (plugin / ".claude-plugin/plugin.json").write_text("{}")
-    scripts = plugin / "scripts/runtime"
-    scripts.mkdir(parents=True)
-    (scripts / "remote_repositories.py").write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+def test_headless_delegate_passes_argv_unchanged_to_assess(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    analyzer = bin_dir / "appsec-analyzer"
+    analyzer.write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+    analyzer.chmod(0o700)
     args = ["--repo", "git@git.example:team/a.git", "--repo", "/local with spaces", "--output", "/reports with spaces"]
     proc = subprocess.run(
         [str(ROOT / "scripts/run-headless.sh"), *args],
-        env={**os.environ, "CLAUDE_PLUGIN_DIR": str(plugin)},
+        env={**os.environ, "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"]},
         capture_output=True,
         text=True,
     )
     assert proc.returncode == 0, proc.stderr
-    assert json.loads(proc.stdout) == args
+    assert json.loads(proc.stdout) == ["assess", *args]
 
 
-@pytest.mark.parametrize("exit_code", [0, 7, -15])
-def test_runner_exit_cleanup_and_secret_removal(transport, tmp_path, monkeypatch, exit_code):
-    scripts = tmp_path / "plugin/scripts"
-    (scripts / "runtime").mkdir(parents=True)
-    monkeypatch.setattr(remote, "__file__", str(scripts / "runtime/remote_repositories.py"))
-    runner = scripts / "run-headless.sh"
-    runner.write_text(
-        f"#!{sys.executable}\nimport json, os, sys, pathlib, signal\n"
-        f"pathlib.Path({str(tmp_path / 'received.json')!r}).write_text(json.dumps([sys.argv[1:], 'APPSEC_GIT_TOKEN' in os.environ]))\n"
-        + ("os.kill(os.getpid(), signal.SIGTERM)\n" if exit_code < 0 else f"sys.exit({exit_code})\n")
-    )
-    runner.chmod(0o700)
+def _assess_args(url, tmp_path):
+    return [
+        "assess",
+        "--repo",
+        url,
+        "--output",
+        str(tmp_path / "reports"),
+        "--profile",
+        "claude",
+        "--non-interactive",
+        "--skip-preflight",
+        "--hard-budget",
+        "5",
+    ]
+
+
+def _public_assess(monkeypatch, run):
+    """The public `assess` command with `run` in place of the controller; no host or model is reached."""
+    from appsec_analyzer import cli, hosts
+
+    cli._engine_imports()
+    from orchestrator import orchestration_controller
+
+    monkeypatch.setattr(hosts, "claude_preflight", lambda: None)
+    monkeypatch.setattr(orchestration_controller, "assess_main", lambda request, **_: run(request))
+    return cli.main
+
+
+@pytest.mark.parametrize("outcome", [0, 7, KeyboardInterrupt])
+def test_assessment_end_removes_checkouts_and_keeps_git_secrets_from_the_host(
+    transport, tmp_path, monkeypatch, outcome
+):
+    from runtime.analyst_host import ClaudeCliTransport
+
     monkeypatch.setenv("APPSEC_GIT_TOKEN", "synthetic-test-token")
-    result = remote.main(["--repo", "git@git.example:team/storefront.git", "--output", str(tmp_path / "reports")])
-    assert result == (3 if exit_code < 0 else exit_code)
-    args, token_present = json.loads((tmp_path / "received.json").read_text())
-    assert not token_present and not Path(args[1]).exists()
+    seen = {}
+
+    def run(request):
+        seen["checkout"] = Path(request.options.repo[0])
+        seen["cloned"] = (seen["checkout"] / "source.txt").is_file()
+        seen["host_env"] = ClaudeCliTransport(tmp_path / "host").environment()
+        if outcome is KeyboardInterrupt:
+            raise KeyboardInterrupt
+        return outcome
+
+    code = _public_assess(monkeypatch, run)(_assess_args("git@git.example:team/storefront.git", tmp_path))
+    assert code == (130 if outcome is KeyboardInterrupt else outcome)
+    assert seen["cloned"] and not seen["checkout"].exists()
+    assert "APPSEC_GIT_TOKEN" not in seen["host_env"]
 
 
 def test_fetch_timeout_kills_transport_and_cleans(transport, tmp_path, monkeypatch):
@@ -407,32 +438,37 @@ def test_fetch_timeout_kills_transport_and_cleans(transport, tmp_path, monkeypat
     assert not list(transport.rglob("storefront"))
 
 
-def test_sigterm_stops_runner_and_removes_checkouts(transport, tmp_path):
-    scripts = tmp_path / "plugin/scripts"
-    (scripts / "runtime").mkdir(parents=True)
+def test_sigterm_during_an_assessment_removes_checkouts(transport, tmp_path):
+    """A stop before the controller takes over SIGTERM, for example during a clone, still cleans up."""
     ready = tmp_path / "ready"
-    runner = scripts / "run-headless.sh"
-    runner.write_text(
-        f"#!{sys.executable}\nimport pathlib,time,sys\npathlib.Path({str(ready)!r}).write_text(sys.argv[2])\ntime.sleep(60)\n"
-    )
-    runner.chmod(0o700)
+    log = tmp_path / "assess.log"
     harness = (
-        f"import sys; sys.path.insert(0, {str(ROOT / 'scripts')!r})\n"
+        f"import pathlib, sys, time; sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / 'scripts')!r}]\n"
+        "from appsec_analyzer import cli, hosts\n"
+        "cli._engine_imports()\n"
+        "from orchestrator import orchestration_controller as oc\n"
         "from runtime import remote_repositories as r\n"
         "r._address = lambda _: '192.0.2.10'\n"
-        f"r.__file__ = {str(scripts / 'runtime/remote_repositories.py')!r}\n"
-        f"raise SystemExit(r.main(['--repo','git@git.example:team/storefront.git','--output',{str(tmp_path / 'reports')!r}]))\n"
+        "hosts.claude_preflight = lambda: None\n"
+        "def run(request, **_):\n"
+        f"    pathlib.Path({str(ready)!r}).write_text(request.options.repo[0])\n"
+        "    time.sleep(60)\n"
+        "oc.assess_main = run\n"
+        f"raise SystemExit(cli.main({_assess_args('git@git.example:team/storefront.git', tmp_path)!r}))\n"
     )
-    proc = subprocess.Popen([sys.executable, "-c", harness], env={**os.environ, "TMPDIR": str(transport)})
+    with log.open("w") as sink:
+        proc = subprocess.Popen(
+            [sys.executable, "-c", harness], env={**os.environ, "TMPDIR": str(transport)}, stdout=sink, stderr=sink
+        )
     try:
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while not ready.exists() and proc.poll() is None and time.monotonic() < deadline:
             time.sleep(0.05)
-        assert ready.exists()
+        assert ready.exists(), log.read_text()
         checkout = Path(ready.read_text())
         assert checkout.exists()
         proc.send_signal(signal.SIGTERM)
-        assert proc.wait(timeout=10) == 3
+        assert proc.wait(timeout=10) == 130, log.read_text()
         assert not checkout.exists()
     finally:
         if proc.poll() is None:
@@ -537,12 +573,13 @@ def test_preflight_dns_denial_prevents_git_connection(monkeypatch):
         remote.check_access(remote.parse_remote("git@git.example:team/storefront.git"))
 
 
-def test_git_failure_is_redacted_and_partial_clone_is_removed(transport, tmp_path, capsys):
-    code = remote.main(["--repo", "git@git.example:team/nonexistent.git", "--output", str(tmp_path / "reports")])
-    assert code == 1
+def test_git_failure_reaches_the_user_without_git_output_or_a_partial_clone(transport, tmp_path, monkeypatch, capsys):
+    run = _public_assess(monkeypatch, lambda request: pytest.fail("the assessment must not start"))
+    assert run(_assess_args("git@git.example:team/nonexistent.git", tmp_path)) == 2
     diagnostic = capsys.readouterr().err
     assert "Git checkout failed" in diagnostic
-    assert "Traceback" not in diagnostic and "nonexistent.git" not in diagnostic
+    # The fixture's SSH stub fails with a Python traceback, which Git relays on its stderr.
+    assert "Traceback" not in diagnostic and "KeyError" not in diagnostic and "nonexistent.git" not in diagnostic
     assert not list(transport.rglob("nonexistent"))
 
 

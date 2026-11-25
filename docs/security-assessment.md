@@ -78,7 +78,7 @@ One assessment covers up to 16 repositories. Together they may hold at most 64 M
 
 The supported depths are `quick`, `standard`, and `thorough`. If you give no depth and no profile sets one, `assess` asks in an interactive terminal. The question shows each depth's spending limit, relative cost and runtime, and what it verifies. Enter selects `standard`. A resume keeps the saved depth unless you specify another depth. For a new run with `--non-interactive`, `--quiet`, in CI, or without a terminal, the default is `standard`.
 
-The depths change work limits and select the matching model configuration within `--profile claude|codex`. With the default `claude` profile, `--model` pins all roles. `--stride-model` (the survey's model), `--triage-model`, and `--merger-model` override single roles. Check [model selection](model-selection.md) before spending.
+The depths change work limits and select the matching model configuration within `--profile claude|codex`. With the default `claude` profile, `--model` pins all roles. `--stride-model` (the survey's model), `--triage-model`, and `--merger-model` override single roles. `--reasoning-model` sets these three roles together, for example `opus-cheap` for Opus only when merging. Check [model selection](model-selection.md) before spending.
 
 Before analysis, the startup header shows the effective settings in three groups: Run, Scope, and Workflow & results. It covers billing, budget or call limit, depth, time, parallelism, models, and output formats. `--verbose` adds the role models and budget details. Skipped trust checks are always shown. `--quiet` hides the header, but the structured progress feed keeps the scope information.
 

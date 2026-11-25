@@ -2146,7 +2146,7 @@ requirements:
       - tests/test_remote_repositories.py::test_missing_credentials_fail_without_prompting
       - tests/test_interactive_budget.py::test_only_an_interactive_non_ci_terminal_can_prompt
       - tests/test_public_scan_cli.py::test_non_interactive_reaches_the_controller_and_is_documented
-      - tests/test_remote_repositories.py::test_sigterm_stops_runner_and_removes_checkouts
+      - tests/test_remote_repositories.py::test_sigterm_during_an_assessment_removes_checkouts
       - tests/test_run_headless_completion.py::test_headless_has_no_generation_escape_hatch
       - tests/test_multi_repo_assessment.py::test_budget_stop_uses_incomplete_exit_status
       - tests/test_multi_repo_assessment.py::test_a_failure_up_to_stride_still_stops_the_run
