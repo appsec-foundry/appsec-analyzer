@@ -314,6 +314,7 @@ requirements:
       - scripts/runtime/resolve_config.py
       - scripts/runtime/multi_repo_scope.py
       - scripts/runtime/plain_directory.py
+      - scripts/contexts/repository_links.py
       - scripts/orchestrator/assessment_workspace.py
       - scripts/orchestrator/orchestration_controller.py
       - appsec_analyzer/assessment/**
@@ -372,6 +373,15 @@ requirements:
       - tests/test_assess_depth_prompt.py::test_a_scan_profile_without_a_depth_still_asks
       - tests/test_assess_depth_prompt.py::test_cancelled_or_invalid_answers_start_nothing
       - tests/test_assess_depth_prompt.py::test_the_typed_answer_is_never_echoed
+      - tests/test_repository_links.py::test_repositories_linked_through_another_repository_are_linked
+      - tests/test_repository_links.py::test_a_repository_without_a_link_is_named
+      - tests/test_repository_links.py::test_generic_public_or_prose_names_link_nothing
+      - tests/test_repository_link_check.py::test_linked_repositories_start_without_a_question
+      - tests/test_repository_link_check.py::test_only_an_explicit_yes_continues_without_a_link
+      - tests/test_repository_link_check.py::test_yes_starts_the_run_and_keeps_the_warning
+      - tests/test_repository_link_check.py::test_without_a_person_at_the_terminal_the_start_warns_and_continues
+      - tests/test_repository_link_check.py::test_one_repository_resume_and_rebuild_skip_the_check
+      - tests/test_repository_link_check.py::test_skip_preflight_reaches_the_controller
 
   REQ-003:
     applies_to:
