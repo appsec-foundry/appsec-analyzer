@@ -6,7 +6,7 @@ Use `assess` to review a system’s architecture, source code, and configuration
 
 Before `assess` clones a repository or calls a model, it checks that it can read your repositories and that the provider is set up. A failed check stops the run with exit code 2. The checks run again on `--resume`, because earlier access can be revoked. `--quiet` hides progress, but failures and notices about data use and spending stay visible.
 
-`assess --skip-preflight` skips the repository and provider checks for one run. Errors then appear at the clone or at the first model call. Source admission, the clone's credential and destination controls, and the host CLI version and isolation checks still run.
+`assess --skip-preflight` skips the repository, link, and provider checks for one run. Errors then appear at the clone or at the first model call. Source admission, the clone's credential and destination controls, and the host CLI version and isolation checks still run.
 
 To run the same checks without an assessment, use `preflight`. It needs no output directory. With `--json`, the result goes to stdout and progress to stderr.
 
@@ -23,6 +23,19 @@ Repository checks:
 - A failed check names the cause when Git reports one: a host name that cannot be resolved, an unreachable host, a refusing proxy, a rejected TLS certificate or SSH host key, a refused SSH login, a rejected token, a missing login, a missing repository, refused access, a redirect, a request limit, or a server error.
 - If an HTTPS URL without `.git` fails, the check tries it once with `.git` and shows the URL that worked. See [Configuration](configuration.md) for when it skips this attempt.
 - Git often reports a missing private repository and missing permission in the same way, so Analyzer cannot always tell them apart. A later clone can still fail.
+
+Links between several repositories:
+
+When you select several repositories, `assess` checks after cloning, and before the run starts, whether each repository connects to the others, directly or through another selected repository. It reads only the selected source, makes no model call, and sends nothing. These signals count as a link:
+
+- a host that one repository names and another declares as its repository, package, service, workload, or image name,
+- a route that one repository serves and another requests,
+- a dependency on another repository's package,
+- a queue or topic name that both use.
+
+If a repository has no link, Analyzer names it. A missing link does not prove that the repositories are unrelated, and the run still writes one combined report. In an interactive terminal, only `yes` continues. Any other answer stops before the run starts and leaves nothing to resume. In CI, without a terminal, and with `--non-interactive` or `--quiet`, Analyzer shows a warning with the start checks and continues.
+
+The check does not run for one repository or with `--skip-preflight`, `--resume`, or `--rebuild`. Repository text can create or hide a link, so the check guards against selecting the wrong repositories by mistake. It does not prove that they belong together.
 
 Provider checks:
 

@@ -229,7 +229,7 @@ The [Dockerfile](Dockerfile) builds an image that runs one `appsec-analyzer` com
 
 ### `assess`: full security assessment
 
-`assess` analyzes one repository, or several repositories as one system, and writes the full assessment report. See [Security assessment](docs/security-assessment.md).
+`assess` analyzes one repository, or several repositories as one system, and writes the full assessment report. See [Security assessment](docs/security-assessment.md). With several repositories, it first checks that they are linked and asks before it combines repositories without a link; see [preflight checks](docs/security-assessment.md#preflight-checks).
 
 An output directory may already contain recognized Git, assistant, or editor metadata, such as `.git`, `.claude`, or `.codex`. Analyzer leaves it untouched. Other existing files can block a new run to protect your work; see [output and continuation](docs/security-assessment.md#output-and-continuation).
 

@@ -42,6 +42,8 @@ class AssessmentOptions:
     repo_sources: tuple[str, ...] = ()
     # Name of the environment variable that holds a read-only platform token, never the token itself.
     platform_token_env: str | None = None
+    # --skip-preflight: optional start checks, such as the repository link check, do not run.
+    skip_preflight: bool = False
 
     def __post_init__(self):
         from appsec_analyzer.execution_limits import validate_max_parallel

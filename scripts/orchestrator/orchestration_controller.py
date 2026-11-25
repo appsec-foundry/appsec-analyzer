@@ -1247,6 +1247,11 @@ def _namespace_local_flow(flow: dict, repository_id: str, label: str | None, ext
     return flow
 
 
+# The repository link check before the run reads the same inventories as the
+# architecture step. The run takes them over once instead of scanning twice.
+_PREPARED_INVENTORIES: dict[int, tuple[object, dict]] = {}
+
+
 def _assessment_inventories(scope) -> dict[str, dict]:
     """Deterministic per-repository inventories for discovery and architecture.
 
@@ -1255,6 +1260,9 @@ def _assessment_inventories(scope) -> dict[str, dict]:
     single-repository architecture analyst receives, never raw source text;
     the full route inventory stays with the controller.
     """
+    prepared = _PREPARED_INVENTORIES.pop(id(scope), None)
+    if prepared is not None and prepared[0] is scope:
+        return prepared[1]
     import copy
 
     from analyzers import serving_units
@@ -4956,6 +4964,13 @@ def assess_repositories(
             scope = replace(scope, platform_token_env=ns.platform_token_env)
     except ScopeError as exc:
         raise CallError(f"repository selection rejected: {exc}") from exc
+    # Before the run holds its output: a stopped start leaves nothing to resume.
+    if _repository_link_check_applies(ns, scope):
+        link_row = _assessment_repository_links(ns, scope, console, say, progress=progress)
+        if link_row:
+            checks = tuple(ns.preflight_checks)
+            at = checks.index(trust_check) + 1 if trust_check in checks else len(checks)
+            ns.preflight_checks = (*checks[:at], link_row, *checks[at:])
     labels = sorted(row["label"] for row in scope.inventory()["repositories"])
     warnings: list[str] = []
     infos: list[str] = []
@@ -5405,6 +5420,72 @@ def _restart_readline() -> str:
     # was preparing, must not answer it: only input typed after it counts.
     termios.tcflush(sys.stdin, termios.TCIFLUSH)
     return sys.stdin.readline(64)
+
+
+def _repository_link_check_applies(ns, scope) -> bool:
+    """A new run of several repositories checks their links, unless --skip-preflight skips optional checks."""
+    return len(scope.repositories) > 1 and not (ns.resume or ns.rebuild or getattr(ns, "skip_preflight", False))
+
+
+def _assessment_repository_links(ns, scope, console, say, *, progress=None, readline=None, write=None):
+    """Ask before a combined run whose repositories show no link to each other (REQ-002).
+
+    Returns the start-check row to show, or None when every repository is
+    linked. At a terminal, only an explicit yes continues. Any other answer and
+    the end of input stop the start before the run holds its output, so nothing
+    is left to resume. Without a person at the terminal, the row warns and the
+    run continues.
+    """
+    from contexts.repository_links import find_links
+    from runtime.interactive_budget import can_prompt
+
+    from appsec_analyzer.terminal import field
+
+    if not console:
+        say("Checking links between the selected repositories")
+    inventories = _assessment_inventories(scope)
+    # Only the latest start's inventories are kept, so a stopped start leaves nothing behind for long.
+    _PREPARED_INVENTORIES.clear()
+    _PREPARED_INVENTORIES[id(scope)] = (scope, inventories)
+    unlinked = find_links(scope, inventories)["unlinked"]
+    if not unlinked:
+        return None
+    labels = {row["repository_id"]: row["label"] for row in scope.inventory()["repositories"]}
+    names = ", ".join(sorted(field(labels[rid]) for rid in unlinked))
+    total = len(scope.repositories)
+    finding = f"no link to the other selected repositories found for {names}"
+    if (
+        progress is None
+        and console
+        and can_prompt(non_interactive=ns.non_interactive, quiet=ns.quiet, json_output=ns.json)
+    ):
+        readline = readline or _restart_readline
+        write = write or _restart_write
+        with _AssessmentConsole._lock:
+            console.prompting = True
+            console.clear_status()
+        try:
+            write(
+                f"\nNo link to the other selected repositories was found for: {names}.\n"
+                "A missing link does not prove that the repositories are unrelated.\n"
+                f"The run analyzes all {total} repositories as one system and writes one combined report.\n"
+                "Type yes to continue. Any other answer stops before the run starts: "
+            )
+            try:
+                answer = readline()
+            except (EOFError, OSError):
+                answer = ""
+        finally:
+            with _AssessmentConsole._lock:
+                console.prompting = False
+        if answer.strip().lower() not in ("yes", "y"):
+            raise CallError(f"Start stopped: {finding}. Nothing was started.")
+        write(f"Continuing with all {total} repositories.\n")
+        return ("⚠", "Repo links", f"{finding}; continued after your yes")
+    warning = f"{finding}. A missing link does not prove that they are unrelated; the run writes one combined report"
+    if not console:
+        say(f"Warning: {warning}")
+    return ("⚠", "Repo links", warning)
 
 
 # What each answer starts, confirmed once the question is answered.
