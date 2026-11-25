@@ -181,6 +181,18 @@ def test_nested_and_repeated_selections_are_rejected(source, output):
                 pass
 
 
+def test_a_checkout_inside_a_selected_directory_is_rejected(source, output):
+    nested = source / "service"
+    nested.mkdir()
+    (nested / "app.py").write_text("print('service')\n")
+    git("init", "-q", cwd=nested)
+    for first, second in ((source, nested), (nested, source)):
+        args = ["--repo", str(first), "--repo", str(second), "--output", str(output)]
+        with pytest.raises(remote.RemoteError, match="overlapping"):
+            with remote.checkout_arguments(args):
+                pass
+
+
 def test_two_separate_directories_combine(source, output, tmp_path):
     other = tmp_path / "ledger"
     other.mkdir()

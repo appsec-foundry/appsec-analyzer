@@ -63,7 +63,12 @@ PUBLISHED_ARTIFACTS = (
 # Named because redact_known_secrets reuses it to decide whether an occurrence
 # sits in credential context; a second hand-maintained copy there would drift
 # out of sync with this one.
-CREDENTIAL_KEYWORDS = r"password|passwd|pwd|secret|api[_-]?key|access[_-]?key|bearer|token|auth"
+CREDENTIAL_KEYWORDS = r"password|passwd|pwd|secret[_-]?key|secret|api[_-]?key|access[_-]?key|bearer|token|auth"
+
+# The keywords that may also end a camelCase name, as in ``dbPassword`` or
+# ``adminApiKey``. ``auth`` and ``bearer`` are left out because they end many
+# identifiers that hold no credential, such as ``basicAuth`` or ``OpenAuth``.
+_CAMEL_CASE_KEYWORDS = r"password|passwd|pwd|secret|api[_-]?key|access[_-]?key|token"
 
 
 @dataclass(frozen=True)
@@ -160,7 +165,12 @@ _PATTERNS: list[_Pattern] = [
             # masker, so a match that spans lines destroys their shape. A
             # two-line k8s ``name:``/``value:`` pair is out of reach by the same
             # rule, as is a secret placed on the line below its key.
-            r"(?:\b|(?<=_))(?P<kw>" + CREDENTIAL_KEYWORDS + r")"
+            #
+            # A camelCase name ends in a keyword too: ``dbPassword:``,
+            # ``adminApiKey =``. The change from a lower-case letter or digit to
+            # an upper-case letter marks where the keyword starts.
+            r"(?:\b|(?<=_)|(?-i:(?<=[a-z0-9])(?=[A-Z]))(?=" + _CAMEL_CASE_KEYWORDS + r"))"
+            r"(?P<kw>" + CREDENTIAL_KEYWORDS + r")"
             r"[ \t]*(?P<op>[=:])[ \t]*"
             # The value charset must cover password punctuation. It previously
             # stopped at the first character outside [A-Za-z0-9_\-+/=.], so a
@@ -500,6 +510,18 @@ class SecretHit:
         return f"line {self.line}: [{self.pattern}] {self.snippet!r}"
 
 
+def _is_camel_case_call(text: str, m: re.Match[str]) -> bool:
+    """A camelCase name assigned a function call, as in ``verifyToken = promisify(jwt.verify)``.
+
+    The unquoted value is the name of the called function, not a literal.
+    Snake-case and upper-case names keep their existing handling.
+    """
+    start = m.start("kw")
+    if m.group("q") or start == 0 or not text[start].isupper():
+        return False
+    return (text[start - 1].islower() or text[start - 1].isdigit()) and text[m.end("val") : m.end("val") + 1] == "("
+
+
 def _value_is_masked(value: str) -> bool:
     return any(marker in value for marker in _MASKING_MARKERS)
 
@@ -578,6 +600,9 @@ def scan_text(text: str) -> list[SecretHit]:
                 # Screaming-kebab identifier suffix (requirement IDs like
                 # SEC-USER-AUTH:) — an ID label, not a credential assignment.
                 if "op" in groups and _is_identifier_suffix_keyword(text, m.start(), m.start("op")):
+                    continue
+                # A camelCase name assigned a call (``verifyToken = promisify(…)``).
+                if "kw" in groups and _is_camel_case_call(text, m):
                     continue
                 # Keyword-echo placeholder (``password=password``) — a doc
                 # sample, not a reusable secret. Skipping it keeps the exact-value
@@ -665,6 +690,9 @@ def mask_text(text: str) -> tuple[str, list[str]]:
                 # Mirror the detector's identifier-suffix guard so masking never
                 # corrupts a requirements row like "SEC-USER-AUTH: Authenticate…".
                 if "op" in groups and _is_identifier_suffix_keyword(text, m.start(), m.start("op")):
+                    return m.group(0)
+                # Mirror the detector's guard for a camelCase name assigned a call.
+                if "kw" in groups and _is_camel_case_call(text, m):
                     return m.group(0)
                 # Mirror the detector's keyword-echo guard so masking never
                 # corrupts a doc example like "password=password".

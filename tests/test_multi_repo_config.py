@@ -89,20 +89,21 @@ def test_built_in_claude_lineup_names_neither_sonnet_46_nor_the_bare_alias(tmp_p
     profiles.apply_runtime_profile(profile, resolved, [])
     lineup = controller._assessment_model_lines(resolved)[0].removeprefix("Models: ")
     models = {group.split(" (")[0] for group in lineup.split("; ")}
-    assert models <= {config.SONNET5, config.HAIKU, "opus"}
-    assert f"{config.HAIKU} (recon_scanner)" in lineup
+    assert models <= {config.SONNET5, config.HAIKU, config.OPUS5}
+    recon = next(group for group in lineup.split("; ") if "recon_scanner" in group)
+    assert recon.startswith(f"{config.SONNET5} (")
 
 
 @pytest.mark.parametrize("depth", ["quick", "standard", "thorough"])
-def test_controller_discovery_runs_on_haiku_at_every_depth(tmp_path, monkeypatch, depth):
+def test_controller_discovery_runs_on_sonnet_at_every_depth(tmp_path, monkeypatch, depth):
     monkeypatch.delenv("APPSEC_RECON_SCANNER_MODEL", raising=False)
     arguments = ["--no-requirements", "--assessment-depth", depth]
-    assert config.resolve_assessment(scope(tmp_path), arguments, ROOT)["recon_scanner_model"] == config.HAIKU
-    # An explicit role pin or shared model still wins.
-    pinned = config.resolve_assessment(scope(tmp_path), arguments, ROOT, model=config.SONNET5)
-    assert pinned["recon_scanner_model"] == config.SONNET5
-    monkeypatch.setenv("APPSEC_RECON_SCANNER_MODEL", config.SONNET5)
     assert config.resolve_assessment(scope(tmp_path), arguments, ROOT)["recon_scanner_model"] == config.SONNET5
+    # An explicit role pin or shared model still wins.
+    pinned = config.resolve_assessment(scope(tmp_path), arguments, ROOT, model=config.HAIKU)
+    assert pinned["recon_scanner_model"] == config.HAIKU
+    monkeypatch.setenv("APPSEC_RECON_SCANNER_MODEL", config.HAIKU)
+    assert config.resolve_assessment(scope(tmp_path), arguments, ROOT)["recon_scanner_model"] == config.HAIKU
 
 
 @pytest.mark.parametrize("origin", ["environment", "shared"])

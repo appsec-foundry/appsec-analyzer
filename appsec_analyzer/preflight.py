@@ -124,16 +124,18 @@ def run(ns, *, api_profile=None, runtime=None):
     for index, (value, remote) in enumerate(zip(repositories, selections), 1):
         label = "Repository" if len(repositories) == 1 else f"Repo {index}/{len(repositories)}"
         kind = "remote read access" if remote else "local Git checkout"
+        name = remote.name if remote else ""
         try:
             if remote:
                 _say(ns, label, f"checking read access to {describe_route(remote)}", immediate=True)
                 used = check_access(remote)
                 if used:
                     kind = f"remote read access at {used}"
-            elif no_git_directory(value):
+            elif directory := no_git_directory(value):
                 kind = "directory without Git"
+                name = directory.name
             else:
-                _selected_root(value)
+                name = _selected_root(value).name
         except (OSError, RuntimeError, ValueError) as exc:
             # RemoteError and ScopeError carry controlled diagnostics; no raw paths/stderr.
             from runtime.multi_repo_scope import ScopeError
@@ -143,7 +145,8 @@ def run(ns, *, api_profile=None, runtime=None):
             _say(ns, label, "access check failed", status="critical")
             raise ValueError(f"Preflight repository {index}: {reason}") from None
         checks.append({"repository": index, "status": "readable"})
-        _say(ns, label, kind, status="ok")
+        # With several repositories, the row names its repository: later progress lines count them in another order.
+        _say(ns, label, f"{kind} · {field(name)}" if len(repositories) > 1 else kind, status="ok")
     host = ns.run_profile["adapter"]
     result = {
         "interface_version": 1,

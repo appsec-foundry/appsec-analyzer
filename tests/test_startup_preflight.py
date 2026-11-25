@@ -225,6 +225,21 @@ def test_codex_preflight_displays_completed_checks_and_unverified_access(reposit
     assert str(repository) not in captured.err
 
 
+def test_preflight_names_each_of_several_repositories(tmp_path, monkeypatch, capsys):
+    from appsec_analyzer import codex_cli
+
+    monkeypatch.setattr(codex_cli, "preflight", lambda **kw: {"version": codex_cli.MINIMUM_VERSION})
+    roots = []
+    for name in ("orders-api", "web-frontend"):
+        (tmp_path / name).mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=tmp_path / name, check=True)
+        roots += ["--repo", str(tmp_path / name)]
+    assert cli.main(["preflight", *roots, "--profile", "codex-cli", "--json"]) == 0
+    rows = [line.split() for line in capsys.readouterr().err.splitlines()]
+    assert ["✓", "Repo", "1/2", "local", "Git", "checkout", "·", "orders-api"] in rows
+    assert ["✓", "Repo", "2/2", "local", "Git", "checkout", "·", "web-frontend"] in rows
+
+
 def test_assessment_preflight_hands_completed_checks_to_the_console(repository, monkeypatch, capsys):
     from appsec_analyzer import codex_cli
 

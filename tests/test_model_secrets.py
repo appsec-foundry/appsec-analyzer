@@ -193,3 +193,19 @@ def test_claude_cache_blocks_reach_the_cli_without_secrets(tmp_path, monkeypatch
     assert synthetic not in json.dumps(record)
     blocks = json.loads(record["prompt"])["message"]["content"]
     assert any("[REDACTED]" in block["text"] for block in blocks)
+
+
+def test_camel_case_and_secret_key_credentials_never_reach_the_model(tmp_path):
+    files = {
+        "config.js": b'window.C = { adminApiKey: "fixture1-value-x7" };\nconst dbPassword = "fixture2-value-x7";\n',
+        "settings.py": b'SECRET_KEY = "fixture3-value-x7"\n',
+        "values.yaml": b"adminPassword: fixture4-value-x7\n",
+        "app.json": b'{"clientSecret": "fixture5-value-x7"}\n',
+        "auth.js": b"const verifyToken = promisify(jwt.verify)\n",
+    }
+    transport = RecordingHost("accepted")
+    exchange(tmp_path, transport, files=files, preload=[(RID, path, 1, 2) for path in files])
+    message = json.dumps([[system, prompt.blocks, schema] for system, prompt, schema in transport.requests])
+    assert not any(f"fixture{n}-value-x7" in message for n in range(1, 6))
+    # Code that only names a credential stays readable for the analysis.
+    assert "promisify(jwt.verify)" in message

@@ -16,8 +16,12 @@ REDACTED = "[REDACTED]"
 # Bound matching work for source-controlled collections of distinct credentials.
 MAX_VALUES = 2048
 MAX_VALUE_BYTES = 256 * 1024
+# A credential name ends in a keyword that starts the name, follows "_" or "-",
+# or starts a camelCase part such as ``dbPassword`` or ``adminApiKey``.
+_CAMEL_CASE_PART = r"(?-i:(?<=[a-z0-9])(?=[A-Z]))"
 _CREDENTIAL_FIELDS = re.compile(
-    r"(?:^|[_-])(?:password|passwd|pwd|client[_-]?secret|private[_-]?key|api[_-]?key|access[_-]?key|secret(?:[_-]?key)?|"
+    r"(?:^|[_-]|" + _CAMEL_CASE_PART + r")"
+    r"(?:password|passwd|pwd|client[_-]?secret|private[_-]?key|api[_-]?key|access[_-]?key|secret(?:[_-]?key)?|"
     r"token|access[_-]?token|refresh[_-]?token|auth[_-]?token)$",
     re.I,
 )
@@ -25,7 +29,8 @@ _PROVIDER_PATTERN = re.compile(r"(?<![\w-])(?:sk-(?:proj-|ant-|svcacct-)?[A-Za-z
 _HTTP_AUTH = re.compile(r"""(?i)\bauthorization["']?[ \t]*[:=][ \t]*["']?(?:basic|bearer)[ \t]+([a-z0-9._~+/=-]+)""")
 _URL_PASSWORD = re.compile(r"""(?i)\b[a-z][a-z0-9+.-]*://[^/\s:@"'<>]*:([^/\s@"'<>]+)@""")
 _QUOTED = re.compile(
-    r"""(?ix)(?:\b|(?<=_))(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|token)"""
+    r"""(?ix)(?:\b|(?<=_)|""" + _CAMEL_CASE_PART + r""")"""
+    r"""(?:password|passwd|pwd|secret(?:[_-]?key)?|private[_-]?key|api[_-]?key|access[_-]?key|token)"""
     r"""["']?[ \t]*[=:][ \t]*(?P<q>["'])(?P<value>(?:\\[^\n]|(?!(?P=q))[^\\\n])*)(?P=q)"""
 )
 # A quoted interpolation is a reference, not the value supplied at runtime.

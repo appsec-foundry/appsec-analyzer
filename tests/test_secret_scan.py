@@ -984,3 +984,26 @@ def test_mask_structure_masks_a_key_body_in_yaml_leaves(secret_scan):
 def test_key_bytes_behind_an_ascii_escaped_marker_are_flagged(secret_scan):
     text = json.dumps({"signal": f"k = '[PEM PRIVATE KEY — REDACTED]\\r\\n{_FAKE_KEY_LINE}'"})
     assert [h.pattern for h in secret_scan.scan_text(text)] == ["pem_orphaned_key_body"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'const dbPassword = "fixture-value-7x2";',
+        "  adminApiKey: 'fixture-value-7x2',",
+        "githubToken: fixture-value-7x2",
+        "SECRET_KEY=fixture-value-7x2",
+    ],
+)
+def test_camel_case_and_secret_key_names_mark_a_credential(secret_scan, line):
+    assert [hit.value for hit in secret_scan.scan_text(line)] == ["fixture-value-7x2"]
+    assert "fixture-value-7x2" not in secret_scan.mask_text(line)[0]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["const verifyToken = promisify(jwt.verify)", "const basicAuth = required12", "OpenAuth: Configuration"],
+)
+def test_camel_case_code_is_not_a_credential(secret_scan, line):
+    assert secret_scan.scan_text(line) == []
+    assert secret_scan.mask_text(line)[0] == line

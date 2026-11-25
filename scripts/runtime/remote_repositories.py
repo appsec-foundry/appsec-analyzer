@@ -710,13 +710,27 @@ def _row(symbol: str, status: str, label: str, message: str) -> None:
     print(f"  {style(symbol, status)} {style(f'{label:<12}', 'muted')}{message}", file=sys.stderr, flush=True)
 
 
-def _check_directories(directories: list[Path], output: Path) -> None:
-    """Make the checks admission can no longer make once a copy stands in for each directory."""
+def _existing_path(value: str) -> Path | None:
+    try:
+        return Path(value).resolve(strict=True)
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _check_directories(directories: list[Path], output: Path, checkouts: list[Path]) -> None:
+    """Make the checks admission can no longer make once a copy stands in for each directory.
+
+    ``checkouts`` are the other local selections. A checkout inside a selected
+    directory overlaps it, even though the copy of the directory leaves it out.
+    """
     for directory in directories:
         if output == directory or directory in output.parents or output in directory.parents:
             raise RemoteError("Output must be outside the selected directory")
     for first, second in itertools.combinations(directories, 2):
         if first == second or first in second.parents or second in first.parents:
+            raise RemoteError("Duplicate or overlapping repository selections")
+    for directory, checkout in itertools.product(directories, checkouts):
+        if checkout == directory or directory in checkout.parents or checkout in directory.parents:
             raise RemoteError("Duplicate or overlapping repository selections")
 
 
@@ -742,7 +756,8 @@ def checkout_arguments(argv: list[str], on_clone=None):
     if len(outputs) != 1 or not outputs[0] or outputs[0].startswith("--"):
         raise RemoteError("Git URLs and directories without Git require an explicit --output")
     output = Path(outputs[0]).resolve()
-    _check_directories(list(directories.values()), output)
+    checkouts = [argv[i] for i in indexes if i not in remotes and i not in directories]
+    _check_directories(list(directories.values()), output, [p for v in checkouts if (p := _existing_path(v))])
     parent = temporary_area()
     if output == parent or parent in output.parents or output in parent.parents:
         raise RemoteError("Output must be outside the temporary checkout area")

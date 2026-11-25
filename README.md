@@ -478,7 +478,7 @@ These options apply to `assess`. Command-line options override the defaults from
 | `--budget USD` | Maximum spend for `claude`, `codex`, LiteLLM, and Bedrock; with a Claude subscription, usage at API prices. Default: 12 for `quick`, 20 for `standard`, 40 for `thorough`. |
 | `--assessment-depth LEVEL` | `quick`, `standard` (default), or `thorough`. See below. In an interactive terminal, `assess` asks for the depth when you give none. |
 | `--quick`, `--standard`, `--thorough` | Shortcuts for `--assessment-depth` with that level. Two different depths in one command are refused. |
-| `--repo PATH_OR_URL` | Repeat to assess several repositories as one system. |
+| `--repo PATH_OR_URL` | Repeat to assess up to 16 repositories as one system. Together they may hold at most 64 MiB of source. |
 | `--abuse-case-file PATH` | Check your own business rules from a YAML file. See [custom abuse cases](docs/security-assessment.md#custom-abuse-cases). |
 | `--abuse-cases` | Check technical and business [abuse cases](#abuse-cases) at any depth, including `quick`. Adds model calls. |
 | `--max-parallel N` | Components analyzed at once, 1 to 16. Default: 4, or 3 when the default applies and the components divide by three; 2 for Codex and Copilot subscriptions. |

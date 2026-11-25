@@ -74,6 +74,8 @@ appsec-analyzer assess --repo /path/to/service --repo /path/to/client \
   --profile claude --budget 30 --output /private/system-assessment
 ```
 
+One assessment covers up to 16 repositories. Together they may hold at most 64 MiB of source, and each at most 20,000 files.
+
 The supported depths are `quick`, `standard`, and `thorough`. If you give no depth and no profile sets one, `assess` asks in an interactive terminal. The question shows each depth's spending limit, relative cost and runtime, and what it verifies. Enter selects `standard`. A resume keeps the saved depth unless you specify another depth. For a new run with `--non-interactive`, `--quiet`, in CI, or without a terminal, the default is `standard`.
 
 The depths change work limits and select the matching model configuration within `--profile claude|codex`. With the default `claude` profile, `--model` pins all roles. `--stride-model` (the survey's model), `--triage-model`, and `--merger-model` override single roles. Check [model selection](model-selection.md) before spending.

@@ -347,6 +347,7 @@ requirements:
       - tests/test_plain_directory.py::test_subdirectory_of_a_checkout_stays_rejected
       - tests/test_plain_directory.py::test_output_cannot_lie_in_or_around_the_directory
       - tests/test_plain_directory.py::test_nested_and_repeated_selections_are_rejected
+      - tests/test_plain_directory.py::test_a_checkout_inside_a_selected_directory_is_rejected
       - tests/test_plain_directory.py::test_nested_repository_stays_out_and_is_recorded
       - tests/test_plain_directory.py::test_links_are_recorded_and_never_followed
       - tests/test_plain_directory.py::test_secret_named_file_is_recorded_but_never_copied
@@ -2708,6 +2709,7 @@ requirements:
       - tests/test_codex_cli.py::test_usage_limit_is_redacted_and_has_no_optional_fallback
       - tests/test_redact_known_secrets.py::test_a_pattern_secret_left_in_the_model_blocks_publication
       - tests/test_redact_known_secrets.py::test_a_clean_report_passes_the_secret_gate
+      - tests/test_secret_scan.py::test_camel_case_and_secret_key_names_mark_a_credential
       - tests/test_requirements_audit_cli.py::test_audit_rejects_unmasked_secret_before_publishing_either_artifact
       - tests/test_requirements_audit_cli.py::test_audit_rejects_secret_in_catalog_even_when_markdown_omits_row
 
@@ -2737,6 +2739,7 @@ requirements:
       - tests/test_model_secrets.py::test_subscription_cli_receives_only_the_checked_prompt
       - tests/test_model_secrets.py::test_claude_cache_blocks_reach_the_cli_without_secrets
       - tests/test_model_secrets.py::test_uncheckable_contract_withholds_the_call_without_echoing_values
+      - tests/test_model_secrets.py::test_camel_case_and_secret_key_credentials_never_reach_the_model
       - tests/test_provider_backends.py::test_routed_model_requests_mask_credentials_in_the_final_wire_body
       - tests/test_api_hosts.py::test_generation_handoff_keeps_credentials_out_of_the_wire_body
       - tests/test_analyst_controller.py::test_explore_and_resumed_answers_share_the_source_secret_check
