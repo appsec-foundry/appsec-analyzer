@@ -396,7 +396,7 @@ def test_a_directory_without_git_resumes_on_its_content_and_reports_no_commit(tm
     model = yaml.safe_load((tmp_path / "out" / "appsec-assessment.yaml").read_text())
     assert model["meta"]["git"]["commit_sha"] == ""
     report = (tmp_path / "out" / "appsec-assessment.md").read_text()
-    assert "`shop` (directory without Git)" in report and "| Repository | shop (directory without Git) |" in report
+    assert "`shop` (directory without Git)" in report and "| Code | shop: directory without Git |" in report
     assert "appsec-remotes" not in report
 
 
@@ -548,11 +548,14 @@ def test_the_authz_pilot_investigates_each_applicable_component_once_and_puts_it
     assert {row["test_case_id"] for row in candidates} <= authz and all(row["aspect"] == "AuthZ" for row in candidates)
 
     report = (tmp_path / "pilot" / "appsec-assessment.md").read_text()
-    assert f"| [TC-AUTHZ-01](#tc-authz-01) · {service['name']} | AuthZ | Finding |" in report
     assert "## Verification Findings" not in report and "**Found by:** " in report
-    # The appendix names the verification finding by the register's finding it is part of.
+    # The appendix lists the item among the results that need attention, with its component and the
+    # register's finding it is part of.
+    attention = report.split("## Appendix: Verification Items")[1].split("### Other items")[0]
+    (row,) = [line for line in attention.splitlines() if 'href="#tc-authz-01"' in line]
     number = threat["id"].removeprefix("T-")
-    assert f"Findings: 🟠 [F-{number}](#f-{number})" in report.split("## Appendix: Verification Items")[1]
+    assert f">{service['name']}</td>" in row and ">Fails at " in row
+    assert f'🟠&nbsp;<span style="white-space:nowrap"><a href="#f-{number}">F-{number}</a></span>' in row
 
 
 def test_a_profile_that_selects_authentication_gets_its_verification_jobs(tmp_path, monkeypatch):
@@ -570,10 +573,10 @@ def test_a_profile_that_selects_authentication_gets_its_verification_jobs(tmp_pa
     assert len(owners) == 2
     assert sorted(host.investigations) == sorted([(cid, "AuthN") for cid in owners] + [(service["id"], "AuthNRoutes")])
     rows = {row["test_case_id"]: row for row in _component_rows(model) if row["component_id"] == service["id"]}
-    assert set(rows) == {f"TC-AUTHN-0{number}" for number in range(1, 8)}
+    assert set(rows) == {f"TC-AUTHN-0{number}" for number in range(1, 9)}
     assert rows["TC-AUTHN-01"]["aspect"] == "AuthNRoutes" and rows["TC-AUTHN-02"]["aspect"] == "AuthN"
-    # Without SSO code or credentials in URLs the sign-in and method items do not apply.
-    assert rows["TC-AUTHN-06"]["outcome"] == rows["TC-AUTHN-07"]["outcome"] == "not_applicable"
+    # Without SSO code, credentials in URLs, or a webhook route the sign-in, method, and webhook items do not apply.
+    assert {rows[case]["outcome"] for case in ("TC-AUTHN-06", "TC-AUTHN-07", "TC-AUTHN-08")} == {"not_applicable"}
     # The guard's token check is one candidate that names the order route running it, not a route candidate.
     listing = host.listed[host.investigations.index((service["id"], "AuthN"))]
     listed = {row["test_case_id"]: row["candidates"] for row in listing}
@@ -593,7 +596,10 @@ def test_a_failed_investigation_records_undecidable_with_a_warning_and_the_run_c
     assert investigated and all(row["outcome"] == "undecidable" for row in investigated)
     assert {row["reason"] for row in investigated} == {"the model investigation returned no acceptable result"}
     assert "test_case_findings" not in model
-    assert any("verification job" in text for text in outcome["warnings"])
+    # Failed jobs are named once per role at completion; their candidates are undecidable.
+    assert any(
+        text.startswith("verification: ") and "without an accepted result" in text for text in outcome["warnings"]
+    )
 
 
 def test_a_control_cited_from_a_comment_never_becomes_a_control(tmp_path, monkeypatch):
@@ -763,7 +769,8 @@ def test_shared_candidates_are_answered_once_and_combined_into_one_row_per_test_
     # One candidate per job forces every location into its own job.
     monkeypatch.setattr(case_candidates, "MAX_CANDIDATES", 1)
     said = []
-    outcome = _assess_again(tmp_path, host, tmp_path / "pilot", _PILOT, progress=said.append)
+    # Without API billing the console states costs only on request; the budget lines below name them.
+    outcome = _assess_again(tmp_path, host, tmp_path / "pilot", (*_PILOT, "--show-costs"), progress=said.append)
     assert outcome["status"] == "complete"
     assert sorted(host.stride_prompts) == stride
     model = yaml.safe_load((tmp_path / "pilot" / "appsec-assessment.yaml").read_text())
@@ -807,7 +814,8 @@ def test_shared_candidates_are_answered_once_and_combined_into_one_row_per_test_
     assert done == "Verify done · AuthZ"
     found = len(_pilot_findings(tmp_path / "pilot"))
     (aspect,) = [text for text in said if text.startswith("AuthZ · ") and " only by Verify" not in text]
-    assert aspect.startswith(f"AuthZ · {found} finding{'' if found == 1 else 's'} · ≈ USD ") and " in " in aspect
+    assert aspect.startswith(f"AuthZ · {found} finding{'' if found == 1 else 's'} · ≈ USD ")
+    assert " component check results (" in aspect and " across " in aspect
     assert said.index(aspect) == said.index(done) + 1
     assert said.index(done) > max(said.index(f"Finished verifying {job}") for job in jobs)
     # The merge says what it combined; the model build how the methods relate per aspect and what it kept.
@@ -853,7 +861,10 @@ def test_a_failed_job_makes_only_its_candidates_undecidable(tmp_path, monkeypatc
     host = PilotHost(fail_job=2)
     outcome, _, out = _assess(tmp_path, monkeypatch, ("shop",), _PILOT, seed=_seed, host=host)
     assert outcome["status"] == "complete"
-    assert any("verification job" in text for text in outcome["warnings"])
+    # Failed jobs are named once per role at completion; their candidates are undecidable.
+    assert any(
+        text.startswith("verification: ") and "without an accepted result" in text for text in outcome["warnings"]
+    )
     model = yaml.safe_load((out / "appsec-assessment.yaml").read_text())
     assert validate_threat_model_output(model)[0]
     rows = {row["test_case_id"]: row for row in _component_rows(model) if row["component_id"] == _service(model)}
