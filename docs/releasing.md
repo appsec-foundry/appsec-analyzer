@@ -47,10 +47,11 @@ Fix failures at their source. Do not relax schemas, patch generated output, or w
 
 ### 3. Run the live check
 
-`make e2e-full` assesses the bundled synthetic fixture at `quick` depth through the installed `appsec-analyzer` command, so install the release commit first:
+`make e2e-full` assesses the bundled synthetic fixture at `quick` depth through the installed `appsec-analyzer` command, so install the release commit before it. `pipx install --force` keeps the Python of an existing installation, so uninstall the old copy first:
 
 ```sh
-pipx install --python python3.12 --force .
+pipx uninstall appsec-analyzer
+pipx install --python python3.12 .
 make e2e-full BUDGET=<USD>
 ```
 
