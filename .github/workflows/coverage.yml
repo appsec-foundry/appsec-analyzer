@@ -2,7 +2,7 @@ name: Coverage
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
@@ -51,12 +51,13 @@ jobs:
   codecov:
     name: Upload coverage
     needs: tests
-    # Only runs on main: pull requests produce no coverage report, and forks and
-    # Dependabot have no access to the repository secret.
+    # Only runs on main and dev: pull requests produce no coverage report, and
+    # forks and Dependabot have no access to the repository secret.
     # Keep the token on a fresh runner that never installs or runs project code.
     if: >-
       ${{ !cancelled() && github.actor != 'dependabot[bot]' &&
-          github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+          github.event_name != 'pull_request' &&
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

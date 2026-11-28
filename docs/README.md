@@ -18,7 +18,7 @@ Start with the [repository README](../README.md) to choose a source scan, full a
 
 ## Maintainer references
 
-[AGENTS.md](../AGENTS.md) and [CONTRIBUTING.md](../CONTRIBUTING.md) explain requirement integration, change boundaries, and verification. [Local release preparation](local-release-preparation.md) describes archive inspection and offline qualification. The [repository review](internal/analysis/repository-review-2026-10-17.md) records outstanding extraction defects and legacy candidates.
+[AGENTS.md](../AGENTS.md) and [CONTRIBUTING.md](../CONTRIBUTING.md) explain requirement integration, change boundaries, and verification. The [release runbook](releasing.md) lists the release steps, and [local release preparation](local-release-preparation.md) describes archive inspection and offline qualification. The [repository review](internal/analysis/repository-review-2026-10-17.md) records outstanding extraction defects and legacy candidates.
 
 The [architecture overview](../ARCHITECTURE.md) describes application workflows, shared services, dependency direction, and compatibility boundaries. The [script layout](../scripts/README.md) maps the retained engine domains.
 

@@ -497,6 +497,7 @@ GROUPS = {
     """),
     "tooling": _tests("""
         check_fragment_registry
+        check_release_meta
         check_specs
         check_target_specificity
         enforcement_mutations
@@ -4002,6 +4003,14 @@ SOURCE_TESTS = {
         requirements_verification
         run_path_guard
         runtime_doc_cli_contract
+        stride_outputs
+    """),
+    "scripts/check_release_meta.py": _tests("""
+        check_release_meta
+        check_target_specificity
+        gate_preconditions
+        requirements_verification
+        run_path_guard
         stride_outputs
     """),
     "scripts/check_specs.py": _tests("""

@@ -26,9 +26,19 @@ Changes that leave every user outcome as it is need no new requirement. Examples
 4. Add the approved requirement to requirements.md with its acceptance section, binding, and proposal, as described above. Record the raised risks and the user's decisions in the proposal.
 5. Implement the feature only if the user asked for that. If the approved requirement cannot be met as written, propose a revision instead of deviating silently.
 
+## Branches and releases
+
+Development happens on `dev`. `main` carries only releases, and each release on `main` ends in a `v*` tag.
+
+- Start ordinary development branches from `dev` and target their pull requests at `dev`, whatever base a tool offers by default.
+- `main` changes only through a release merge from `dev` or a hotfix. Never commit directly to `main` or merge other branches into it.
+- Branch a hotfix from `main` and target `main`. Merge it back into `dev` right after the tag, so the next release keeps the fix.
+- Follow the [release runbook](docs/releasing.md). `make release-check` runs offline before the tag and again on the tagged commit in CI.
+- Add a [changelog](CHANGELOG.md) entry under `Unreleased` only for completed, material changes to user capabilities, results, workflows, compatibility, cost, or reliability. Omit internal implementation details, cosmetic changes, refactors, tests, documentation, and routine maintenance. Review all `Unreleased` bullets across categories first and update an existing bullet for the same outcome instead of adding a parallel one. Keep each bullet to one or two short sentences about the user impact.
+
 ## Choose the branch before editing
 
-Before the first edit to a tracked file for a change, ask the user whether to create a feature branch from `main` or to work directly on `main`, and wait for the answer. Recommend one option with a short reason, for example a branch for a feature implemented over several steps and `main` for a self-contained change of a few files. If the request already names the branch, use it without asking. The answer applies to that change only; ask again for the next change. Create a feature branch in a separate git worktree, because other sessions may use the shared checkout at the same time. The branch choice does not authorize commits, merges, or pushes.
+Before the first edit to a tracked file for a change, ask the user whether to create a feature branch from `dev` or to work directly on `dev`, and wait for the answer. Recommend one option with a short reason, for example a branch for a feature implemented over several steps and `dev` for a self-contained change of a few files. If the request already names the branch, use it without asking. The answer applies to that change only; ask again for the next change. Create a feature branch in a separate git worktree, because other sessions may use the shared checkout at the same time. The branch choice does not authorize commits, merges, or pushes.
 
 ## Architecture and change boundaries
 
