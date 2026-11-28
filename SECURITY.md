@@ -4,7 +4,7 @@ AppSec Analyzer reads source code and creates reports that can reveal security w
 
 ## Version and reporting
 
-Version `0.1.0a0` is an unpublished development preview. Offline tests do not show that Analyzer is ready for production, that a real model host enforces access limits, or that its findings are reliable. This repository provides no support commitment for the earlier Advisor `0.10.x-beta` version.
+Analyzer `0.1.0` is an early alpha release. Offline tests do not show that Analyzer is ready for production, that a real model host enforces access limits, or that its findings are reliable. This repository provides no support commitment for the earlier Advisor `0.10.x-beta` version.
 
 Report vulnerabilities privately through the repository's security-advisory channel, where available, or contact the maintainers directly. Include the affected revision, impact, and steps to reproduce the problem. Leave out real credentials and confidential assessment data. There is no guaranteed response time or patch release date.
 

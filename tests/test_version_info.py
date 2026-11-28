@@ -131,7 +131,7 @@ def test_assessment_header_names_the_same_build_as_version(tmp_path, monkeypatch
     console.facts("appsec-analyzer — assessment", [("Repository", "/source")])
     text = ANSI_RE.sub("", "\n".join(lines))
     assert version_info.describe() in text
-    assert "v0.1.0a0" not in text
+    assert f"v{ENGINE_VERSION}" not in text
 
 
 def test_installed_version_ignores_checkout_and_pythonpath_packages(tmp_path):

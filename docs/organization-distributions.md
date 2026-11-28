@@ -52,7 +52,7 @@ The package name is supplied by your launcher. Analyzer does not search the appl
 
 Use Python 3.12 or later, Git, and a shell. The supplied dependency lock is for Python 3.12 on Linux. For another runner platform, resolve and review a lock for that platform. Build and runtime tools are installed into separate virtual environments.
 
-You need a reviewed Analyzer source checkout. The current engine is an unpublished `0.1.0a0` preview, so this guide builds its wheel locally instead of assuming a public package release exists. Installation and the configuration checks below make no model calls. A full assessment requires provider setup and explicit approval to use model budget or plan allowance; see [provider configuration](profiles.md).
+You need a reviewed Analyzer source checkout. Analyzer is not published on a package index, so this guide builds its wheel locally. Installation and the configuration checks below make no model calls. A full assessment requires provider setup and explicit approval to use model budget or plan allowance; see [provider configuration](profiles.md).
 
 Run the commands in the following sections in one shell. Replace the two `/work` paths with your actual checkouts. Use your approved package index for dependency downloads; configure its authentication outside the repository.
 
@@ -93,7 +93,7 @@ Keep credentials, source checkouts and assessment output out of this repository.
 
 ```yaml
 schema_version: 1
-engine_version: 0.1.0a0
+engine_version: 0.1.0
 interface_version: 1
 command: nordlicht-appsec
 scan_profile: profiles/standard.yaml
@@ -152,7 +152,7 @@ git -C "$RELEASE_DIR/engine-source" rev-parse HEAD > "$RELEASE_DIR/ENGINE_COMMIT
 git -C "$RELEASE_DIR/org-source" rev-parse HEAD > "$RELEASE_DIR/ORG_COMMIT"
 ```
 
-Confirm that these are the reviewed commits before continuing. Two different engine commits can currently share the preview version `0.1.0a0`; keep the selected commit IDs with your release record and never mix their wheels under one approved release.
+Confirm that these are the reviewed commits before continuing. Two different engine commits can share a version, for example development commits between releases; keep the selected commit IDs with your release record and never mix their wheels under one approved release.
 
 Build with the pinned tools:
 
@@ -166,7 +166,7 @@ python3 -m venv "$RELEASE_DIR/build-env"
   --outdir "$RELEASE_DIR/org-dist" "$RELEASE_DIR/org-source"
 ```
 
-The organization build produces `nordlicht_appsec-1.0.0-py3-none-any.whl` and its source archive. Its metadata requires `appsec-analyzer==0.1.0a0`. The Python package includes both profiles and their referenced data; the organization profile is not an extra file that users must copy after installation.
+The organization build produces `nordlicht_appsec-1.0.0-py3-none-any.whl` and its source archive. Its metadata requires the engine version that `organization.yaml` names, here `appsec-analyzer==0.1.0`. The Python package includes both profiles and their referenced data; the organization profile is not an extra file that users must copy after installation.
 
 ## 4. Prepare and install the runtime release
 

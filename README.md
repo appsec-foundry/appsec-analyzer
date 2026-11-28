@@ -1,6 +1,6 @@
 # appsec-analyzer
 
-[![Version](https://img.shields.io/badge/version-0.1.0a0-orange.svg)](engine.json)
+[![Version](https://img.shields.io/badge/version-0.1.0-orange.svg)](engine.json)
 [![Status](https://img.shields.io/badge/status-alpha-orange.svg)](#appsec-analyzer)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](setup.py)
 [![Codecov](https://codecov.io/gh/appsec-foundry/appsec-analyzer/branch/main/graph/badge.svg)](https://app.codecov.io/gh/appsec-foundry/appsec-analyzer)
@@ -25,7 +25,7 @@ This example assesses the intentionally vulnerable [OWASP Juice Shop](https://gi
 1. **Install Analyzer** from GitHub (preview):
 
    ```sh
-   pipx install git+https://github.com/appsec-foundry/appsec-analyzer.git
+   pipx install git+https://github.com/appsec-foundry/appsec-analyzer.git@main
    ```
 
 2. **Run a full assessment.** Analyzer creates the output directory, readable only by you, and writes the report to `appsec-assessment.md` there:
@@ -106,10 +106,10 @@ Analyzed repositories are untrusted input: their content cannot authorize tools 
 ## Install
 
 ```sh
-pipx install git+https://github.com/appsec-foundry/appsec-analyzer.git
+pipx install git+https://github.com/appsec-foundry/appsec-analyzer.git@main
 ```
 
-pipx puts `appsec-analyzer` on your `PATH` in its own virtual environment. The repository must be reachable for your GitHub account. The package is not yet on PyPI. Analyzer needs Python 3.12 or later; if pipx uses an older Python, add `--python python3.12` to the command.
+pipx puts `appsec-analyzer` on your `PATH` in its own virtual environment. `@main` selects the latest release; development happens on the `dev` branch. The repository must be reachable for your GitHub account. The package is not yet on PyPI. Analyzer needs Python 3.12 or later; if pipx uses an older Python, add `--python python3.12` to the command.
 
 ### Update
 
@@ -142,7 +142,7 @@ With `pip`, inside an activated virtual environment:
 
 ```sh
 python -m pip install \
-  "git+https://github.com/appsec-foundry/appsec-analyzer.git"
+  "git+https://github.com/appsec-foundry/appsec-analyzer.git@main"
 ```
 
 From a local checkout, for example to install local changes:
@@ -163,7 +163,7 @@ With pipx:
 - Run `pipx install --force .` in the checkout. `--force` replaces an existing installation.
 - pipx installs the checkout as it is, including uncommitted changes, and keeps it as the source.
 - To update, change the checkout, for example with `git pull`, and run `appsec-analyzer update`. It reinstalls from the checkout instead of GitHub.
-- To return to the GitHub version, run `pipx install --force git+https://github.com/appsec-foundry/appsec-analyzer.git`.
+- To return to the GitHub version, run `pipx install --force git+https://github.com/appsec-foundry/appsec-analyzer.git@main`.
 
 Pulling or merging changes in a checkout does not update an installed copy. Before retrying a local fix, compare `appsec-analyzer --version` with `python3 -m appsec_analyzer --version` run in that checkout. Reinstall from the checkout if the installed version is older. The update command's version check reads the installation even when you run it inside a checkout.
 

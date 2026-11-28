@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from appsec_analyzer import cli, organization
+from appsec_analyzer import ENGINE_VERSION, cli, organization
 from appsec_analyzer.profiles import ProfileError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -356,7 +356,7 @@ def test_demo_launcher_reports_missing_engine_support_without_traceback(monkeypa
 def _composition_config(tmp_path):
     document = {
         "schema_version": 1,
-        "engine_version": "0.1.0a0",
+        "engine_version": ENGINE_VERSION,
         "advisor_core_version": "1.4.0",
         "profile": {
             "api_version": "appsec-advisor.org-profile/v2",
