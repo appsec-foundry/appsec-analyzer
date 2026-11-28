@@ -1,6 +1,6 @@
 # appsec-analyzer
 
-[![Version](https://img.shields.io/badge/version-0.1.0-orange.svg)](engine.json)
+[![Version](https://img.shields.io/badge/version-0.1.1.dev0-orange.svg)](engine.json)
 [![Status](https://img.shields.io/badge/status-alpha-orange.svg)](#appsec-analyzer)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](setup.py)
 [![Codecov](https://codecov.io/gh/appsec-foundry/appsec-analyzer/branch/main/graph/badge.svg)](https://app.codecov.io/gh/appsec-foundry/appsec-analyzer)
