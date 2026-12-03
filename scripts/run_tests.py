@@ -412,6 +412,8 @@ GROUPS = {
         oscal_catalog_e2e
         build_verify_diff
         catalog_formats
+        several_catalogs
+        several_catalogs_e2e
         fetch_requirements
         harvest_requirements
         render_requirements_banner
@@ -4521,11 +4523,13 @@ SOURCE_TESTS = {
     """),
     "scripts/requirements/catalog_formats.py": _tests("""
         catalog_formats
+        several_catalogs
         fetch_requirements
         requirements_verification
     """),
     "scripts/requirements/fetch_requirements.py": _tests("""
         catalog_formats
+        several_catalogs
         check_target_specificity
         fetch_requirements
         gate_preconditions

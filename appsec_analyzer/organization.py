@@ -261,7 +261,7 @@ def config_command(namespace) -> int:
 
     selections = list(repositories)
     if parsed is not None and parsed.command in ("assess",):
-        selections.extend(value for value in (parsed.context, parsed.requirements) if value)
+        selections.extend(value for value in (parsed.context, *(parsed.requirements or ())) if value)
     allowlist = profile.get("policy", {}).get("url_allowlist", [])
     from urllib.parse import urlsplit
 

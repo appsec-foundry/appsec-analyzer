@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+### Added
+
+- `assess` and `audit-requirements` accept up to eight catalogs by repeating `--requirements`, such as guidelines, blueprints and OSCAL catalogs, and map them as one set; blueprints apply to requirements from another file. A requirement or blueprint ID in two catalogs stops the run before any model call. See [several catalogs](docs/security-requirements-audit-skill.md#several-catalogs).
+
 ## 0.1.0 (2026-11-28)
 
 First release of AppSec Analyzer as a standalone command. The notes compare it with AppSec Advisor 0.6.0-beta.4, the last release in the history below.

@@ -16,17 +16,38 @@
       "type": "object", "additionalProperties": false,
       "required": ["catalog_sha256", "scope"],
       "properties": {
-        "catalog_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$", "description": "Checksum of the catalog file as supplied." },
+        "catalog_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$", "description": "Checksum of the catalog file as supplied; for several catalogs, of the combined catalog (catalog_format.catalogs holds each file's checksum)." },
         "catalog_format": {
           "type": "object", "additionalProperties": false,
           "required": ["format"],
           "properties": {
-            "format": { "enum": ["analyzer", "oscal-catalog"] },
+            "format": { "enum": ["analyzer", "oscal-catalog", "combined"] },
             "title": { "type": "string", "maxLength": 120 },
             "version": { "type": "string", "maxLength": 40 },
             "oscal_version": { "type": "string", "maxLength": 40 },
             "requirements": { "type": "integer", "minimum": 0 },
-            "withdrawn_left_out": { "type": "integer", "minimum": 0 }
+            "withdrawn_left_out": { "type": "integer", "minimum": 0 },
+            "blueprints": { "type": "integer", "minimum": 0 },
+            "unresolved_references": { "type": "integer", "minimum": 0, "description": "Blueprint references that name no requirement in any supplied catalog." },
+            "unresolved_reference_ids": { "type": "array", "maxItems": 50, "items": { "type": "string", "maxLength": 80 } },
+            "catalogs": {
+              "description": "Each supplied catalog of a combined run, in the order given.",
+              "type": "array", "minItems": 2, "maxItems": 8,
+              "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["label", "format", "sha256", "requirements", "blueprints"],
+                "properties": {
+                  "label": { "type": "string", "minLength": 1, "maxLength": 120, "description": "File name of the catalog, without directories." },
+                  "format": { "enum": ["analyzer", "oscal-catalog"] },
+                  "title": { "type": "string", "maxLength": 120 },
+                  "version": { "type": "string", "maxLength": 40 },
+                  "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$", "description": "Checksum of the catalog file as supplied." },
+                  "requirements": { "type": "integer", "minimum": 0 },
+                  "blueprints": { "type": "integer", "minimum": 0 },
+                  "withdrawn_left_out": { "type": "integer", "minimum": 0 }
+                }
+              }
+            }
           }
         },
         "scope": {

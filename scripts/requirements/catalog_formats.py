@@ -303,3 +303,157 @@ def _unique(base: str, used: set[str]) -> str:
         number += 1
     used.add(candidate)
     return candidate
+
+
+# --- Several catalogs in one run -------------------------------------------
+
+FORMAT_COMBINED = "combined"
+MAX_CATALOGS = 8
+MAX_UNRESOLVED_LISTED = 50
+
+
+def catalog_label(source: str) -> str:
+    """A short, path-free name for a supplied catalog: its file name, never a directory or query."""
+    from urllib.parse import urlsplit
+
+    text = str(source)
+    if re.match(r"^https?://", text, re.IGNORECASE):
+        parts = urlsplit(text)
+        name = parts.path.rstrip("/").rsplit("/", 1)[-1] or parts.hostname or "catalog"
+    else:
+        name = re.split(r"[\\/]", text.rstrip("/\\"))[-1] or "catalog"
+    return _clean(name, 120) or "catalog"
+
+
+def _reference_ids(section: dict) -> list[str]:
+    ids = []
+    for ref in section.get("references") or []:
+        value = ref.get("id") if isinstance(ref, dict) else ref
+        if isinstance(value, str) and value.strip():
+            ids.append(value.strip())
+    return ids
+
+
+def combine(parts: list[tuple[str, bytes, dict]]) -> tuple[bytes, dict]:
+    """Merge several Analyzer-format catalogs into one; return ``(body, info)``.
+
+    ``parts`` holds ``(label, body, info)`` per supplied catalog, each already
+    returned by ``normalize`` and accepted by ``validate_catalog``. Categories
+    and blueprints keep their order and name their catalog, so a blueprint in
+    one file applies to requirements from another. A requirement or blueprint
+    ID found in two catalogs is refused: renaming it would break every gate,
+    filter and earlier result that cites it. Only categories and blueprints are
+    taken from each catalog, so no part can supply top-level metadata.
+    """
+    if not 2 <= len(parts) <= MAX_CATALOGS:
+        raise CatalogFormatError(f"combine 2 to {MAX_CATALOGS} catalogs, not {len(parts)}")
+    labels: set[str] = set()
+    requirement_owner: dict[str, str] = {}
+    blueprint_owner: dict[str, str] = {}
+    category_ids: set[str] = set()
+    categories: list[dict] = []
+    blueprints: list[dict] = []
+    catalogs: list[dict] = []
+    for raw_label, body, info in parts:
+        label = _unique(_clean(raw_label, 120) or "catalog", labels)
+        document = _parse(body)
+        if not isinstance(document, dict) or not isinstance(document.get("categories"), list):
+            raise CatalogFormatError(f"{label} is not a requirements catalog")
+        requirements = 0
+        own_requirements: set[str] = set()
+        for category in document["categories"]:
+            if not isinstance(category, dict):
+                continue
+            rows = [r for r in category.get("requirements") or [] if isinstance(r, dict)]
+            for row in rows:
+                rid = str(row.get("id") or "").strip()
+                if not rid:
+                    continue
+                other = requirement_owner.get(rid)
+                if other is not None and rid not in own_requirements:
+                    raise CatalogFormatError(f'requirement ID "{_clean(rid, 80)}" appears in both {other} and {label}')
+                requirement_owner[rid] = label
+                own_requirements.add(rid)
+                requirements += 1
+            merged = dict(category)
+            merged["id"] = _unique(_clean(category.get("id") or "", 120) or "category", category_ids)
+            merged["requirements"] = rows
+            merged["catalog"] = label
+            categories.append(merged)
+        own_blueprints: set[str] = set()
+        count = 0
+        for blueprint in document.get("blueprints") or []:
+            if not isinstance(blueprint, dict):
+                continue
+            bid = str(blueprint.get("id") or "").strip()
+            other = blueprint_owner.get(bid)
+            if bid and other is not None and bid not in own_blueprints:
+                raise CatalogFormatError(f'blueprint ID "{_clean(bid, 80)}" appears in both {other} and {label}')
+            if bid:
+                blueprint_owner[bid] = label
+                own_blueprints.add(bid)
+            blueprints.append({**blueprint, "catalog": label})
+            count += 1
+        entry = {
+            "label": label,
+            "format": info.get("format") or FORMAT_ANALYZER,
+            "title": _clean(info.get("title") if info.get("format") == FORMAT_OSCAL else document.get("description")),
+            "version": _clean(info.get("version") or "", 40),
+            "sha256": str(info.get("source_sha256") or ""),
+            "requirements": requirements,
+            "blueprints": count,
+        }
+        if info.get("format") == FORMAT_OSCAL:
+            entry["withdrawn_left_out"] = _count(info.get("withdrawn_left_out"))
+        catalogs.append(entry)
+    unresolved = sorted(
+        {
+            rid
+            for blueprint in blueprints
+            for section in blueprint.get("sections") or []
+            if isinstance(section, dict)
+            for rid in _reference_ids(section)
+            if rid not in requirement_owner
+        }
+    )
+    combined: dict[str, Any] = {
+        "source": FORMAT_COMBINED,
+        "description": f"{len(catalogs)} catalogs combined by Analyzer: " + ", ".join(c["label"] for c in catalogs),
+        "categories": categories,
+    }
+    if blueprints:
+        combined["blueprints"] = blueprints
+    body = yaml.safe_dump(combined, sort_keys=False, allow_unicode=True, width=120).encode("utf-8")
+    info = {
+        "format": FORMAT_COMBINED,
+        "source_sha256": hashlib.sha256(body).hexdigest(),
+        "requirements": len(requirement_owner),
+        "blueprints": len(blueprints),
+        "catalogs": catalogs,
+        "unresolved_references": len(unresolved),
+        "unresolved_reference_ids": [_clean(rid, 80) for rid in unresolved[:MAX_UNRESOLVED_LISTED]],
+    }
+    return body, info
+
+
+def describe_combined(info: dict) -> list[str]:
+    """Console and report lines for a combined catalog: one per catalog, then open blueprint references."""
+    lines = []
+    for entry in info.get("catalogs") or []:
+        name = "OSCAL catalog" if entry.get("format") == FORMAT_OSCAL else "Analyzer catalog"
+        title = f' "{entry["title"]}"' if entry.get("title") else ""
+        version = f" {entry['version']}" if entry.get("version") else ""
+        withdrawn = f", {entry['withdrawn_left_out']} withdrawn left out" if entry.get("format") == FORMAT_OSCAL else ""
+        lines.append(
+            f"{entry['label']}: {name}{title}{version}, {entry['requirements']} requirements, "
+            f"{entry['blueprints']} blueprints{withdrawn}, SHA-256 {entry['sha256']}"
+        )
+    if count := _count(info.get("unresolved_references")):
+        listed = ", ".join(info.get("unresolved_reference_ids") or [])
+        more = (
+            ""
+            if count <= len(info.get("unresolved_reference_ids") or [])
+            else f" and {count - MAX_UNRESOLVED_LISTED} more"
+        )
+        lines.append(f"{count} blueprint references name no requirement in any catalog: {listed}{more}")
+    return lines

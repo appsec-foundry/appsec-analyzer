@@ -377,7 +377,15 @@ def _requirements(cfg: dict[str, Any], directory: Path) -> dict[str, Any]:
             str(directory),
             "--plugin-root",
             str(PLUGIN_ROOT),
-            *(["--requirements", str(override)] if override else ["--require"]),
+            *(
+                [
+                    arg
+                    for source in (override if isinstance(override, list) else [override])
+                    for arg in ("--requirements", str(source))
+                ]
+                if override
+                else ["--require"]
+            ),
         ],
         directory,
     )

@@ -2548,6 +2548,9 @@ requirements:
       - appsec_analyzer/authnz_review.py
       - appsec_analyzer/cli.py
       - appsec_analyzer/analyze_threats/cli.py
+      - appsec_analyzer/organization.py
+      - scripts/runtime/resolve_config.py
+      - scripts/renderers/compose_threat_model.py
       - schemas/requirements-audit.schema.json
       - schemas/threat-model.output.schema.yaml
       - schemas/analyst-context.schema.json
@@ -2584,6 +2587,26 @@ requirements:
       - tests/test_oscal_catalog_e2e.py::test_the_yaml_form_is_the_same_catalog_and_audits_the_same
       - tests/test_oscal_catalog_e2e.py::test_a_profile_is_refused_before_any_model_call
       - tests/test_oscal_catalog_e2e.py::test_assess_carries_the_catalog_into_the_published_assessment
+      - tests/test_several_catalogs.py::test_catalogs_are_combined_and_a_blueprint_applies_to_requirements_from_another_file
+      - tests/test_several_catalogs.py::test_an_id_in_two_catalogs_is_refused_with_both_files
+      - tests/test_several_catalogs.py::test_the_number_of_catalogs_is_bounded
+      - tests/test_several_catalogs.py::test_a_label_names_the_file_without_directories_or_query
+      - tests/test_several_catalogs.py::test_read_catalogs_checks_each_file_and_names_the_one_that_fails
+      - tests/test_several_catalogs.py::test_the_fetch_gate_combines_catalogs_without_touching_the_cache
+      - tests/test_several_catalogs.py::test_the_fetch_gate_stops_when_one_catalog_does_not_load_or_ids_collide
+      - tests/test_several_catalogs.py::test_a_catalog_cannot_claim_to_be_a_combination
+      - tests/test_several_catalogs.py::test_assess_passes_every_source_to_the_fetch_gate_and_applies_its_limits
+      - tests/test_several_catalogs.py::test_assess_options_accept_several_sources_but_not_a_bare_flag_among_them
+      - tests/test_several_catalogs.py::test_the_assessment_records_and_shows_every_catalog
+      - tests/test_several_catalogs.py::test_audit_reads_several_catalogs_and_records_each_before_grading
+      - tests/test_several_catalogs.py::test_audit_refuses_a_collision_before_any_model_call
+      - tests/test_several_catalogs.py::test_a_content_warning_names_its_catalog
+      - tests/test_several_catalogs.py::test_the_fetch_gate_names_a_catalog_that_is_not_a_catalog
+      - tests/test_several_catalogs.py::test_an_unreachable_url_stops_the_combination
+      - tests/test_several_catalogs.py::test_the_cli_names_a_missing_catalog_before_the_run_starts
+      - tests/test_several_catalogs.py::test_the_audit_names_the_catalog_of_an_incomplete_requirement
+      - tests/test_several_catalogs_e2e.py::test_assess_maps_guidelines_blueprints_and_an_oscal_catalog_as_one_set
+      - tests/test_several_catalogs_e2e.py::test_assess_stops_before_any_model_call_when_one_catalog_fails
 
   REQ-031:
     applies_to:

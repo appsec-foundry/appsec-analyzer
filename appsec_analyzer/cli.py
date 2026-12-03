@@ -483,7 +483,10 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
     audit.add_argument("--host", choices=("claude-cli",), required=True)
     source = audit.add_mutually_exclusive_group(required=True)
     source.add_argument(
-        "--requirements", metavar="FILE", help="Catalog file: Analyzer YAML or OSCAL catalog (JSON or YAML)"
+        "--requirements",
+        action="append",
+        metavar="FILE",
+        help="Catalog file: Analyzer YAML or OSCAL catalog (JSON or YAML); repeat for up to 8 catalogs checked as one set",
     )
     source.add_argument("--demo", action="store_true")
     audit.add_argument(
@@ -778,10 +781,12 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
     cost_group.add_argument("--evidence-verifier-cap", type=int, metavar="N")
     scope_group.add_argument(
         "--requirements",
+        action="append",
         nargs="?",
         const="",
         metavar="SOURCE",
-        help="Check against a catalog: file or HTTPS URL, Analyzer YAML or OSCAL catalog (JSON or YAML)",
+        help="Check against a catalog: file or HTTPS URL, Analyzer YAML or OSCAL catalog (JSON or YAML); "
+        "repeat for up to 8 catalogs, such as guidelines and blueprints, mapped as one set",
     )
     scope_group.add_argument("--context", metavar="SOURCE")
     scope_group.add_argument(
@@ -1292,6 +1297,7 @@ def _prepare_profile(ns: argparse.Namespace, default: str = "claude") -> None:
 
 
 def _assess(ns: argparse.Namespace) -> int:
+    check_catalog_files(requirements_sources(ns.requirements), urls=True)
     _prepare_profile(ns)
     host = _assessment_host(ns)
     _engine_imports()
@@ -1436,10 +1442,10 @@ def _assess(ns: argparse.Namespace) -> int:
     ):
         if value := getattr(ns, flag):
             args += ["--" + flag.replace("_", "-"), str(value)]
-    if ns.requirements is not None:
+    for source in requirements_sources(ns.requirements):
         args.append("--requirements")
-        if ns.requirements:
-            args.append(ns.requirements)
+        if source:
+            args.append(source)
     if aspects := getattr(ns, "test_case_aspects", ()):
         args += ["--test-case-aspects", ",".join(aspects)]
     for path in ns.abuse_case_file:
@@ -1609,6 +1615,38 @@ def _claude_budget_line(usd: float) -> str:
     return f"Model budget limit: USD {usd:g}{unit}"
 
 
+MAX_REQUIREMENTS_SOURCES = 8
+
+
+def requirements_sources(values: list[str] | None) -> list[str]:
+    """The ``--requirements`` sources in the order given; refuse a combination the engine cannot read.
+
+    A bare ``--requirements`` selects the configured source and stands alone.
+    """
+    sources = list(values or [])
+    if len(sources) > 1 and "" in sources:
+        raise ValueError("--requirements without a source selects the configured catalog and cannot be combined")
+    if len(sources) > MAX_REQUIREMENTS_SOURCES:
+        raise ValueError(f"--requirements accepts at most {MAX_REQUIREMENTS_SOURCES} catalogs, not {len(sources)}")
+    return sources
+
+
+def check_catalog_files(sources: list[str], *, urls: bool) -> None:
+    """Name a catalog file that cannot be read before the run starts; the loader checks it again."""
+    for source in sources:
+        if not source:
+            continue
+        if re.match(r"^https?://", source, re.IGNORECASE):
+            if urls:
+                continue
+            raise ValueError(f"--requirements {source}: this command reads local catalog files only")
+        local = source[7:] if source.lower().startswith("file://") else source
+        path = Path(local).expanduser()
+        if not path.is_file() or not os.access(path, os.R_OK):
+            reason = "is not a file" if path.exists() else "does not exist"
+            raise ValueError(f"--requirements {source}: the catalog {reason} or cannot be read")
+
+
 def _audit(ns: argparse.Namespace) -> int:
     _engine_imports()
     from runtime.analyst_host import HostCancelled, TransportError
@@ -1617,8 +1655,14 @@ def _audit(ns: argparse.Namespace) -> int:
     from appsec_analyzer.hosts import claude_preflight
     from appsec_analyzer.requirements_audit import audit_repository
 
+    if not ns.demo:
+        check_catalog_files(requirements_sources(ns.requirements), urls=False)
     claude_preflight()
-    catalog = (resource_root() / "examples/appsec-requirements-example.yaml") if ns.demo else Path(ns.requirements)
+    catalog = (
+        [resource_root() / "examples/appsec-requirements-example.yaml"]
+        if ns.demo
+        else [Path(source) for source in requirements_sources(ns.requirements)]
+    )
     print(
         "Requirements audit sends selected masked source excerpts, the file inventory and selected catalog "
         "requirements to Claude CLI. Git retrieval is separate. Provider retention is not verified.",

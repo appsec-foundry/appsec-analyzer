@@ -9023,6 +9023,37 @@ def _render_requirements_mapping_table(
     return out
 
 
+def _plain_md(value: Any, limit: int = 120) -> str:
+    """Catalog-supplied text as literal Markdown: one line, no links, markup or HTML."""
+    text = re.sub(r"[\x00-\x1f\x7f]", " ", str(value or "")).strip()[:limit]
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return re.sub(r"([\\`*_\[\]|#!])", r"\\\1", text)
+
+
+def _int_or_zero(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def _combined_catalogs(output_dir: Path) -> dict[str, Any] | None:
+    """The catalogs the fetch gate combined for this run, from its resolution summary."""
+    try:
+        resolution = json.loads((output_dir / ".requirements-resolution.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    catalogs = resolution.get("catalogs") if isinstance(resolution, dict) else None
+    if not isinstance(catalogs, list) or len(catalogs) < 2 or not all(isinstance(c, dict) for c in catalogs):
+        return None
+    sha = re.compile(r"[a-f0-9]{64}")
+    if not all(sha.fullmatch(str(c.get("sha256") or "")) for c in catalogs):
+        return None
+    ids = resolution.get("unresolved_reference_ids")
+    return {
+        "catalogs": catalogs[:8],
+        "unresolved": _int_or_zero(resolution.get("unresolved_references")),
+        "unresolved_ids": [str(i) for i in ids[:50]] if isinstance(ids, list) else [],
+    }
+
+
 def _render_requirements_scope_note(ctx: RenderContext) -> str:
     """Deterministic §7b scope note for requirement applicability.
 
@@ -9066,6 +9097,10 @@ def _render_requirements_scope_note(ctx: RenderContext) -> str:
     compliance_scope = (ctx.yaml_data.get("meta", {}) or {}).get("compliance_scope") or []
     repo_scope = skill_cfg.get("scope") or (ctx.yaml_data.get("meta", {}) or {}).get("scope") or []
 
+    combined = _combined_catalogs(ctx.output_dir)
+    if combined:
+        source_title = f"{len(combined['catalogs'])} combined catalogs"
+        source_url = ""
     source_label = f"[{source_title}]({source_url})" if source_url else source_title
     lines = ["### Requirement Scope", ""]
     if req_count:
@@ -9075,6 +9110,27 @@ def _render_requirements_scope_note(ctx: RenderContext) -> str:
         )
     else:
         lines.append(f"- Source: {source_label}.")
+    if combined:
+        for entry in combined["catalogs"]:
+            kind = "OSCAL catalog" if entry.get("format") == "oscal-catalog" else "Analyzer catalog"
+            title = f" “{_plain_md(entry.get('title'))}”" if entry.get("title") else ""
+            version = f" {_plain_md(entry.get('version'))}" if entry.get("version") else ""
+            # A file name in a code span: the prose formatter would wrap it anyway. The checksums
+            # are in appsec-assessment.yaml; a long hex value in prose is masked as a possible secret.
+            label = re.sub(r"[`\x00-\x1f\x7f]", "'", str(entry.get("label") or "catalog"))[:120]
+            lines.append(
+                f"  - `{label}` ({kind}{title}{version}): "
+                f"{_int_or_zero(entry.get('requirements'))} requirements, {_int_or_zero(entry.get('blueprints'))} blueprints"
+            )
+        lines.append(
+            "- Catalog checksums: `requirements_provenance.catalogs` in appsec-assessment.yaml records the checksum of each supplied file."
+        )
+        if combined["unresolved"]:
+            listed = ", ".join(_plain_md(rid) for rid in combined["unresolved_ids"])
+            lines.append(
+                f"- Blueprint references without a requirement: {combined['unresolved']} reference(s) name no "
+                f"requirement in any supplied catalog ({listed}); that guidance is not linked to a requirement."
+            )
     if org_active:
         lines.append(
             "- Policy context: organization profile active; configured requirements are treated as the applicable policy set."

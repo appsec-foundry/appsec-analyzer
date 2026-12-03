@@ -369,6 +369,29 @@ def resolve_write_yaml(ns: argparse.Namespace) -> dict:
     return {"write_yaml": True, "write_yaml_label": "enabled (default)"}
 
 
+MAX_REQUIREMENTS_SOURCES = 8
+
+
+def requirements_sources(value: str | list[str] | None) -> str | list[str] | None:
+    """One ``--requirements`` value as before; several sources as a list.
+
+    A bare ``--requirements`` selects the configured source and cannot be combined.
+    """
+    if not isinstance(value, list):
+        return value
+    if len(value) == 1:
+        return value[0]
+    if "" in value:
+        raise SystemExit(
+            "Error: --requirements without a source selects the configured catalog and cannot be combined."
+        )
+    if len(value) > MAX_REQUIREMENTS_SOURCES:
+        raise SystemExit(
+            f"Error: --requirements accepts at most {MAX_REQUIREMENTS_SOURCES} catalogs, not {len(value)}."
+        )
+    return list(value)
+
+
 def resolve_requirements(ns: argparse.Namespace, config_enabled: bool) -> dict:
     """Resolution order: --no-requirements → --requirements → config → false.
 
@@ -376,6 +399,7 @@ def resolve_requirements(ns: argparse.Namespace, config_enabled: bool) -> dict:
     assessment depth flips the default to disabled unless the user
     explicitly opted in via --requirements.
     """
+    ns.requirements = requirements_sources(ns.requirements)
     if ns.no_requirements:
         return {
             "check_requirements": False,
@@ -387,7 +411,11 @@ def resolve_requirements(ns: argparse.Namespace, config_enabled: bool) -> dict:
             "check_requirements": True,
             "requirements_url_override": ns.requirements or None,
             "requirements_label": (
-                f"enabled (--requirements {ns.requirements})" if ns.requirements else "enabled (--requirements)"
+                f"enabled (--requirements {', '.join(ns.requirements)})"
+                if isinstance(ns.requirements, list)
+                else f"enabled (--requirements {ns.requirements})"
+                if ns.requirements
+                else "enabled (--requirements)"
             ),
         }
     if config_enabled:
@@ -1246,7 +1274,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--threatdragon", action="store_true")
     # --requirements optionally takes a URL; use nargs='?' so both
     # "--requirements" and "--requirements https://…" work.
-    p.add_argument("--requirements", nargs="?", const="", default=None)
+    # Repeatable: several catalogs are combined into one set by the fetch gate.
+    p.add_argument("--requirements", nargs="?", const="", default=None, action="append")
     p.add_argument("--no-requirements", action="store_true")
     # Deprecated aliases
     p.add_argument("--with-requirements", action="store_true", help=argparse.SUPPRESS)
@@ -1640,6 +1669,7 @@ def resolve(
         ns.no_requirements = True
     if ns.requirements_url and ns.requirements is None:
         ns.requirements = ns.requirements_url
+    ns.requirements = requirements_sources(ns.requirements)
 
     # Conflict detection must run BEFORE the shortcut → depth mapping so that
     # --quick + --thorough surfaces the right boolean-pair error rather than
