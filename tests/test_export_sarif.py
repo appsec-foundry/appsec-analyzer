@@ -110,9 +110,9 @@ def _make_doc(threats: list[dict], mitigations: list[dict] | None = None) -> dic
 # ---------------------------------------------------------------------------
 
 
-def test_default_tool_version_comes_from_plugin_manifest():
-    manifest = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-    assert export_sarif.DEFAULT_TOOL_VERSION == manifest["version"]
+def test_default_tool_version_comes_from_engine_manifest():
+    manifest = json.loads((ROOT / "engine.json").read_text(encoding="utf-8"))
+    assert export_sarif.DEFAULT_TOOL_VERSION == manifest["engine_version"]
 
 
 class TestHelpers:
