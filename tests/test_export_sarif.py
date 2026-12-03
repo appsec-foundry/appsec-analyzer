@@ -178,7 +178,7 @@ class TestBuildSarif:
     def test_tool_driver(self):
         sarif = export_sarif.build_sarif(_make_doc([_make_threat()]))
         driver = sarif["runs"][0]["tool"]["driver"]
-        assert driver["name"] == "appsec-advisor"
+        assert driver["name"] == "appsec-analyzer"
         assert driver["version"]  # non-empty
 
     def test_rule_per_threat(self):

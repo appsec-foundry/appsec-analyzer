@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -132,7 +133,8 @@ def test_unknown_command_cannot_write_control_characters_to_the_terminal(capsys)
 
 def test_unknown_subcommand_keeps_its_own_short_choice_list(capsys):
     err = _refused(capsys, "profiles", "udpate")
-    assert "invalid choice: 'udpate' (choose from 'list', 'show', 'validate')" in err
+    # Python 3.12 lists the choices without quotes; 3.13 quotes them.
+    assert re.search(r"invalid choice: 'udpate' \(choose from '?list'?, '?show'?, '?validate'?\)", err)
     assert "Start here:" not in err
 
 

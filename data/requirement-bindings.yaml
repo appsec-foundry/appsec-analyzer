@@ -2047,7 +2047,7 @@ requirements:
       - tests/test_single_repo_controller.py::test_a_finished_docs_security_assessment_is_imported_on_request_and_its_history_continues
       - tests/test_legacy_import.py::test_an_interrupted_or_broken_run_is_reported_and_never_imported
       - tests/test_legacy_import.py::test_without_a_choice_the_run_starts_without_it_and_names_it
-      - tests/test_analysis_version_upgrade.py::test_analysis_v5_declares_prior_read_compatibility
+      - tests/test_analysis_version_upgrade.py::test_analysis_v6_declares_prior_read_compatibility
 
   REQ-020:
     applies_to:

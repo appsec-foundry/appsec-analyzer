@@ -288,7 +288,7 @@ class TestCli:
         """Exit 1 is the caller's signal to fall back to a labelled estimate."""
         f = tmp_path / "c.json"
         f.write_text("", encoding="utf-8")
-        r = run_plugin_script("runtime/headless_usage.py", str(f))
+        r = run_plugin_script("runtime/headless_usage.py", str(f), check=False)
         assert r.returncode == 1
         assert r.stdout.strip() == ""
 
