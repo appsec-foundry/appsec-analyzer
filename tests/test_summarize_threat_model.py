@@ -541,7 +541,7 @@ def test_render_text_names_the_ask_and_review_lanes(tmp_path):
     out = stm.render_text(summary, None, show_all=False)
 
     assert "/appsec-advisor:ask-security-assessment" in out, "overview must point at the Q&A lane"
-    assert "/appsec-advisor:triage-security-assessment" in out, "overview must point at the triage lane"
+    assert "Act        on the findings" in out, "overview must point at the review lane"
     # Near the top, not at the foot: a reader whose question this block cannot
     # answer must see the other lane before scrolling 40 lines of numbers — and
     # a trailing pointer is the line the invoking agent trims first.

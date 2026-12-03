@@ -8,9 +8,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "analyzers/database_privilege_separation.py"
-CONTROLLER = REPO_ROOT / "scripts" / "orchestrator/orchestration_controller.py"
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import analyzers.database_privilege_separation as dbsep  # noqa: E402
@@ -129,13 +130,18 @@ def test_non_thorough_depth_is_a_no_scan_sidecar(tmp_path: Path, monkeypatch) ->
     assert result["skip_reason"] == "database principal separation is assessed only at thorough depth"
 
 
-def test_runtime_wiring_keeps_database_separation_thorough_only() -> None:
-    text = CONTROLLER.read_text(encoding="utf-8")
-    start = text.index("def _prepasses(")
+@pytest.mark.parametrize(
+    "module,function",
+    [("assessment_scanner_findings.py", "def architecture_scan("), ("assessment_posture.py", "def _coverage(")],
+)
+def test_runtime_wiring_keeps_database_separation_thorough_only(module, function) -> None:
+    # The scanner stage and the posture coverage both run the analyzer before the architecture coverage.
+    text = (REPO_ROOT / "scripts" / "model" / module).read_text(encoding="utf-8")
+    start = text.index(function)
     block = text[start : text.index("\ndef ", start + 1)]
-    assert 'if depth == "thorough"' in block
-    assert "analyzers/database_privilege_separation.py" in block
-    assert '"--assessment-depth",\n                    "thorough"' in block
+    guarded = block[block.index('if depth == "thorough":') :]
+    assert "database_privilege_separation._main(argv)" in guarded
+    assert block.index("database_privilege_separation") < block.index("architecture_coverage_checks")
 
 
 def _clients(repo: Path) -> None:

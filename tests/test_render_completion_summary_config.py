@@ -87,12 +87,13 @@ def test_argv_cannot_make_the_summary_contradict_the_run(tmp_path, capsys):
 @pytest.mark.parametrize("flag, listed", [("--write-sarif", True), ("--no-write-sarif", False)])
 def test_argv_decides_without_a_resolved_config(tmp_path, capsys, flag, listed):
     (tmp_path / "threat-model.md").write_text("# Threat Model\n", encoding="utf-8")
-    (tmp_path / "threat-model.sarif.json").write_text("{}", encoding="utf-8")
+    sarif = next(basename for key, _label, basename in rcs._REQUESTABLE_DELIVERABLES if key == "write_sarif")
+    (tmp_path / sarif).write_text("{}", encoding="utf-8")
 
     assert _run_main(tmp_path, flag) == 0
 
     outputs = _outputs_block(capsys.readouterr().out)
-    assert (str(tmp_path / "threat-model.sarif.json") in outputs) is listed
+    assert (str(tmp_path / sarif) in outputs) is listed
 
 
 # ---------------------------------------------------------------------------

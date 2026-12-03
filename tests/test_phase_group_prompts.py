@@ -22,6 +22,11 @@ def test_security_architecture_v2_authoring_contract_is_active():
 
 
 def test_actor_discovery_output_is_validated_at_both_boundaries():
-    text = CONTROLLER.read_text(encoding="utf-8")
-    assert text.count('"actors_resolved"') >= 2
-    assert '"actors_discovered"' in text
+    # The assessment posture validates the model's discovery output, then every resolution,
+    # including the one that reads the discovery, before anything uses it.
+    text = (CONTROLLER.parents[1] / "model" / "assessment_posture.py").read_text(encoding="utf-8")
+    resolve = text[text.index("def _resolve_actors(") :]
+    resolve = resolve[: resolve.index("\ndef ", 1)]
+    assert "validate_actors_resolved(" in resolve
+    discover = text[text.index("validate_actors_discovered(discovered)") :]
+    assert discover.index("validate_actors_discovered(") < discover.index("_resolve_actors(")
