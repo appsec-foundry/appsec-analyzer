@@ -62,13 +62,13 @@ appsec-analyzer assess --repo /checkout --output /private/assessment \
 
 Analyzer checks each catalog on its own first, then combines them into one set. A blueprint section applies to the requirement its `references` name, whichever file holds that requirement. OSCAL has no blueprints, so supply blueprints in the Analyzer format. A file with only blueprints has `categories: []`.
 
-Analyzer refuses the run before any model call when:
+The command checks at its start that every local catalog file exists and can be read, and names the file that cannot. Analyzer refuses the run before any model call when:
 
 - a catalog does not load, is invalid, or is refused as described above;
 - the same requirement ID or blueprint ID appears in two catalogs; the message names both files;
 - the combined catalog exceeds the limit of the command in the table above.
 
-The limits apply to all catalogs together. Several catalogs are never read from or written to the requirements cache. A bare `--requirements`, which selects the configured source, cannot be combined with other sources. `authnz-review` and `analyze-threats` accept one catalog.
+Warnings about incomplete requirements, such as a missing text, name the catalog file. The limits apply to all catalogs together. Several catalogs are never read from or written to the requirements cache. A bare `--requirements`, which selects the configured source, cannot be combined with other sources. `authnz-review` and `analyze-threats` accept one catalog.
 
 The result lists each catalog with its file name, format, title, version, number of requirements and blueprints, and the checksum of the file as supplied. It names blueprint references that match no requirement in any catalog; that guidance is not linked to a requirement. The recorded catalog checksum is then the checksum of the combined catalog. In an assessment, the list is in the Requirement Scope note of the report and in `requirements_provenance.catalogs` of `appsec-assessment.yaml`.
 

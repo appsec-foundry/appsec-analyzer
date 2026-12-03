@@ -2600,6 +2600,13 @@ requirements:
       - tests/test_several_catalogs.py::test_the_assessment_records_and_shows_every_catalog
       - tests/test_several_catalogs.py::test_audit_reads_several_catalogs_and_records_each_before_grading
       - tests/test_several_catalogs.py::test_audit_refuses_a_collision_before_any_model_call
+      - tests/test_several_catalogs.py::test_a_content_warning_names_its_catalog
+      - tests/test_several_catalogs.py::test_the_fetch_gate_names_a_catalog_that_is_not_a_catalog
+      - tests/test_several_catalogs.py::test_an_unreachable_url_stops_the_combination
+      - tests/test_several_catalogs.py::test_the_cli_names_a_missing_catalog_before_the_run_starts
+      - tests/test_several_catalogs.py::test_the_audit_names_the_catalog_of_an_incomplete_requirement
+      - tests/test_several_catalogs_e2e.py::test_assess_maps_guidelines_blueprints_and_an_oscal_catalog_as_one_set
+      - tests/test_several_catalogs_e2e.py::test_assess_stops_before_any_model_call_when_one_catalog_fails
 
   REQ-031:
     applies_to:

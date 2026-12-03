@@ -1297,6 +1297,7 @@ def _prepare_profile(ns: argparse.Namespace, default: str = "claude") -> None:
 
 
 def _assess(ns: argparse.Namespace) -> int:
+    check_catalog_files(requirements_sources(ns.requirements), urls=True)
     _prepare_profile(ns)
     host = _assessment_host(ns)
     _engine_imports()
@@ -1630,6 +1631,22 @@ def requirements_sources(values: list[str] | None) -> list[str]:
     return sources
 
 
+def check_catalog_files(sources: list[str], *, urls: bool) -> None:
+    """Name a catalog file that cannot be read before the run starts; the loader checks it again."""
+    for source in sources:
+        if not source:
+            continue
+        if re.match(r"^https?://", source, re.IGNORECASE):
+            if urls:
+                continue
+            raise ValueError(f"--requirements {source}: this command reads local catalog files only")
+        local = source[7:] if source.lower().startswith("file://") else source
+        path = Path(local).expanduser()
+        if not path.is_file() or not os.access(path, os.R_OK):
+            reason = "is not a file" if path.exists() else "does not exist"
+            raise ValueError(f"--requirements {source}: the catalog {reason} or cannot be read")
+
+
 def _audit(ns: argparse.Namespace) -> int:
     _engine_imports()
     from runtime.analyst_host import HostCancelled, TransportError
@@ -1638,6 +1655,8 @@ def _audit(ns: argparse.Namespace) -> int:
     from appsec_analyzer.hosts import claude_preflight
     from appsec_analyzer.requirements_audit import audit_repository
 
+    if not ns.demo:
+        check_catalog_files(requirements_sources(ns.requirements), urls=False)
     claude_preflight()
     catalog = (
         [resource_root() / "examples/appsec-requirements-example.yaml"]

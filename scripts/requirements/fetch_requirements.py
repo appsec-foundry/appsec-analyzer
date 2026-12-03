@@ -155,7 +155,7 @@ def _emit_summary(output_dir: Path, summary: dict) -> None:
         pass
 
 
-def _validate_or_abort(body: bytes, src: dict) -> int | None:
+def _validate_or_abort(body: bytes, src: dict, name: str | None = None) -> int | None:
     """Validate a loaded catalog against the canonical schema.
 
     Content-quality issues are printed as warnings and the run proceeds;
@@ -165,7 +165,7 @@ def _validate_or_abort(body: bytes, src: dict) -> int | None:
     """
     errors, warnings = rstate.validate_catalog(body)
     for w in warnings:
-        print(f"↳ Requirements: ⚠ {w}", file=sys.stderr)
+        print(f"↳ Requirements: ⚠ {name + ': ' if name else ''}{w}", file=sys.stderr)
     if errors:
         return _abort(
             [
@@ -262,7 +262,7 @@ def _run_several(args: argparse.Namespace, output_dir: Path, out_file: Path, cac
                     "Every catalog passed with --requirements must load; none is read from the cache.",
                 ]
             )
-        rc = _validate_or_abort(body, {"source": label})
+        rc = _validate_or_abort(body, {"source": label}, name=label)
         if rc is not None:
             return rc
         parts.append((label, body, info))

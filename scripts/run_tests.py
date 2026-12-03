@@ -413,6 +413,7 @@ GROUPS = {
         build_verify_diff
         catalog_formats
         several_catalogs
+        several_catalogs_e2e
         fetch_requirements
         harvest_requirements
         render_requirements_banner

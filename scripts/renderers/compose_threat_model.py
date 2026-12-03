@@ -9115,11 +9115,16 @@ def _render_requirements_scope_note(ctx: RenderContext) -> str:
             kind = "OSCAL catalog" if entry.get("format") == "oscal-catalog" else "Analyzer catalog"
             title = f" “{_plain_md(entry.get('title'))}”" if entry.get("title") else ""
             version = f" {_plain_md(entry.get('version'))}" if entry.get("version") else ""
+            # A file name in a code span: the prose formatter would wrap it anyway. The checksums
+            # are in appsec-assessment.yaml; a long hex value in prose is masked as a possible secret.
+            label = re.sub(r"[`\x00-\x1f\x7f]", "'", str(entry.get("label") or "catalog"))[:120]
             lines.append(
-                f"  - {_plain_md(entry.get('label'))}: {kind}{title}{version}; "
-                f"{_int_or_zero(entry.get('requirements'))} requirements, {_int_or_zero(entry.get('blueprints'))} blueprints; "
-                f"SHA-256 `{entry.get('sha256')}`"
+                f"  - `{label}` ({kind}{title}{version}): "
+                f"{_int_or_zero(entry.get('requirements'))} requirements, {_int_or_zero(entry.get('blueprints'))} blueprints"
             )
+        lines.append(
+            "- Catalog checksums: `requirements_provenance.catalogs` in appsec-assessment.yaml records the checksum of each supplied file."
+        )
         if combined["unresolved"]:
             listed = ", ".join(_plain_md(rid) for rid in combined["unresolved_ids"])
             lines.append(

@@ -259,8 +259,9 @@ def test_the_assessment_records_and_shows_every_catalog(tmp_path):
 
     note = compose._render_requirements_scope_note(Ctx())
     assert "- Source: 3 combined catalogs; 2 requirements in 2 categories, plus 1 blueprint guidance entries." in note
-    assert "  - guide\\|lines.yaml: Analyzer catalog" in note
-    assert "  - web.json: OSCAL catalog “Web baseline” 1.2; 1 requirements, 0 blueprints" in note
+    assert "  - `guide|lines.yaml` (Analyzer catalog" in note
+    assert "  - `web.json` (OSCAL catalog “Web baseline” 1.2): 1 requirements, 0 blueprints" in note
+    assert "Catalog checksums: `requirements_provenance.catalogs`" in note
     assert "1 reference(s) name no requirement in any supplied catalog (GONE-9)" in note
 
 
@@ -301,6 +302,100 @@ def test_audit_refuses_a_collision_before_any_model_call(tmp_path):
             repo=str(repo),
             output=str(output),
             catalog_path=[catalog, copy],
+            model="offline-fake",
+            hard_budget=1,
+            host_factory=lambda ceiling: host,
+        )
+    assert host.calls == 0
+
+
+def test_a_content_warning_names_its_catalog(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    loose = {"categories": [{"id": "x", "requirements": [{"id": "LOOSE-1"}]}]}
+    result = _fetch(out, _write(tmp_path, "loose.yaml", loose), _write(tmp_path, "guidelines.yaml", GUIDELINES))
+    assert result.returncode == 0, result.stderr
+    assert "↳ Requirements: ⚠ loose.yaml: " in result.stderr
+
+
+@pytest.mark.parametrize("body", [b"<html>Not found</html>", b"categories: nope\n"])
+def test_the_fetch_gate_names_a_catalog_that_is_not_a_catalog(tmp_path, body):
+    out = tmp_path / "out"
+    out.mkdir()
+    broken = tmp_path / "broken.yaml"
+    broken.write_bytes(body)
+    result = _fetch(out, _write(tmp_path, "guidelines.yaml", GUIDELINES), broken)
+    assert result.returncode == 2
+    assert "not a valid requirements catalog (source: broken.yaml)" in result.stderr
+    assert not (out / ".requirements.yaml").exists()
+
+
+def test_an_unreachable_url_stops_the_combination(tmp_path, monkeypatch, capsys):
+    import urllib.error
+
+    import requirements.fetch_requirements as fr
+
+    def refuse(url, timeout):
+        raise urllib.error.URLError("blocked by SSRF guard: host not in allowlist")
+
+    monkeypatch.setattr(fr, "_http_get", refuse)
+    out = tmp_path / "out"
+    out.mkdir()
+    code = fr.main(
+        [
+            "--output-dir",
+            str(out),
+            "--cache-path",
+            str(tmp_path / "cache.yaml"),
+            "--requirements",
+            str(_write(tmp_path, "guidelines.yaml", GUIDELINES)),
+            "--requirements",
+            "https://catalogs.example/web.json?token=secret",
+        ]
+    )
+    err = capsys.readouterr().err
+    assert code == 2
+    assert "Catalog: web.json" in err and "blocked by SSRF guard" in err
+    assert not (out / ".requirements.yaml").exists() and not (tmp_path / "cache.yaml").exists()
+
+
+def test_the_cli_names_a_missing_catalog_before_the_run_starts(tmp_path, capsys):
+    present = _write(tmp_path, "guidelines.yaml", GUIDELINES)
+    cli.check_catalog_files([str(present), "https://catalogs.example/web.json"], urls=True)
+    with pytest.raises(ValueError, match=r"missing.yaml: the catalog does not exist"):
+        cli.check_catalog_files([str(present), str(tmp_path / "missing.yaml")], urls=True)
+    with pytest.raises(ValueError, match="is not a file"):
+        cli.check_catalog_files([str(tmp_path)], urls=True)
+    with pytest.raises(ValueError, match="local catalog files only"):
+        cli.check_catalog_files(["https://catalogs.example/web.json"], urls=False)
+    repo, output, _ = _fixture(tmp_path)
+    code = cli.main(
+        [
+            "audit-requirements",
+            "--repo",
+            str(repo),
+            "--output",
+            str(output),
+            "--host",
+            "claude-cli",
+            "--requirements",
+            str(present),
+            "--requirements",
+            str(tmp_path / "typo.yaml"),
+        ]
+    )
+    assert code != 0 and "typo.yaml: the catalog does not exist" in capsys.readouterr().err
+
+
+def test_the_audit_names_the_catalog_of_an_incomplete_requirement(tmp_path):
+    repo, output, _ = _fixture(tmp_path)
+    host = FakeHost()
+    loose = _write(tmp_path, "loose.yaml", {"categories": [{"id": "x", "requirements": [{"id": "LOOSE-1"}]}]})
+    with pytest.raises(ValueError, match="requirement LOOSE-1 in loose.yaml has no text"):
+        audit_repository(
+            repo=str(repo),
+            output=str(output),
+            catalog_path=[_oscal(tmp_path), loose],
             model="offline-fake",
             hard_budget=1,
             host_factory=lambda ceiling: host,

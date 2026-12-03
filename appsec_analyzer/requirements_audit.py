@@ -26,6 +26,11 @@ _CONCLUSIVE = frozenset(("PASS", "PARTIAL", "FAIL"))
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z")
 
 
+def _plain(value: object) -> str:
+    """Catalog text for a console message: one line, bounded."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", str(value)).strip()[:80]
+
+
 def _items(catalog: dict, category_filter: str | None) -> list[dict]:
     chosen = []
     seen = set()
@@ -34,12 +39,20 @@ def _items(catalog: dict, category_filter: str | None) -> list[dict]:
             rid = requirement["id"]
             if category_filter and category_filter.lower() not in (rid + " " + category["id"]).lower():
                 continue
-            if (
-                rid in seen
-                or not requirement.get("text")
-                or requirement.get("priority") not in ("MUST", "SHOULD", "MAY")
-            ):
-                raise ValueError("selected catalog has duplicate, incomplete, or invalid requirements")
+            problem = (
+                "appears twice"
+                if rid in seen
+                else "has no text"
+                if not requirement.get("text")
+                else "has no priority MUST, SHOULD or MAY"
+                if requirement.get("priority") not in ("MUST", "SHOULD", "MAY")
+                else None
+            )
+            if problem:
+                where = f" in {_plain(category['catalog'])}" if category.get("catalog") else ""
+                raise ValueError(
+                    f"requirement {_plain(rid)}{where} {problem}; the audit needs complete, unique requirements"
+                )
             seen.add(rid)
             chosen.append(
                 {
