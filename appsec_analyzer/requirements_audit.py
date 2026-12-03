@@ -15,7 +15,7 @@ from jsonschema import Draft202012Validator
 
 from appsec_analyzer import INTERFACE_VERSION, resource_root
 from appsec_analyzer.artifacts import publish_exclusive as _publish_exclusive
-from appsec_analyzer.catalogs import read_catalog as _bounded_catalog
+from appsec_analyzer.catalogs import read_catalogs as _bounded_catalogs
 
 BATCH_SIZE = 10
 MAX_REQUIREMENTS = 160
@@ -106,10 +106,11 @@ def _review(artifact: dict, slices: tuple[dict, ...]) -> None:
 
 
 def _markdown(document: dict) -> str:
-    from requirements.catalog_formats import describe
+    from requirements.catalog_formats import describe, describe_combined
 
     summary = document["summary"]
     provenance = document["provenance"]
+    combined = (provenance.get("catalog_format") or {}).get("format") == "combined"
     source = provenance["scope"]["repositories"][0]
     lines = [
         "# AppSec Requirements Audit",
@@ -117,8 +118,9 @@ def _markdown(document: dict) -> str:
         "This is a separate requirements audit, not a full security assessment.",
         "",
         f"Catalog: {document['requirements_source']}",
-        f"Catalog SHA-256: {provenance['catalog_sha256']}",
+        f"{'Combined catalog' if combined else 'Catalog'} SHA-256: {provenance['catalog_sha256']}",
         *([f"Catalog format: {line}"] if (line := describe(provenance.get("catalog_format") or {})) else []),
+        *(f"Catalog: {line}" for line in describe_combined(provenance.get("catalog_format") or {})),
         f"Source HEAD: {source['head']}",
         f"Source state SHA-256: {source['state_sha256']}",
         f"Admitted scope SHA-256: {provenance['scope']['scope_sha256']}",
@@ -149,7 +151,7 @@ def audit_repository(
     *,
     repo: str,
     output: str,
-    catalog_path: Path,
+    catalog_path: Path | list[Path],
     model: str,
     hard_budget: float,
     category_filter: str | None = None,
@@ -192,7 +194,8 @@ def audit_repository(
     if scope.output_in_checkout():
         raise ValueError("audit output must be outside the selected checkout")
     view = scope.repositories[0]
-    catalog_body, catalog, catalog_source = _bounded_catalog(catalog_path)
+    paths = list(catalog_path) if isinstance(catalog_path, (list, tuple)) else [catalog_path]
+    catalog_body, catalog, catalog_source = _bounded_catalogs(paths)
     try:
         scope.model_secrets.require_clean(catalog)
     except ModelSecretError:

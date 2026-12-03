@@ -299,7 +299,37 @@ def build_requirements_provenance(output_dir: Path, compliance: dict[str, Any]) 
             "version": _bounded(conversion.get("version"), 40),
             "sha256": conversion["source_sha256"],
         }
+    # Several catalogs were combined; each keeps the checksum of its file as supplied.
+    catalogs = resolution.get("catalogs")
+    if isinstance(catalogs, list) and 2 <= len(catalogs) <= 8:
+        rows = []
+        for entry in catalogs:
+            if not isinstance(entry, dict) or not re.fullmatch(r"[a-f0-9]{64}", str(entry.get("sha256") or "")):
+                rows = []
+                break
+            rows.append(
+                {
+                    "label": _bounded(entry.get("label"), 120) or "catalog",
+                    "format": "oscal-catalog" if entry.get("format") == "oscal-catalog" else "analyzer",
+                    "title": _bounded(entry.get("title"), 120),
+                    "version": _bounded(entry.get("version"), 40),
+                    "sha256": entry["sha256"],
+                    "requirements": _count(entry.get("requirements")),
+                    "blueprints": _count(entry.get("blueprints")),
+                }
+            )
+        if rows:
+            provenance["catalogs"] = rows
+            ids = [text for value in resolution.get("unresolved_reference_ids") or [] if (text := _bounded(value, 80))][
+                :50
+            ]
+            if (count := _count(resolution.get("unresolved_references"))) > 0:
+                provenance["unresolved_blueprint_references"] = {"count": max(count, len(ids)), "ids": ids}
     return provenance
+
+
+def _count(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
 def _read_recon_project(recon_path: Path) -> str | None:

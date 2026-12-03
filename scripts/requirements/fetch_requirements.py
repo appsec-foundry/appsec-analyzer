@@ -224,6 +224,72 @@ def _cache_summary(
     }
 
 
+def _run_several(args: argparse.Namespace, output_dir: Path, out_file: Path, cache: Path) -> int:
+    """Read every explicit source, check each on its own, and write them as one catalog.
+
+    Every source is fail_closed: one that does not load stops the run, and the
+    combined catalog is never cached, so a later run cannot fall back to it.
+    """
+    sources = list(args.requirements)
+    if len(sources) > cformats.MAX_CATALOGS:
+        return _abort([f"--requirements accepts at most {cformats.MAX_CATALOGS} catalogs, not {len(sources)}."])
+    src = {
+        "source": "cli",
+        "url": None,
+        "label": None,
+        "human_source_url": None,
+        "fail_mode": "fail_closed",
+        "demo": False,
+        "surfaced": False,
+    }
+    parts: list[tuple[str, bytes, dict]] = []
+    remote_any = False
+    for source in sources:
+        location = source[7:] if source.lower().startswith("file://") else source
+        label = cformats.catalog_label(location)
+        remote = _is_remote(location)
+        remote_any = remote_any or remote
+        try:
+            body = _http_get(location, args.timeout) if remote else _read_local(location)
+            if not body.strip():
+                raise ValueError("empty response")
+            body, info = cformats.normalize(body)
+        except (urllib.error.URLError, ValueError, OSError) as exc:
+            return _abort(
+                [
+                    f"Catalog: {label}  (fail_mode=fail_closed)",
+                    f"Reason: {exc}",
+                    "Every catalog passed with --requirements must load; none is read from the cache.",
+                ]
+            )
+        rc = _validate_or_abort(body, {"source": label})
+        if rc is not None:
+            return rc
+        parts.append((label, body, info))
+    try:
+        body, info = cformats.combine(parts)
+    except cformats.CatalogFormatError as exc:
+        return _abort([f"The catalogs cannot be combined: {exc}", "Every requirement and blueprint ID must be unique."])
+    rc = _validate_or_abort(body, {"source": "combined catalog"})
+    if rc is not None:
+        return rc
+    _write(out_file, body)
+    summary = _cache_summary(src, cache, "fetched" if remote_any else "local", None, body=body)
+    # Never the remembered sidecar's label: it names an unrelated, earlier source.
+    summary["label"] = f"{len(parts)} combined catalogs: " + ", ".join(c["label"] for c in info["catalogs"])
+    summary["cache_path"] = None
+    summary["catalogs"] = info["catalogs"]
+    summary["unresolved_references"] = info["unresolved_references"]
+    summary["unresolved_reference_ids"] = info["unresolved_reference_ids"]
+    _emit_summary(output_dir, summary)
+    print(
+        f"↳ Requirements: {len(parts)} catalogs combined ({info['requirements']} requirements, {info['blueprints']} blueprints)"
+    )
+    for line in cformats.describe_combined(info):
+        print(f"↳ Requirements: {line}")
+    return 0
+
+
 def run(args: argparse.Namespace) -> int:
     output_dir = Path(args.output_dir)
     if not output_dir.is_dir():
@@ -245,6 +311,11 @@ def run(args: argparse.Namespace) -> int:
         else:
             print("↳ Requirements: nothing to clear (no cache or sidecar present).")
         return 0
+
+    if isinstance(args.requirements, list):
+        if args.no_requirements:
+            return _abort(["--requirements and --no-requirements cannot be used together."])
+        return _run_several(args, output_dir, out_file, cache)
 
     # Backfill a sidecar for a cache that predates this feature so the remembered
     # source is available to resolution, freshness, --status and --update.
@@ -436,7 +507,10 @@ def main(argv: list[str] | None = None) -> int:
         help="directory of a developer-authored requirements.yaml (default: --output-dir)",
     )
     p.add_argument(
-        "--requirements", default=None, help="requirements source override: http(s):// URL or a local file path"
+        "--requirements",
+        action="append",
+        default=None,
+        help="requirements source override: http(s):// URL or a local file path; repeat to combine catalogs",
     )
     p.add_argument("--no-requirements", action="store_true")
     p.add_argument(
@@ -466,6 +540,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--cache-path", default=None, help="override plugin cache path")
     p.add_argument("--timeout", type=int, default=15)
     args = p.parse_args(argv)
+    if isinstance(args.requirements, list):
+        sources = [source for source in args.requirements if source]
+        if len(sources) != len(args.requirements) and len(args.requirements) > 1:
+            print("error: an empty --requirements source cannot be combined with others", file=sys.stderr)
+            return 3
+        args.requirements = sources[0] if len(sources) == 1 else (sources or None)
     if not args.output_dir:
         print("error: --output-dir (or OUTPUT_DIR) is required", file=sys.stderr)
         return 3

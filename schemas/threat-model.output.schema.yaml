@@ -933,6 +933,34 @@ properties:
           title: {type: [string, "null"], maxLength: 120}
           version: {type: [string, "null"], maxLength: 40}
           sha256: {type: string, pattern: "^[a-f0-9]{64}$"}
+      catalogs:
+        description: Present when several catalogs were supplied and combined. catalog_sha256 is then the checksum of the combined catalog; sha256 here is the checksum of each supplied file. label is the file name without directories.
+        type: array
+        minItems: 2
+        maxItems: 8
+        items:
+          type: object
+          additionalProperties: false
+          required: [label, format, title, version, sha256, requirements, blueprints]
+          properties:
+            label: {type: string, minLength: 1, maxLength: 120}
+            format: {type: string, enum: [analyzer, oscal-catalog]}
+            title: {type: [string, "null"], maxLength: 120}
+            version: {type: [string, "null"], maxLength: 40}
+            sha256: {type: string, pattern: "^[a-f0-9]{64}$"}
+            requirements: {type: integer, minimum: 0}
+            blueprints: {type: integer, minimum: 0}
+      unresolved_blueprint_references:
+        description: Blueprint references in combined catalogs that name no requirement in any of them; ids lists at most 50.
+        type: object
+        additionalProperties: false
+        required: [count, ids]
+        properties:
+          count: {type: integer, minimum: 1}
+          ids:
+            type: array
+            maxItems: 50
+            items: {type: string, minLength: 1, maxLength: 80}
 
   abuse_case_analysis:
     description: Canonical deterministic result of abuse-case matching and step verification. Rendering fields and icons are excluded.

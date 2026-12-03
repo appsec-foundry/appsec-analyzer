@@ -404,7 +404,7 @@ appsec-analyzer audit-requirements --repo /path/to/project \
   --output /path/to/audit --host claude-cli --md
 ```
 
-`assess`, `authnz-review`, and `analyze-threats` accept the same file with `--requirements`. See the [catalog limits](docs/security-requirements-audit-skill.md#catalog-formats).
+`assess`, `authnz-review`, and `analyze-threats` accept the same file with `--requirements`. See the [catalog limits](docs/security-requirements-audit-skill.md#catalog-formats). `assess` and `audit-requirements` also accept several catalogs, such as guidelines and blueprints, when you repeat `--requirements`. See [several catalogs](docs/security-requirements-audit-skill.md#several-catalogs).
 
 Analyzer does not use all the data the Harvester collects:
 
