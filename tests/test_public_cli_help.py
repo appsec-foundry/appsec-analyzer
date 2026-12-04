@@ -94,12 +94,13 @@ def test_preflight_without_repo_keeps_its_default(monkeypatch):
     assert seen == [None]
 
 
-def test_missing_command_still_fails_and_shows_examples(capsys):
+def test_missing_command_still_fails_and_shows_overview(capsys):
     assert cli.main([]) == 2
-    err = capsys.readouterr().err
-    assert "name a command" in err
-    assert "appsec-analyzer assess --repo /path/to/project" in err and "appsec-analyzer score " in err
-    assert "All commands: appsec-analyzer --help" in err
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Start here:" in captured.err and "assess" in captured.err
+    assert "appsec-analyzer assess --repo /path/to/project" in captured.err
+    assert captured.err.rstrip().endswith("appsec-analyzer: error: no command given")
 
 
 def _refused(capsys, *args: str, **kwargs) -> str:

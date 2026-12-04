@@ -1760,12 +1760,10 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
     _use_git_token_variable(ns)
     try:
         if ns.command is None:
-            command = organization.command if organization else "appsec-analyzer"
-            raise ValueError(
-                "name a command, for example:\n"
-                + "".join(f"  {command} {example}\n" for example in _EXAMPLES)
-                + f"All commands: {command} --help"
-            )
+            # Same layout as an unknown command: the overview first, the error last so it stays visible.
+            parser = _parser(organization=organization)
+            print(f"{parser.format_help()}\n{parser.prog}: error: no command given", file=sys.stderr)
+            return 2
         if ns.command == "assessment-entry":
             from appsec_analyzer.assessment_entry import run
 
