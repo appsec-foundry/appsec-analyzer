@@ -305,6 +305,7 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
     _add_git_token_argument(preflight)
     preflight.add_argument("--profile", metavar="NAME_OR_FILE")
     preflight.add_argument("--host", choices=("claude-cli", "codex-cli", "copilot-cli", "openai", "lite", "bedrock"))
+    _add_claude_token_argument(preflight)
     preflight.add_argument("--model", metavar="MODEL")
     preflight.add_argument("--assessment-depth", choices=("quick", "standard", "thorough"), action=_Explicit)
     preflight.add_argument(
@@ -476,11 +477,13 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
     )
     threat_arguments(focused)
     _add_git_token_argument(focused)
+    _add_claude_token_argument(focused)
     audit = commands.add_parser("audit-requirements", help="Run a separate, bounded requirements audit")
     audit.add_argument("--repo", required=True, metavar="PATH")
     _add_git_token_argument(audit)
     audit.add_argument("--output", required=True, metavar="DIR")
     audit.add_argument("--host", choices=("claude-cli",), required=True)
+    _add_claude_token_argument(audit)
     source = audit.add_mutually_exclusive_group(required=True)
     source.add_argument(
         "--requirements",
@@ -514,6 +517,7 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
         "--repo", default=".", metavar="PATH", help="One local Git checkout (default: current directory)"
     )
     authnz.add_argument("--host", choices=("claude-cli",), default="claude-cli")
+    _add_claude_token_argument(authnz)
     authnz.add_argument("--model", default="sonnet", metavar="MODEL")
     authnz.add_argument(
         "--budget",
@@ -599,6 +603,42 @@ def _use_git_token_variable(ns: argparse.Namespace) -> None:
         os.environ[TOKEN_NAME_ENV] = name
 
 
+# Claude CLI reads its token from these names; a named variable replaces all of them for the run.
+CLAUDE_TOKEN_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
+_OAUTH_TOKEN_PREFIX = "sk-ant-oat"
+
+
+def _variable_name(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", value):
+        raise argparse.ArgumentTypeError("must be an environment variable name, not a token")
+    return value
+
+
+def _add_claude_token_argument(parser) -> None:
+    parser.add_argument(
+        "--claude-token-env",
+        metavar="NAME",
+        type=_variable_name,
+        help=(
+            "Environment variable holding the Claude API key or OAuth token for the Claude CLI host "
+            "(the name, never the token); replaces ANTHROPIC_API_KEY and CLAUDE_CODE_OAUTH_TOKEN for this run"
+        ),
+    )
+
+
+def _use_claude_token_variable(ns: argparse.Namespace) -> None:
+    name = getattr(ns, "claude_token_env", None)
+    if not name:
+        return
+    token = os.environ.get(name, "").strip()
+    if not token:
+        raise ValueError(f"--claude-token-env {name} names an unset or empty environment variable")
+    for variable in CLAUDE_TOKEN_VARIABLES:
+        os.environ.pop(variable, None)
+    # Claude CLI treats OAuth tokens and API keys differently, so each goes to its own variable.
+    os.environ["CLAUDE_CODE_OAUTH_TOKEN" if token.startswith(_OAUTH_TOKEN_PREFIX) else "ANTHROPIC_API_KEY"] = token
+
+
 def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: bool, organization=None) -> None:
     scope_group = parser.add_argument_group("Scope")
     output_group = parser.add_argument_group("Output and exports")
@@ -626,6 +666,7 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
         choices=("claude-cli", "openai", "gateway", "codex-cli", "copilot-cli", "lite", "bedrock"),
         help="Legacy provider selection; --profile selects the host automatically",
     )
+    _add_claude_token_argument(provider_group)
     provider_group.add_argument(
         "--profile",
         metavar="NAME_OR_FILE",
@@ -1759,6 +1800,7 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
         vars(ns).update(supplied)
     _use_git_token_variable(ns)
     try:
+        _use_claude_token_variable(ns)
         if ns.command is None:
             # Same layout as an unknown command: the overview first, the error last so it stays visible.
             parser = _parser(organization=organization)

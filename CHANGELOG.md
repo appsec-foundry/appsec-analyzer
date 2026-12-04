@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - `assess` and `audit-requirements` accept up to eight catalogs by repeating `--requirements`, such as guidelines, blueprints and OSCAL catalogs, and map them as one set; blueprints apply to requirements from another file. A requirement or blueprint ID in two catalogs stops the run before any model call. See [several catalogs](docs/security-requirements-audit-skill.md#several-catalogs).
+- Commands that use the Claude CLI accept `--claude-token-env NAME` to read the Claude API key or OAuth token from a variable you name instead of `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`. See [provider access](docs/configuration.md#provider-access).
 
 ### Fixed
 

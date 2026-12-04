@@ -121,3 +121,5 @@ Each requirement keeps its `REQ-NNN` ID when it moves or is reworded. Retired ID
 - **REQ-035:** **Protect local results.** Assessment results are kept outside the analyzed repositories. Results and working data are readable only by the current user. Concurrent runs and untrusted paths cannot overwrite another run's work or unrelated files.
 
 - **REQ-045:** **Authenticate Git access.** Users can give Analyzer an HTTPS token for private Git URLs and merge or pull request URLs through an environment variable, either one they name or a documented default. The token is never placed in a URL or command argument, and a token meant for one host is not sent to unrelated hosts. When access fails, the message names the cause and, for a login problem, the variables Analyzer looked for.
+
+- **REQ-052:** **Choose the variable that holds the Claude token.** For model-backed commands on the Claude CLI host, users can name the environment variable that holds their Claude token instead of using the documented default names.
