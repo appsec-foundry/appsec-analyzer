@@ -35,9 +35,9 @@ def _info(**changes):
     ("changes", "expected"),
     [
         ({}, "17f22aa9 (2026-10-26)"),
-        ({"dirty": True}, "17f22aa9 (2026-10-26) +local changes"),
+        ({"dirty": True}, "17f22aa9 (2026-10-26)"),
         ({"tag": "v0.2.0"}, "0.2.0"),
-        ({"tag": "v0.2.0", "dirty": True}, "0.2.0 +local changes"),
+        ({"tag": "v0.2.0", "dirty": True}, "0.2.0"),
         ({"tag": "v1.0.0-rc.1"}, "1.0.0-rc.1"),
     ],
 )
@@ -109,12 +109,40 @@ def test_read_git_is_empty_outside_a_repository(tmp_path):
     assert version_info.read_git(tmp_path) == {}
 
 
-def test_a_checkout_without_stamp_is_read_from_git(tmp_path, monkeypatch):
-    _repository(tmp_path / "repo")
+def _checkout(tmp_path, monkeypatch):
+    git = _repository(tmp_path / "repo")
     package = tmp_path / "repo" / "appsec_analyzer"
     package.mkdir()
     monkeypatch.setattr(version_info, "PACKAGE", package)
+    return git
+
+
+def test_a_checkout_without_stamp_is_read_from_git_and_shows_its_branch_in_brackets(tmp_path, monkeypatch):
+    git = _checkout(tmp_path, monkeypatch)
+    git("checkout", "-q", "-B", "dev")
+    assert version_info.describe().endswith(" (2026-03-04) [dev]")
+
+
+def test_a_checkout_without_a_branch_or_on_a_release_shows_no_branch(tmp_path, monkeypatch):
+    git = _checkout(tmp_path, monkeypatch)
+    git("checkout", "-q", "--detach")
     assert version_info.describe().endswith(" (2026-03-04)")
+    git("checkout", "-q", "-B", "dev")
+    git("tag", "v0.3.0")
+    assert version_info.describe() == "0.3.0"
+
+
+def test_a_branch_name_with_control_characters_is_not_printed(tmp_path, monkeypatch):
+    git = _checkout(tmp_path, monkeypatch)
+    git("checkout", "-q", "-B", "dev")
+    monkeypatch.setattr(version_info, "_git", lambda root, *a: "dev\x1b[2J" if a[0] == "branch" else None)
+    monkeypatch.setattr(version_info, "read_git", lambda root: _info())
+    assert version_info.describe() == "17f22aa9 (2026-10-26)"
+
+
+def test_an_installed_stamp_never_names_a_branch(tmp_path, monkeypatch):
+    _stamp(tmp_path, monkeypatch, _info(branch="dev"))
+    assert version_info.describe() == "17f22aa9 (2026-10-26)"
 
 
 @pytest.mark.parametrize("coloured", [False, True])

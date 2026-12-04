@@ -136,9 +136,9 @@ To switch the source, run `pipx install --force` with the new source.
 
 ### Version
 
-- `appsec-analyzer --version` prints the release version. A build counts as a release when its commit has a tag like `v0.2.0`. Other builds print the commit and its date.
+- `appsec-analyzer --version` prints the release version. A build counts as a release when its commit has a tag like `v0.2.0`. Other builds print the commit and its date. A checkout also shows its branch in brackets, for example `ae2fa7e2 (2026-12-04) [dev]`; an installed copy does not.
 - The assessment start message shows the same build version, including in plain terminal output.
-- A modified checkout adds `+local changes`. A build without Git data prints `commit unknown`.
+- A build without Git data prints `commit unknown`.
 - `appsec-analyzer version` prints the engine and interface versions as JSON.
 
 <details>

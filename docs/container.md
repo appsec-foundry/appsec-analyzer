@@ -26,7 +26,7 @@ docker build -t appsec-analyzer .
 
 To build with Podman, replace `docker` with `podman`; the run examples below are written for Docker.
 
-The image contains only files that Git tracks. Uncommitted changes to them go into the image, and `--version` then shows `+local changes`. Files that Git ignores or does not track, such as local assessment results, stay out. Build in a checkout or a clone. In a git worktree the build stops, because the worktree keeps its Git data outside the build context.
+The image contains only files that Git tracks. Uncommitted changes to them go into the image, and `--version` does not show them. Files that Git ignores or does not track, such as local assessment results, stay out. Build in a checkout or a clone. In a git worktree the build stops, because the worktree keeps its Git data outside the build context.
 
 ## Run with Docker
 
