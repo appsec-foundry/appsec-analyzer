@@ -56,7 +56,7 @@ import yaml
 from model.enrichment_pass import EnrichmentContinuation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from shared._atomic_io import atomic_write_json  # noqa: E402
+from shared._atomic_io import atomic_write_json, atomic_write_text  # noqa: E402
 
 _ORM_SUFFIXES = {".js", ".ts", ".mjs", ".cjs"}
 _ORM_EXCLUDED_DIRECTORIES = {".git", "node_modules", "dist", "build", "vendor", "coverage"}
@@ -800,9 +800,10 @@ def main(argv: list[str]) -> int:
     data, changes = reclassify(data)
     if changes and not check_only:
         continuation.refresh(data)
-        yaml_path.write_text(
+        atomic_write_text(
+            yaml_path,
             yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=4096, default_flow_style=False),
-            encoding="utf-8",
+            keep_mode=True,
         )
         n_merged = _sync_threats_merged(output_dir, changes)
         details = ", ".join(f"{c['id']}:{c['from']}→{c['to']}" for c in changes[:8])

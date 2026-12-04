@@ -36,6 +36,7 @@ import shutil
 import sys
 from pathlib import Path
 
+from shared._atomic_io import atomic_write_text
 from shared.artifact_names import PUBLISHED_STEM, artifact_stem
 
 _SLUG_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
@@ -189,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
         # Guarded on existence, mirroring the figure rule above.
         if (src_dir / "pentest-tasks.yaml").is_file():
             text = text.replace("pentest-tasks.yaml", _stamped_name("pentest-tasks.yaml", slug))
-        md_dst.write_text(text, encoding="utf-8")
+        atomic_write_text(md_dst, text, keep_mode=True)
         stamped.insert(0, (md_dst, True))
     else:
         stamped.insert(0, (md_dst, False))

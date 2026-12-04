@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import orchestrator.orchestration_controller as controller
 import pytest
@@ -122,8 +126,8 @@ def test_runtime_environment_opt_outs_are_absent():
 
 def test_run_script_raises_with_exit_code(monkeypatch):
     monkeypatch.setattr(
-        controller.subprocess,
-        "run",
+        controller,
+        "_run_step",
         lambda *a, **k: subprocess.CompletedProcess(a, 5, stdout="", stderr="boom"),
     )
     with pytest.raises(controller.ControllerError) as excinfo:
@@ -134,8 +138,8 @@ def test_run_script_raises_with_exit_code(monkeypatch):
 
 def test_run_script_streams_when_not_quiet(monkeypatch, capsys):
     monkeypatch.setattr(
-        controller.subprocess,
-        "run",
+        controller,
+        "_run_step",
         lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout="OUT", stderr="ERR"),
     )
     controller._run_script("whatever.py", [], quiet=False)
@@ -316,3 +320,84 @@ def test_deterministic_steps_run_in_their_own_session(tmp_path):
     completed = controller._run_script(str(script), [])
     child_session, child_pid = map(int, completed.stdout.split())
     assert child_session == child_pid != os.getsid(0)
+
+
+# --- a stop request ends a running controller step -----------------------------
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # A killed child that nobody reaped yet is gone for our purpose.
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return True
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
+
+
+def test_a_stop_request_ends_a_running_step_and_its_children(tmp_path, monkeypatch):
+    from runtime.analyst_host import HostCancelled
+
+    pid_file = tmp_path / "child.pid"
+    # The step starts a grandchild, as a scanner would, and both would run for minutes.
+    script = (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'])\n"
+        f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
+        "time.sleep(300)\n"
+    )
+    monkeypatch.setattr(controller, "STEP_POLL_SECONDS", 0.05)
+    stop = {"now": False}
+    monkeypatch.setattr(controller, "_STEP_STOP", lambda: stop["now"])
+
+    def request_stop():
+        while not pid_file.exists() or not pid_file.read_text(encoding="utf-8"):
+            time.sleep(0.02)
+        stop["now"] = True
+
+    import threading
+
+    threading.Thread(target=request_stop, daemon=True).start()
+    started = time.monotonic()
+    with pytest.raises(HostCancelled, match="stopped"):
+        controller._run_step([sys.executable, "-c", script])
+    assert time.monotonic() - started < 30
+    grandchild = int(pid_file.read_text(encoding="utf-8"))
+    deadline = time.monotonic() + 5
+    while _alive(grandchild) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _alive(grandchild)
+
+
+def test_a_step_without_stop_request_returns_its_output(monkeypatch):
+    monkeypatch.setattr(controller, "STEP_POLL_SECONDS", 0.05)
+    monkeypatch.setattr(controller, "_STEP_STOP", lambda: False)
+    completed = controller._run_step(
+        [
+            sys.executable,
+            "-c",
+            "import sys, time; time.sleep(0.3); print('out'); print('err', file=sys.stderr); sys.exit(3)",
+        ]
+    )
+    assert (completed.returncode, completed.stdout, completed.stderr) == (3, "out\n", "err\n")
+
+
+def test_a_step_timeout_still_raises_and_ends_the_step(monkeypatch):
+    monkeypatch.setattr(controller, "STEP_POLL_SECONDS", 0.05)
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        controller._run_step([sys.executable, "-c", "import time; time.sleep(300)"], timeout=0.3)
+    assert time.monotonic() - started < 30
+
+
+def test_stop_on_terminate_links_steps_to_the_run_and_restores_afterwards():
+    state = SimpleNamespace(cancelled=False)
+    before = controller._STEP_STOP
+    with controller._stop_on_terminate(state):
+        assert controller._STEP_STOP() is False
+        state.cancelled = True
+        assert controller._STEP_STOP() is True
+    assert controller._STEP_STOP is before

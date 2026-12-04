@@ -46,6 +46,7 @@ import sys
 from pathlib import Path
 
 import yaml
+from shared._atomic_io import atomic_write_text
 
 _CRITERIA_PATH = Path(__file__).resolve().parents[2] / "data" / "critical-criteria.yaml"
 
@@ -348,7 +349,8 @@ def emit(output_dir: Path) -> tuple[int, int]:
     threats = data.get("threats") or []
     annotated, changed = refresh_rationales(threats, output_dir)
     if changed:
-        yaml_path.write_text(
+        atomic_write_text(
+            yaml_path,
             yaml.safe_dump(
                 data,
                 sort_keys=False,
@@ -356,7 +358,7 @@ def emit(output_dir: Path) -> tuple[int, int]:
                 width=4096,
                 default_flow_style=False,
             ),
-            encoding="utf-8",
+            keep_mode=True,
         )
     return (len(threats), annotated)
 

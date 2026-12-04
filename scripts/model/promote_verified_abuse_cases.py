@@ -35,6 +35,7 @@ import sys
 from pathlib import Path
 
 import yaml
+from shared._atomic_io import atomic_write_text
 from shared._finding_state import is_refuted, record_evidence
 from shared._register_titles import HEADING_SOFT_MAX, clamp_mitigation_title, clamp_title
 
@@ -65,7 +66,7 @@ def _load(path: Path) -> dict:
 
 
 def _write(path: Path, value: dict) -> None:
-    path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(path, json.dumps(value, indent=2) + "\n", keep_mode=True)
 
 
 def _next_t_id(threats: list[dict]) -> str:

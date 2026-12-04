@@ -49,6 +49,7 @@ from pathlib import Path
 
 import yaml
 from runtime.event_log import format_line
+from shared._atomic_io import atomic_write_text
 
 # libyaml parses about 13x faster than the pure-Python loader; both are safe loaders.
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -678,7 +679,8 @@ def main(argv: list[str]) -> int:
 
     if name_changes or domain_changes:
         if not report_only:
-            yaml_path.write_text(
+            atomic_write_text(
+                yaml_path,
                 yaml.safe_dump(
                     data,
                     sort_keys=False,
@@ -686,7 +688,7 @@ def main(argv: list[str]) -> int:
                     width=4096,
                     default_flow_style=False,
                 ),
-                encoding="utf-8",
+                keep_mode=True,
             )
         # Audit messages
         for c in name_changes:

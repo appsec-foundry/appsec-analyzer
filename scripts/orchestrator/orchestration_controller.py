@@ -221,6 +221,70 @@ def _append_event(output_dir: Path, event: str, detail: str, level: str = "INFO"
         pass
 
 
+# While an assessment holds its output: whether the run was asked to stop (`stop`,
+# SIGTERM, Ctrl-C). A controller step polls it and is stopped with its children.
+_STEP_STOP = None
+STEP_POLL_SECONDS = 0.5
+STEP_STOP_GRACE_SECONDS = 5
+
+
+def _stop_step(process: subprocess.Popen) -> None:
+    """End a step's whole process group: first politely, then for certain."""
+    import signal
+
+    for signum in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(process.pid, signum)
+        except ProcessLookupError:
+            break
+        try:
+            process.wait(timeout=STEP_STOP_GRACE_SECONDS)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+    process.communicate()
+
+
+def _run_step(
+    argv: list[str], *, timeout: float | None = None, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run one controller step in its own session, so the terminal's Ctrl-C reaches the controller.
+
+    A requested stop ends the step at the next poll instead of after it finished.
+    The run then stops as interrupted and keeps its accepted work for --resume.
+    """
+    from runtime.analyst_host import HostCancelled
+
+    process = subprocess.Popen(
+        argv,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+        cwd=str(cwd) if cwd is not None else None,
+    )
+    deadline = None if timeout is None else time.monotonic() + timeout
+    try:
+        while True:
+            wait = STEP_POLL_SECONDS
+            if deadline is not None:
+                wait = max(0.0, min(wait, deadline - time.monotonic()))
+            try:
+                stdout, stderr = process.communicate(timeout=wait)
+                return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+            except subprocess.TimeoutExpired:
+                pass
+            stop = _STEP_STOP
+            if stop is not None and stop():
+                step = argv[1] if argv[0] == sys.executable and len(argv) > 1 else argv[0]
+                raise HostCancelled(f"Assessment stopped during {Path(step).name}")
+            if deadline is not None and time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired(argv, timeout)
+    finally:
+        if process.returncode is None:
+            _stop_step(process)
+
+
 # Keep child stdout captured so the controller can emit exactly one JSON action.
 # Even non-quiet diagnostics go to stderr; callers explicitly admit nonzero exits.
 def _run_script(
@@ -233,18 +297,7 @@ def _run_script(
     cwd: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     # Own session: the terminal's Ctrl-C must reach the controller's cancellation, not kill a step into a failure.
-    execution_options: dict[str, Any] = {"start_new_session": True}
-    if timeout is not None:
-        execution_options["timeout"] = timeout
-    if cwd is not None:
-        execution_options["cwd"] = str(cwd)
-    completed = subprocess.run(
-        [sys.executable, str(SCRIPT_DIR / name), *args],
-        text=True,
-        capture_output=True,
-        check=False,
-        **execution_options,
-    )
+    completed = _run_step([sys.executable, str(SCRIPT_DIR / name), *args], timeout=timeout, cwd=cwd)
     if completed.returncode not in acceptable:
         detail = (completed.stderr or completed.stdout).strip()
         raise ControllerError(
@@ -265,13 +318,7 @@ def _run_external(
     acceptable: tuple[int, ...] = (0,),
 ) -> subprocess.CompletedProcess[str]:
     """Run a fixed controller-owned command and keep stdout out of context."""
-    completed = subprocess.run(
-        command,
-        text=True,
-        capture_output=True,
-        check=False,
-        start_new_session=True,
-    )
+    completed = _run_step(command)
     if completed.returncode not in acceptable:
         detail = (completed.stderr or completed.stdout).strip()
         raise ControllerError(
@@ -5745,12 +5792,24 @@ def _stop_on_terminate(state):
     processes, in their own sessions, kept running and billing. A second
     Ctrl-C interrupts at once.
     """
-    import signal
     import threading
 
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
+    global _STEP_STOP
+    previous_stop = _STEP_STOP
+    _STEP_STOP = lambda: state.cancelled  # noqa: E731
+    try:
+        if threading.current_thread() is not threading.main_thread():
+            yield
+        else:
+            with _signals_cancel(state):
+                yield
+    finally:
+        _STEP_STOP = previous_stop
+
+
+@contextmanager
+def _signals_cancel(state):
+    import signal
 
     def cancel(signum, frame):
         if signum == signal.SIGINT and state.cancelled:
