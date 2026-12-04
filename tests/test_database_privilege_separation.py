@@ -130,12 +130,18 @@ def test_non_thorough_depth_is_a_no_scan_sidecar(tmp_path: Path, monkeypatch) ->
 
 
 def test_runtime_wiring_keeps_database_separation_thorough_only() -> None:
-    text = CONTROLLER.read_text(encoding="utf-8")
-    start = text.index("def _prepasses(")
-    block = text[start : text.index("\ndef ", start + 1)]
-    assert 'if depth == "thorough"' in block
-    assert "analyzers/database_privilege_separation.py" in block
-    assert '"--assessment-depth",\n                    "thorough"' in block
+    root = Path(__file__).resolve().parents[1] / "scripts" / "model"
+    for module, function in (
+        ("assessment_scanner_findings.py", "def architecture_scan("),
+        ("assessment_posture.py", "def _coverage("),
+    ):
+        text = (root / module).read_text(encoding="utf-8")
+        start = text.index(function)
+        block = text[start : text.index("\ndef ", start + 1)]
+        assert 'if depth == "thorough"' in block, module
+        assert "database_privilege_separation._main" in block, module
+        # The separation runs only inside the thorough branch.
+        assert block.index('if depth == "thorough"') < block.index("database_privilege_separation._main"), module
 
 
 def _clients(repo: Path) -> None:

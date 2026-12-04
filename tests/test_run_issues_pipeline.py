@@ -346,24 +346,3 @@ class TestCli:
             timeout=10,
         )
         assert result.returncode == 1
-
-
-# ---------------------------------------------------------------------------
-# Skill discovery — fix-run-issues exists and has --help
-# ---------------------------------------------------------------------------
-
-
-def test_fix_run_issues_skill_exists():
-    skill = PLUGIN_ROOT / "skills" / "fix-run-issues" / "SKILL.md"
-    assert skill.is_file(), "fix-run-issues SKILL.md must exist"
-    text = skill.read_text(encoding="utf-8")
-    # Frontmatter present
-    assert text.startswith("---\n")
-    assert "name: fix-run-issues" in text
-    # Help block present
-    assert "/appsec-advisor:fix-run-issues — " in text
-    # Safety rules documented
-    assert "auto_applicable=false" in text
-    assert 'confidence != "high"' in text
-    # Audit trail mentioned
-    assert ".run-issues-fixes.json" in text

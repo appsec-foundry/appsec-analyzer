@@ -7,7 +7,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).parent.parent
 RENDERER = REPO_ROOT / "agents" / "appsec-threat-renderer.md"
 SEC6_CONTRACT = REPO_ROOT / "agents" / "shared" / "sec6-authoring.md"
-CONTROLLER = REPO_ROOT / "scripts" / "orchestrator/orchestration_controller.py"
+POSTURE = REPO_ROOT / "scripts" / "model" / "assessment_posture.py"
 
 
 def test_security_architecture_v2_authoring_contract_is_active():
@@ -22,6 +22,8 @@ def test_security_architecture_v2_authoring_contract_is_active():
 
 
 def test_actor_discovery_output_is_validated_at_both_boundaries():
-    text = CONTROLLER.read_text(encoding="utf-8")
-    assert text.count('"actors_resolved"') >= 2
-    assert '"actors_discovered"' in text
+    # Discovery runs through the assessment posture stage: its output is checked against the
+    # discovered-actors contract on the way in and the resolved-actors contract on the way out.
+    text = POSTURE.read_text(encoding="utf-8")
+    assert "validate_actors_discovered(" in text
+    assert "validate_actors_resolved(" in text

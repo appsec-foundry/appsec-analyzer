@@ -503,16 +503,16 @@ def test_attack_surface_tables_to_html_noop():
 
 
 def test_emit_as_html_table_prose_col_strips_br():
-    spec = qa._FIXED_LAYOUT_SPECS[1]  # Asset table, prose col 2
-    rows = ["| Name | Conf | line one<br/>line two | [F-1](#f-1) |"]
+    # The requirement table is the layout with prose columns (0 and 3).
+    spec = next(s for s in qa._FIXED_LAYOUT_SPECS if s[0] == ("Requirement", "Status", "Priority", "Evidence"))
+    rows = ["| line one<br/>line two | Met | MUST | [F-1](#f-1) |"]
     html = qa._emit_as_html_table(rows, spec)
     joined = "\n".join(html)
-    # Description col (2) had its <br/> collapsed to a space.
+    # The prose column had its <br/> collapsed to a space.
     assert "line one line two" in joined
-    # Styled narrow columns keep their wrapping override. Asserted on the
-    # property, not the literal value: the Asset name and Linked Threats columns
-    # moved from `anywhere` to `break-word` on 2026-07-31 so they stop splitting
-    # words and ids mid-character.
+    assert "<br" not in joined
+    # Prose columns keep their wrapping override. Asserted on the property, not the
+    # literal value, so a change of wrapping mode does not break the guard.
     assert "overflow-wrap:" in joined
 
 
