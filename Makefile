@@ -13,6 +13,22 @@ PYTHON ?= $(if $(wildcard .venv/bin/python3),.venv/bin/python3,python3)
 PLUGIN_ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Install the appsec-analyzer command from GitHub
+#
+# Replaces the pipx installation with the latest state of a GitHub branch.
+# Afterwards, `appsec-analyzer update` follows the branch installed last.
+# Neither target installs this checkout or its uncommitted changes.
+# ─────────────────────────────────────────────────────────────────────────────
+
+.PHONY: install
+install:  ## Install the latest release (main) from GitHub with pipx; appsec-analyzer update then follows main
+	@pipx install --force --python python3.12 git+https://github.com/appsec-foundry/appsec-analyzer.git@main
+
+.PHONY: install-dev
+install-dev:  ## Install the latest dev branch from GitHub with pipx; appsec-analyzer update then follows dev
+	@pipx install --force --python python3.12 git+https://github.com/appsec-foundry/appsec-analyzer.git@dev
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Manual E2E full-run
 #
 # Triggered ONLY manually — after a non-trivial refactor or before a release.

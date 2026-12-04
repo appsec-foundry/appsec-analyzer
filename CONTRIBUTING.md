@@ -13,6 +13,8 @@ python3 -m venv .venv
 
 The Makefile prefers `.venv/bin/python3`. Ruff is configured in `pyproject.toml`; use the project's existing Ruff installation for lint and format checks. No test dependency lock or `tests/requirements-test.txt` is supplied. The inherited shell test wrapper references that missing file when bootstrapping, so use explicit commands below.
 
+To replace your installed `appsec-analyzer` command with a build from GitHub, run `make install` for the latest release on `main` or `make install-dev` for the current `dev` branch. Both use pipx with Python 3.12. Afterwards, `appsec-analyzer update` follows the branch you installed last. These targets do not install your local checkout; to install local changes, see [Install](README.md#install).
+
 ## Verification
 
 Choose checks by the effect of the change. Purely editorial changes to documentation, changelogs, or contributor instructions need diff, formatting, local-link, and consistency checks. They do not require pytest or the standalone gate merely because a file mentions commands or has a test route. Corrections to command examples need comparison with CLI help or implementation and any focused tests of the changed examples. Runtime agent and skill instructions that affect application behavior need the relevant prompt and behavior contract tests.
