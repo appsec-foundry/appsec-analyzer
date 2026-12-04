@@ -474,6 +474,7 @@ GROUPS = {
         assessment_location
         ensure_output_gitignore
         legacy_import
+        model_secrets
         path_guard
         preflight_untrusted
         redact_known_secrets
@@ -518,6 +519,10 @@ GROUPS = {
     "analyzer": _tests("""
         assess_depth_prompt
         console_cost_display
+        console_log
+        repository_link_check
+        repository_links
+        verification_context
         public_update_cli
         version_info
         active_stride_policy
@@ -582,6 +587,8 @@ FULL_SUITE_SOURCES = {
     "scripts/shared/_yaml_io.py": "Shared YAML I/O has an unmeasured consumer in model/migrate_v3_to_v4.py.",
     "scripts/model/migrate_v3_to_v4.py": "Legacy migration has no measured behavioral tests.",
     "scripts/mock-server.py": "Manual server behavior has no measured behavioral tests.",
+    "scripts/runtime/model_secrets.py": "Secret masking guards every model call; its consumers in the hosts, controller and public commands are not measured.",
+    "scripts/contexts/repository_links.py": "The repository link check runs inside the controller's assessment start; its controller consumers are not measured.",
     "scripts/renderers/render_threat_model_schema.py": "Schema-document generation has no measured behavioral tests.",
 }
 

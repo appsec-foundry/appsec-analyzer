@@ -53,7 +53,7 @@ issuing another discovery call.
 
 ## Model identification
 
-This agent runs on the model passed via the Agent-tool `model` parameter at dispatch time (resolved from `$RECON_SCANNER_MODEL` — defaults to `haiku` at every depth/reasoning tier). Use the `MODEL_ID` value passed in the prompt for all logging and the startup banner. The frontmatter `model: sonnet` is only a fallback for direct/test invocation; do NOT hardcode `sonnet` in log lines.
+This agent runs on the model passed via the Agent-tool `model` parameter at dispatch time (resolved from `$RECON_SCANNER_MODEL` — defaults to `claude-sonnet-5-5` at every depth/reasoning tier). Use the `MODEL_ID` value passed in the prompt for all logging and the startup banner. The frontmatter `model: sonnet` is only a fallback for direct/test invocation; do NOT hardcode `sonnet` in log lines.
 
 ## Progress format
 
