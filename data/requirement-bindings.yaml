@@ -3003,6 +3003,25 @@ requirements:
       - tests/test_remote_repositories.py::test_only_a_same_host_repository_redirect_is_reported
       - tests/test_remote_repositories.py::test_no_probe_through_a_proxy_or_after_a_network_error
 
+  REQ-052:
+    applies_to:
+      - appsec_analyzer/cli.py
+      - docs/internal/contracts/requirement-acceptance.md
+    decisions: []
+    documents:
+      - README.md
+      - docs/configuration.md
+      - docs/internal/contracts/requirement-acceptance.md
+    coverage: partial
+    guards:
+      - tests/test_claude_token_env.py::test_every_claude_command_accepts_the_option
+      - tests/test_claude_token_env.py::test_commands_without_model_calls_do_not_offer_it
+      - tests/test_claude_token_env.py::test_a_token_value_is_refused_as_a_name
+      - tests/test_claude_token_env.py::test_named_token_replaces_the_default_variables
+      - tests/test_claude_token_env.py::test_without_the_option_nothing_changes
+      - tests/test_claude_token_env.py::test_unset_or_empty_variable_stops_before_any_model_work
+      - tests/test_claude_token_env.py::test_the_token_is_redacted_before_model_use
+
   REQ-047:
     applies_to:
       - scripts/shared/_finding_state.py

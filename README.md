@@ -526,7 +526,7 @@ The Claude profile uses Sonnet for reconnaissance at every depth. Explicit model
 
 | `--profile` | Provider | Requirement |
 | --- | --- | --- |
-| `claude` (default) | Claude CLI | `claude` on your `PATH` with a working login or externally configured Anthropic API credentials. |
+| `claude` (default) | Claude CLI | `claude` on your `PATH` with a working login or externally configured Anthropic API credentials. Use `--claude-token-env NAME` if your token is stored under another variable name; see [provider access](docs/configuration.md#provider-access). |
 | `codex` (experimental) | OpenAI API | `OPENAI_API_KEY`. |
 | `codex-cli` (experimental) | Codex CLI with your ChatGPT plan | Codex CLI 0.163.0 or newer, signed in with `codex login`. See [Codex CLI setup and limits](docs/profiles.md#use-your-chatgpt-plan-with-codex-cli). |
 | `copilot-cli` (experimental) | GitHub Copilot CLI | Copilot CLI 1.0.101 and its separately configured login. See [Copilot CLI setup and limits](docs/profiles.md#use-github-copilot-cli). |
