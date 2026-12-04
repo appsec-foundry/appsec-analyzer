@@ -66,7 +66,7 @@ from pathlib import Path
 
 import yaml
 from runtime.event_log import format_line
-from shared._atomic_io import atomic_write_json
+from shared._atomic_io import atomic_write_json, atomic_write_text
 
 _TRACKED_FIELDS = (
     # (yaml_field, merged_field) — fields that MUST be byte-identical
@@ -333,9 +333,10 @@ def enforce(output_dir: Path, report_only: bool) -> tuple[int, list[dict]]:
         )
 
     if drifts and not report_only:
-        yaml_path.write_text(
+        atomic_write_text(
+            yaml_path,
             yaml.safe_dump(ydoc, sort_keys=False, allow_unicode=True, width=4096, default_flow_style=False),
-            encoding="utf-8",
+            keep_mode=True,
         )
         if merged_changed:
             atomic_write_json(merged_path, mdoc)

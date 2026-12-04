@@ -63,6 +63,7 @@ from contexts.prepare_trust_boundary_context import (
     boundary_endpoints_valid,
     validate_finding_boundary_refs,
 )
+from shared._atomic_io import atomic_write_text
 from shared._severity_policy import (
     companion_cwes,
     cwe_ceiling,
@@ -1424,11 +1425,10 @@ def write_outputs(output_dir: Path, ranking: dict) -> None:
     if isinstance(yaml_data.get("critical_findings"), list):
         yaml_data["critical_findings"] = build_critical_findings(yaml_data.get("threats") or [])
     continuation.refresh(yaml_data)
-    yaml_path.write_text(
-        yaml.safe_dump(yaml_data, sort_keys=False, allow_unicode=True, width=120),
-        encoding="utf-8",
+    atomic_write_text(
+        yaml_path, yaml.safe_dump(yaml_data, sort_keys=False, allow_unicode=True, width=120), keep_mode=True
     )
-    flags_path.write_text(json.dumps(flags, indent=2, ensure_ascii=False), encoding="utf-8")
+    atomic_write_text(flags_path, json.dumps(flags, indent=2, ensure_ascii=False), keep_mode=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1487,9 +1487,8 @@ def _bootstrap_yaml_from_merged(output_dir: Path) -> bool:
         "components": [],
     }
     try:
-        yaml_path.write_text(
-            yaml.safe_dump(stub, sort_keys=False, allow_unicode=True, width=120),
-            encoding="utf-8",
+        atomic_write_text(
+            yaml_path, yaml.safe_dump(stub, sort_keys=False, allow_unicode=True, width=120), keep_mode=True
         )
         print(
             f"triage_compute_ranking: bootstrapped threat-model.yaml from .threats-merged.json ({len(threats_stub)} threats)"

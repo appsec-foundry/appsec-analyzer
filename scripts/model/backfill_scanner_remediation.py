@@ -54,6 +54,7 @@ import sys
 from pathlib import Path
 
 import yaml
+from shared._atomic_io import atomic_write_text
 from shared._threat_model_fields import evidence_locator
 
 from model.enrichment_pass import EnrichmentContinuation
@@ -191,7 +192,9 @@ def main(argv: list[str] | None = None) -> int:
     count = backfill(data, checks)
     if count:
         continuation.refresh(data)
-        yaml_path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=4096), encoding="utf-8")
+        atomic_write_text(
+            yaml_path, yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=4096), keep_mode=True
+        )
     print(f"backfill_scanner_remediation: backfilled remediation on {count} scanner threat(s)")
     return 0
 

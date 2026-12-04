@@ -48,6 +48,7 @@ import sys
 from pathlib import Path
 
 import yaml
+from shared._atomic_io import atomic_write_text
 from shared._paths import strip_dot_slash
 
 # CWE → vektor overrides. Position-independent — applies regardless of
@@ -266,7 +267,8 @@ def emit(output_dir: Path) -> tuple[int, int, int]:
         filled += 1
 
     if filled > 0:
-        yaml_path.write_text(
+        atomic_write_text(
+            yaml_path,
             yaml.safe_dump(
                 data,
                 sort_keys=False,
@@ -274,7 +276,7 @@ def emit(output_dir: Path) -> tuple[int, int, int]:
                 width=4096,
                 default_flow_style=False,
             ),
-            encoding="utf-8",
+            keep_mode=True,
         )
     return (len(threats), filled, preserved)
 

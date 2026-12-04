@@ -61,6 +61,7 @@ _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from analyzers.architect_review_runtime import open_decisions  # noqa: E402
+from shared._atomic_io import atomic_write_text
 from shared._critical_findings_sync import resync_critical_findings  # noqa: E402
 from shared._finding_state import review_before_fix  # noqa: E402
 from shared._register_titles import clamp_mitigation_title  # noqa: E402
@@ -206,9 +207,10 @@ def _write_yaml(path: Path, data: dict) -> None:
     # This emitter relinks threats[].mitigation_ids, which makes the builder's
     # critical_findings[].mitigation_id stale. Re-derive before persisting.
     resync_critical_findings(data)
-    path.write_text(
+    atomic_write_text(
+        path,
         yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=4096, default_flow_style=False),
-        encoding="utf-8",
+        keep_mode=True,
     )
 
 
