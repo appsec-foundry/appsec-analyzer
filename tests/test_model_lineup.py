@@ -18,8 +18,6 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import runtime.model_lineup as model_lineup  # noqa: E402
 
-HEADLESS = ROOT / "scripts" / "run-headless.sh"
-
 
 def test_lineup_covers_every_pipeline_role() -> None:
     """Every role the run dispatches must appear, or the line under-reports."""
@@ -80,40 +78,3 @@ def test_cli_prints_a_single_line() -> None:
     )
     assert out.returncode == 0
     assert len(out.stdout.strip().splitlines()) == 1
-
-
-# ── headless banner wiring ──────────────────────────────────────────────
-
-
-def test_headless_banner_shows_the_lineup_not_just_the_session_model() -> None:
-    body = HEADLESS.read_text(encoding="utf-8")
-    assert "runtime/model_lineup.py" in body, "headless banner does not resolve the model lineup"
-    assert 'echo "  Model      : $MODEL"' not in body, (
-        "the bare session-model banner line is back; it reads as 'everything runs on this model', which is wrong"
-    )
-
-
-def test_headless_banner_names_the_roles_as_sub_agent_dispatches() -> None:
-    """A role without a pin of its own inherits the session tier, so an
-    unoverridden run lists the session model for most of the pipeline and looks
-    like it uses fewer models than it does. The note also ties the banner to the
-    end-of-run cost table, where the same doubt returns as 'a model is missing'."""
-    body = HEADLESS.read_text(encoding="utf-8")
-    assert "each role is a sub-agent dispatch on that model" in body
-    assert "the end-of-run cost table bills exactly these" in body
-
-
-def test_headless_banner_places_models_after_depth() -> None:
-    body = HEADLESS.read_text(encoding="utf-8")
-    depth_at = body.index('echo "  Depth      : ')
-    models_at = body.index('echo "  Models     : ')
-    assert depth_at < models_at, "the Models line belongs below Depth"
-
-
-def test_headless_records_reasoning_tier_for_the_banner() -> None:
-    """--reasoning-model must reach the banner, not only the skill prompt."""
-    body = HEADLESS.read_text(encoding="utf-8")
-    assert 'REASONING_TIER="$2"' in body, (
-        "--reasoning-model is forwarded to the skill but never captured for the "
-        "banner, so the banner would show the default tier's models"
-    )

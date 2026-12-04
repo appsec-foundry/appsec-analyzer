@@ -333,8 +333,6 @@ GROUPS = {
         qa_checks_cov_band4
         qa_depth_profile
         recommend_fixes
-        repair_eligibility
-        repair_proof_gate
         repair_self_verification
         review_threat_model
         validate_evidence_lines
