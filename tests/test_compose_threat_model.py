@@ -7965,13 +7965,13 @@ def _card_with(tmp_path: Path, **extra) -> str:
 
 def test_classification_line_links_the_test_cases_and_rules_behind_a_finding(tmp_path: Path) -> None:
     cell = _card_with(tmp_path, test_case_ids=["TC-INPUT-01"], rule_ids=["INJ-001", "INJ-PY-001"])
-    assert "Test cases: [TC-INPUT-01](#tc-input-01) · Rules: INJ-001, INJ-PY-001" in cell
+    assert "Verification items: [TC-INPUT-01](#tc-input-01) · Rules: INJ-001, INJ-PY-001" in cell
 
 
 def test_classification_line_ignores_malformed_test_case_and_rule_ids(tmp_path: Path) -> None:
     cell = _card_with(tmp_path, test_case_ids=["TC-x](javascript:alert(1))"], rule_ids=["bad id"])
-    assert "Test cases:" not in cell and "Rules:" not in cell
-    assert "Test cases:" not in _card_with(tmp_path)
+    assert "Verification items:" not in cell and "Rules:" not in cell
+    assert "Verification items:" not in _card_with(tmp_path)
 
 
 def test_a_development_only_finding_card_names_its_assumption(tmp_path: Path) -> None:

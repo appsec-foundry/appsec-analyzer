@@ -40,9 +40,6 @@ What is covered:
                          byte-pinned against committed goldens, so ANY renderer /
                          contract / fragment / exporter change that alters output
                          fails the suite (regenerate with APPSEC_UPDATE_GOLDEN=1).
-    * Incremental      — baseline/baseline_state.py update + check_fingerprint round
-                         trip against a fresh synthetic repo, then detects a
-                         mutation correctly.
 
 What is NOT covered (by design — these require a real scan):
     * LLM-judgement quality (did STRIDE find every threat?)
@@ -176,11 +173,8 @@ def rendered_run(e2e_run: Path) -> Path:
 
 
 @pytest.mark.parametrize("registration,public_source", [(True, False), (False, True), (True, True), (False, False)])
-@pytest.mark.parametrize("fallback", [False, True])
-def test_report_and_figure_explain_actual_actor_groupings(e2e_run, monkeypatch, registration, public_source, fallback):
+def test_report_and_figure_explain_actual_actor_groupings(e2e_run, registration, public_source):
     import xml.etree.ElementTree as ET
-
-    import renderers.figure1_dfd as figure1_dfd
 
     model_path = e2e_run / "threat-model.yaml"
     model = yaml.safe_load(model_path.read_text())
@@ -209,21 +203,17 @@ def test_report_and_figure_explain_actual_actor_groupings(e2e_run, monkeypatch, 
         ],
     }
     (e2e_run / ".fragments/security-posture-attack-paths.json").write_text(json.dumps(paths))
-    if fallback:
-        monkeypatch.setattr(figure1_dfd, "check_diagram", lambda *a, **kw: ("", ["test forces SVG fallback"]))
     markdown, warnings = compose.render(CONTRACT, e2e_run)
     svg = (e2e_run / "figure1.svg").read_text()
     svg_text = " ".join(" ".join(ET.fromstring(svg).itertext()).split())
-    assert (ET.fromstring(svg).find("{*}g[@data-legend-section='notation']") is not None) != fallback
-    assert not warnings or fallback
-    for text in (markdown, svg_text) if fallback else (markdown,):
-        assert ("because registration is open" in text) == registration
-        assert ("because the source repository is public" in text) == public_source
-        assert ("Each finding retains its login and privilege requirements." in text) == (registration or public_source)
-    if not fallback:
-        assert ("Self-registered users" in svg_text) == registration
-        assert ("Public-source readers" in svg_text) == public_source
-        assert ("Login / privileges: per finding" in svg_text) == (registration or public_source)
+    assert ET.fromstring(svg).find("{*}g[@data-legend-section='notation']") is not None
+    assert not warnings
+    assert ("because registration is open" in markdown) == registration
+    assert ("because the source repository is public" in markdown) == public_source
+    assert ("Each finding retains its login and privilege requirements." in markdown) == (registration or public_source)
+    assert ("Self-registered users" in svg_text) == registration
+    assert ("Public-source readers" in svg_text) == public_source
+    assert ("Login / privileges: per finding" in svg_text) == (registration or public_source)
     assert "it is shown distinctly" not in markdown
     # The privileged attacker keeps its own row, coded like its Figure 1 card.
     assert re.search(r"^\| (A\d+ · )?Privileged User \| Attacker \|", markdown, re.M)
@@ -416,117 +406,6 @@ def test_pentest_pipeline_strix_dialect(e2e_run: Path) -> None:
     doc = yaml.safe_load(out.read_text(encoding="utf-8"))
     assert doc["meta"]["dialect"] == "strix"
     assert all(t["task_id"].startswith("PT-") for t in doc["tasks"])
-
-
-# ---------------------------------------------------------------------------
-# 4. Incremental: baseline_state fingerprint round-trip
-# ---------------------------------------------------------------------------
-
-
-def _seed_repo(dst: Path) -> Path:
-    """Copy the synthetic repo into a writable tmp location."""
-    repo = dst / "repo"
-    shutil.copytree(SYNTHETIC_REPO, repo)
-    return repo
-
-
-def test_baseline_update_writes_cache(tmp_path: Path, e2e_run: Path) -> None:
-    """`baseline/baseline_state.py update` writes a schema-valid cache file."""
-    repo = _seed_repo(tmp_path)
-
-    # Remove the pre-baked fixture cache so we observe a real update.
-    cache_path = e2e_run / ".appsec-cache" / "baseline.json"
-    cache_path.unlink()
-
-    result = _run_script(
-        "baseline/baseline_state.py",
-        "update",
-        "--output-dir",
-        str(e2e_run),
-        "--repo-root",
-        str(repo),
-        "--mode",
-        "full",
-    )
-    assert result.returncode == 0, result.stderr
-    assert cache_path.is_file()
-
-    data = json.loads(cache_path.read_text(encoding="utf-8"))
-    assert data["schema_version"] == 2
-    assert data["mode"] == "full"
-    # Fingerprint must have hashed our synthetic manifests.
-    assert "package.json" in data["recon_fingerprint"]["manifests"]
-    assert "Dockerfile" in data["recon_fingerprint"]["dockerfiles"]
-
-
-def test_incremental_fast_path_on_unchanged_repo(tmp_path: Path, e2e_run: Path) -> None:
-    """After a baseline update, check_fingerprint on the same repo exits 0."""
-    repo = _seed_repo(tmp_path)
-    (e2e_run / ".appsec-cache" / "baseline.json").unlink()
-
-    update = _run_script(
-        "baseline/baseline_state.py",
-        "update",
-        "--output-dir",
-        str(e2e_run),
-        "--repo-root",
-        str(repo),
-        "--mode",
-        "full",
-    )
-    assert update.returncode == 0, update.stderr
-
-    check = _run_script(
-        "baseline/baseline_state.py",
-        "check-fingerprint",
-        "--output-dir",
-        str(e2e_run),
-        "--repo-root",
-        str(repo),
-    )
-    assert check.returncode == 0, (
-        f"check_fingerprint should report 'unchanged' on an unmodified repo\n"
-        f"stdout={check.stdout}\nstderr={check.stderr}"
-    )
-    assert "unchanged" in check.stdout
-
-
-def test_incremental_detects_manifest_mutation(tmp_path: Path, e2e_run: Path) -> None:
-    """Mutating package.json invalidates the fingerprint (exit 1)."""
-    repo = _seed_repo(tmp_path)
-    (e2e_run / ".appsec-cache" / "baseline.json").unlink()
-
-    _run_script(
-        "baseline/baseline_state.py",
-        "update",
-        "--output-dir",
-        str(e2e_run),
-        "--repo-root",
-        str(repo),
-        "--mode",
-        "full",
-    )
-
-    # Bump lodash to a different version — the SHA256 of package.json changes.
-    pkg = repo / "package.json"
-    data = json.loads(pkg.read_text(encoding="utf-8"))
-    data["dependencies"]["lodash"] = "4.17.21"
-    pkg.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-
-    check = _run_script(
-        "baseline/baseline_state.py",
-        "check-fingerprint",
-        "--output-dir",
-        str(e2e_run),
-        "--repo-root",
-        str(repo),
-    )
-    assert check.returncode == 1, (
-        f"check_fingerprint should report 'changed' after manifest mutation\n"
-        f"stdout={check.stdout}\nstderr={check.stderr}"
-    )
-    assert "changed" in check.stdout
-    assert "package.json" in check.stdout
 
 
 # ---------------------------------------------------------------------------

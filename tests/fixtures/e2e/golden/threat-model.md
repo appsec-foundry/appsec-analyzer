@@ -122,12 +122,12 @@ Each numbered route names one example finding from the corresponding Top Threats
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="figure2-dark.svg"><img src="figure2.svg" alt="Figure 2 - Actors, attack routes, weaknesses and impact"></picture>
 
-**0 structural threats**, grouped by weakness class - each row is one threat, not one finding. *Threat Description* states the general architectural weakness (STRIDE in brackets); *Findings* lists the concrete instances, each linked to [§8 Findings Register](#8-findings-register) with its component; *Risk & Impact* combines severity with business consequence.
+**0 structural threats**, grouped by weakness class - each row is one threat, not one finding. *Threat Description* states the general architectural weakness (STRIDE in brackets); *Findings* lists the concrete instances by severity under their component, each linked to the [§8 Findings Register](#8-findings-register), and on screen an ID shows its title when you point at it; *Risk & Impact* combines severity with business consequence; *Primary Measures* names the most important measures for this threat, most important first, one per root cause. All measures are in the [§10 Mitigation Register](#10-mitigation-register).
 
-| # | Threat Description | Findings (→ Component) | Risk & Impact | Fix |
-|---|------------------|----------------------|--------------|--------|
+| # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |
+|---|------------------|----------------------|--------------|----------------|
 
-_STRIDE: S spoofing · T tampering · R repudiation · I information disclosure · D denial of service · E elevation of privilege. Risk, findings, components, impact and Fix are derived deterministically; only the one-line weakness description is authored._
+_STRIDE: S spoofing · T tampering · R repudiation · I information disclosure · D denial of service · E elevation of privilege. Risk, findings, components, impact and primary measures are derived deterministically; only the one-line weakness description is authored._
 
 ### Operational Strengths
 
@@ -670,6 +670,8 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 
 **Severity:** 🔴 Critical  ·  **Component:** [C-02](#c-02) - Auth Service  ·  **Location:** -
 
+**Reliability:** Low. Not confirmed, this may be a false positive.
+
 **Issue:** RSA private key committed to public repo allows offline admin JWT forgery.
 
 **Fix:** ● [M-002](#m-002) — Externalize RSA key
@@ -681,6 +683,8 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 
 **Severity:** 🔴 Critical  ·  **Component:** [C-01](#c-01) - REST API  ·  **Location:** -
 
+**Reliability:** Low. Not confirmed, this may be a false positive.
+
 **Issue:** Product search builds raw SQL via template literal, enabling UNION dump.
 
 **Fix:** ● [M-001](#m-001) — Parameterize SQL queries
@@ -691,6 +695,8 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 #### F-002 · SQL injection in login
 
 **Severity:** 🔴 Critical  ·  **Component:** [C-01](#c-01) - REST API  ·  **Location:** -
+
+**Reliability:** Low. Not confirmed, this may be a false positive.
 
 **Issue:** Login concatenates email/password into SQL; `--` comments bypass the password check.
 
@@ -705,11 +711,15 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 
 **Severity:** 🟠 High  ·  **Component:** [C-01](#c-01) - REST API  ·  **Location:** -
 
+**Reliability:** Low. Not confirmed, this may be a false positive.
+
 **Issue:** Angular component bypasses DomSanitizer, enabling stored XSS in reviews.
 
 **Fix:** ◕ [M-003](#m-003) — Remove DomSanitizer bypasses
 
 **Classification:** Cross-Site Scripting (XSS) · STRIDE: Tampering · [OWASP A05:2025](https://owasp.org/Top10/2025/A05_2025-Injection/)
+
+_**Reliability** says how sure this report is that a finding is real, not how severe it is. It is a judgement, not a probability._
 
 ---
 

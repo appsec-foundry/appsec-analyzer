@@ -241,8 +241,13 @@ def test_every_attacker_has_one_code_in_the_actor_table_and_both_figures(evidenc
     compose._render_figure1b(ctx)
     assert f"Entry points of {build['code']} · {build['name']}" in (evidence / "figure1b.svg").read_text()
     figure_1a = (evidence / "figure1.svg").read_text()
-    for runtime in (p for p in attackers if p["slug"] != "build-time"):
-        assert f">{runtime['code']} · " in figure_1a  # the label may wrap after the code
+    runtime_attackers = [p for p in attackers if p["slug"] != "build-time"]
+    for runtime in runtime_attackers:
+        if len(runtime_attackers) > 1:
+            assert f">{runtime['code']} · " in figure_1a  # the label may wrap after the code
+        else:
+            # An actor ID tells actors apart, so Figure 1a omits it for its only attacker.
+            assert f">{runtime['code']} · " not in figure_1a
 
 
 def test_figure_1b_names_the_goal_and_counts_of_the_build_time_scenarios(evidence):
