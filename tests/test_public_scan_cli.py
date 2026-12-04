@@ -408,14 +408,16 @@ def test_claude_budget_line_values_a_subscription_limit_at_api_prices(monkeypatc
 @pytest.mark.parametrize(
     "command, default, aliases",
     [
-        ("assess", 20, "--budget, --hard-budget, --max-budget USD"),
-        ("audit-requirements", 5, "--budget, --hard-budget USD"),
+        ("assess", 20, ["--budget", "--hard-budget", "--max-budget"]),
+        ("audit-requirements", 5, ["--budget", "--hard-budget"]),
     ],
 )
 def test_public_budget_help_documents_default_and_alias(command, default, aliases):
     result = _run(command, "--help")
     assert result.returncode == 0
-    assert aliases in result.stdout
+    # Python 3.12 repeats the metavar after every alias; 3.13 prints it once after the last.
+    repeated = ", ".join(f"{name} USD" for name in aliases)
+    assert repeated in result.stdout or ", ".join(aliases) + " USD" in result.stdout
     help_text = " ".join(result.stdout.split())
     if command == "audit-requirements":
         assert f"Maximum model cost in USD (default: {default})" in help_text

@@ -359,7 +359,6 @@ requirements:
       - tests/test_multi_repo_assessment.py::test_combined_assessment_publishes_one_qualified_model
       - tests/test_multi_repo_assessment.py::test_selection_order_does_not_change_the_combined_model
       - tests/test_multi_repo_scope.py::test_all_selected_roots_have_distinct_portable_identity_and_order_is_irrelevant
-      - tests/test_run_headless_completion.py::test_repeated_repository_selection_reaches_the_combined_assessment_before_output_or_claude
       - tests/test_resolve_config.py::TestCLI::test_quick_shortcut_maps_to_assessment_depth
       - tests/test_resolve_config.py::TestCLI::test_thorough_shortcut_maps_to_assessment_depth
       - tests/test_multi_repo_assessment.py::test_unsupported_modes_stop_before_admission
@@ -553,7 +552,7 @@ requirements:
       - tests/test_case_outcomes.py::test_every_configuration_rule_of_a_rules_item_is_classified_from_the_shipped_checks
       - tests/test_case_outcomes.py::test_a_disabled_test_case_reports_disabled_and_keeps_its_findings_linked
       - tests/test_case_outcomes.py::test_annotation_links_rules_and_instances_and_leaves_other_threats_alone
-      - tests/test_assessment_scanner_findings.py::test_an_architecture_finding_names_its_rule_and_items_but_adds_no_verification_candidate
+      - tests/test_assessment_scanner_findings.py::test_an_architecture_finding_names_its_rule_and_items_and_is_a_verification_starting_point
       - tests/test_case_outcomes.py::test_statuses_follow_the_recorded_scanner_results
       - tests/test_case_outcomes.py::test_a_skipped_config_scan_makes_iac_rules_not_applicable_not_satisfied
       - tests/test_case_outcomes.py::test_build_block_reads_sidecars_and_tolerates_missing_or_broken_ones
@@ -2047,7 +2046,7 @@ requirements:
       - tests/test_single_repo_controller.py::test_a_finished_docs_security_assessment_is_imported_on_request_and_its_history_continues
       - tests/test_legacy_import.py::test_an_interrupted_or_broken_run_is_reported_and_never_imported
       - tests/test_legacy_import.py::test_without_a_choice_the_run_starts_without_it_and_names_it
-      - tests/test_analysis_version_upgrade.py::test_analysis_v5_declares_prior_read_compatibility
+      - tests/test_analysis_version_upgrade.py::test_current_analysis_version_declares_prior_read_compatibility
 
   REQ-020:
     applies_to:
@@ -2293,8 +2292,7 @@ requirements:
       - tests/test_public_scan_cli.py::test_public_budget_reaches_requirements_audit
       - tests/test_public_scan_cli.py::test_public_budget_rejects_invalid_values_before_host
       - tests/test_public_scan_cli.py::test_public_budget_help_documents_default_and_alias
-      - tests/test_run_headless_completion.py::test_the_hard_cut_is_derived_from_the_soft_budget
-      - tests/test_run_headless_completion.py::test_an_explicit_hard_budget_wins_over_the_derived_one
+      - tests/test_single_repo_controller.py::test_explicit_budget_replaces_the_depth_default
       - tests/test_assessment_jobs.py::test_optional_work_preserves_the_report_budget
       - tests/test_interactive_budget.py::test_prompt_requires_a_higher_literal_usd_amount
       - tests/test_interactive_budget.py::test_prompt_records_how_it_ended_without_the_typed_text
@@ -2683,7 +2681,7 @@ requirements:
       - tests/test_preflight_untrusted.py::test_repo_owned_claude_settings_flagged
       - tests/test_preflight_untrusted.py::test_repo_root_claude_memory_is_flagged
       - tests/test_preflight_untrusted.py::test_escaping_symlink_flagged
-      - tests/test_run_headless_completion.py::test_preflight_abort_names_the_trust_mode_escape_hatch
+      - tests/test_result_robustness.py::test_a_preflight_verdict_about_the_repository_still_names_the_trust_mode
       - tests/test_multi_repo_assessment.py::test_untrusted_preflight_rejects_redirection_but_not_unloaded_agent_configuration
       - tests/test_multi_repo_assessment.py::test_model_host_directory_must_lie_outside_every_checkout
       - tests/test_preflight_untrusted.py::test_isolated_host_omits_only_claude_code_configuration
