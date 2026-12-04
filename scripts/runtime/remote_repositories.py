@@ -738,10 +738,11 @@ def _check_directories(directories: list[Path], output: Path, checkouts: list[Pa
 def checkout_arguments(argv: list[str], on_clone=None):
     """Resolve URLs and directories without Git atomically; never mutate caller-owned local roots.
 
-    ``on_clone(number, total, remote)`` runs after each completed clone.
+    ``on_clone(number, total, remote, commit)`` runs after each completed clone.
     """
     # Imported here: this file also runs as a credential helper, without the engine on its path.
     from runtime.multi_repo_scope import ScopeError
+    from runtime.multi_repo_scope import _git as read_git
     from runtime.plain_directory import copy_to_checkout, no_git_directory
 
     indexes = [i + 1 for i, a in enumerate(argv) if a == "--repo" and i + 1 < len(argv)]
@@ -793,7 +794,8 @@ def checkout_arguments(argv: list[str], on_clone=None):
             if used:
                 _row("·", "muted", label, f"used {used}, because the URL without .git failed")
             if on_clone:
-                on_clone(number, len(remotes), remote)
+                commit = read_git(root, "rev-parse", "--verify", "HEAD^{commit}").decode("ascii").strip()
+                on_clone(number, len(remotes), remote, commit)
             result[index] = str(root)
         for number, (index, source) in enumerate(directories.items(), start=1):
             slot = workspace / (DIRECTORY_SLOT + hashlib.sha256(os.fsencode(source)).hexdigest())

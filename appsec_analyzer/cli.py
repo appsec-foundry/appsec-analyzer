@@ -1554,12 +1554,17 @@ def _assess(ns: argparse.Namespace) -> int:
         print_result(result, as_json=ns.json)
         return 0
 
-    def report_clone(number, total, remote):
+    def report_clone(number, total, remote, commit):
         # Shown with the other start checks, after the repository rows.
         checks = tuple(getattr(ns, "preflight_checks", ()))
         at = sum(label.startswith(("Repo", "Checkout")) for _, label, _ in checks)
         label = "Checkout" if total == 1 else f"Checkout {number}/{total}"
-        row = ("✓", label, f"shallow {remote.scheme.upper()} clone into a temporary directory, removed after the run")
+        row = (
+            "✓",
+            label,
+            f"commit {commit[:9]}, the latest on the default branch; "
+            f"{remote.scheme.upper()} clone in a temporary directory, removed after the run",
+        )
         ns.preflight_checks = (*checks[:at], row, *checks[at:])
 
     with checkout_arguments(args, on_clone=report_clone) as local_args:

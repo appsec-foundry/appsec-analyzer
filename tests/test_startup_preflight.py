@@ -20,6 +20,14 @@ def repository(tmp_path):
     return root
 
 
+def _clone(remote, root):
+    """An offline stand-in for the clone: a checkout with one commit."""
+    root.mkdir()
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "-C", str(root), *identity, "commit", "-q", "--allow-empty", "-m", "one"], check=True)
+
+
 @pytest.fixture
 def metadata(monkeypatch):
     class Connection:
@@ -384,7 +392,14 @@ def test_remote_checkout_is_a_preflight_row_and_the_summary_names_the_url(monkey
     monkeypatch.setattr(codex_cli, "preflight", lambda **kw: {"version": codex_cli.MINIMUM_VERSION})
     monkeypatch.setattr(remote_repositories.tempfile, "gettempdir", lambda: str(tmp_path))
     monkeypatch.setattr(remote_repositories, "check_access", lambda remote: None)
-    monkeypatch.setattr(remote_repositories, "clone", lambda remote, root: root.mkdir())
+    heads = []
+
+    def clone(remote, root):
+        _clone(remote, root)
+        head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
+        heads.append(head.stdout.strip())
+
+    monkeypatch.setattr(remote_repositories, "clone", clone)
     monkeypatch.setattr(orchestration_controller, "assess_main", lambda request, **kw: seen.append(request) or 0)
     output = tmp_path / "output"
     assert cli.main(["assess", "--repo", url, "--profile", "codex-cli", "--output", str(output)]) == 0
@@ -393,7 +408,8 @@ def test_remote_checkout_is_a_preflight_row_and_the_summary_names_the_url(monkey
     assert options.preflight_checks[1] == (
         "✓",
         "Checkout",
-        "shallow HTTPS clone into a temporary directory, removed after the run",
+        f"commit {heads[0][:9]}, the latest on the default branch; HTTPS clone in a temporary directory, "
+        "removed after the run",
     )
     # The controller reads the temporary checkout; the summary names what the operator selected.
     assert options.repo != (url,) and options.repo_sources == (url,)
@@ -521,7 +537,7 @@ def test_skip_preflight_starts_the_assessment_without_access_or_provider_checks(
     monkeypatch.setattr(remote_repositories, "check_access", lambda remote: pytest.fail("no access check"))
     monkeypatch.setattr(ClaudeCliTransport, "invoke", lambda *a, **kw: pytest.fail("no model call"))
     monkeypatch.setattr(remote_repositories.tempfile, "gettempdir", lambda: str(tmp_path))
-    monkeypatch.setattr(remote_repositories, "clone", lambda remote, root: seen.append("clone") or root.mkdir())
+    monkeypatch.setattr(remote_repositories, "clone", lambda remote, root: seen.append("clone") or _clone(remote, root))
     monkeypatch.setattr(orchestration_controller, "assess_main", lambda request, **kw: seen.append(request) or 0)
     output = tmp_path / "output"
     assert cli.main(["assess", "--repo", url, "--output", str(output), "--skip-preflight"]) == 0
