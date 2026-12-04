@@ -358,14 +358,16 @@ def _packet_pieces(data: dict, shared: int, preloaded: int) -> list[str]:
 
 
 def _prompt(data: dict, *, max_context_bytes=MAX_CONTEXT_BYTES, shared=0, preloaded=0, secrets=None) -> Prompt:
-    if secrets is not None:
-        data = secrets.protect(data)
-    pieces = _packet_pieces(data, shared, preloaded)
-    if sum(len(piece.encode()) for piece in pieces) > max_context_bytes:
-        raise ExchangeError("Assessment packet exceeds its context limit")
-    pieces[0] = f"<<<{MARKER}\n" + pieces[0]
-    pieces[-1] += f"\n{MARKER}>>>\n"
-    return Prompt([_PREAMBLE, *pieces])
+    def render(packet: dict) -> Prompt:
+        pieces = _packet_pieces(packet, shared, preloaded)
+        if sum(len(piece.encode()) for piece in pieces) > max_context_bytes:
+            raise ExchangeError("Assessment packet exceeds its context limit")
+        pieces[0] = f"<<<{MARKER}\n" + pieces[0]
+        pieces[-1] += f"\n{MARKER}>>>\n"
+        return Prompt([_PREAMBLE, *pieces])
+
+    # The secret check tells the preamble and the packet's keys from its data.
+    return render(data) if secrets is None else secrets.frame(data, render)
 
 
 _ANCHOR_FIX_LINES = 40

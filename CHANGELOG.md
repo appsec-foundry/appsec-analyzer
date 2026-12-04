@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - A run with the Claude CLI now stops within seconds when the API rejects the credential (HTTP 401 or 403), instead of after about three minutes of host retries. The message names an expired `ANTHROPIC_AUTH_TOKEN` as a possible cause.
+- An assessment no longer stops with "Model input could not be checked for secrets" when the repository contains a short password that is also a word in Analyzer's own instructions, such as `object` or `complete`. Short known values are masked as whole words only, so `admin` no longer masks part of `administrator`.
 
 ## 0.1.0 (2026-11-28)
 

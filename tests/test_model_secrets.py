@@ -227,3 +227,91 @@ def test_a_real_secret_next_to_a_mask_is_still_redacted_without_failing():
     secrets.learn(text)
     cleaned = secrets.text(text, source=True)
     assert "s3cr3t-Value-91" not in cleaned and 'masked = "***"' in cleaned
+
+
+@pytest.mark.parametrize("word", ["object", "string", "complete", "schema", "source", "context", "path", "x"])
+def test_a_short_repository_password_that_names_analyzer_vocabulary_does_not_withhold_the_call(tmp_path, word):
+    # Instructions, schema, preamble and packet keys are Analyzer's own text.
+    # A short password that happens to be one of their words discloses nothing there.
+    files = {"config.py": f'password = "{word}"\nprint({word!r})\n'.encode()}
+    transport = RecordingHost("accepted")
+    exchange(
+        tmp_path,
+        transport,
+        files=files,
+        preload=[(RID, "config.py", 1, 2)],
+        instructions=f"Review the supplied material; return a complete {word} result.",
+        context={"note": f"the {word} value"},
+    )
+    assert len(transport.requests) == 1
+    _, prompt, _ = transport.requests[0]
+    # Every copy in the data is masked: the quoted literal and the word in the note.
+    assert f"'{word}'" not in prompt and f"the {word} value" not in prompt
+    assert "the [REDACTED] value" in prompt
+
+
+def test_a_short_known_value_is_masked_as_a_word_but_not_inside_longer_words():
+    guard = ModelSecrets()
+    guard.learn('password = "admin"\n')
+    assert guard.protect("login admin as administrator; admin_panel; /admin/") == (
+        "login [REDACTED] as administrator; admin_panel; /[REDACTED]/"
+    )
+
+
+def test_long_learned_values_and_credentials_still_withhold_analyzer_text(tmp_path, monkeypatch):
+    long_value = "fixture-long-value-0123456789"
+    guard = ModelSecrets()
+    guard.learn(f'password = "{long_value}"\n')
+    with pytest.raises(ModelSecretError):
+        guard.check_request(f"Never mention {long_value}.", "data", {})
+    short_credential = "ab12"
+    monkeypatch.setenv("OPENAI_API_KEY", short_credential)
+    configured = ModelSecrets.configured()
+    with pytest.raises(ModelSecretError):
+        configured.check_request("system", "data", {"description": f"xx{short_credential}yy"})
+    # A credential merged into a shared set keeps matching anywhere.
+    shared = ModelSecrets()
+    shared.merge(configured)
+    assert short_credential in shared.credentials
+    with pytest.raises(ModelSecretError):
+        shared.check_request(f"zz{short_credential}zz", "data", {})
+
+
+def test_a_short_value_copied_into_framed_data_is_still_withheld():
+    from runtime.assessment_host import _prompt
+
+    guard = ModelSecrets()
+    guard.learn('password = "object"\n')
+    prompt = _prompt({"context": {"note": "plain"}, "source_slices": []}, secrets=guard)
+    guard.check_request("instructions", prompt, {"type": "object"})
+    # The same text with the value added to the data part no longer matches its framing.
+    forged = type(prompt)([block.replace("plain", "object") for block in prompt.blocks])
+    forged.framing = prompt.framing
+    with pytest.raises(ModelSecretError):
+        guard.check_request("instructions", forged, {"type": "object"})
+    # A prompt without a framing record counts entirely as data.
+    with pytest.raises(ModelSecretError):
+        guard.check_request("instructions", str(forged), {"type": "object"})
+
+
+def test_a_key_holding_a_detected_or_long_secret_still_withholds_the_call():
+    guard = ModelSecrets()
+    with pytest.raises(ModelSecretError):
+        guard.protect({'password = "fixture-1"': "value"})
+    guard = ModelSecrets()
+    guard.learn('password = "fixture-long-value-0123456789"\n')
+    with pytest.raises(ModelSecretError):
+        guard.protect({"fixture-long-value-0123456789": 1})
+    # A short learned word as a structural key is no copy of the secret.
+    guard = ModelSecrets()
+    guard.learn('password = "context"\n')
+    assert guard.protect({"context": "a context b"}) == {"context": "a [REDACTED] b"}
+
+
+def test_a_known_value_inside_a_redaction_marker_is_left_alone():
+    guard = ModelSecrets()
+    text = 'password = "chars"\nother = "chars"\n'
+    guard.learn(text)
+    masked = guard.text(text, source=True)
+    assert masked == 'password = "**** (5 chars)"\nother = "**** (5 chars)"\n'
+    guard.require_clean(masked)
