@@ -50,10 +50,13 @@ def test_bundled_defaults_apply_before_assessment_without_environment_or_cwd_loo
 
 
 @pytest.mark.parametrize("override", ["--org-profile=/operator/profile.yaml", "--no-org-profile"])
-def test_explicit_operator_choices_override_distribution_defaults(bundle, monkeypatch, override):
+def test_explicit_operator_choices_override_distribution_defaults(bundle, tmp_path, monkeypatch, override):
     seen = []
     monkeypatch.setattr(cli, "_assess", lambda ns: seen.append(ns) or 0)
-    assert organization.main("nordlicht_appsec", ["assess", "--profile=claude", "--budget=5", override]) == 0
+    application = tmp_path / "application"
+    subprocess.run(["git", "init", "-q", str(application)], check=True)
+    args = ["assess", "--repo", str(application), "--profile=claude", "--budget=5", override]
+    assert organization.main("nordlicht_appsec", args) == 0
     assert seen[0].run_profile["settings"]["budget"] == 5
     assert seen[0].org_profile == (None if override == "--no-org-profile" else "/operator/profile.yaml")
     assert seen[0].no_org_profile == (override == "--no-org-profile")
@@ -291,7 +294,7 @@ def test_wheel_and_source_archive_include_organization_data_and_ci_example(insta
         "requirements/orders.yaml",
     ):
         assert "nordlicht_appsec/" + name in names
-    with tarfile.open(next(dist.glob("nordlicht-appsec-*.tar.gz"))) as archive:
+    with tarfile.open(next(dist.glob("nordlicht[-_]appsec-*.tar.gz"))) as archive:
         names = {"/".join(name.split("/")[1:]) for name in archive.getnames()}
     assert "ci/assess.sh" in names and "requirements.lock" in names
     assert "ci/gitlab-ci.yml.example" in names
@@ -706,23 +709,22 @@ def test_composed_assessment_controller_consumes_policy_and_resumes_with_relocat
             assert effective["defaults"]["url_allowlist"] == ["git.example.org"]
             snapshots.append(state.identity["configuration_sha256"])
     assert snapshots[0] == snapshots[1]
-    from runtime.assessment_host import ExchangeError
-
     document["profile"]["policy"]["url_allowlist"] = ["changed.example.org"]
     ns = cli._parser().parse_args(["assess", "--repo", str(root)])
     organization._configured_assessment(ns, document, "daily", None)
-    with (
-        pytest.raises(ExchangeError, match="settings|configuration"),
-        controller._assessment_session(
-            scope,
-            ["--no-requirements", "--assessment-depth", "standard", "--no-org-profile"],
-            budget=AssessmentBudget(2, 0.05, 60, 3600),
-            host_factory=lambda *a: pytest.fail("Changed resume policy must not execute a model"),
-            resume=True,
-            run_profile=ns.run_profile,
-        ),
-    ):
-        pytest.fail("Changed organization policy must invalidate resume")
+    # REQ-016: an unfinished run whose settings changed is not continued as it was; the session takes it
+    # over as a new run (reusing only accepted steps that still match) and names the changed settings.
+    with controller._assessment_session(
+        scope,
+        ["--no-requirements", "--assessment-depth", "standard", "--no-org-profile"],
+        budget=AssessmentBudget(2, 0.05, 60, 3600),
+        host_factory=lambda *a: pytest.fail("Changed resume policy must not execute a model"),
+        resume=True,
+        run_profile=ns.run_profile,
+    ) as (cfg, state, jobs):
+        assert state.resume is False
+        assert "the assessment settings" in (state.resume_blocker or "")
+        assert state.identity["configuration_sha256"] != snapshots[0]
 
 
 @pytest.mark.parametrize("family,permitted", [(None, False), ("opus", False), ("non-opus", True)])

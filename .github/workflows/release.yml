@@ -35,6 +35,7 @@ jobs:
         run: >-
           python -m pip install -e '.[requirements]'
           pytest==9.0.2 pytest-cov==7.1.0 'coverage[toml]==7.13.5' pytest-xdist==3.8.0 ruff==0.11.13 setuptools==80.9.0
+          wheel==0.48.0 build==1.6.1
       - name: Release check (offline gate, version, tag and changelog)
         run: make release-check PYTHON=python
 
