@@ -4040,7 +4040,7 @@ def _assessment_cli_host_factory(work_root: Path, events_dir: Path | None = None
     import itertools
     import tempfile
 
-    from runtime.analyst_host import ClaudeCliTransport
+    from runtime.analyst_host import ClaudeCliTransport, claude_command
 
     if (run_profile or {}).get("adapter") in ("codex-cli", "copilot-cli"):
         if run_profile["adapter"] == "codex-cli":
@@ -4058,7 +4058,7 @@ def _assessment_cli_host_factory(work_root: Path, events_dir: Path | None = None
             )
 
         return cli_factory
-    executable = os.environ.get("APPSEC_CLAUDE_EXECUTABLE") or "claude"
+    executable = claude_command()
     sequence = itertools.count(1)
     event_attempt = None
     event_lock = threading.Lock()

@@ -310,6 +310,24 @@ def test_audit_rejects_output_inside_source(tmp_path: Path) -> None:
         )
 
 
+def test_audit_starts_the_configured_claude_program(tmp_path: Path, monkeypatch) -> None:
+    import runtime.analyst_host as analyst_host
+
+    repo, output, catalog = _fixture(tmp_path)
+    host, started = FakeHost(), []
+
+    def transport(work_dir, **kwargs):
+        started.append(kwargs["executable"])
+        return host
+
+    monkeypatch.setattr(analyst_host, "ClaudeCliTransport", transport)
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", "litellm claude")
+    code, _ = audit_repository(
+        repo=str(repo), output=str(output), catalog_path=catalog, model="offline-fake", hard_budget=1
+    )
+    assert code == 0 and started and all(command == ["litellm", "claude"] for command in started)
+
+
 def test_audit_rejects_stale_verdict_before_model_call(tmp_path: Path) -> None:
     repo, output, catalog = _fixture(tmp_path)
     (output / ".requirements-audit.json").write_text("old", encoding="utf-8")

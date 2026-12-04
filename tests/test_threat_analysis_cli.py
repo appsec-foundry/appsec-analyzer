@@ -18,6 +18,17 @@ from runtime import analyst_state as st
 from tests.test_analyst_controller import Fake, envelope, git, response
 
 
+def test_analyst_transport_starts_the_configured_claude_command(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from appsec_analyzer.analyze_threats import cli as threats
+
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", "litellm claude")
+    create = threats._transport(SimpleNamespace(max_budget_usd=1.0))
+    transport = create(SimpleNamespace(root=tmp_path), {"host": {"model": "sonnet"}})
+    assert transport.argv("system", {})[:3] == ["litellm", "claude", "-p"]
+
+
 @pytest.fixture
 def project(tmp_path):
     repo = tmp_path / "repo"

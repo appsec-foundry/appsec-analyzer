@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import sys
 import tempfile
 import textwrap
@@ -275,7 +274,7 @@ def _test_model(ns, *, api_profile, runtime):
 
 def _exchange(ns, settings, model, ceiling, runtime, *, api):
     """One synthetic exchange from a private temporary directory outside every source."""
-    from runtime.analyst_host import ClaudeCliTransport
+    from runtime.analyst_host import ClaudeCliTransport, claude_command
     from runtime.model_secrets import ModelSecrets
 
     from appsec_analyzer.profiles import reject_source_paths
@@ -304,7 +303,7 @@ def _exchange(ns, settings, model, ceiling, runtime, *, api):
                 Path(work) / "work",
                 model=model,
                 max_budget_usd=math.floor(ceiling) + math.floor((ceiling % 1) * 100) / 100,
-                executable=os.environ.get("APPSEC_CLAUDE_EXECUTABLE") or "claude",
+                executable=claude_command(),
                 effort=settings.get("reasoning_effort"),
             )
         return ModelSecrets.configured(getattr(ns, "platform_token_env", None)).invoke(

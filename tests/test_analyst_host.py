@@ -90,6 +90,41 @@ def test_a_host_exit_is_never_taken_as_a_result(tmp_path, body):
         transport(tmp_path, body).invoke("s", "p", {}, 30, lambda: False)
 
 
+@pytest.mark.parametrize(
+    "value,command",
+    [
+        (None, ["claude"]),
+        ("", ["claude"]),
+        (" ", ["claude"]),
+        ("/opt/bin/claude", ["/opt/bin/claude"]),
+        ("litellm claude", ["litellm", "claude"]),
+        ("'/opt/my tools/claude' claude", ["/opt/my tools/claude", "claude"]),
+    ],
+)
+def test_the_claude_command_is_split_into_words_without_a_shell(monkeypatch, value, command):
+    if value is None:
+        monkeypatch.delenv("APPSEC_CLAUDE_EXECUTABLE", raising=False)
+    else:
+        monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", value)
+    assert host.claude_command() == command
+
+
+@pytest.mark.parametrize(
+    "value", ["claude --dangerously-skip-permissions", "litellm -c gateway.yaml claude", "claude -", "'claude"]
+)
+def test_the_claude_command_refuses_options_and_open_quotes(monkeypatch, value):
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", value)
+    with pytest.raises(ValueError, match="APPSEC_CLAUDE_EXECUTABLE"):
+        host.claude_command()
+
+
+def test_every_word_of_the_command_reaches_the_host(tmp_path):
+    t = host.ClaudeCliTransport(tmp_path / "work", executable=[fake_host(tmp_path, ""), "claude"])
+    with pytest.raises(host.TransportError):
+        t.invoke("system", "prompt", {"type": "object"}, 30, lambda: False)
+    assert log(tmp_path)["argv"][:2] == ["claude", "-p"]
+
+
 def test_a_missing_executable_is_a_transport_error(tmp_path):
     with pytest.raises(host.TransportError, match="not found"):
         host.ClaudeCliTransport(tmp_path / "work", executable=str(tmp_path / "absent")).invoke(

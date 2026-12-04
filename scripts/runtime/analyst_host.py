@@ -36,12 +36,13 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -64,6 +65,22 @@ MARKER_ESCAPED = "UNTRUSTED_ANALYSIS_\\u0049NPUT"
 STRUCTURED_OUTPUT_ATTEMPTS = 3
 # Variables a model session never needs; dropped so they cannot leak into it.
 _DROPPED_ENV_PREFIXES = ("GIT_", "APPSEC_", "OUTPUT_DIR", "CLAUDE_CODE_SESSION", "CLAUDE_SESSION")
+
+
+def claude_command() -> list[str]:
+    """The command that starts the Claude CLI: `APPSEC_CLAUDE_EXECUTABLE`, by default `claude`.
+
+    The value is a program and its arguments, such as `litellm claude`, split into words as a shell
+    would but never run by one. Options are refused: they could switch off the isolation or the
+    read-only start that Analyzer's own options set.
+    """
+    try:
+        words = shlex.split(os.environ.get("APPSEC_CLAUDE_EXECUTABLE") or "claude")
+    except ValueError:
+        raise ValueError("APPSEC_CLAUDE_EXECUTABLE is not a valid command; check its quotes") from None
+    if any(word.startswith("-") for word in words):
+        raise ValueError("APPSEC_CLAUDE_EXECUTABLE may name a program and its arguments, but no options")
+    return words or ["claude"]
 
 
 def contains_marker(text: str, marker: str) -> bool:
@@ -450,7 +467,7 @@ class ClaudeCliTransport:
         work_dir: Path,
         model: str = DEFAULT_MODEL,
         max_budget_usd: float = 1.0,
-        executable: str = "claude",
+        executable: str | Sequence[str] = "claude",
         effort: str | None = None,
         read_root: Path | None = None,
         events_path: Path | None = None,
@@ -482,7 +499,7 @@ class ClaudeCliTransport:
         self.work_dir = work_dir
         self.model = model
         self.max_budget_usd = max_budget_usd
-        self.executable = executable
+        self.command = [executable] if isinstance(executable, str) else list(executable)
         self.effort = effort
         self.read_root = read_root
         self.events_path = events_path
@@ -511,7 +528,7 @@ class ClaudeCliTransport:
         """The host command; `blocks` reads the prompt as stream-json, which needs stream-json output."""
         streamed = self.events_path is not None or blocks
         return [
-            self.executable,
+            *self.command,
             "-p",
             "--model",
             self.model,
@@ -551,7 +568,7 @@ class ClaudeCliTransport:
     def invoke(
         self, system: str, prompt: str, schema: dict, timeout_s: int, should_stop: Callable[[], bool]
     ) -> HostReply:
-        if shutil.which(self.executable) is None:
+        if shutil.which(self.command[0]) is None:
             raise TransportError("host executable not found")
         self.work_dir.mkdir(mode=0o700, exist_ok=True)
         if self.read_root is not None and not self.read_root.is_dir():

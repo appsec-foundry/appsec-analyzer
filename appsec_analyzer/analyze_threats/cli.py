@@ -206,11 +206,14 @@ def _display(ns, mode, scope, sources, structured, origin=None):
 
 
 def _transport(ns):
-    from runtime.analyst_host import ClaudeCliTransport
+    from runtime.analyst_host import ClaudeCliTransport, claude_command
+
+    command = claude_command()
 
     def create(job, request):
         return ClaudeCliTransport(
             job.root / "work",
+            executable=command,
             model=request["host"]["model"],
             max_budget_usd=ns.max_budget_usd,
             read_root=job.root / "explore" if request.get("explore") else None,

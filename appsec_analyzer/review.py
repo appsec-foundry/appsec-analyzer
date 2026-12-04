@@ -223,7 +223,21 @@ def review_assessment(assessment: str, *, assistant: str | None = None, preview:
     # Ignore relative PATH entries: neither the invoking repo nor the report
     # directory may substitute an executable simply through its basename.
     search_path = os.pathsep.join(p for p in os.get_exec_path() if Path(p).is_absolute())
-    executable = shutil.which(selected, path=search_path)
+    # The same Claude command as assess; a relative program path would depend on the current directory.
+    configured = selected == "claude" and bool(os.environ.get("APPSEC_CLAUDE_EXECUTABLE"))
+    command = [selected]
+    if configured:
+        from runtime.analyst_host import claude_command
+
+        try:
+            command = claude_command()
+        except ValueError as exc:
+            raise ReviewError(str(exc)) from None
+        if os.sep in command[0] and not Path(command[0]).is_absolute():
+            raise ReviewError("APPSEC_CLAUDE_EXECUTABLE must start with a program name or an absolute path")
+    executable = shutil.which(command[0], path=search_path)
+    if not executable and configured:
+        raise ReviewError("APPSEC_CLAUDE_EXECUTABLE names no executable program; correct or unset it, then retry")
     if not executable:
         raise ReviewError(f"{selected} is not installed on PATH; install and sign in to it, then retry")
     if Path(executable).resolve().is_relative_to(path):
@@ -239,10 +253,10 @@ def review_assessment(assessment: str, *, assistant: str | None = None, preview:
         _, current = _load(str(path))
         if current[0] != original or current[2] != files:
             raise ReviewError("assessment changed while preparing the review; retry with stable results")
+        arguments = _arguments(executable, selected, prompt)
+        arguments[1:1] = command[1:]
         try:
-            result = subprocess.run(
-                _arguments(executable, selected, prompt), cwd=work, env=env, timeout=SESSION_TIMEOUT, check=False
-            )
+            result = subprocess.run(arguments, cwd=work, env=env, timeout=SESSION_TIMEOUT, check=False)
         except subprocess.TimeoutExpired:
             raise ReviewError("review reached its four-hour session limit; start a new review when ready") from None
         except OSError:

@@ -67,9 +67,10 @@ def _claude_cli_bills_api() -> bool:
     The CLI knows where its credentials come from (environment, ``settings.json``, ``apiKeyHelper``,
     Console login, Bedrock, Vertex), so ask it instead of inspecting only this process's environment.
     """
-    executable = os.environ.get("APPSEC_CLAUDE_EXECUTABLE") or "claude"
+    from runtime.analyst_host import claude_command
+
     try:
-        result = subprocess.run([executable, "auth", "status"], capture_output=True, timeout=10, check=False)
+        result = subprocess.run([*claude_command(), "auth", "status"], capture_output=True, timeout=10, check=False)
         status = json.loads(result.stdout[:8192])
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return False
@@ -86,9 +87,10 @@ _CLAUDE_BASE_URL = re.compile(r"ANTHROPIC_(?:[A-Z0-9_]+_)?BASE_URL")
 @functools.lru_cache(maxsize=1)
 def _claude_cli_provider() -> str | None:
     """The cloud provider the Claude CLI reports for its login, or nothing for Anthropic directly."""
-    executable = os.environ.get("APPSEC_CLAUDE_EXECUTABLE") or "claude"
+    from runtime.analyst_host import claude_command
+
     try:
-        result = subprocess.run([executable, "auth", "status"], capture_output=True, timeout=10, check=False)
+        result = subprocess.run([*claude_command(), "auth", "status"], capture_output=True, timeout=10, check=False)
         status = json.loads(result.stdout[:8192])
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None

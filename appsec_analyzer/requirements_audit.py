@@ -181,7 +181,7 @@ def audit_repository(
     _engine_imports()
     from requirements.requirements_gate import _PRIORITY_RANK, _is_gating
     from requirements.requirements_report import recompute_summary
-    from runtime.analyst_host import ClaudeCliTransport
+    from runtime.analyst_host import ClaudeCliTransport, claude_command
     from runtime.assessment_host import run_exchange
     from runtime.assessment_state import _real_directory
     from runtime.model_secrets import ModelSecretError
@@ -224,7 +224,12 @@ def audit_repository(
     results = []
     with tempfile.TemporaryDirectory(prefix="appsec-audit-host-") as temporary:
         factory = host_factory or (
-            lambda ceiling: ClaudeCliTransport(Path(temporary) / "work", model=model, max_budget_usd=ceiling)
+            lambda ceiling: ClaudeCliTransport(
+                Path(temporary) / "work",
+                model=model,
+                max_budget_usd=ceiling,
+                executable=claude_command(),
+            )
         )
         host = BudgetedHost(factory, budget)
         for start in range(0, len(selected), BATCH_SIZE):
