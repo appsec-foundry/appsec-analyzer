@@ -989,6 +989,8 @@ properties:
     $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/verdict
   run_statistics:
     $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/run_statistics
+  analysis_contributions:
+    $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/analysis_contributions
   cross_repo_dependencies:
     $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/cross_repo_dependencies
   meta_findings:

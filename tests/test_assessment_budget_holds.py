@@ -183,5 +183,8 @@ def test_a_held_job_writes_only_the_receipt_contract(tmp_path):
     jobs.budget.hold("open", 0.5, 3)
     assert jobs.execute(**kwargs, budget_group="open", **OPTIONAL) == {"result": "accepted"}
     receipt = json.loads(next(jobs.directory.glob("*.receipt.json")).read_text())
-    assert set(receipt) == set(json.loads(RECEIPT_SCHEMA.read_text())["required"])
+    schema = json.loads(RECEIPT_SCHEMA.read_text())
+    # Every required field is written, and nothing outside the declared properties
+    # (question_sha256 is optional only because older receipts predate it).
+    assert set(schema["required"]) <= set(receipt) <= set(schema["properties"])
     assert "hold" not in json.dumps(receipt)

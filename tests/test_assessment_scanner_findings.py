@@ -342,7 +342,7 @@ def test_a_high_confidence_architecture_anti_pattern_becomes_an_owned_scanner_fi
     assert architecture(result[owner[other.repository_id]]) == []
 
 
-def test_an_architecture_finding_names_its_rule_and_items_but_adds_no_verification_candidate(tmp_path):
+def test_an_architecture_finding_names_its_rule_and_items_and_is_a_verification_starting_point(tmp_path):
     from model import case_outcomes
     from model.case_candidates import _scanner_hits
 
@@ -351,8 +351,10 @@ def test_an_architecture_finding_names_its_rule_and_items_but_adds_no_verificati
     [threat] = architecture(threats)
     case_outcomes.annotate_threats([threat], case_outcomes.load_catalog())
     assert threat["rule_ids"] == ["ARCH-CORS-001"] and "TC-FRONT-01" in threat["test_case_ids"]
-    # Verification starting points stay the source and config hits.
-    assert _scanner_hits([threat]) == []
+    # The rule it names is a verification starting point at its anchor, as the source and config hits are.
+    assert [(hit["rule_id"], hit["file"], hit["line"]) for hit in _scanner_hits([threat])] == [
+        ("ARCH-CORS-001", "src/server.js", 2)
+    ]
     assert _scanner_hits([t for t in threats if t["source"] == "source-scan"])
 
 
