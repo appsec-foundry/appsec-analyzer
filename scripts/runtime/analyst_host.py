@@ -169,6 +169,7 @@ API_ERROR_CODES = frozenset(
     }
 )
 # The same classes by HTTP status, for output without the assistant message.
+_AUTH_STATUSES = frozenset({401, 403})
 _API_STATUS_CODES = {
     401: "authentication_failed",
     403: "authentication_failed",
@@ -195,7 +196,10 @@ FAILURE_REASONS = frozenset(
 )
 # What the operator has to do; a code without an entry needs no action of theirs.
 _FAILURE_HINTS = {
-    "authentication_failed": "the Claude Code login expired or is missing; sign in again with /login",
+    "authentication_failed": (
+        "the API rejected the credential (HTTP 401 or 403); renew the gateway token in ANTHROPIC_AUTH_TOKEN "
+        "or sign in again with /login"
+    ),
     "billing_error": "the Claude account has no usage left",
     "invalid_request": "the API rejected the request",
 }
@@ -698,6 +702,7 @@ def _communicate_events(
     result: list[bytes] = []
     api_error: list[str] = []
     resets_at: list[float] = []
+    credential_rejected = threading.Event()
 
     streamed = {"thinking_chars": 0, "output_chars": 0}
     thinking = [0]
@@ -732,6 +737,23 @@ def _communicate_events(
                     result[:] = [line]
                 if event.get("type") == "assistant" and event.get("error") in API_ERROR_CODES:
                     api_error[:] = [event["error"]]
+                if (
+                    event.get("type") == "system"
+                    and event.get("subtype") == "api_retry"
+                    and event.get("error_status") in _AUTH_STATUSES
+                ):
+                    # The host would retry a rejected credential for minutes; a repeat cannot make it valid.
+                    api_error[:] = ["authentication_failed"]
+                    result[:] = [
+                        json.dumps(
+                            {
+                                "is_error": True,
+                                "api_error": "authentication_failed",
+                                "api_error_status": event["error_status"],
+                            }
+                        ).encode()
+                    ]
+                    credential_rejected.set()
                 if event.get("type") == "rate_limit_event" and (reset := _rejected_reset(event)) is not None:
                     resets_at[:] = [reset]
                 if on_event is not None:
@@ -758,6 +780,8 @@ def _communicate_events(
                     raise HostTimeout(f"host call exceeded its thinking limit of {max_thinking_tokens:,} tokens")
                 if should_stop():
                     raise HostCancelled("job cancelled")
+                if credential_rejected.is_set():
+                    break
                 try:
                     proc.wait(timeout=min(POLL_SECONDS, remaining))
                     break

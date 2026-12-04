@@ -474,6 +474,27 @@ def test_a_refused_call_names_the_api_error_not_the_success_subtype(tmp_path, er
     assert (hint in message) if hint else "(" not in message
 
 
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_rejected_credential_ends_the_call_at_the_first_retry_instead_of_after_all_of_them(tmp_path, status):
+    retry = {"type": "system", "subtype": "api_retry", "attempt": 1, "error_status": status}
+    body = f"print(json.dumps({retry!r}), flush=True)\ntime.sleep(60)\n"
+    started = time.monotonic()
+    with pytest.raises(host.TransportError) as caught:
+        _streaming(tmp_path, body, tmp_path / "events.jsonl").invoke("s", "p", {}, 30, lambda: False)
+    assert time.monotonic() - started < 15
+    assert (caught.value.reason, caught.value.usd, caught.value.http_status) == ("authentication_failed", None, status)
+    assert "ANTHROPIC_AUTH_TOKEN" in str(caught.value) and "/login" in str(caught.value)
+
+
+def test_other_retried_statuses_still_wait_for_the_host_result(tmp_path):
+    retry = {"type": "system", "subtype": "api_retry", "attempt": 1, "error_status": 529}
+    body = (
+        f"print(json.dumps({retry!r}), flush=True)\nprint(json.dumps({{'type': 'result', **{REPLY!r}}}), flush=True)\n"
+    )
+    reply = _streaming(tmp_path, body, tmp_path / "events.jsonl").invoke("s", "p", {}, 30, lambda: False)
+    assert reply.payload == {"ok": True}
+
+
 def _window(status: str, resets_at: float) -> str:
     """The host's report on the subscription's usage window, sent before the refusal."""
     info = {"status": status, "resetsAt": resets_at, "rateLimitType": "five_hour", "overageStatus": "rejected"}
@@ -631,3 +652,11 @@ def test_reported_usage_keeps_only_models_with_complete_counters_and_a_valid_cos
     assert host._reported_usage({"modelUsage": {}}) is None
     assert host._reported_usage({}) is None
     assert host._reported_usage("not a result") is None
+
+
+@pytest.mark.parametrize("stderr", ["Not logged in · Please run /login", "Invalid API key"])
+def test_a_missing_or_invalid_key_without_a_result_is_an_authentication_failure(tmp_path, stderr):
+    body = f"sys.stderr.write({stderr!r})\nsys.exit(1)\n"
+    with pytest.raises(host.TransportError) as caught:
+        transport(tmp_path, body).invoke("s", "p", {}, 30, lambda: False)
+    assert caught.value.reason == "authentication_failed"
