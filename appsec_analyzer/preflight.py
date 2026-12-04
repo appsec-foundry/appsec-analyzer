@@ -237,7 +237,7 @@ def run(ns, *, api_profile=None, runtime=None):
 
 
 def _test_model(ns, *, api_profile, runtime):
-    from runtime.analyst_host import TransportError
+    from runtime.analyst_host import HostCancelled, HostTimeout, TransportError
 
     host = ns.run_profile["adapter"]
     settings = ns.run_profile["models"]["stride_analyzer"]
@@ -261,6 +261,13 @@ def _test_model(ns, *, api_profile, runtime):
         raise ValueError(
             f"Preflight generation test failed ({_reason(exc)}); check credentials, model access and limits"
         ) from None
+    except HostTimeout:
+        raise ValueError(
+            "Preflight generation test reached its time limit without an answer; "
+            "check the connection and provider status, then retry"
+        ) from None
+    except HostCancelled:
+        raise ValueError("Preflight generation test was cancelled before an answer arrived") from None
     if not _valid(reply):
         raise ValueError("Preflight generation test returned an invalid response")
     _say(ns, "Model test", "primary model generation passed", status="ok")

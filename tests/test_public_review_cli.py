@@ -531,3 +531,14 @@ def test_assistant_handoff_checks_paths_and_reports_before_launch(tmp_path, monk
     assert cli.main(["review", str(source), "--preview"]) == 2
     output = capsys.readouterr()
     assert secret not in output.out + output.err and "withheld" in output.err
+
+
+def test_review_names_why_a_result_directory_is_refused(tmp_path):
+    shared = _assessment(tmp_path)
+    shared.chmod(0o755)
+    with pytest.raises(review.ReviewError, match=r"private, completed.*mode 0700"):
+        review.review_assessment(str(shared))
+    empty = tmp_path / "empty"
+    empty.mkdir(mode=0o700)
+    with pytest.raises(review.ReviewError, match=r"private, completed.*no assessment was found"):
+        review.review_assessment(str(empty))

@@ -242,6 +242,7 @@ FAILURE_HINTS = {
     "stream_disconnected": "the selected CLI provider ended before completion; no answer was accepted",
     "tls_error": "the selected CLI provider could not verify its secure connection; check certificates",
     "model_unavailable": "check that the selected model is supported for this account and host",
+    "model_not_available": "the endpoint did not find the selected model; check the model name and the endpoint",
     "authentication_failed": (
         "the API rejected the credential; renew an external token such as ANTHROPIC_AUTH_TOKEN "
         "or sign in again (Claude, Codex CLI, or Copilot CLI)"

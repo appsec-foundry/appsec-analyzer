@@ -315,3 +315,23 @@ def test_a_known_value_inside_a_redaction_marker_is_left_alone():
     masked = guard.text(text, source=True)
     assert masked == 'password = "**** (5 chars)"\nother = "**** (5 chars)"\n'
     guard.require_clean(masked)
+
+
+def test_a_value_that_begins_with_a_redaction_marker_is_masked_whole():
+    # Source that quotes the marker itself, followed by more text, such as a
+    # test of the masking, once stopped every scan of the repository.
+    from runtime.multi_repo_scope import _masked_source
+
+    value = "[PEM PRIVATE KEY — REDACTED]\\\\r\\\\n{KEY_LINE}"
+    text = f"privateKey = '{value}'\nkept = '[PEM PRIVATE KEY — REDACTED]'\n"
+    masked = _masked_source(text)
+    assert masked == f"privateKey = '**** ({len(value)} chars)'\nkept = '[PEM PRIVATE KEY — REDACTED]'\n"
+    assert len(masked.splitlines()) == len(text.splitlines())
+
+    secrets = ModelSecrets()
+    secrets.learn(text)
+    cleaned = secrets.protect([text])[0]
+    assert value not in cleaned and "{KEY_LINE}" not in cleaned
+    # A plain marker elsewhere still stands for a removed value and is left alone.
+    assert cleaned.endswith("kept = '[PEM PRIVATE KEY — REDACTED]'\n")
+    secrets.require_clean(cleaned)

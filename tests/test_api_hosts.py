@@ -473,3 +473,23 @@ def test_a_bedrock_filter_or_guardrail_stop_is_named_a_refusal(fake_host, monkey
         api_hosts.ResponsesTransport(_profile(**_BEDROCK), 0.1).invoke("s", "source", {}, 5, lambda: False)
     assert (caught.value.reason, caught.value.refusal_category) == ("model_refusal", category)
     assert f"category: {category}" in str(caught.value) and "PRIVATE" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "status,reason", [(404, "model_not_available"), (413, "request_too_large"), (400, "invalid_request")]
+)
+def test_refused_request_statuses_are_named_and_stay_final(fake_host, monkeypatch, status, reason):
+    from runtime.multi_repo_discovery import FATAL_FAILURES
+
+    class Refused(_Connection):
+        def __init__(self, host, address, timeout):
+            super().__init__(host, address, timeout)
+            self.reply = _Reply(b"{}", status=status)
+
+    monkeypatch.setattr(api_hosts, "_PinnedHTTPS", Refused)
+    with pytest.raises(api_hosts.ApiTransportError) as error:
+        api_hosts.ResponsesTransport(_profile(), 0.1).invoke("s", "source", {}, 5, lambda: False)
+    assert error.value.reason == reason and error.value.http_status == status
+    # Accounting is unchanged: a sent call without a usable reply keeps its reservation.
+    assert error.value.usd is not None and error.value.usd > 0
+    assert reason in FATAL_FAILURES

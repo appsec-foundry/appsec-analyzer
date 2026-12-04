@@ -308,3 +308,12 @@ def test_export_accepts_a_parent_writable_only_by_the_users_private_group(tmp_pa
     with pytest.raises(ExportError, match="writable by other users"):
         export_assessment(str(source), str(parent / "second"), ("yaml",))
     assert not (parent / "second").exists()
+
+
+def test_export_names_a_missing_or_empty_assessment_directory(tmp_path):
+    with pytest.raises(ExportError, match="does not exist"):
+        export_assessment(str(tmp_path / "missing"), str(tmp_path / "export-a"), ("sarif",))
+    empty = tmp_path / "empty"
+    empty.mkdir(mode=0o700)
+    with pytest.raises(ExportError, match="no assessment was found"):
+        export_assessment(str(empty), str(tmp_path / "export-b"), ("sarif",))
