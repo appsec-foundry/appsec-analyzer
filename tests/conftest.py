@@ -30,6 +30,14 @@ def claude_cli_reports_subscription(monkeypatch):
 
 
 @pytest.fixture
+def output_dir(tmp_path: Path) -> Path:
+    """An empty assessment output directory (`docs/security` under a temp checkout)."""
+    out = tmp_path / "docs" / "security"
+    out.mkdir(parents=True)
+    return out
+
+
+@pytest.fixture
 def run_plugin_script():
     """Run one repository-owned engine script without a shell."""
 
