@@ -229,10 +229,12 @@ def test_family_only_tie_does_not_bind_an_unrelated_finding():
 def test_the_steps_own_cwe_wins_a_family_tie():
     """A finding carrying exactly the CWE the chain step declares IS the
     intended target and must still bind — juice-shop AC-T-002 step 1."""
+    # CWE-862/863 are context dependent: a finding binds only with the step's mechanism evidence
+    # (token.role), so every candidate carries it and the declared CWE decides the tie.
     findings = [
-        _finding("T-016", "CWE-862", "Discount Cap Bypass"),
-        _finding("T-009", "CWE-863", "Authorization trusts an unrefreshed role claim"),
-        _finding("T-050", "CWE-862", "Sensitive Routes Without Auth"),
+        _finding("T-016", "CWE-862", "Discount Cap Bypass reads token.role"),
+        _finding("T-009", "CWE-863", "Authorization trusts an unrefreshed token.role claim"),
+        _finding("T-050", "CWE-862", "Sensitive Routes Without Auth read token.role"),
     ]
     result = mac.match_step(_role_step(), findings)
     assert result["matched_finding_id"] == "T-009"
