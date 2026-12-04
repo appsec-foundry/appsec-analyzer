@@ -13,7 +13,12 @@ from urllib.parse import urlsplit, urlunsplit
 
 from appsec_analyzer import resource_root
 from appsec_analyzer.engine import initialize
-from appsec_analyzer.saved_assessment import IncompatibleStateError, load_assessment, validate_directory
+from appsec_analyzer.saved_assessment import (
+    IncompatibleStateError,
+    SavedAssessmentError,
+    load_assessment,
+    validate_directory,
+)
 
 ASSISTANTS = {"claude-cli": "claude", "codex-cli": "codex"}
 SESSION_TIMEOUT = 4 * 60 * 60
@@ -88,6 +93,11 @@ def _load(assessment: str):
             "review requires a private, completed assessment with unchanged valid artifacts; "
             "its state file is not valid for this Analyzer version; "
             "if a newer Analyzer created the result, update the installed Analyzer (README, Install)" + _offer_update()
+        ) from None
+    except SavedAssessmentError as exc:
+        # The same fixed reasons export reports; they name no artifact content.
+        raise ReviewError(
+            f"review requires a private, completed assessment with unchanged valid artifacts; {exc}"
         ) from None
     except Exception:
         raise ReviewError(

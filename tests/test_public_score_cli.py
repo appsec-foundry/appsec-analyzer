@@ -820,3 +820,43 @@ def test_sigterm_unwinds_like_ctrl_c_so_temporary_files_are_removed():
             finally:
                 cleaned.append(True)
     assert cleaned and signal.getsignal(signal.SIGTERM) == previous
+
+
+MARKER_SOURCE = "privateKey = '[PEM PRIVATE KEY — REDACTED]\\\\r\\\\n{KEY_LINE}'\n"
+
+
+def test_score_and_scan_read_source_that_quotes_a_redaction_marker(repo, tmp_path):
+    # Such a line once stopped both commands before any scanner ran.
+    (repo / "masking_test.py").write_text(MARKER_SOURCE)
+    _git(repo, "add", ".")
+    _git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "marker")
+    scored = subprocess.run(
+        [sys.executable, "-m", "appsec_analyzer.cli", "score", str(repo), "--json"],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert scored.returncode in (0, 2), scored.stderr
+    _validate(json.loads(scored.stdout))
+    output = tmp_path / "scan"
+    output.mkdir(mode=0o700)
+    scanned = subprocess.run(
+        [sys.executable, "-m", "appsec_analyzer.cli", "scan-sources", "--repo", str(repo), "--output", str(output)],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert scanned.returncode == 0, scanned.stderr
+
+
+def test_score_names_source_it_cannot_mask_without_details(repo, monkeypatch, capsys):
+    from runtime.model_secrets import ModelSecretError
+
+    def unmaskable(*args, **kwargs):
+        raise ModelSecretError()
+
+    monkeypatch.setattr(scoring, "admit", unmaskable)
+    assert cli.main(["score", str(repo), "--json"]) == 1
+    output = capsys.readouterr()
+    assert not output.out and "could not be checked for secrets" in output.err
+    assert "Model input" not in output.err and "Traceback" not in output.err

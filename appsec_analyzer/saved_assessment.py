@@ -31,7 +31,10 @@ def validate_directory(path: Path, *, private: bool = True) -> None:
     try:
         check_ancestors(path)
     except LocationError as exc:
-        raise SavedAssessmentError(f"export {exc}") from None
+        from appsec_analyzer.terminal import field
+
+        # The reason names a directory, which another account may have chosen.
+        raise SavedAssessmentError(f"directory refused: {field(exc)}") from None
     info = path.stat()
     if private and (info.st_uid != os.getuid() or info.st_mode & 0o077):
         raise SavedAssessmentError("assessment and export directories must be owned by you and private (mode 0700)")
@@ -42,7 +45,15 @@ def load_assessment(source: Path) -> tuple[bytes, dict, dict[str, bytes], str]:
     from validators.secret_scan import scan_text
     from validators.validate_intermediate import validate_threat_model_output
 
+    if not source.is_dir():
+        raise SavedAssessmentError(
+            "the assessment directory does not exist; select the output directory of an assessment"
+        )
     validate_directory(source)
+    if not os.path.lexists(source / STATE_NAME):
+        raise SavedAssessmentError(
+            "no assessment was found in this directory; select the output directory of a completed assessment"
+        )
     state_body = read_bounded(source / STATE_NAME, MAX_STATE_BYTES)
     state = json.loads(state_body)
     if not Draft202012Validator(json.loads(SCHEMA.read_text())).is_valid(state):

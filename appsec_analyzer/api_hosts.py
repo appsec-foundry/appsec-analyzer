@@ -501,6 +501,11 @@ class ResponsesTransport:
             raise ApiTransportError("rate_limit", retry_after_s=retry_after, http_status=status, usd=0.0)
         if status >= 500:
             raise ApiTransportError("server_error", http_status=status, usd=unknown)
+        # Named for what they say; both stay final, like every other refused request.
+        if status == 404:
+            raise ApiTransportError("model_not_available", http_status=status, usd=unknown)
+        if status == 413:
+            raise ApiTransportError("request_too_large", http_status=status, usd=unknown)
         if status != 200:
             raise ApiTransportError("invalid_request", http_status=status, usd=unknown)
         # Keep token exhaustion distinct from malformed structured output.

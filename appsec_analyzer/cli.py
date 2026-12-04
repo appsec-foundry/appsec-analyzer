@@ -932,15 +932,23 @@ def _capabilities() -> dict:
 
 def _scan(ns: argparse.Namespace) -> int:
     _engine_imports()
+    from runtime.model_secrets import ModelSecretError
     from runtime.remote_repositories import checkout_arguments
 
     selected = [part for repo in ns.repo for part in ("--repo", repo)]
     if ns.output:
         selected += ["--output", ns.output]
-    with checkout_arguments(selected) as local_args:
-        local = argparse.Namespace(**vars(ns))
-        local.repo = [local_args[i + 1] for i, item in enumerate(local_args[:-1]) if item == "--repo"]
-        return _scan_local(local)
+    try:
+        with checkout_arguments(selected) as local_args:
+            local = argparse.Namespace(**vars(ns))
+            local.repo = [local_args[i + 1] for i, item in enumerate(local_args[:-1]) if item == "--repo"]
+            return _scan_local(local)
+    except ModelSecretError:
+        # The scan makes no model call; its scanners read only masked source.
+        raise ValueError(
+            "source scan stopped: a source file could not be checked for secrets, and Analyzer scans no source "
+            "it cannot mask. Update Analyzer and retry; if it persists, report it as a defect."
+        ) from None
 
 
 @contextmanager
@@ -1108,7 +1116,8 @@ def _scan_local(ns: argparse.Namespace) -> int:
             records = []
             for name, document in zip(SIDECARS, documents, strict=True):
                 if list(validator.iter_errors(document)) or "parse_error" in document:
-                    raise ValueError("a deterministic scanner produced an invalid sidecar")
+                    scanner = name.removeprefix(".").removesuffix("-findings.json")
+                    raise ValueError(f"the {scanner} scanner produced an invalid sidecar; no scan result was written")
                 for finding in document["findings"]:
                     path = finding["file"]
                     if path not in view.files or type(finding.get("line")) is not int or finding["line"] < 1:
@@ -1567,12 +1576,18 @@ def _assess(ns: argparse.Namespace) -> int:
         return assess_main(request, run_profile=ns.run_profile)
 
 
+# The most of the progress feed a `progress` call reads; the bound keeps the read finite.
+PROGRESS_FEED_BYTES = 16 * 1024 * 1024
+
+
 def _state(ns: argparse.Namespace) -> tuple[Path, dict]:
     _engine_imports()
     from runtime.assessment_state import STATE_NAME, _read_state, _real_directory
 
     output = Path(ns.output).absolute()
     _real_directory(output)
+    if not os.path.lexists(output / STATE_NAME):
+        raise ValueError("no assessment was found in this directory; select the output directory of an assessment")
     state = _read_state(output / STATE_NAME)
     if state["status"] == "running":
         from runtime import acquire_lock
@@ -1600,12 +1615,17 @@ def _inspect(ns: argparse.Namespace) -> int:
         from runtime.assessment_state import PROGRESS_NAME
 
         feed = output / PROGRESS_NAME
-        data = _bounded_file(feed, 1_048_576) if os.path.lexists(feed) else b""
+        data = _bounded_file(feed, PROGRESS_FEED_BYTES) if os.path.lexists(feed) else b""
         if ns.after < 0:
             raise ValueError("progress cursor must be nonnegative")
-        lines = data.splitlines()
+        # Only complete lines count: the run may be writing the last one, or it ended while
+        # writing it. The cursor then still points at that event for the next read.
+        lines = data[: data.rfind(b"\n") + 1].splitlines()
         start = max(min(ns.after, len(lines)), len(lines) - 100)
-        entries = [json.loads(line) for line in lines[start:]]
+        try:
+            entries = [json.loads(line) for line in lines[start:]]
+        except ValueError:
+            raise ValueError("assessment progress contains an unreadable event") from None
         if any(not isinstance(row, dict) for row in entries):
             raise ValueError("assessment progress contains a non-object event")
         document = {

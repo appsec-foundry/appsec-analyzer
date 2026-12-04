@@ -847,3 +847,42 @@ def test_status_of_a_killed_run_is_interrupted_while_a_live_run_stays_running(tm
 
     acquire_lock._write_lock(output / ".appsec-lock", os.getpid(), now, "assessment-" + "a" * 32, acquired_ts=now)
     assert json.loads(_run("status", output).stdout)["assessment_status"] == "running"
+
+
+def test_progress_skips_an_event_still_being_written_and_returns_it_later(tmp_path):
+    output = tmp_path / "out"
+    _state(output)
+    feed = output / ".assessment-progress.jsonl"
+    whole = json.dumps({"event": "warning", "detail": "second"}) + "\n"
+    feed.write_text(json.dumps({"event": "warning", "detail": "first"}) + "\n" + whole[:10])
+    result = _run("progress", output)
+    assert result.returncode == 0, result.stderr
+    body = json.loads(result.stdout)
+    # The cursor stays before the unfinished event, so the next read returns it.
+    assert [row["detail"] for row in body["events"]] == ["first"] and body["next_offset"] == 1
+    feed.write_text(json.dumps({"event": "warning", "detail": "first"}) + "\n" + whole)
+    later = subprocess.run(
+        [sys.executable, "-m", "appsec_analyzer.cli", "progress", "--output", str(output), "--after", "1"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert [row["detail"] for row in json.loads(later.stdout)["events"]] == ["second"]
+
+
+def test_progress_still_refuses_a_damaged_event_before_the_last_line(tmp_path):
+    output = tmp_path / "out"
+    _state(output)
+    (output / ".assessment-progress.jsonl").write_text('{"event": "warn\n{"event": "warning"}\n')
+    result = _run("progress", output)
+    assert result.returncode == 2 and result.stdout == ""
+    assert "unreadable event" in result.stderr
+
+
+def test_commands_name_a_directory_without_an_assessment(tmp_path):
+    output = tmp_path / "empty"
+    output.mkdir(mode=0o700)
+    for command in ("status", "progress", "stop", "results"):
+        result = _run(command, output)
+        assert result.returncode == 2 and result.stdout == ""
+        assert "no assessment was found in this directory" in result.stderr

@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - A run with the Claude CLI now stops within seconds when the API rejects the credential (HTTP 401 or 403), instead of after about three minutes of host retries. The message names an expired `ANTHROPIC_AUTH_TOKEN` as a possible cause.
 - An assessment no longer stops with "Model input could not be checked for secrets" when the repository contains a short password that is also a word in Analyzer's own instructions, such as `object` or `complete`. Short known values are masked as whole words only, so `admin` no longer masks part of `administrator`.
+- `score`, `scan-sources` and `assess` no longer stop when source code quotes one of Analyzer's redaction markers followed by more text, as a test of secret masking does. The whole quoted value is now masked.
+- `progress` no longer fails while the run is writing an event, or after a run ended while writing one; it returns that event on the next call.
 - When a model declines a request under its usage policy, for example by a cyber safeguard, the run reports `model_refusal` with the provider's category and advises choosing another model or narrowing the scope, instead of an unnamed host error or an invalid answer. Analyzer no longer repeats a declined call, and it shows when the Claude CLI's fallback model answered instead. This covers the Claude CLI, OpenAI Responses and Bedrock; Codex CLI and Copilot CLI refusals are not yet recognized.
 
 ## 0.1.0 (2026-11-28)

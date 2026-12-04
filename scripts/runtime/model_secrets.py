@@ -24,6 +24,7 @@ MAX_VALUE_BYTES = 256 * 1024
 WHOLE_TOKEN_BELOW = 16
 # Text that already stands for a removed value; a known value inside it is no copy.
 _MARKERS = r"\[REDACTED(?: secret value)?\]|\[PEM PRIVATE KEY — REDACTED\]|\*+ \(\d+ chars\)"
+_MARKER = re.compile(_MARKERS)
 # A credential name ends in a keyword that starts the name, follows "_" or "-",
 # or starts a camelCase part such as ``dbPassword`` or ``adminApiKey``.
 _CAMEL_CASE_PART = r"(?-i:(?<=[a-z0-9])(?=[A-Z]))"
@@ -248,21 +249,33 @@ class ModelSecrets:
 
     @cached_property
     def pattern(self):
-        """Known values, after the redaction markers so that a value inside a marker is left alone."""
+        """Known values, after the redaction markers so that a value inside a marker is left alone.
+
+        A known value that begins with a marker and continues past it comes first: behind
+        the marker it could never be replaced, so the check could never finish.
+        """
         if self.values:
             ordered = sorted(self.values, key=lambda value: (-len(value), value))
-            return re.compile(f"(?P<marker>{_MARKERS})|(?P<value>" + "|".join(map(self._piece, ordered)) + ")")
+            leading = [value for value in ordered if (start := _MARKER.match(value)) and start.end() < len(value)]
+            lead = "(?P<lead>" + "|".join(map(self._piece, leading)) + ")|" if leading else ""
+            return re.compile(lead + f"(?P<marker>{_MARKERS})|(?P<value>" + "|".join(map(self._piece, ordered)) + ")")
         return None
 
+    @staticmethod
+    def _value(match: re.Match) -> str | None:
+        """The known value a match of `pattern` found; None for a redaction marker."""
+        lead = match.groupdict().get("lead")
+        return lead if lead is not None else match["value"]
+
     def _found(self, text: str) -> bool:
-        return self.pattern is not None and any(m["value"] is not None for m in self.pattern.finditer(text))
+        return self.pattern is not None and any(self._value(m) is not None for m in self.pattern.finditer(text))
 
     def _counts(self, text: str) -> dict[str, int]:
         counts: dict[str, int] = {}
         if self.pattern is not None:
             for m in self.pattern.finditer(text):
-                if m["value"] is not None:
-                    counts[m["value"]] = counts.get(m["value"], 0) + 1
+                if (value := self._value(m)) is not None:
+                    counts[value] = counts.get(value, 0) + 1
         return counts
 
     def trusted(self) -> ModelSecrets:
@@ -294,7 +307,7 @@ class ModelSecrets:
             return value
 
         def replacement(match):
-            raw = match["value"]
+            raw = self._value(match)
             if raw is None:
                 return match[0]
             marker = REDACTED
