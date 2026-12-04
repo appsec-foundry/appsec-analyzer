@@ -129,6 +129,16 @@ A directory counts as without Git when it lies in no Git repository and has no `
 - **Report:** The report names the source as a directory without Git and shows no commit.
 - **Limits:** The limits for checkouts apply: 20,000 files and 64 MiB of captured source.
 
+### Git URLs
+
+`assess` also accepts HTTPS and SSH Git URLs. Analyzer clones the repository and analyzes only that copy. For private repositories, see [Git repository access](configuration.md#git-repository-access).
+
+- **Result directory:** `--output` is required.
+- **What is cloned:** Only the latest commit of the default branch, without Git history. You cannot choose another branch, tag, or commit. To assess one, clone it yourself and pass the local checkout to `--repo`.
+- **Temporary copy:** The clone goes into a private temporary directory and is removed after the run. After a hard stop the clone stays. The next run with the same URL and output directory then stops and names the directory to remove.
+- **Which commit:** In the console, the `Checkout` row under `Pre-run checks` shows the cloned commit. The report names the commit and the URL.
+- **Continuing a run:** `--resume` clones the repository again. If the default branch has changed by then, the run starts over and repeats every model step. For a repository that changes often, clone it yourself and assess the local checkout, so that a paused run can continue.
+
 ### Rate limits and connection failures
 
 Provider rate limits, connection failures and server errors pause all new model calls together. Calls already running may finish. After the wait and those calls have settled, one pending model call checks recovery before the other workers restart. This uses an existing job, without an extra test call. Failures without a charge allow up to three shared retries, after 15, 60, and 180 seconds or the provider's valid `Retry-After` delay. Concurrent failures share that allowance and can exhaust it sooner. Calls that incurred a charge have stricter limits. CLI providers that give no reset information use the default delays.

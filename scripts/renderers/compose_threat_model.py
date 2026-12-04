@@ -13664,7 +13664,9 @@ def _examined_code(meta: dict) -> str:
     source = sources[0] if sources else {"head": git.get("commit_sha")}
     if not source.get("head"):
         return ""
-    return state(source) + (f" on `{git['branch']}`" if git.get("branch") else "")
+    # A checkout without a branch, such as a cloned Git URL, records `HEAD` or `unknown`: the commit alone names it.
+    branch = git.get("branch")
+    return state(source) + (f" on `{branch}`" if branch and branch not in ("HEAD", "unknown") else "")
 
 
 def _stage_tables(stage_rows: list[dict]) -> list[str]:

@@ -794,6 +794,12 @@ class TestRenderAppendixRunStatistics:
     def test_the_code_row_describes_each_selected_checkout(self, sources, expected):
         assert compose._examined_code({"source_repositories": sources}) == expected
 
+    @pytest.mark.parametrize("branch", ["unknown", "HEAD"])
+    def test_a_checkout_without_a_branch_shows_only_its_commit(self, branch):
+        # A Git URL is cloned without a branch; the commit alone names the examined code.
+        meta = {"source_repositories": [{"label": "api", "head": "1234567890ab"}], "git": {"branch": branch}}
+        assert compose._examined_code(meta) == "`123456789`"
+
     def test_a_run_without_recorded_code_has_no_code_row(self, tmp_path):
         assert "| Code |" not in compose._render_appendix_run_statistics(_bare_ctx(tmp_path, {"meta": {}}), None, {})
 
