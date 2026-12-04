@@ -4964,6 +4964,15 @@ def assess_repositories(
             scope = replace(scope, platform_token_env=ns.platform_token_env)
     except ScopeError as exc:
         raise CallError(f"repository selection rejected: {exc}") from exc
+    for repository, row in zip(
+        sorted(scope.repositories, key=lambda r: r.repository_id),
+        sorted(scope.inventory()["repositories"], key=lambda r: r["repository_id"]),
+    ):
+        if not repository.files:
+            raise CallError(
+                f"{row['label']} has no source files to analyze: the directory is empty, or every file is "
+                "excluded (.gitignore, binary, too large, or secret-named)"
+            )
     # Before the run holds its output: a stopped start leaves nothing to resume.
     if _repository_link_check_applies(ns, scope):
         link_row = _assessment_repository_links(ns, scope, console, say, progress=progress)
