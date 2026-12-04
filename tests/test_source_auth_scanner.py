@@ -1473,7 +1473,7 @@ def test_no_sidecar_is_non_fatal(tmp_path: Path) -> None:
 
 def test_controller_invokes_scanner_in_deterministic_render() -> None:
     text = CONTROLLER.read_text(encoding="utf-8")
-    start = text.index("def _assessment_render(")
+    start = text.index("def _assessment_prepare_render(")
     block = text[start : text.index("\ndef ", start + 1)]
     assert "analyzers/source_auth_scanner.py" in block, (
         "the controller must invoke analyzers/source_auth_scanner.py in the deterministic "

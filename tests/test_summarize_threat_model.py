@@ -527,7 +527,7 @@ def test_cli_against_repo_fixture():
 # ---------------------------------------------------------------------------
 
 
-def test_render_text_names_the_ask_and_review_lanes(tmp_path):
+def test_render_text_names_the_ask_lane_and_the_next_step(tmp_path):
     """The overview is the FIXED fact set; questions needing an arbitrary subset
     belong to ask-security-assessment. Skill routing between the two is description-
     based and imperfect, so the rendered block names the other lanes itself —
@@ -541,7 +541,7 @@ def test_render_text_names_the_ask_and_review_lanes(tmp_path):
     out = stm.render_text(summary, None, show_all=False)
 
     assert "/appsec-advisor:ask-security-assessment" in out, "overview must point at the Q&A lane"
-    assert "/appsec-advisor:triage-security-assessment" in out, "overview must point at the triage lane"
+    assert "Act        on the findings" in out, "overview must say what to do with the findings"
     # Near the top, not at the foot: a reader whose question this block cannot
     # answer must see the other lane before scrolling 40 lines of numbers — and
     # a trailing pointer is the line the invoking agent trims first.
