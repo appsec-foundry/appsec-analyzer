@@ -550,7 +550,7 @@ class AssessmentScope:
             for content in repo.files.values():
                 secrets.learn(content.decode("utf-8"))
         # Parallel roles and correction turns share discoveries only inside this admission.
-        self._exchange_secrets.add(secrets.values)
+        self._exchange_secrets.merge(secrets)
         return self._exchange_secrets
 
     def inventory(self) -> dict:

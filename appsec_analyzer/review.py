@@ -139,7 +139,10 @@ def _prompt(path: Path, state: dict, files: dict, stem: str) -> str:
     try:
         reports = [files[name].decode("utf-8") for name in (stem + ".md", stem + ".yaml") if name in files]
         guard = ModelSecrets.configured()
-        guard.require_clean([yaml.safe_load(files[stem + ".yaml"]), context, instructions, *reports])
+        guard.require_clean([yaml.safe_load(files[stem + ".yaml"]), context, *reports])
+        # The bundled skill is Analyzer's own text: a short value from the reports
+        # that it happens to contain is no disclosure (see ModelSecrets.trusted).
+        guard.require_trusted(instructions)
     except (UnicodeError, ModelSecretError):
         raise ReviewError("Review handoff withheld because its material could not be cleared of secrets") from None
     return (

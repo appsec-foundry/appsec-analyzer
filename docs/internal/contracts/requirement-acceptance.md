@@ -414,6 +414,8 @@ Apply the same protection across providers and model-backed commands, including 
 
 Remove or replace detected secret values completely. If the content cannot be checked safely, stop the affected call before transmission and give a diagnostic without the value. Provider authentication remains outside model input. A separately launched interactive assistant controls its own subsequent exchanges.
 
+Check Analyzer's own instructions, schemas and prompt framing for provider credentials, for long known values and for values detected in that text itself. A short value learned from analyzed data does not stop a call because Analyzer's own text happens to contain the same word. In data, mask a short learned value wherever it stands as a whole token. Mask a credential, a long value, or a value detected inside a longer token wherever it occurs.
+
 Offline tests inspect what a provider would receive using synthetic secrets, including repeated values and an unsuccessful check. Arbitrary free text can contain credentials without a recognizable format. Detection covers known values and the supported credential patterns.
 
 ## REQ-033: Explain what leaves the machine
