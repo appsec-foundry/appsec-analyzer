@@ -4280,10 +4280,14 @@ def _record_failed_steps(model_path: Path, receipts: list[str]) -> None:
     steps = sorted({r.split(":", 1)[0] for r in receipts if r.endswith(BEST_EFFORT_FAILURE)})
     if not steps:
         return
+    from model.enrichment_pass import EnrichmentContinuation
+
     model = yaml.safe_load(model_path.read_text(encoding="utf-8"))
+    continuation = EnrichmentContinuation(model)
     rows = [row for row in model["meta"].get("unanalysed_source") or [] if row["reason"] != "failed-step"]
     rows.append({"reason": "failed-step", "files": len(steps), "examples": steps[:10]})
     model["meta"]["unanalysed_source"] = rows
+    continuation.refresh(model)
     atomic_write_text(model_path, yaml.safe_dump(model, sort_keys=False, allow_unicode=True))
 
 

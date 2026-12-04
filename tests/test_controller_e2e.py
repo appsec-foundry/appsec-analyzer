@@ -95,7 +95,7 @@ def test_a_login_failure_stops_with_its_reason_and_publishes_nothing(tmp_path):
     argv, env, out, state = _system(tmp_path, ("solo",), faults="*:auth:99")
     result = _headless(argv, env)
     assert result.returncode != 0
-    assert "authentication_failed" in result.stderr and "/login" in result.stderr
+    assert "authentication_failed" in result.stderr and "sign in again" in result.stderr
     assert "Traceback" not in result.stderr
     assert not (out / "appsec-assessment.md").exists()
     # A login failure is never retried.
@@ -134,7 +134,9 @@ def test_transient_api_failures_are_retried_and_the_run_completes(tmp_path, in_p
     planned = sum(int(entry.rsplit(":", 1)[1]) for entry in faults.split(","))
     assert sum(1 for call in _calls(state) if call["fault"]) == planned
     # The published run names its repeated calls.
-    assert any(f"{planned} model call(s) were repeated" in warning for warning in outcome["warnings"])
+    assert any(
+        f"{controller._count_noun(planned, 'model call')} repeated" in warning for warning in outcome["warnings"]
+    )
 
 
 def test_a_text_answer_is_paid_for_again_only_once(tmp_path, in_process):

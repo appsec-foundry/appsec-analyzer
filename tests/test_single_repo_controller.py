@@ -240,8 +240,8 @@ def test_dialog_answers_reach_the_checkout_context_without_a_session_run(tmp_pat
     # The dialog belongs to this skill and names only the launch helpers' own save command.
     instructions = Path(action["instruction_file"])
     assert instructions.parent == controller.PLUGIN_ROOT / "skills" / "appsec-analyzer"
-    commands = set(re.findall(r"orchestration_controller\.py\" ([a-z-]+)", instructions.read_text()))
-    assert commands == {"assess-context-save"}
+    commands = set(re.findall(r"appsec-analyzer assessment-entry ([a-z-]+)", instructions.read_text()))
+    assert commands == {"context-save"}
     _answer(output)
     saved = controller.assess_context_save(
         str(root), context_answer="answered", impact_choice=None, use_case_choice="confirmed"
@@ -284,9 +284,31 @@ def test_a_linked_report_directory_is_refused_before_any_write(tmp_path, monkeyp
     assert not any(elsewhere.iterdir())
 
 
-def _running(reports, pid, *, run_id="assessment-0123", age=0):
+RUN_ID = "assessment-" + "0" * 32
+
+
+def _state(status, run_id=RUN_ID):
+    """A state document that satisfies the state schema."""
+    return {
+        "schema_version": 1,
+        "run_id": run_id,
+        "identity": {
+            "scope_sha256": "a" * 64,
+            "configuration_sha256": "b" * 64,
+            "runtime_sha256": "c" * 64,
+            "limits": {"max_usd": 10, "call_usd": 1, "max_calls": 10, "timeout_s": 60},
+        },
+        "started_at": 1,
+        "expires_at": 2,
+        "status": status,
+        "accounting": {"calls": 0, "spent_usd": 0, "unavailable": False},
+        "deliverables": {},
+    }
+
+
+def _running(reports, pid, *, run_id=RUN_ID, age=0):
     reports.mkdir(parents=True, exist_ok=True)
-    (reports / ".assessment-state.json").write_text(json.dumps({"status": "running", "run_id": run_id}))
+    (reports / ".assessment-state.json").write_text(json.dumps(_state("running", run_id)))
     controller.acquire_lock._write_lock(reports / ".appsec-lock", pid, int(time.time()) - age, run_id)
 
 
@@ -297,7 +319,7 @@ def test_stop_signals_only_the_running_controller_assessment(tmp_path):
         _running(reports, target.pid)
         assert controller.assess_stop(reports)["action"] == "stopping"
         assert target.wait(timeout=10) == -signal.SIGTERM
-        assert (reports / ".assessment-stop").read_text() == "assessment-0123\n"
+        assert (reports / ".assessment-stop").read_text() == RUN_ID + "\n"
     finally:
         target.kill()
 
@@ -310,7 +332,7 @@ def test_stop_reaches_a_run_whose_process_it_cannot_see(tmp_path):
     _running(reports, gone.pid)
     action = controller.assess_stop(reports)
     assert action["action"] == "stopping" and "next checkpoint" in action["reason"]
-    assert (reports / ".assessment-stop").read_text() == "assessment-0123\n"
+    assert (reports / ".assessment-stop").read_text() == RUN_ID + "\n"
 
 
 @pytest.mark.parametrize("planted", ["stale", "foreign-run", "finished"])
@@ -322,9 +344,7 @@ def test_stop_never_signals_through_a_stale_or_planted_lock(tmp_path, planted):
         if planted == "foreign-run":
             controller.acquire_lock._write_lock(reports / ".appsec-lock", target.pid, int(time.time()), "other")
         if planted == "finished":
-            (reports / ".assessment-state.json").write_text(
-                json.dumps({"status": "complete", "run_id": "assessment-0123"})
-            )
+            (reports / ".assessment-state.json").write_text(json.dumps(_state("complete")))
         with pytest.raises(controller.CallError):
             controller.assess_stop(reports)
         assert target.poll() is None
@@ -557,10 +577,10 @@ def test_a_destination_another_process_could_redirect_is_refused(tmp_path, monke
     checkout(tmp_path / "solo")
     (tmp_path / "data").mkdir()
     (tmp_path / "elsewhere").mkdir()
-    (tmp_path / "data" / "appsec-advisor").symlink_to(tmp_path / "elsewhere")
+    (tmp_path / "data" / "appsec-analyzer").symlink_to(tmp_path / "elsewhere")
     with pytest.raises(controller.CallError, match="not private"):
         _destination(["--repo", str(tmp_path / "solo")])
-    group = tmp_path / "data2" / "appsec-advisor"
+    group = tmp_path / "data2" / "appsec-analyzer"
     group.mkdir(parents=True, mode=0o755)
     group.chmod(0o755)
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data2"))
@@ -570,7 +590,7 @@ def test_a_destination_another_process_could_redirect_is_refused(tmp_path, monke
 
 def test_the_run_creates_files_for_its_owner_only_and_restores_the_umask(monkeypatch):
     seen = []
-    monkeypatch.setattr(controller, "_assess_main", lambda argv: seen.append(os.umask(0o077)) or 0)
+    monkeypatch.setattr(controller, "_assess_main", lambda argv, **options: seen.append(os.umask(0o077)) or 0)
     before = os.umask(0o022)
     try:
         assert controller.assess_main([]) == 0
