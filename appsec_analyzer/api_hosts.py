@@ -27,7 +27,7 @@ from appsec_analyzer import resource_root
 _scripts = str(resource_root() / "scripts")
 if _scripts not in sys.path:
     sys.path.insert(0, _scripts)
-from runtime.analyst_host import HostCancelled, HostReply, TransportError
+from runtime.analyst_host import HostCancelled, HostReply, TransportError, refusal_hint
 
 MAX_REPLY_BYTES = 1_048_576
 MAX_REQUEST_BYTES = 1_048_576
@@ -62,6 +62,10 @@ def _json(data):
     return json.loads(data, object_pairs_hook=unique, parse_constant=invalid, parse_float=finite)
 
 
+# Bedrock stop reasons for a reply its content filter or a guardrail withheld.
+_BEDROCK_REFUSALS = {"content_filtered": "content_filter", "guardrail_intervened": "guardrail"}
+
+
 class ApiTransportError(TransportError):
     """A failed API call; ``usd`` is its cost when known, and None leaves the budget to charge its reservation."""
 
@@ -72,8 +76,17 @@ class ApiTransportError(TransportError):
         retry_after_s: float | None = None,
         http_status: int | None = None,
         usd: float | None = None,
+        refusal_category: str | None = None,
     ):
-        super().__init__(reason, reason=reason, usd=usd, retry_after_s=retry_after_s, http_status=http_status)
+        message = reason if reason != "model_refusal" else f"{reason} ({refusal_hint(refusal_category)})"
+        super().__init__(
+            message,
+            reason=reason,
+            usd=usd,
+            retry_after_s=retry_after_s,
+            http_status=http_status,
+            refusal_category=refusal_category,
+        )
 
 
 def _retry_after(value: object) -> float | None:
@@ -510,6 +523,12 @@ class ResponsesTransport:
             if type(response) is not dict:
                 raise ValueError("response is not an object")
             if self.profile.kind == "bedrock":
+                if response.get("stopReason") in _BEDROCK_REFUSALS:
+                    raise ApiTransportError(
+                        "model_refusal",
+                        usd=self._reply_cost(response, input_bound, metadata, unknown),
+                        refusal_category=_BEDROCK_REFUSALS[response["stopReason"]],
+                    )
                 if response.get("stopReason") == "max_tokens":
                     raise ApiTransportError(
                         "output_token_limit", usd=self._reply_cost(response, input_bound, metadata, unknown)
@@ -549,8 +568,11 @@ class ResponsesTransport:
                 for part in item.get("content", [])
                 if type(part) is dict
             ]
+            if any(part.get("type") == "refusal" for part in content):
+                # The refusal text is model prose and is never shown; only the code is.
+                raise ApiTransportError("model_refusal", usd=measured, refusal_category="unspecified")
             if len(content) != 1 or content[0].get("type") != "output_text":
-                raise ValueError("refusal or ambiguous output")
+                raise ValueError("ambiguous output")
             wire = _json(content[0]["text"])
             if type(wire) is not dict or set(wire) != {"payload_json"} or type(wire["payload_json"]) is not str:
                 raise ValueError("wire schema mismatch")

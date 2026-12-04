@@ -2066,7 +2066,11 @@ class _AssessmentConsole:
         label = self.ROLE_LABELS.get(role, (role or "").replace("_", " "))
         who = context + (f"{label} [{model}]: " if role and model else (f"{label}: " if role else ""))
         call_key = identity + "|" + (role or "") + "|" + (model or "")
-        if "no model activity" in text or text.startswith(("model call stopped", "host connection interrupted")):
+        if (
+            "no model activity" in text
+            or "declined the request under its usage policy" in text
+            or text.startswith(("model call stopped", "host connection interrupted"))
+        ):
             self.record("⚠", f"{who}{text}")
             return
         if "no progress update for" in text or "intermediate activity is unavailable" in text:

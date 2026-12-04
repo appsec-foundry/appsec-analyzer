@@ -118,12 +118,19 @@ def test_gateway_route_and_destination_are_explicit(fake_host):
 
 def test_refusal_missing_usage_and_malformed_wire_fail_closed(fake_host, monkeypatch):
     scenarios = [
-        _response({}, status="incomplete"),
-        _response({}, usage={}),
-        _response({}, output=[{"type": "message", "content": [{"type": "refusal", "refusal": "no"}]}]),
-        _response({}, output=[{"type": "message", "content": [{"type": "output_text", "text": "{}"}]}]),
+        (_response({}, status="incomplete"), "invalid_response"),
+        (_response({}, usage={}), "invalid_response"),
+        # A declined answer still fails closed, under its own code.
+        (
+            _response({}, output=[{"type": "message", "content": [{"type": "refusal", "refusal": "no"}]}]),
+            "model_refusal",
+        ),
+        (
+            _response({}, output=[{"type": "message", "content": [{"type": "output_text", "text": "{}"}]}]),
+            "invalid_response",
+        ),
     ]
-    for payload in scenarios:
+    for payload, reason in scenarios:
 
         class Bad(_Connection):
             def __init__(self, host, address, timeout):
@@ -131,8 +138,9 @@ def test_refusal_missing_usage_and_malformed_wire_fail_closed(fake_host, monkeyp
                 self.reply = _Reply(payload)
 
         monkeypatch.setattr(api_hosts, "_PinnedHTTPS", Bad)
-        with pytest.raises(api_hosts.TransportError, match="invalid_response"):
+        with pytest.raises(api_hosts.TransportError) as caught:
             api_hosts.ResponsesTransport(_profile(), 0.1).invoke("s", "p", {}, 5, lambda: False)
+        assert caught.value.reason == reason
 
 
 def test_cancellation_before_transmission(fake_host):
@@ -428,3 +436,40 @@ def test_generation_handoff_keeps_credentials_out_of_the_wire_body(fake_host, tm
     assert "test-only-key" not in json.dumps(body)
     assert "[REDACTED]" in body["input"]
     assert headers["Authorization"] == "Bearer test-only-key"
+
+
+def test_a_declined_responses_answer_is_named_a_refusal_without_its_text(fake_host, monkeypatch):
+    declined = [{"type": "message", "content": [{"type": "refusal", "refusal": "PRIVATE-REFUSAL-TEXT"}]}]
+
+    class Declined(_Connection):
+        def getresponse(self):
+            return _Reply(_response({}, output=declined))
+
+    monkeypatch.setattr(api_hosts, "_PinnedHTTPS", Declined)
+    with pytest.raises(api_hosts.TransportError) as caught:
+        api_hosts.ResponsesTransport(_profile(), 0.1).invoke("s", "source", {}, 5, lambda: False)
+    assert (caught.value.reason, caught.value.refusal_category) == ("model_refusal", "unspecified")
+    assert caught.value.usd == pytest.approx((100 * 1.0 + 20 * 2.0) / 1_000_000)
+    assert "usage policy" in str(caught.value) and "PRIVATE" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "stop, category", [("content_filtered", "content_filter"), ("guardrail_intervened", "guardrail")]
+)
+def test_a_bedrock_filter_or_guardrail_stop_is_named_a_refusal(fake_host, monkeypatch, stop, category):
+    monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "test-only-key")
+    reply = {
+        "stopReason": stop,
+        "usage": {"inputTokens": 100, "outputTokens": 20},
+        "output": {"message": {"role": "assistant", "content": [{"text": "PRIVATE-FILTER-TEXT"}]}},
+    }
+
+    class Filtered(_Connection):
+        def getresponse(self):
+            return _Reply(json.dumps(reply).encode())
+
+    monkeypatch.setattr(api_hosts, "_PinnedHTTPS", Filtered)
+    with pytest.raises(api_hosts.TransportError) as caught:
+        api_hosts.ResponsesTransport(_profile(**_BEDROCK), 0.1).invoke("s", "source", {}, 5, lambda: False)
+    assert (caught.value.reason, caught.value.refusal_category) == ("model_refusal", category)
+    assert f"category: {category}" in str(caught.value) and "PRIVATE" not in str(caught.value)
