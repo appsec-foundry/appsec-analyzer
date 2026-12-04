@@ -216,6 +216,9 @@ GROUPS = {
         multi_repo_boundaries
         multi_repo_controller
         multi_repo_assessment
+        repository_link_check
+        repository_links
+        verification_context
         single_repo_controller
         controller_fixture
         controller_e2e
@@ -475,6 +478,7 @@ GROUPS = {
         ensure_output_gitignore
         legacy_import
         path_guard
+        model_secrets
         preflight_untrusted
         redact_known_secrets
         remote_url
@@ -518,6 +522,7 @@ GROUPS = {
     "analyzer": _tests("""
         assess_depth_prompt
         console_cost_display
+        console_log
         public_update_cli
         version_info
         active_stride_policy
@@ -5794,6 +5799,22 @@ SOURCE_TESTS = {
         check_target_specificity
         requirements_verification
         resolve_analyst_catalog
+    """),
+    "scripts/contexts/repository_links.py": _tests("""
+        repository_links
+        repository_link_check
+        multi_repo_assessment
+    """),
+    "scripts/runtime/model_secrets.py": _tests("""
+        model_secrets
+        provider_backends
+        assessment_host
+        analyst_host
+        analyst_controller
+        multi_repo_scope
+        preflight_untrusted
+        requirements_audit_cli
+        authnz_review_cli
     """),
     "scripts/contexts/build_analyst_context.py": _tests("""
         portable_model_readers

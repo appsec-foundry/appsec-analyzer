@@ -1155,6 +1155,7 @@ def test_cli_invalid_repo_actor_config_fails_without_traceback(run_plugin_script
         "--output-dir",
         str(out),
         "--quick",
+        check=False,
     )
     assert result.returncode == 2
     assert "invalid .appsec/actors.yaml" in result.stderr

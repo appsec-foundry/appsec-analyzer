@@ -3698,7 +3698,10 @@ def _join_verification(threats: list[dict], verification: list[dict], review=Non
     for position, threat in enumerate(threats):
         if is_refuted(threat):
             continue
-        for instance in _instances_of(threat):
+        # The primary location counts even when instances[] lists only the other locations.
+        for instance in [_primary_evidence(threat), *_instances_of(threat)]:
+            if not isinstance(instance, dict):
+                continue
             key = _evidence_identity_key({"evidence": instance, "cwe": instance.get("cwe") or threat.get("cwe")})
             routes = frozenset(instance.get("route_ids", threat.get("route_ids") or []))
             entry = (position, routes)

@@ -33,25 +33,37 @@ def claude_cli_reports_subscription(monkeypatch):
 def run_plugin_script():
     """Run one repository-owned engine script without a shell."""
 
-    def run(script: str, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    def run(
+        script: str, *args: str, check: bool = True, env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         relative = Path(script)
         target = (SCRIPTS / relative).resolve()
         if relative.is_absolute() or SCRIPTS not in target.parents or not target.is_file():
             raise ValueError("script must name an existing file under scripts/")
 
-        env = os.environ.copy()
+        environment = os.environ.copy()
         search_path = [str(SCRIPTS), str(ROOT)]
-        if env.get("PYTHONPATH"):
-            search_path.append(env["PYTHONPATH"])
-        env["PYTHONPATH"] = os.pathsep.join(search_path)
-        env["CLAUDE_PLUGIN_ROOT"] = str(ROOT)
+        if environment.get("PYTHONPATH"):
+            search_path.append(environment["PYTHONPATH"])
+        environment["PYTHONPATH"] = os.pathsep.join(search_path)
+        environment["CLAUDE_PLUGIN_ROOT"] = str(ROOT)
+        # A test's own values, such as another plugin root, override the defaults.
+        environment.update(env or {})
         return subprocess.run(
             [sys.executable, str(target), *map(str, args)],
             cwd=ROOT,
-            env=env,
+            env=environment,
             capture_output=True,
             text=True,
             check=check,
         )
 
     return run
+
+
+@pytest.fixture
+def output_dir(tmp_path: Path) -> Path:
+    """An empty run output directory; modules that need their own layout define a local fixture."""
+    directory = tmp_path / "output"
+    directory.mkdir()
+    return directory

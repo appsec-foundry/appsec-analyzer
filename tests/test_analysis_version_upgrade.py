@@ -18,11 +18,11 @@ CONTRACT = REPO_ROOT / "data" / "sections-contract.yaml"
 COMPOSE_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "compose"
 
 
-def test_analysis_v5_declares_prior_read_compatibility() -> None:
+def test_analysis_v6_declares_prior_read_compatibility() -> None:
     manifest = json.loads(ENGINE_JSON.read_text(encoding="utf-8"))
 
-    assert manifest["analysis_version"] == 5
-    assert manifest["compatible_analysis_versions"] == [1, 2, 3, 4, 5]
+    assert manifest["analysis_version"] == 6
+    assert manifest["compatible_analysis_versions"] == [1, 2, 3, 4, 5, 6]
 
 
 def test_v2_report_remains_renderable_and_is_not_rewritten(tmp_path: Path) -> None:
@@ -36,7 +36,8 @@ def test_v2_report_remains_renderable_and_is_not_rewritten(tmp_path: Path) -> No
     rendered, _warnings = compose.render(CONTRACT, output_dir)
 
     assert "## Management Summary" in rendered
-    assert "analysis v5" in rendered
+    # The report names the analysis version that produced the saved result; a re-render does not restamp it.
+    assert "(analysis v2)" in rendered
     assert yaml_path.read_bytes() == before
     integrity = json.loads((output_dir / ".render-integrity.json").read_text(encoding="utf-8"))
     assert integrity["schema_version"] == 1

@@ -1229,7 +1229,7 @@ def test_the_plan_passes_each_components_flows_to_a_language_model_service_to_it
         {"from": "web", "to": "external", "to_entity": "ext-rpc", "evidence": [cited("repo-1")]},
     ]
     architecture = {
-        "route_inventories": {"repo-1": build_inventory(root)["routes"]},
+        "route_inventories": {"repo-1": build_inventory(root)},
         "data_flows": {"external_entities": [model, rpc], "data_flows": flows},
     }
     components = [

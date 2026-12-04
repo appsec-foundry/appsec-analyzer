@@ -1235,6 +1235,19 @@ def test_attack_surface_other_type():
     assert vi._check_attack_surface_shape({"attack_surface": 5}) == []
 
 
+@pytest.mark.parametrize("version", [None, 1, 5, "6"])
+def test_unresolved_authentication_is_refused_before_analysis_version_6(version):
+    meta = {} if version is None else {"analysis_version": version}
+    data = {"meta": meta, "attack_surface": [{"path": "/x", "auth_required": None}]}
+    assert any("requires analysis_version 6" in e for e in vi._check_attack_surface_shape(data))
+
+
+@pytest.mark.parametrize("version", [6, 7])
+def test_unresolved_authentication_is_kept_from_analysis_version_6(version):
+    data = {"meta": {"analysis_version": version}, "attack_surface": [{"path": "/x", "auth_required": None}]}
+    assert vi._check_attack_surface_shape(data) == []
+
+
 # --- _check_triage_flags_version (dead returns []) -------------------------
 
 

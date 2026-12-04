@@ -8,7 +8,7 @@ Use an isolated environment. Python 3.12+ and Git are required. Runtime dependen
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install -e '.[requirements]' pytest pytest-cov
+.venv/bin/python -m pip install -e '.[requirements]' pytest pytest-cov build
 ```
 
 The Makefile prefers `.venv/bin/python3`. Ruff is configured in `pyproject.toml`; use the project's existing Ruff installation for lint and format checks. No test dependency lock or `tests/requirements-test.txt` is supplied. The inherited shell test wrapper references that missing file when bootstrapping, so use explicit commands below.
