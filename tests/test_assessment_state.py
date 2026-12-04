@@ -1578,10 +1578,7 @@ def test_a_run_with_nothing_to_reuse_starts_without_a_question(scope):
     # The waiting "3" answers nothing, so it cannot start a rebuild.
     choice, shown = _restart_choice(scope, ["3\n"])
     assert choice is None
-    assert shown == (
-        f"The unfinished assessment in {scope.output} left nothing to reuse, so a new run starts. "
-        "Interrupted: wait for provider capacity.\n"
-    )
+    assert shown == ""
 
 
 def test_a_run_without_accepted_steps_but_with_history_asks_without_promising_reuse(scope):

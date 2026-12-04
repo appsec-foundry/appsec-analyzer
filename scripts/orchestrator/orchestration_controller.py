@@ -5551,11 +5551,10 @@ def _assessment_restart_choice(ns, budget, *, readline=None, write=None, show_co
         return None
     readline = readline or _restart_readline
     write = write or _restart_write
-    summary = _restart_summary(found)
     accepted = found["accepted"]
     if not accepted and not found["history"]:
-        write(f"The unfinished assessment in {ns.output} left nothing to reuse, so a new run starts. {summary}\n")
         return None
+    summary = _restart_summary(found)
     started = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(found["started_at"]))
     ago = _restart_span(time.time() - found["started_at"])
     spent = (
