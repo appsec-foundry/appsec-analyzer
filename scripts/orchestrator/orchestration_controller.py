@@ -3457,6 +3457,11 @@ class _ReportedTransport:
                 count = event.get("characters", 0)
                 if type(count) is int and 0 <= count <= 1_048_576:
                     self.written = count
+        elif event.get("type") == "system" and event.get("subtype") in (
+            "model_refusal_fallback",
+            "model_refusal_no_fallback",
+        ):
+            self.report(self._refusal_notice(event))
         elif event.get("type") == "system" and event.get("subtype") == "thinking_tokens":
             self.phase = "thinking"
             self.thinking = int(event.get("estimated_tokens") or 0)
@@ -3467,6 +3472,24 @@ class _ReportedTransport:
             elif delta.get("partial_json") or delta.get("text"):
                 self.phase = "writing"
                 self.written += len(delta.get("partial_json") or delta.get("text") or "")
+
+    @staticmethod
+    def _refusal_notice(event) -> str:
+        """Name a declined turn by its reduced category and model ids, never by host or model prose."""
+        from runtime.analyst_host import _MODEL_ID_RE, refusal_category
+
+        def model(key):
+            value = event.get(key)
+            return value if isinstance(value, str) and _MODEL_ID_RE.fullmatch(value) else "unknown model"
+
+        category = refusal_category(event.get("api_refusal_category"))
+        named = f" (category: {category})" if category != "unspecified" else ""
+        if event.get("subtype") == "model_refusal_fallback":
+            return (
+                f"{model('original_model')} declined the request under its usage policy{named}; "
+                f"the host's fallback model {model('fallback_model')} answered instead"
+            )
+        return f"{model('original_model')} declined the request under its usage policy{named}"
 
     def state(self):
         """What the running call does right now."""

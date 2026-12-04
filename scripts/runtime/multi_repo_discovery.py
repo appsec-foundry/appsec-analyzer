@@ -168,7 +168,7 @@ TRANSIENT_FAILURES = frozenset(
 NETWORK_FAILURES = frozenset({"stream_disconnected", "connection_failed", "connection_timeout", "dns_unavailable"})
 # Infrastructure failures share admission and recovery; invalid model answers keep per-job retries.
 SHARED_FAILURES = NETWORK_FAILURES | {"rate_limit", "server_error"}
-# Everything else a host reports is never repeated: login, billing, quota,
+# Everything else a host reports is never repeated: login, billing, quota, model refusals,
 # configuration, request and response limits, malformed answers, and codes
 # without a known cause. A test requires every produced code to be listed in
 # exactly one of these classes, so a new code is classified deliberately.
@@ -197,6 +197,7 @@ FATAL_FAILURES = frozenset(
         "response_too_large",
         "request_too_large",
         "output_token_limit",
+        "model_refusal",
         "destination_denied",
         "host_unavailable",
         "host_arguments",

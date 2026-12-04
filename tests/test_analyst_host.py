@@ -335,12 +335,12 @@ def test_a_finished_streaming_call_records_its_streamed_summary_and_result(tmp_p
     proc = _streaming_host(3)
     events = tmp_path / "events.jsonl"
     try:
-        result, error, resets_at = host._communicate_events(
+        result, error, resets_at, refused = host._communicate_events(
             proc, b"prompt", time.monotonic() + 30, lambda: False, events
         )
     finally:
         host._stop_group(proc)
-    assert json.loads(result)["type"] == "result" and error is None and resets_at is None
+    assert json.loads(result)["type"] == "result" and error is None and resets_at is None and refused is None
     assert '"output_chars": 3' in events.read_text()
 
 
@@ -472,6 +472,107 @@ def test_a_refused_call_names_the_api_error_not_the_success_subtype(tmp_path, er
     assert caught.value.reason == error and caught.value.usd == 0.0
     assert error in message and "success" not in message and "HOST-TEXT" not in message
     assert (hint in message) if hint else "(" not in message
+
+
+def _declined(category: object, *, notice: bool = True) -> str:
+    """The stream the host emits when the model declines a turn and no fallback runs."""
+    events = []
+    if notice:
+        events.append(
+            {
+                "type": "system",
+                "subtype": "model_refusal_no_fallback",
+                "original_model": "claude-test",
+                "api_refusal_category": category,
+                "api_refusal_explanation": "HOST-TEXT-NOT-ECHOED",
+                "content": "HOST-TEXT-NOT-ECHOED",
+            }
+        )
+    events.append(
+        {
+            "type": "assistant",
+            "isApiErrorMessage": True,
+            "message": {
+                "stop_reason": "refusal",
+                "stop_details": {"category": category, "explanation": "HOST-TEXT-NOT-ECHOED"},
+                "content": [{"type": "text", "text": "HOST-TEXT-NOT-ECHOED"}],
+            },
+        }
+    )
+    events.append(
+        {
+            "type": "result",
+            "subtype": "success",
+            "is_error": True,
+            "result": "HOST-TEXT-NOT-ECHOED",
+            "total_cost_usd": 0.02,
+        }
+    )
+    return "".join(f"print(json.dumps({event!r}), flush=True)\n" for event in events)
+
+
+@pytest.mark.parametrize(
+    "category, notice, named",
+    [("cyber", True, "cyber"), ("bio", False, "bio"), (None, True, None), ("PRIVATE text\n", True, None)],
+)
+def test_a_declined_turn_is_named_a_model_refusal_with_its_category(tmp_path, category, notice, named):
+    with pytest.raises(host.TransportError) as caught:
+        _streaming(tmp_path, _declined(category, notice=notice), tmp_path / "e.jsonl").invoke(
+            "s", "p", {}, 30, lambda: False
+        )
+    error, message = caught.value, str(caught.value)
+    assert (error.reason, error.refusal_category, error.usd) == ("model_refusal", named or "unspecified", 0.02)
+    assert "declined the request under its usage policy" in message and "choose another model" in message
+    assert (f"category: {named}" in message) if named else "category" not in message
+    assert "HOST-TEXT" not in message and "PRIVATE" not in message and "login" not in message
+
+
+def test_a_declined_turn_without_a_result_event_is_still_a_model_refusal(tmp_path):
+    body = _declined("cyber").rsplit("print(", 1)[0] + "sys.exit(1)\n"
+    with pytest.raises(host.TransportError) as caught:
+        _streaming(tmp_path, body, tmp_path / "e.jsonl").invoke("s", "p", {}, 30, lambda: False)
+    assert (caught.value.reason, caught.value.refusal_category) == ("model_refusal", "cyber")
+
+
+def test_a_refusal_is_named_from_the_result_when_no_event_stream_is_recorded(tmp_path):
+    result = {"type": "result", "subtype": "success", "is_error": True, "stop_reason": "refusal", "result": "HOST-TEXT"}
+    transport = host.ClaudeCliTransport(
+        tmp_path / "work", executable=fake_host(tmp_path, f"print(json.dumps({result!r}))\n")
+    )
+    with pytest.raises(host.TransportError) as caught:
+        transport.invoke("s", "p", {}, 30, lambda: False)
+    assert (caught.value.reason, caught.value.refusal_category) == ("model_refusal", "unspecified")
+    assert "usage policy" in str(caught.value) and "HOST-TEXT" not in str(caught.value)
+
+
+def test_a_refusal_a_fallback_model_answered_is_accepted(tmp_path):
+    fallback = {
+        "type": "system",
+        "subtype": "model_refusal_fallback",
+        "original_model": "claude-test",
+        "fallback_model": "claude-other",
+        "api_refusal_category": "cyber",
+    }
+    body = (
+        _declined("cyber", notice=False).rsplit("print(", 1)[0]
+        + f"print(json.dumps({fallback!r}), flush=True)\n"
+        + f"print(json.dumps({{'type': 'result', **{REPLY!r}}}), flush=True)\n"
+    )
+    assert _streaming(tmp_path, body, tmp_path / "e.jsonl").invoke("s", "p", {}, 30, lambda: False).payload == {
+        "ok": True
+    }
+
+
+def test_a_refusal_a_later_turn_overcame_does_not_name_a_later_failure(tmp_path):
+    later = {"type": "assistant", "message": {"stop_reason": "tool_use", "content": []}}
+    body = (
+        _declined("cyber", notice=False).rsplit("print(", 1)[0]
+        + f"print(json.dumps({later!r}), flush=True)\n"
+        + _refused("rate_limit")
+    )
+    with pytest.raises(host.TransportError) as caught:
+        _streaming(tmp_path, body, tmp_path / "e.jsonl").invoke("s", "p", {}, 30, lambda: False)
+    assert (caught.value.reason, caught.value.refusal_category) == ("rate_limit", None)
 
 
 @pytest.mark.parametrize("status", [401, 403])
