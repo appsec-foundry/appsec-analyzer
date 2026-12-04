@@ -47,20 +47,24 @@ def test_threat_model_output_example_validates() -> None:
     assert not errors, "\n".join(f"{'.'.join(str(p) for p in e.absolute_path) or 'root'}: {e.message}" for e in errors)
 
 
-def test_attack_surface_output_requires_closed_boolean_auth_contract() -> None:
+def test_attack_surface_output_requires_closed_tri_state_auth_contract() -> None:
     schema = yaml.safe_load((SCHEMAS_DIR / "threat-model.output.schema.yaml").read_text())
     data = yaml.safe_load((ROOT / "tests" / "fixtures" / "schema" / "threat-model.valid.yaml").read_text())
     validator = Draft202012Validator(schema)
 
+    # Analysis version 6: null records unresolved authentication; anything else that is not a boolean fails.
     data["attack_surface"][0]["auth_required"] = None
-    assert list(validator.iter_errors(data)), "unknown authentication must not reach the final report contract"
+    assert not list(validator.iter_errors(data)), "unresolved authentication is part of the final report contract"
+
+    data["attack_surface"][0]["auth_required"] = "unknown"
+    assert list(validator.iter_errors(data)), "authentication must be a boolean or null"
 
     data["attack_surface"][0]["auth_required"] = True
     data["attack_surface"][0]["uncontracted"] = "value"
     assert list(validator.iter_errors(data)), "attack-surface rows are closed structured artifacts"
 
 
-def test_attack_surface_override_additions_require_boolean_auth() -> None:
+def test_attack_surface_override_additions_require_tri_state_auth() -> None:
     validator = _json_validator("fragments/attack-surface-overrides.schema.json")
     value = {
         "schema_version": 1,
@@ -76,7 +80,10 @@ def test_attack_surface_override_additions_require_boolean_auth() -> None:
     assert not list(validator.iter_errors(value))
 
     value["additions"][0]["auth_required"] = None
-    assert list(validator.iter_errors(value)), "null authentication must fail at the Phase-6 producer gate"
+    assert not list(validator.iter_errors(value)), "unresolved authentication is accepted at the Phase-6 producer gate"
+
+    value["additions"][0]["auth_required"] = "unknown"
+    assert list(validator.iter_errors(value)), "authentication must be a boolean or null at the Phase-6 gate"
 
     value["additions"][0]["auth_required"] = False
     value["additions"][0]["uncontracted"] = "value"
