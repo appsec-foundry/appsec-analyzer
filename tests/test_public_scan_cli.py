@@ -405,11 +405,17 @@ def test_claude_budget_line_values_a_subscription_limit_at_api_prices(monkeypatc
     assert cli._claude_budget_line(5.0) == f"Model budget limit: USD 5{unit}"
 
 
-@pytest.mark.parametrize("command, default", [("assess", 20), ("audit-requirements", 5)])
-def test_public_budget_help_documents_default_and_alias(command, default):
+@pytest.mark.parametrize(
+    "command, default, aliases",
+    [
+        ("assess", 20, "--budget, --hard-budget, --max-budget USD"),
+        ("audit-requirements", 5, "--budget, --hard-budget USD"),
+    ],
+)
+def test_public_budget_help_documents_default_and_alias(command, default, aliases):
     result = _run(command, "--help")
     assert result.returncode == 0
-    assert "--budget USD, --hard-budget USD" in result.stdout
+    assert aliases in result.stdout
     help_text = " ".join(result.stdout.split())
     if command == "audit-requirements":
         assert f"Maximum model cost in USD (default: {default})" in help_text

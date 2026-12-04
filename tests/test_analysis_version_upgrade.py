@@ -1,4 +1,4 @@
-"""Release contract for upgrading compatible analysis baselines to v5."""
+"""Release contract for upgrading compatible analysis baselines to the current analysis version."""
 
 from __future__ import annotations
 
@@ -18,11 +18,11 @@ CONTRACT = REPO_ROOT / "data" / "sections-contract.yaml"
 COMPOSE_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "compose"
 
 
-def test_analysis_v5_declares_prior_read_compatibility() -> None:
+def test_current_analysis_version_declares_prior_read_compatibility() -> None:
     manifest = json.loads(ENGINE_JSON.read_text(encoding="utf-8"))
 
-    assert manifest["analysis_version"] == 5
-    assert manifest["compatible_analysis_versions"] == [1, 2, 3, 4, 5]
+    assert manifest["analysis_version"] == 6
+    assert manifest["compatible_analysis_versions"] == [1, 2, 3, 4, 5, 6]
 
 
 def test_v2_report_remains_renderable_and_is_not_rewritten(tmp_path: Path) -> None:
@@ -36,7 +36,9 @@ def test_v2_report_remains_renderable_and_is_not_rewritten(tmp_path: Path) -> No
     rendered, _warnings = compose.render(CONTRACT, output_dir)
 
     assert "## Management Summary" in rendered
-    assert "analysis v5" in rendered
+    # A later re-render must not restamp the saved result with the newer analysis version.
+    assert "(analysis v2)" in rendered
+    assert "analysis v6" not in rendered
     assert yaml_path.read_bytes() == before
     integrity = json.loads((output_dir / ".render-integrity.json").read_text(encoding="utf-8"))
     assert integrity["schema_version"] == 1
