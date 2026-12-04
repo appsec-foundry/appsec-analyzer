@@ -111,6 +111,12 @@ pipx install git+https://github.com/appsec-foundry/appsec-analyzer.git@main
 
 pipx puts `appsec-analyzer` on your `PATH` in its own virtual environment. `@main` selects the latest release; development happens on the `dev` branch. The repository must be reachable for your GitHub account. The package is not yet on PyPI. Analyzer needs Python 3.12 or later; if pipx uses an older Python, add `--python python3.12` to the command.
 
+To try unreleased changes, install from the `dev` branch instead. This state is not released and may be unstable.
+
+```sh
+pipx install --force --python python3.12 git+https://github.com/appsec-foundry/appsec-analyzer.git@dev
+```
+
 ### Update
 
 ```sh
