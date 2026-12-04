@@ -212,6 +212,8 @@ _ALLOWED = {
     "validators/qa_checks.py": 1,  # needs a fresh verifier receipt
     "contexts/build_architect_context.py": 1,  # ordering: ambiguous last
     "contexts/build_post_stride_contexts.py": 1,  # sampling skips verified-prior
+    # needs a fresh verifier receipt to join sinks; orders an established partner first; carries the ambiguous state
+    "model/merge_threats.py": 3,
     "model/emit_review_mitigations.py": 1,  # docstring of the ambiguous review rule
     "model/promote_verified_abuse_cases.py": 2,  # producer writes evidence_check and evidence_basis
     "orchestrator/stride_dispatch_waves.py": 1,  # demotes an unanchored self-stamped verified-prior

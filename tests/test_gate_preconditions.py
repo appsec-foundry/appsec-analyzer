@@ -154,6 +154,8 @@ KNOWN_FAIL_OPEN_SETS = {
     ("orchestrator/build_stride_dispatch_manifest.py", "_detect_cicd", "paths"),
     ("model/merge_threats.py", "_select_boundary_refs", "origins"),
     ("smoke_test_package.py", "check_surface_manifest", "declared"),
+    # Local dedup list built from the finding's own evidence; empty means nothing collected yet.
+    ("renderers/render_pentest_tasks.py", "_scope_paths", "scope"),
 }
 
 

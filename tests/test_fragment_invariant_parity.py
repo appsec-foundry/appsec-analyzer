@@ -382,4 +382,9 @@ def test_every_self_check_passes_the_context_its_rules_need():
             if match and match.group(1) in needs_context:
                 checked.add(match.group(1))
                 assert "--context" in line, f"{prompt.name}: the {match.group(1)} self-check omits --context"
-    assert checked == needs_context
+    # These fragments are no longer written by an agent that self-checks; the stage-2 job layer
+    # validates them with their context. A new context-bound fragment must be listed here or
+    # self-checked by its authoring prompt.
+    controller_validated = {"assets", "data-flows"}
+    assert checked | controller_validated == needs_context
+    assert not checked & controller_validated, "a prompt self-checks a fragment listed as controller-validated"
