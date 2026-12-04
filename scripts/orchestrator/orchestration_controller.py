@@ -4969,9 +4969,17 @@ def assess_repositories(
         sorted(scope.inventory()["repositories"], key=lambda r: r["repository_id"]),
     ):
         if not repository.files:
+            nested = [
+                e["path"] for e in row.get("exclusions", ()) if e.get("reason") in ("nested-repository", "submodule")
+            ]
+            hint = (
+                f"; it holds the separate Git repositories {', '.join(nested[:5])}: select one with --repo"
+                if nested
+                else ""
+            )
             raise CallError(
                 f"{row['label']} has no source files to analyze: the directory is empty, or every file is "
-                "excluded (.gitignore, binary, too large, or secret-named)"
+                f"excluded (.gitignore, binary, too large, or secret-named){hint}"
             )
     # Before the run holds its output: a stopped start leaves nothing to resume.
     if _repository_link_check_applies(ns, scope):

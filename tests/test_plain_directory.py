@@ -338,11 +338,15 @@ def test_a_stale_checkout_error_names_the_directory_to_remove(source, output, pr
             pass
 
 
-@pytest.mark.parametrize("content", [None, b"\0\0"], ids=["empty", "only-binary"])
+@pytest.mark.parametrize("content", [None, b"\0\0", "nested"], ids=["empty", "only-binary", "nested-repository"])
 def test_assess_names_a_directory_without_source_files_before_any_model_call(tmp_path, output, content):
     empty = tmp_path / "nothing"
     empty.mkdir()
-    if content:
+    if content == "nested":
+        (empty / "inner").mkdir()
+        git("init", "-q", cwd=empty / "inner")
+        (empty / "inner" / "app.py").write_text("print('app')\n")
+    elif content:
         (empty / "data.bin").write_bytes(content)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -367,4 +371,6 @@ def test_assess_names_a_directory_without_source_files_before_any_model_call(tmp
     assert run.returncode != 0
     assert "nothing has no source files to analyze" in run.stderr + run.stdout
     assert "no admitted discovery sources" not in run.stderr + run.stdout
+    if content == "nested":
+        assert "select one with --repo" in run.stderr + run.stdout and "inner" in run.stderr + run.stdout
     assert not marker.exists()
