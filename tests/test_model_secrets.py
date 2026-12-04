@@ -209,3 +209,21 @@ def test_camel_case_and_secret_key_credentials_never_reach_the_model(tmp_path):
     assert not any(f"fixture{n}-value-x7" in message for n in range(1, 6))
     # Code that only names a credential stays readable for the analysis.
     assert "promisify(jwt.verify)" in message
+
+
+@pytest.mark.parametrize("mask", ["*", "***", "****", "********"])
+def test_an_asterisk_mask_is_no_secret_and_does_not_collide_with_the_redaction_marker(mask):
+    secrets = ModelSecrets()
+    text = f'password = "{mask}"\nother = "kept"\n'
+    assert secrets.text(text, source=True) == text
+    secrets.learn(text)
+    assert mask not in secrets.values
+    assert secrets.protect([text]) == [text]
+
+
+def test_a_real_secret_next_to_a_mask_is_still_redacted_without_failing():
+    secrets = ModelSecrets()
+    text = 'masked = "***"\npassword = "s3cr3t-Value-91"\n'
+    secrets.learn(text)
+    cleaned = secrets.text(text, source=True)
+    assert "s3cr3t-Value-91" not in cleaned and 'masked = "***"' in cleaned

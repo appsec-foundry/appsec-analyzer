@@ -61,7 +61,7 @@ _PROVIDER_TOKENS = (
 
 def _marker(value: str) -> bool:
     return value in (REDACTED, "[REDACTED secret value]", "[PEM PRIVATE KEY — REDACTED]") or bool(
-        re.fullmatch(r"\*{4}(?: \(\d+ chars\))?", value)
+        re.fullmatch(r"\*+(?: \(\d+ chars\))?", value)
     )
 
 
