@@ -533,6 +533,7 @@ GROUPS = {
         failure_debug
         assessment_scope
         authnz_review_cli
+        claude_token_env
         container_image
         depth_settings
         distribution
