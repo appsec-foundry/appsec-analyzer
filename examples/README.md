@@ -37,3 +37,7 @@ Copy [developer.yaml](profiles/developer.yaml) or [release.yaml](profiles/releas
 ## Container
 
 [assessment-job.yaml](openshift/assessment-job.yaml) runs one assessment as an OpenShift or Kubernetes Job with a volume for the results. Replace the image, repository URL, output directory, and budget before you apply it. See [Run Analyzer in a container](../docs/container.md).
+
+## Interactive workflow runner
+
+[The workflow runner](workflow-runner/README.md) shows how to chain an Analyzer assessment and an interactive Claude review with an editable Python workflow. It groups saved runs by test name and lets you choose and resume steps from the terminal.
