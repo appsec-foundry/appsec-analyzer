@@ -161,6 +161,22 @@ class Run:
         return cls(directory, settings)
 
 
+@dataclass(frozen=True)
+class ReviewEvidence:
+    path: Path
+    assessment_sha256: str
+
+
+def assessment_digest(results: dict) -> str | None:
+    deliverables = results.get("deliverables")
+    if not isinstance(deliverables, dict):
+        return None
+    models = [deliverables[name] for name in ("appsec-assessment.yaml", "threat-model.yaml") if name in deliverables]
+    if len(models) != 1 or not isinstance(models[0], str) or not re.fullmatch(r"[0-9a-f]{64}", models[0]):
+        return None
+    return models[0]
+
+
 class Analyzer:
     def __init__(self, run: Run) -> None:
         self.run = run
@@ -174,7 +190,7 @@ class Analyzer:
             raise WorkflowError("Use an Analyzer installation outside the sources and run directory.")
         self.executable = str(executable)
 
-    def _query(self, command: str) -> dict:
+    def _query(self, command: str, *, max_bytes: int = MAX_METADATA) -> dict:
         try:
             with tempfile.TemporaryFile() as output:
                 result = subprocess.run(
@@ -187,9 +203,9 @@ class Analyzer:
                     timeout=30,
                 )
                 output.seek(0)
-                raw = output.read(MAX_METADATA + 1)
-            data = json.loads(raw) if result.returncode == 0 and len(raw) <= MAX_METADATA else {}
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+                raw = output.read(max_bytes + 1)
+            data = json.loads(raw) if result.returncode == 0 and len(raw) <= max_bytes else {}
+        except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
             return {}
         return data if isinstance(data, dict) else {}
 
@@ -201,12 +217,19 @@ class Analyzer:
         state = self._query("status").get("assessment_status")
         return state if state in ("complete", "running", "interrupted", "failed") else "unavailable"
 
-    def has_results(self) -> bool:
-        return not self.run.output.is_symlink() and self._query("results").get("assessment_status") == "complete"
+    def results(self) -> dict:
+        data = {} if self.run.output.is_symlink() else self._query("results")
+        return data if data.get("assessment_status") == "complete" else {}
+
+    def findings(self) -> list[dict]:
+        findings = self._query("query", max_bytes=16 * 1024 * 1024).get("findings")
+        if not isinstance(findings, list) or not all(isinstance(item, dict) for item in findings):
+            raise WorkflowError("Analyzer could not verify the finding IDs for this assessment.")
+        return findings
 
     def assess(self) -> Outcome:
         state = self.status()
-        if state == "complete" and self.has_results():
+        if state == "complete" and self.results():
             show(f"The assessment is already complete. Results: {self.run.output}")
             return Outcome.DONE
         if state not in ("new", "interrupted", "failed"):
@@ -230,7 +253,7 @@ class Analyzer:
         except KeyboardInterrupt:
             show(f"The assessment was interrupted. Open this run again with --run {self.run.directory}.")
             return Outcome.INTERRUPTED
-        if self.has_results():
+        if self.results():
             show(f"Published results: {self.run.output} (Analyzer exit {result.returncode})")
             return Outcome.DONE
         state = self.status()
@@ -240,17 +263,24 @@ class Analyzer:
         if console_log.is_file() and not console_log.is_symlink():
             show(f"Analyzer console log: {console_log}")
         if state in ("interrupted", "failed"):
-            show("Choose Assessment again after addressing the Analyzer message to request a resume.")
+            show("Fix the cause the Analyzer reported, then run the assess step again to resume.")
         if result.returncode == 130:
             return Outcome.INTERRUPTED
         return Outcome.PAUSED if state == "interrupted" else Outcome.FAILED
 
-    def review(self, skill: str) -> Outcome:
-        if not self.has_results():
+    def review(self, skill: str, evidence: ReviewEvidence | None = None) -> Outcome:
+        results = self.results()
+        if not results:
             show("Review is waiting for verified assessment results.")
             return Outcome.WAITING
+        if evidence and assessment_digest(results) != evidence.assessment_sha256:
+            raise WorkflowError("The published assessment changed. Import its matching Verifier export before review.")
         show(f"Results: {self.run.output}")
-        show(f"In Claude, enter {skill} to run your review skill.")
+        if evidence:
+            show(f"Verifier context: {evidence.path}")
+            show(f"In Claude, enter {skill} and give it the Verifier context path above.")
+        else:
+            show(f"In Claude, enter {skill} to run your review skill.")
         if self.run.settings.base_url:
             show(f"Application URL for your reference: {self.run.settings.base_url}")
         if not confirm("Open Claude review using its own account and usage limits?"):

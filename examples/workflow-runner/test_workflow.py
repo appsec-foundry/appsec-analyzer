@@ -1,5 +1,7 @@
 """Offline checks with a stand-in for the public Analyzer CLI."""
 
+import contextlib
+import io
 import json
 import os
 import stat
@@ -8,6 +10,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+from actions import Analyzer, Run
+from runner import Outcome, WorkflowError
+from verification import VerifierReport
 
 EXAMPLE = Path(__file__).with_name("workflow.py")
 
@@ -37,9 +44,14 @@ if command == 'assess':
 if not marker.exists():
     sys.exit(2)
 state = marker.read_text()
+if command == 'query':
+    print(json.dumps({'findings': [{'id': 'F-001', 'raw_id': 'T-001'}]}))
+    sys.exit(0)
 if command == 'results' and (state != 'complete' or os.environ.get('CORRUPT')):
     sys.exit(2)
-print(json.dumps({'assessment_status': state}))
+changed = output / 'fake-digest'
+digest = changed.read_text() if changed.exists() else 'a' * 64
+print(json.dumps({'assessment_status': state, 'deliverables': {'appsec-assessment.yaml': digest}}))
 """
 
 
@@ -85,6 +97,192 @@ class WorkflowTest(unittest.TestCase):
     def run_dir(self):
         (directory,) = (self.output / "service-api").iterdir()
         return directory
+
+    def verifier_export(
+        self, *, digest="a" * 64, finding_id="T-001", base_url="https://staging.example.org/private-path"
+    ):
+        path = self.root / "analyzer-verification.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "meta": {
+                        "schema_version": 1,
+                        "source_assessment_sha256": digest,
+                        "target": {
+                            "base_url": base_url,
+                            "environment": "staging",
+                            "build_match": "match",
+                        },
+                    },
+                    "annotations": [
+                        {"finding_id": finding_id, "verdict": "confirmed", "rationale": "omit-this-text"},
+                        {"finding_id": "F-001", "verdict": "inconclusive", "retained": True},
+                    ],
+                }
+            )
+        )
+        return path
+
+    def test_import_passes_private_verifier_context_to_the_review_handoff(self):
+        completed = self.new("--step", "assess", answers="y\n")
+        self.assertEqual(completed.returncode, 0, (completed.stdout, completed.stderr))
+        directory = self.run_dir()
+        result = self.launch(
+            "service-api",
+            "--run",
+            str(directory),
+            "--verification-report",
+            str(self.verifier_export()),
+            "--step",
+            "verifier-report",
+            "--step",
+            "review",
+            answers="y\n",
+        )
+        self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+        (context,) = directory.glob("review-evidence-*.json")
+        self.assertEqual(stat.S_IMODE(context.stat().st_mode), 0o600)
+        self.assertIn(f"Verifier context: {context}", result.stdout)
+        self.assertIn("In Claude, enter /ticket-entwuerfe", result.stdout)
+        self.assertEqual(self.calls("review"), [["review", str(directory / "assessment"), "--with", "claude"]])
+        data = json.loads(context.read_text())
+        self.assertEqual(
+            data,
+            {
+                "schema_version": 1,
+                "assessment_sha256": "a" * 64,
+                "target": {"origin": "https://staging.example.org", "environment": "staging", "build_match": "match"},
+                "annotations": [
+                    {"finding_id": "F-001", "verdict": "confirmed", "tested_build_match": "match", "retained": False},
+                    {
+                        "finding_id": "F-001",
+                        "verdict": "inconclusive",
+                        "tested_build_match": "unknown",
+                        "retained": True,
+                    },
+                ],
+            },
+        )
+        self.assertEqual(list((directory / "assessment").glob("review-evidence-*.json")), [])
+        skipped = self.launch("service-api", "--run", str(directory), "--step", "review", answers="y\n")
+        self.assertEqual(skipped.returncode, 0)
+        self.assertNotIn("Verifier context:", skipped.stdout)
+
+    def test_foreign_unbound_or_invalid_reports_stop_before_review(self):
+        result = self.new("--step", "assess", answers="y\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        directory = self.run_dir()
+        for kwargs, message in (
+            ({"digest": "b" * 64}, "checksum does not match"),
+            ({"digest": None}, "checksum does not match"),
+            ({"finding_id": "T-999"}, "finding outside this assessment"),
+        ):
+            with self.subTest(kwargs=kwargs):
+                blocked = self.launch(
+                    "service-api",
+                    "--run",
+                    str(directory),
+                    "--verification-report",
+                    str(self.verifier_export(**kwargs)),
+                    "--step",
+                    "verifier-report",
+                    "--step",
+                    "review",
+                    answers="y\n",
+                )
+                self.assertEqual(blocked.returncode, 1, (blocked.stdout, blocked.stderr))
+                self.assertIn(message, blocked.stdout)
+        self.assertEqual(self.calls("review"), [])
+        self.assertEqual(list(directory.glob("review-evidence-*.json")), [])
+
+    def test_review_rechecks_the_publication_after_import(self):
+        completed = self.new("--step", "assess", answers="y\n")
+        self.assertEqual(completed.returncode, 0, (completed.stdout, completed.stderr))
+        directory = self.run_dir()
+        with mock.patch.dict(os.environ, self.environment), contextlib.redirect_stdout(io.StringIO()):
+            report = VerifierReport(Analyzer(Run.open(directory, "service-api")), self.verifier_export())
+            self.assertIs(report.import_report(), Outcome.DONE)
+            (directory / "assessment" / "fake-digest").write_text("b" * 64)
+            with self.assertRaisesRegex(WorkflowError, "Import its matching Verifier export"):
+                report.review("/ticket-entwuerfe")
+        self.assertEqual(self.calls("review"), [])
+
+    def test_import_keeps_only_the_origin_of_the_tested_url(self):
+        completed = self.new("--step", "assess", answers="y\n")
+        self.assertEqual(completed.returncode, 0, (completed.stdout, completed.stderr))
+        for base_url, origin in (
+            ("http://localhost:3000/#/", "http://localhost:3000"),
+            ("https://tester:fixture-secret@staging.example.org:8443/app?lang=de", "https://staging.example.org:8443"),
+            ("http://[::1]:3000/", "http://[::1]:3000"),
+            ("ftp://staging.example.org/", None),
+            ("http://staging.example.org:99999/", None),
+        ):
+            with self.subTest(base_url=base_url):
+                result = self.launch(
+                    "service-api",
+                    "--run",
+                    str(self.run_dir()),
+                    "--verification-report",
+                    str(self.verifier_export(base_url=base_url)),
+                    "--step",
+                    "verifier-report",
+                )
+                self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+                context = Path(result.stdout.split("Review context: ", 1)[1].splitlines()[0]).read_text()
+                self.assertEqual(json.loads(context)["target"].get("origin"), origin)
+                self.assertNotIn("fixture-secret", context + result.stdout)
+
+    def test_report_and_step_errors_stop_before_a_run_or_step_starts(self):
+        export = self.verifier_export()
+        for arguments, message in (
+            (("--verification-report", str(export), "--step", "assess"), "--verification-report requires --run"),
+            (("--step", "asses"), "invalid choice: 'asses'"),
+        ):
+            with self.subTest(arguments=arguments):
+                result = self.new(*arguments, answers="y\n")
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(message, result.stderr)
+        self.assertFalse(self.output.exists())
+        self.assertFalse(self.trace.exists())
+        completed = self.new("--step", "assess", answers="y\n")
+        self.assertEqual(completed.returncode, 0, (completed.stdout, completed.stderr))
+        link = self.root / "linked-export.json"
+        link.symlink_to(export)
+        for report in (self.root / "missing.json", link):
+            with self.subTest(report=report.name):
+                result = self.launch(
+                    "service-api",
+                    "--run",
+                    str(self.run_dir()),
+                    "--verification-report",
+                    str(report),
+                    "--step",
+                    "verifier-report",
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("Cannot open the Verifier export", result.stderr)
+        self.assertEqual(self.calls("query"), [])
+
+    def test_selected_but_unimported_report_can_be_skipped_explicitly(self):
+        completed = self.new("--step", "assess", answers="y\n")
+        self.assertEqual(completed.returncode, 0, (completed.stdout, completed.stderr))
+        arguments = (
+            "service-api",
+            "--run",
+            str(self.run_dir()),
+            "--verification-report",
+            str(self.verifier_export()),
+            "--step",
+            "review",
+        )
+        declined = self.launch(*arguments, answers="n\n")
+        self.assertEqual(declined.returncode, 1)
+        self.assertEqual(self.calls("review"), [])
+        skipped = self.launch(*arguments, answers="y\ny\n")
+        self.assertEqual(skipped.returncode, 0)
+        self.assertIn("Continue to review without Verifier results?", skipped.stdout)
+        self.assertNotIn("Verifier context:", skipped.stdout)
+        self.assertEqual(len(self.calls("review")), 1)
 
     def test_orders_steps_and_reviews_the_exact_published_result_even_after_a_failing_gate(self):
         local_repo = self.root / "checkout with spaces"
@@ -147,6 +345,7 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertEqual(stopped.returncode, 3, (stopped.stdout, stopped.stderr))
         self.assertIn("Analyzer console log", stopped.stdout)
+        self.assertIn("Run assessment: Interrupted", stopped.stdout)
         self.assertEqual(self.calls("review"), [])
         directory = self.run_dir()
         resumed = self.launch(
@@ -169,7 +368,7 @@ class WorkflowTest(unittest.TestCase):
     def test_declined_assessment_leaves_the_result_directory_unused(self):
         result = self.new("--step", "assess", "--step", "review", answers="n\n")
         self.assertEqual(result.returncode, 0)
-        self.assertIn("assess: Skipped", result.stdout)
+        self.assertIn("Run assessment: Skipped", result.stdout)
         self.assertEqual(self.calls("assess"), [])
         self.assertEqual(self.calls("review"), [])
         self.assertFalse((self.run_dir() / "assessment").exists())
@@ -187,6 +386,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
         review_rows = [line for line in result.stdout.splitlines() if line.strip().startswith("2  Open Claude review")]
         self.assertEqual(len(review_rows), 2)
+        assess_rows = [line for line in result.stdout.splitlines() if line.strip().startswith("1  Run assessment")]
+        self.assertEqual([row.split()[3] for row in assess_rows], ["Ready", "Complete"])
         self.assertIn("Waiting for results", review_rows[0])
         self.assertIn("Ready", review_rows[1])
 

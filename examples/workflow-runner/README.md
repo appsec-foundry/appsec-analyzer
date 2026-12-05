@@ -30,6 +30,22 @@ python3 workflow.py service-api --run /path/to/saved-run --step review
 
 In the Claude review, run the skill displayed by the wrapper. Set `REVIEW_SKILL` in `workflow.py` to a skill available in your Claude configuration. For example, enter `/ticket-entwuerfe` to start your company's ticket workflow with the assessment already open.
 
+## Use an existing Verifier report in review
+
+If you already have a Verifier annotations JSON export for this assessment, open its saved run with `--run` and add the import step before the review. A new run cannot use an existing export, because it publishes a model with a new checksum. The workflow reads the export before any step starts and stops at once if the file is missing or not valid JSON.
+
+```sh
+python3 workflow.py service-api --run /path/to/saved-run \
+  --verification-report /path/to/analyzer-verification.json \
+  --step verifier-report --step review
+```
+
+The import checks the checksum against the published assessment model and resolves each annotation to an Analyzer finding ID. It creates a private `review-evidence-*.json` file alongside the assessment directory. This file contains finding IDs, verdicts, target origin, environment and build match when available. It keeps older retained verdicts marked separately. The import reads local files and uses the Analyzer's saved-result commands.
+
+The workflow prints the context file's path before opening Claude. Give that path to your ticket skill in the review. Configure the skill to read the JSON as evidence alongside the saved assessment and preserve the verdict and tested build for each finding. A finding without an annotation has no imported verification result.
+
+To review without Verifier results, leave out `--verification-report` and `--step verifier-report`. The workflow uses report context only when that report is imported in the current invocation. If the import fails, a sequence stops at the import step. In the interactive menu you can choose to review without the report.
+
 ## Verify the example offline
 
 From this directory, run `python3 -m unittest test_workflow`. The tests use a local Analyzer substitute to check the workflow and its recovery paths.

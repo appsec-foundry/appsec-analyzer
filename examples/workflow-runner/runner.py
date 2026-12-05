@@ -14,7 +14,8 @@ class Outcome(Enum):
     SKIPPED = ("Skipped", 0)
     WAITING = ("Waiting", 1)
     FAILED = ("Failed", 1)
-    PAUSED = ("Paused", 3)
+    # The Analyzer stopped and saved its state, which its status reports as interrupted.
+    PAUSED = ("Interrupted", 3)
     INTERRUPTED = ("Interrupted", 130)
 
     @property
@@ -31,6 +32,7 @@ class Step:
     name: str
     title: str
     action: Callable[[], Outcome]
+    # Current state for the menu. Without it, the menu shows the step's last outcome.
     status: Callable[[], str] | None = None
 
 
@@ -50,7 +52,7 @@ def confirm(question: str) -> bool:
 
 
 def execute(step: Step) -> Outcome:
-    show(f"\n{step.title}")
+    show(f"\n{step.title}\n{'-' * len(step.title)}")
     try:
         outcome = step.action()
     except KeyboardInterrupt:
@@ -58,7 +60,7 @@ def execute(step: Step) -> Outcome:
     except (OSError, WorkflowError) as error:
         show(str(error) if isinstance(error, WorkflowError) else "The step could not access its files or command.")
         outcome = Outcome.FAILED
-    show(f"{step.name}: {outcome.label}")
+    show(f"{step.title}: {outcome.label}")
     return outcome
 
 
@@ -80,10 +82,12 @@ def run(steps: Sequence[Step], selected: Sequence[str]) -> int:
         show(f"\n{'':>3}  {'Step':<26}  {'Status':<20}  Command")
         show("-" * 67)
         for number, step in enumerate(steps, start=1):
-            if step.name in outcomes and outcomes[step.name] is not Outcome.WAITING:
+            if step.status:
+                status = step.status()
+            elif step.name in outcomes:
                 status = outcomes[step.name].label
             else:
-                status = step.status() if step.status else "Ready"
+                status = "Ready"
             show(f"{number:>3}  {step.title:<26}  {status:<20}  {step.name}")
         choice = ask("\nChoose a step (0 to exit): ")
         if choice in ("", "0"):
