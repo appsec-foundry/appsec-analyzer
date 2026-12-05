@@ -216,6 +216,8 @@ FAILURE_REASONS = frozenset(
     | {"dns_unavailable", "connection_timeout", "connection_failed", "tls_error"}
     | {"model_refusal"}
 )
+# A call names at most this many declined turns another model answered; one call rarely has more than one.
+MAX_REFUSAL_FALLBACKS = 4
 # A provider's refusal category is shown only when it is a short identifier.
 _REFUSAL_CATEGORY_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 
@@ -225,6 +227,20 @@ def refusal_category(value: object) -> str:
     if isinstance(value, str) and _REFUSAL_CATEGORY_RE.fullmatch(value.strip().lower()):
         return value.strip().lower()
     return "unspecified"
+
+
+def refusal_fallback(event: dict) -> dict:
+    """A declined turn the host's fallback model answered: model ids and reduced category, never host text."""
+
+    def model(key):
+        value = event.get(key)
+        return value if isinstance(value, str) and _MODEL_ID_RE.fullmatch(value) else None
+
+    return {
+        "original_model": model("original_model"),
+        "fallback_model": model("fallback_model"),
+        "category": refusal_category(event.get("api_refusal_category")),
+    }
 
 
 def refusal_hint(category: str | None) -> str:
@@ -350,6 +366,8 @@ class HostReply:
     usd: float | None = None
     # Tokens and cost per model id (`_reported_usage`); None when the host does not report them.
     usage: dict[str, dict[str, float]] | None = None
+    # Declined turns another model answered instead (`refusal_fallback`), for the closing summary.
+    refusal_fallbacks: tuple[dict, ...] = ()
 
 
 class Transport(Protocol):
@@ -628,11 +646,12 @@ class ClaudeCliTransport:
         stderr_reader.start()
         # communicate() must not compete with the dedicated stderr reader.
         api_error = resets_at = refused = None
+        fallbacks: tuple[dict, ...] = ()
         try:
             if self.events_path is None and not blocks:
                 stdout, _ = _communicate(proc, data, deadline, should_stop)
             else:
-                stdout, api_error, resets_at, refused = _communicate_events(
+                stdout, api_error, resets_at, refused, fallbacks = _communicate_events(
                     proc,
                     data,
                     deadline,
@@ -696,7 +715,7 @@ class ClaudeCliTransport:
         if not isinstance(usd, (int, float)) or (usd == 0 and _reported_tokens(outcome)):
             # A zero cost for a call that used tokens is no cost report.
             usd = None
-        return HostReply(outcome["structured_output"], usd, _reported_usage(outcome))
+        return HostReply(outcome["structured_output"], usd, _reported_usage(outcome), fallbacks)
 
 
 def _feed(pipe, data: bytes) -> None:
@@ -742,14 +761,15 @@ def _communicate_events(
     events_path: Path | None,
     on_event: Callable[[dict], None] | None = None,
     max_thinking_tokens: int | None = None,
-) -> tuple[bytes, str | None, float | None, str | None]:
+) -> tuple[bytes, str | None, float | None, str | None, tuple[dict, ...]]:
     """Record each event line with its elapsed seconds as it arrives; without `events_path`, only read them.
 
     Returns the result event, the host's error code for a call the API
     refused, which only the synthesized assistant message carries, the
     epoch second at which a rejected usage window resets, which only the
     host's ``rate_limit_event`` carries, and the reduced category of a model
-    refusal that no later turn or fallback model overcame, else None.
+    refusal that no later turn or fallback model overcame, else None, and each
+    declined turn a fallback model answered (`refusal_fallback`).
 
     Partial output chunks are only counted: one summary line every few seconds
     records how much thinking and output text has streamed, without the text.
@@ -762,6 +782,7 @@ def _communicate_events(
     api_error: list[str] = []
     resets_at: list[float] = []
     refused: list[str] = []
+    fallbacks: list[dict] = []
     credential_rejected = threading.Event()
 
     streamed = {"thinking_chars": 0, "output_chars": 0}
@@ -807,6 +828,12 @@ def _communicate_events(
                 ):
                     # A later complete turn, or a fallback model's answer, overcame the refusal.
                     refused.clear()
+                if (
+                    event.get("type") == "system"
+                    and event.get("subtype") == "model_refusal_fallback"
+                    and len(fallbacks) < MAX_REFUSAL_FALLBACKS
+                ):
+                    fallbacks.append(refusal_fallback(event))
                 if event.get("type") == "system" and event.get("subtype") == "model_refusal_no_fallback":
                     refused[:] = [refusal_category(event.get("api_refusal_category"))]
                 if (
@@ -869,6 +896,7 @@ def _communicate_events(
         (api_error[0] if api_error else None),
         (resets_at[0] if resets_at else None),
         (refused[0] if refused else None),
+        tuple(fallbacks),
     )
 
 

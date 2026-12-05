@@ -94,6 +94,30 @@ class FullHost:
         if role in ("ms_renderer", "secarch_renderer"):
             context = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])["context"]
             return HostReply(dict(action="complete", reads=[], artifact=self.stage2(role, context)), 0.01)
+        if role == "fix_proposer":
+            # REQ-012: replace each finding's first location with a line copied from the served source.
+            packet = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])
+            served = {}
+            for piece in packet["source_slices"]:
+                for row in piece["lines"]:
+                    number, _, text = row.partition(": ")
+                    served[(piece["repository_id"], piece["path"], int(number))] = text
+            fixes = []
+            for finding in packet["context"]["findings"]:
+                place = finding["locations"][0]
+                key = (place["repository_id"], place["file"], place["line"])
+                if key in served:
+                    lines = [dict(op="remove", text=served[key]), dict(op="add", text="value = checked(request.args)")]
+                    fixes.append(
+                        dict(
+                            key=finding["key"],
+                            outcome="change",
+                            reason="The value is checked before use.",
+                            check="Send an unexpected value and expect a rejection.",
+                            changes=[dict(repository_id=key[0], file=key[1], start_line=key[2], lines=lines)],
+                        )
+                    )
+            return HostReply(dict(action="complete", reads=[], artifact={"fixes": fixes}), 0.01)
         reply = Host(self.scope).invoke(role, prompt)
         artifact = reply.payload.get("artifact")
         if role == "architecture_analyst" and artifact and "assets" in artifact:
@@ -277,6 +301,9 @@ def test_single_repository_controller_publishes_a_complete_report(tmp_path, monk
     # MR-8: one repository publishes the version-1 single-repository contract.
     assert "source_inventory" not in model
     assert model["meta"]["schema_version"] == 1
+    # REQ-012: a checked proposal keeps plain repository paths in the version-1 contract.
+    changes = [c for t in model["threats"] for c in (t.get("proposed_fix") or {}).get("changes", [])]
+    assert changes and all(set(c) == {"file", "line", "lines"} and c["file"] == "app.py" for c in changes)
     report = (out / "appsec-assessment.md").read_text()
     assert "app.py" in report and f"{name}/app.py" not in report
     assert "NARRATIVE_PLACEHOLDER" not in report
@@ -3342,6 +3369,60 @@ def test_failure_summaries_keep_distinct_errors_and_sanitise_names():
     assert not any("\n" in text or "\x1b" in text or "PRIVATE" in text for text in warnings)
 
 
+def test_model_refusals_keep_their_category_in_the_gap_line_and_the_summary():
+    gaps = [
+        {
+            "role": "evidence_verifier",
+            "selector": f"evidence:c-{i}",
+            "failure_code": "model_refusal",
+            "refusal_category": "cyber",
+            "reason": "PRIVATE_PROVIDER_TEXT",
+        }
+        for i in range(2)
+    ]
+    gaps += [
+        {
+            "role": "evidence_verifier",
+            "selector": "evidence:c-1",
+            "failure_code": "model_refusal",
+            "refusal_category": "INJECTED text\n",
+        },
+        {"role": "evidence_verifier", "selector": "evidence:c-0", "failure_code": "validation"},
+    ]
+    message = controller._assessment_gap_message(gaps[0])
+    assert message.endswith(
+        "declined the request under its usage policy (category: cyber); deterministic replacement used"
+    )
+    assert controller._assessment_gap_message(gaps[2]).endswith("usage policy; deterministic replacement used")
+    components = [{"id": "c-0", "name": "Gateway"}, {"id": "c-1", "name": "Ledger"}]
+    warnings = controller._assessment_gap_warnings(gaps, components, verbose=False)
+    # Each category keeps its own line; other failures keep theirs.
+    assert len(warnings) == 3
+    assert "2 jobs across 2 components" in warnings[0] and "(category: cyber); choose another model" in warnings[0]
+    assert "usage policy; choose another model" in warnings[1] and "(validation)" in warnings[2]
+    details = controller._assessment_gap_details(gaps)
+    assert sum("(model_refusal, category: cyber)" in text for text in details) == 2
+    texts = [message, *warnings, *details]
+    assert not any("PRIVATE" in text or "INJECTED" in text or "\n" in text for text in texts)
+
+
+def test_answers_of_a_fallback_model_are_named_once_per_model_pair_and_category():
+    labels = controller._AssessmentConsole.ROLE_LABELS
+    rows = [
+        {"original_model": "claude-sonnet-5-5", "fallback_model": "claude-opus-5-5", "category": "cyber", "role": role}
+        for role in ("stride_analyzer", "stride_analyzer", "evidence_verifier")
+    ]
+    rows.append({"original_model": "bad\nmodel", "fallback_model": None, "category": "INJECTED text", "role": "x\x1b"})
+    roles = ", ".join(sorted({labels["stride_analyzer"], labels["evidence_verifier"]}))
+    assert controller._refusal_fallback_warnings(rows) == [
+        "claude-sonnet-5-5 declined 3 requests under its usage policy (category: cyber); "
+        f"the host's fallback model claude-opus-5-5 answered instead, in {roles}",
+        "unknown model declined 1 request under its usage policy; "
+        "the host's fallback model unknown model answered instead, in analysis",
+    ]
+    assert controller._refusal_fallback_warnings([]) == []
+
+
 def _closing_lines(tmp_path, monkeypatch, capsys, yaml_text, deliverables):
     (tmp_path / "appsec-assessment.yaml").write_text(yaml_text)
     outcome = {"repositories": ["edge"], "output": str(tmp_path), "calls": 1, "spent_usd": 0.1}
@@ -3514,7 +3595,7 @@ def test_budget_skips_of_one_role_get_one_line_per_phase_unless_verbose(verbose)
     skipped = [text for text in notices if "abuse-case verification" in text and "skipped" in text]
     assert len(skipped) == (4 if verbose else 2)
     assert sum("architect review job skipped" in text for text in notices) == 1
-    assert sum("using fallback" in text for text in notices) == 2
+    assert sum("deterministic replacement used" in text for text in notices) == 2
     summary = "3 abuse cases" if verbose else "2 more abuse-case verification jobs skipped for budget"
     assert done[0].endswith(summary)
     # The next phase counts on its own.
@@ -3649,6 +3730,28 @@ class _FailingHost(FullHost):
         return super().invoke(role, *args)
 
 
+class _CyberHost(FullHost):
+    """The model declines one role under its cyber safeguard; for threat analysis another model answers instead."""
+
+    def __init__(self, declining):
+        super().__init__()
+        self.declining = declining
+
+    def invoke(self, role, *args):
+        from runtime.analyst_host import TransportError
+
+        if role == self.declining:
+            raise TransportError(
+                "host call failed: model_refusal", reason="model_refusal", usd=0.0, refusal_category="cyber"
+            )
+        reply = super().invoke(role, *args)
+        if role == "stride_analyzer":
+            reply.refusal_fallbacks = (
+                {"original_model": "claude-sonnet-5-5", "fallback_model": "claude-opus-5-5", "category": "cyber"},
+            )
+        return reply
+
+
 OPTIONAL_ROLES = (
     "evidence_verifier",
     "threat_merger",
@@ -3656,6 +3759,7 @@ OPTIONAL_ROLES = (
     "abuse_case_verifier",
     "architect_reviewer",
     "post_stride_synthesizer",
+    "fix_proposer",
     "ms_renderer",
 )
 
@@ -3790,6 +3894,43 @@ def test_after_stride_a_failed_optional_job_is_replaced_and_named_not_fatal(tmp_
     # Findings no independent review read stay unproven.
     model = yaml.safe_load((out / "appsec-assessment.yaml").read_text())
     assert model["threats"] and all(t.get("evidence_check") != "verified" for t in model["threats"])
+
+
+def test_a_cyber_refusal_stays_named_after_the_run_whether_a_job_was_replaced_or_another_model_answered(
+    tmp_path, monkeypatch
+):
+    seen = []
+    outcome, _, _ = _assess(
+        tmp_path,
+        monkeypatch,
+        ("edge", "service"),
+        ("--assessment-depth", "thorough"),
+        progress=seen.append,
+        host=_CyberHost("evidence_verifier"),
+    )
+    assert outcome["status"] == "complete"
+    labels = controller._AssessmentConsole.ROLE_LABELS
+    # The line while the run goes on, the summary line, and the job details all name the category.
+    assert any(text.startswith("Coverage gap: ") and "(category: cyber)" in text for text in seen)
+    declined = [text for text in outcome["warnings"] if text.startswith(labels["evidence_verifier"] + ": ")]
+    assert declined and all("(category: cyber); choose another model" in text for text in declined)
+    assert any("(model_refusal, category: cyber)" in text for text in outcome["job_failure_details"])
+    assert any(
+        text.startswith("claude-sonnet-5-5 declined ")
+        and "(category: cyber); the host's fallback model claude-opus-5-5 answered instead" in text
+        and labels["stride_analyzer"] in text
+        for text in outcome["warnings"]
+    )
+
+
+def test_a_cyber_refusal_of_required_threat_analysis_stops_the_run_with_its_category(tmp_path, monkeypatch):
+    from runtime.analyst_host import TransportError
+
+    with pytest.raises(TransportError) as caught:
+        _assess(tmp_path, monkeypatch, ("edge", "service"), host=_CyberHost("stride_analyzer"))
+    message = str(caught.value)
+    assert caught.value.reason == "model_refusal" and caught.value.refusal_category == "cyber"
+    assert "usage policy (category: cyber); choose another model" in message
 
 
 @pytest.mark.parametrize("selector", ["stage2:requirements-compliance", "actors"])
@@ -5058,6 +5199,137 @@ def test_the_merge_opens_the_consolidation_and_each_says_what_it_kept():
     assert consolidation[-1][0] == "done" and consolidation[-1][1].endswith(f" · {result}")
 
 
+def test_fix_proposals_send_each_located_finding_once_and_attach_the_checked_changes(tmp_path):
+    """REQ-012: one job per component on bounded windows; only proposals that match the source join the findings."""
+    import types
+
+    from orchestrator import assessment_workspace as ws
+    from runtime.assessment_host import Rejection
+
+    sql = "  return db.query(`SELECT * FROM p WHERE n = '${term}'`)"
+    scope = _scope(
+        tmp_path,
+        ("api",),
+        {
+            "routes/search.ts": "export function search (req, res) {\n  const term = req.query.q\n" + sql + "\n}\n",
+            "server.ts": "app.use('/search', security.isAuthorized())\n",
+        },
+    )
+    component = _component(scope, "routes/search.ts")
+    rid = scope.repositories[0].repository_id
+    workspace = tmp_path / "render"
+    workspace.mkdir()
+    threats = [
+        dict(
+            id="T-001",
+            component="component-1",
+            title="SQL injection",
+            risk="High",
+            scenario="A crafted term.",
+            evidence=[dict(file="routes/search.ts", line=3)],
+        ),
+        dict(
+            id="T-002",
+            component="component-1",
+            title="Open search",
+            risk="Medium",
+            scenario="Anyone searches.",
+            evidence=[dict(file="routes/search.ts", line=1)],
+        ),
+        dict(
+            id="T-003", component="component-1", title="No location", risk="Medium", scenario="Somewhere.", evidence=[]
+        ),
+    ]
+    (workspace / "threat-model.yaml").write_text(yaml.safe_dump({"threats": threats}))
+    merged = {"threats": [{"t_id": row["id"], "proposed_fix": {"outcome": "stale"}} for row in threats]}
+    (workspace / ".threats-merged.json").write_text(json.dumps(merged))
+    change = dict(
+        repository_id=rid,
+        file="routes/search.ts",
+        start_line=3,
+        lines=[
+            dict(op="remove", text=sql),
+            dict(op="add", text="  return db.query('SELECT * FROM p WHERE n = ?', [term])"),
+        ],
+    )
+    control = dict(name="security.isAuthorized", repository_id=rid, file="server.ts", line=1)
+    reply = {
+        "fixes": [
+            dict(key="T-001", outcome="change", reason="Bind the term.", check="Send a quote.", changes=[change]),
+            dict(
+                key="T-002",
+                outcome="existing_control",
+                reason="It is authorized.",
+                check="Search without a session.",
+                control=control,
+            ),
+        ]
+    }
+    calls = []
+
+    class View:
+        def execute(self, **kwargs):
+            calls.append(kwargs)
+            kwargs["validate"](reply, [])
+            return reply
+
+    class Jobs:
+        halts = ()
+        budget = types.SimpleNamespace(workers=1)
+
+        def view(self):
+            return View()
+
+        def join(self, view):
+            pass
+
+    said = []
+    controller._assessment_fix_proposals(
+        scope,
+        Jobs(),
+        ws.Namespaces(scope),
+        workspace,
+        architecture={"components": {"components": [component]}, "data_flows": {"data_flows": []}},
+        controls=[dict(id="ctl-1", component_ids=["component-1"], evidence=[dict(control, name=None)])],
+        captured=None,
+        progress=said.append,
+    )
+    (call,) = calls
+    assert call["role"] == "fix_proposer" and call["selector"] == "fix:component-1"
+    assert call["schema"]["title"] == "Proposed fixes"
+    assert [row["key"] for row in call["context"]["findings"]] == ["T-001", "T-002"]
+    assert call["allowed_sources"] == {(rid, "routes/search.ts"), (rid, "server.ts")}
+    assert {key[:2] for key in call["preload"]} == {(rid, "routes/search.ts"), (rid, "server.ts")}
+    assert said == ["Proposing code changes for 2 findings", "Code changes · 1 change · 1 existing control"]
+    rows = {row["t_id"]: row for row in json.loads((workspace / ".threats-merged.json").read_text())["threats"]}
+    assert rows["T-001"]["proposed_fix"]["changes"][0] == dict(file="routes/search.ts", line=3, lines=change["lines"])
+    assert rows["T-002"]["proposed_fix"]["control"] == {"name": "security.isAuthorized", "file": "server.ts", "line": 1}
+    assert "proposed_fix" not in rows["T-003"]
+    # A change that does not match the source goes back for correction; what still fails is dropped.
+    wrong = {"fixes": [dict(reply["fixes"][0], changes=[dict(change, start_line=2)]), reply["fixes"][1]]}
+    with pytest.raises(Rejection):
+        call["validate"](wrong, [])
+    assert [row["key"] for row in call["salvage"](wrong, None)["fixes"]] == ["T-002"]
+    # A failed or unaffordable job leaves its findings with their steps.
+    assert call["on_failure"]("budget") == {"fixes": []}
+
+
+def test_published_findings_carry_their_checked_proposed_change(tmp_path, monkeypatch):
+    """REQ-012: a checked proposal reaches the qualified model and the report; proposed code is never run."""
+    outcome, host, out = _assess(tmp_path, monkeypatch, ("edge", "service"), ("--no-pdf",))
+    assert outcome["status"] == "complete" and "fix_proposer" in host.roles
+    model = yaml.safe_load((out / "appsec-assessment.yaml").read_text())
+    fixes = [row["proposed_fix"] for row in model["threats"] if "proposed_fix" in row]
+    assert fixes and {fix["outcome"] for fix in fixes} == {"change"}
+    for fix in fixes:
+        (change,) = fix["changes"]
+        assert set(change) == {"file", "line", "lines", "repository_id", "sha256"}
+        assert change["lines"][-1] == {"op": "add", "text": "value = checked(request.args)"}
+    report = (out / "appsec-assessment.md").read_text()
+    assert report.count("**Proposed change:** untested.") == len(fixes)
+    assert "+   │ value = checked(request.args)" in report or "+    │ value = checked(request.args)" in report
+
+
 def test_a_terminal_shows_running_verification_jobs_on_the_status_line_only():
     """REQ-040: on a terminal a job's start gets no row; the status line names the verification step."""
     lines, clock = [], _Clock()
@@ -5213,6 +5485,58 @@ def test_closing_summary_aligns_values_keeps_extensions_and_names_review_gaps(tm
         assert name in compact
     continuation = next(line for line in lines if "repository rule" not in line and "component check" in line)
     assert continuation.startswith(" " * value_column)
+
+
+def test_the_completion_names_the_html_report_first(tmp_path):
+    from renderers.term_style import Style
+
+    outcome = dict(
+        repositories=["demo"],
+        output=str(tmp_path),
+        deliverables=["appsec-assessment.md", "appsec-assessment.yaml", "appsec-assessment.html"],
+        calls=1,
+        spent_usd=0.1,
+    )
+    stream = io.StringIO()
+    controller._print_completion(outcome, "1m", Style(False), stream)
+    report = "".join(line.strip() for line in stream.getvalue().splitlines() if "appsec-assessment" in line)
+    assert report.index("appsec-assessment.html") < report.index("appsec-assessment.md")
+
+
+@pytest.mark.parametrize(
+    ("tools", "args", "note"),
+    [
+        ({"pandoc", "mmdc"}, ["--require-mermaid"], None),
+        ({"pandoc"}, ["--no-mermaid"], "Mermaid diagrams as text"),
+        ({"mmdc"}, None, "Pandoc is not installed"),
+    ],
+)
+def test_the_default_html_report_never_fails_the_run(tmp_path, monkeypatch, tools, args, note):
+    """REQ-014: without Pandoc the run names the later export; without mmdc diagrams stay as text."""
+    monkeypatch.setattr(controller.shutil, "which", lambda name: f"/usr/bin/{name}" if name in tools else None)
+    result, notes = controller._html_export_args(["--require-mermaid"], tmp_path / "out")
+    assert result == args
+    assert [n for n in notes if note and note in n] == notes and len(notes) == (1 if note else 0)
+    if args is None:
+        assert f"appsec-analyzer export --assessment {tmp_path / 'out'} --output {tmp_path / 'out'}-html" in notes[0]
+        assert notes[0].endswith("--formats html")
+
+
+def test_a_failing_diagram_renderer_keeps_the_html_report_with_its_figures(monkeypatch):
+    """REQ-014: when Mermaid cannot be drawn, the report is written with the diagrams as text."""
+    calls = []
+
+    def export(script, args):
+        calls.append(args)
+        return "mmdc: Chrome could not start" if "--require-mermaid" in args or "broken" in args else None
+
+    monkeypatch.setattr(controller, "_script_failure", export)
+    failure, notes = controller._html_without_drawings("export_html.py", ["--input", "r.md"], "mmdc failed")
+    assert failure is None and calls == [["--no-mermaid", "--input", "r.md"]]
+    assert notes == ["The HTML report shows its Mermaid diagrams as text because drawing them failed: mmdc failed"]
+    # A failure that is not about the diagrams stays a failure.
+    failure, notes = controller._html_without_drawings("export_html.py", ["broken"], "mmdc failed")
+    assert failure == "mmdc: Chrome could not start" and notes == []
 
 
 def test_model_cost_columns_align_for_different_name_and_call_lengths():

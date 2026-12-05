@@ -15,6 +15,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `check-https --base-url URL` shows the TLS version, certificate check, security headers, CORS answer, and disclosed server versions that one anonymous request to a deployed HTTPS address receives, without model calls. An `http://` address shows whether it leads to HTTPS. `assess --base-url URL --check-https` adds the same check to the report; no model sees it. See [`check-https`](README.md#check-https-https-settings-of-a-deployment).
 - Commands that use the Claude CLI accept `--claude-token-env NAME` to read the Claude API key or OAuth token from a variable you name instead of `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`. See [provider access](docs/configuration.md#provider-access).
 
+### Changed
+
+- `assess` now also writes `appsec-assessment.html` and names it first when the run ends. It shows code in colour, folds Medium findings, and loads nothing from other hosts; `--no-html` skips it, and without Pandoc the run names the command that creates it later.
+- Each finding in the report now shows its affected code lines and its fix on one card, at every severity, with a proposed change to that code when it matches the examined source. Proposing changes adds model cost that is not measured yet; the Mitigation Register lists the fixes and links to their cards.
+
 ### Fixed
 
 - Assessments use a stable source reference when redaction masks part of an allowed filename. The model can still read and cite the file without seeing the masked name.
@@ -25,7 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `score`, `scan-sources` and `assess` no longer stop when source code quotes one of Analyzer's redaction markers followed by more text, as a test of secret masking does. The whole quoted value is now masked.
 - `progress` no longer fails while the run is writing an event, or after a run ended while writing one; it returns that event on the next call.
 - `stop`, Ctrl-C and `docker stop` now pause an assessment within seconds also while a step without model calls runs, such as a scanner or report composition, instead of after that step finished. Such a step no longer leaves a partly written threat model behind.
-- When a model declines a request under its usage policy, for example by a cyber safeguard, the run reports `model_refusal` with the provider's category and advises choosing another model or narrowing the scope, instead of an unnamed host error or an invalid answer. Analyzer no longer repeats a declined call, and it shows when the Claude CLI's fallback model answered instead. This covers the Claude CLI, OpenAI Responses and Bedrock; Codex CLI and Copilot CLI refusals are not yet recognized.
+- When a model declines a request under its usage policy, for example by a cyber safeguard, the run reports `model_refusal` with the provider's category and advises choosing another model or narrowing the scope, instead of an unnamed host error or an invalid answer. Analyzer no longer repeats a declined call. The closing summary names the category of each declined check, also when the run replaced an optional one, and the requests that the Claude CLI's fallback model answered instead. This covers the Claude CLI, OpenAI Responses and Bedrock; Codex CLI and Copilot CLI refusals are not yet recognized.
 
 ## 0.1.0 (2026-11-28)
 

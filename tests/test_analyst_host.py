@@ -370,12 +370,13 @@ def test_a_finished_streaming_call_records_its_streamed_summary_and_result(tmp_p
     proc = _streaming_host(3)
     events = tmp_path / "events.jsonl"
     try:
-        result, error, resets_at, refused = host._communicate_events(
+        result, error, resets_at, refused, fallbacks = host._communicate_events(
             proc, b"prompt", time.monotonic() + 30, lambda: False, events
         )
     finally:
         host._stop_group(proc)
     assert json.loads(result)["type"] == "result" and error is None and resets_at is None and refused is None
+    assert fallbacks == ()
     assert '"output_chars": 3' in events.read_text()
 
 
@@ -593,8 +594,27 @@ def test_a_refusal_a_fallback_model_answered_is_accepted(tmp_path):
         + f"print(json.dumps({fallback!r}), flush=True)\n"
         + f"print(json.dumps({{'type': 'result', **{REPLY!r}}}), flush=True)\n"
     )
-    assert _streaming(tmp_path, body, tmp_path / "e.jsonl").invoke("s", "p", {}, 30, lambda: False).payload == {
-        "ok": True
+    reply = _streaming(tmp_path, body, tmp_path / "e.jsonl").invoke("s", "p", {}, 30, lambda: False)
+    assert reply.payload == {"ok": True}
+    # The closing summary names the answer another model gave.
+    assert reply.refusal_fallbacks == (
+        {"original_model": "claude-test", "fallback_model": "claude-other", "category": "cyber"},
+    )
+
+
+def test_a_fallback_notice_keeps_only_model_ids_and_a_reduced_category():
+    event = {
+        "type": "system",
+        "subtype": "model_refusal_fallback",
+        "original_model": "bad model\x1b[31m",
+        "fallback_model": "claude-other",
+        "api_refusal_category": "INJECTED text",
+        "api_refusal_explanation": "HOST-TEXT",
+    }
+    assert host.refusal_fallback(event) == {
+        "original_model": None,
+        "fallback_model": "claude-other",
+        "category": "unspecified",
     }
 
 

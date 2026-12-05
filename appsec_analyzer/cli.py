@@ -279,8 +279,8 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
             "  # Quicker and cheaper: quick depth with a USD 5 limit\n"
             "  %(prog)s --repo . --assessment-depth quick --budget 5\n"
             "\n"
-            "  # Also write SARIF and HTML\n"
-            "  %(prog)s --repo . --sarif --html\n"
+            "  # Also write SARIF; skip the HTML report that is written by default\n"
+            "  %(prog)s --repo . --sarif --no-html\n"
             "\n"
             "  # Continue an interrupted run in its --output directory, or start over\n"
             "  %(prog)s --repo . --output ~/assessments/project --resume\n"
@@ -896,8 +896,14 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
     control_group.add_argument(
         "--keep-runtime-files", action="store_true", help="Retain private intermediate assessment files for debugging"
     )
-    for flag in ("sarif", "threatdragon", "pdf", "html", "pentest-tasks"):
+    for flag in ("sarif", "threatdragon", "pdf", "pentest-tasks"):
         output_group.add_argument("--" + flag, action="store_true")
+    # REQ-014: the HTML report is written by default; --html stays accepted for existing commands.
+    html_choice = output_group.add_mutually_exclusive_group()
+    html_choice.add_argument("--html", action="store_true", help="Write the HTML report (the default)")
+    html_choice.add_argument(
+        "--no-html", action="store_true", help="Skip the HTML report for this run; Markdown and YAML are still written"
+    )
     for flag in ("no-requirements", "skip-context", "no-qa", "ignore-legacy", "migrate-legacy"):
         control_group.add_argument("--" + flag, action="store_true")
 
@@ -1417,6 +1423,14 @@ def _prepare_profile(ns: argparse.Namespace, default: str = "claude") -> None:
         if getattr(ns, output.replace("-", "_"), False):
             selected.add(output)
             profile["origins"]["settings"]["outputs"] = "CLI export flags"
+    # REQ-014: the run writes the HTML report unless it is switched off for this run. Without html in
+    # the profile, --no-html leaves the settings as they were, so an earlier run still resumes with it.
+    if getattr(ns, "no_html", False):
+        if "html" in selected:
+            selected.discard("html")
+            profile["origins"]["settings"]["outputs"] = "CLI export flags"
+    else:
+        selected.add("html")
     profile["settings"]["outputs"] = [item for item in OUTPUTS if item in selected]
     ns.assessment_depth = profile["settings"]["assessment_depth"]
     ns.hard_budget = profile["settings"]["budget"]

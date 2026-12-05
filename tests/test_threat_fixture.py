@@ -138,6 +138,24 @@ def test_is_noise_top_false(name):
     assert tf._is_noise_top(name) is False
 
 
+def test_compose_reads_code_from_the_pinned_root_not_this_checkout(tmp_path, monkeypatch):
+    # A fixture records repo_root "." and compose runs in this checkout, so the
+    # report would show this checkout's files as the target's code excerpts.
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / ".skill-config.json").write_text(json.dumps({"repo_root": ".", "assessment_depth": "standard"}))
+    seen = {}
+
+    def fake_run(cmd):
+        seen.update(json.loads((work / ".skill-config.json").read_text()))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(tf, "_run", fake_run)
+    placeholder = tf._no_repo_root(str(tmp_path))
+    tf._compose(work, placeholder)
+    assert seen == {"repo_root": str(placeholder), "assessment_depth": "standard"}
+
+
 def test_manifest_roundtrip_and_tamper(tmp_path):
     fx = tmp_path / "fx"
     (fx / "golden").mkdir(parents=True)

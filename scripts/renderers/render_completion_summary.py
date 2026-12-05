@@ -2513,6 +2513,10 @@ def render_verdict(md_text: str, cfg: dict, verdict: dict | None = None, fixes: 
         if plain.startswith(
             (
                 "About this assessment:",
+                "Findings:",
+                "Risks:",
+                "Confirmed in code:",
+                "Root causes:",
                 "Risk distribution:",
                 "Findings register:",
                 "Reporting threshold:",

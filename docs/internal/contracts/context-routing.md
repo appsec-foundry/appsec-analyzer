@@ -150,7 +150,10 @@ planned `open_reviewer` receives the component's verification results and
 business context. Their catalog IDs keep the earlier "test case" wording.
 The whole-run `finding_combiner` receives only the parts of findings that
 several methods found, their texts and locations, and no source or
-architecture.
+architecture. The `fix_proposer` of one component receives its register
+findings with their locations, steps, and violated catalog requirements, the
+component without its paths, its readable sources by owner, and its existing
+controls; it reads only windows of those sources.
 
 Repository declarations remain data inputs. They cannot edit the core catalog,
 assign agents, choose paths or schemas, change models or tools, relax limits,

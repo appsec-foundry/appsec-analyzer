@@ -1,0 +1,14 @@
+# Short meanings of the OWASP Top 10 for LLM Applications (2025) categories.
+# The AI / LLM Exposure table in the Management Summary shows one beside each
+# category: what goes wrong, in plain words. The findings in the same row say where.
+meanings:
+  LLM01: Text from users or stored data changes what the model does.
+  LLM02: The model reveals data it should not.
+  LLM03: Models, data or plugins from third parties are compromised.
+  LLM04: Training or fine-tuning data is manipulated.
+  LLM05: Model output reaches pages, queries or code without checks.
+  LLM06: The model can trigger actions that no separate permission check limits.
+  LLM07: Rules or secrets in the system prompt can be extracted.
+  LLM08: Retrieved content steers answers or leaks indexed data.
+  LLM09: Users rely on wrong model answers.
+  LLM10: Callers can drive model calls and cost without limits.

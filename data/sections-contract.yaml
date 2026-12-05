@@ -542,7 +542,7 @@ sections:
     #   D-SVG = Figure 2 PRIMARY form: a portable hand-built SVG image
     #           (`renderers/figure2_svg.py`) — file exists + glyph parity via `data-glyphs`;
     #           version 2 also validates scenario data, visible references and geometry
-    #   T     = Top Threats table below Figure 2 (glyph parity, links)
+    #   T     = Top Threats table, opening the section before the figures (glyph parity, links)
     #   D/E/C/F/G = Figure 2 FALLBACK form only (inline ELK Mermaid heatmap,
     #           used when the SVG builder yields nothing). 2026-07: Figure 2
     #           moved from inline ELK Mermaid to a portable SVG because common
@@ -585,8 +585,8 @@ sections:
       - { id: F3, rule: "IMPACT column has 1–5 cards: 1 column header (HDR_I) + 1–4 business-impact cards" }
       - { id: G1, rule: "each attack glyph appears at most once on attack-arrow labels" }
       - { id: G2, rule: "glyph order on attack arrows is ① ② … without gaps" }
-      # T — Top Threats table below the diagram (replaced the legacy bullet list).
-      - { id: T1, rule: "the Top Threats table header `| # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |` is present below the diagram" }
+      # T — Top Threats table, before the figures (replaced the legacy bullet list).
+      - { id: T1, rule: "the Top Threats table header `| # | Threat | Risk and impact | Findings | Primary measures |` is present in the section" }
       - { id: T2, rule: "diagram ↔ table glyph parity: every heatmap attack-arrow glyph appears exactly once as a Top Threats table-row `#` glyph, and vice-versa (emitted as `T2/G3`)" }
       - { id: T3, rule: "the Top Threats table links findings into §8 via `<a href=\"#f-nnn\">`" }
 

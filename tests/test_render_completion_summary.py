@@ -2328,6 +2328,19 @@ class TestVerdictEcho:
         )
         assert "Findings register:" not in "\n".join(rcs.render_verdict(md, {}))
 
+    def test_render_verdict_leaves_the_report_tallies_in_the_report(self):
+        """The closing block prints its own Findings and Risks rows."""
+        md = _VERDICT_MD.replace(
+            "**Risk distribution:** 🔴 Critical: 24 · **Total: 72**",
+            "**Findings:** 118 · 🔴 Critical: 4<br/>**Risks:** 72 · 🔴 Critical: 3 — a practice found in several "
+            "places counts once<br/>**Confirmed in code:** 40 of 118 findings<br/>**Root causes:** 9 shared by "
+            "several findings — see [§7 Weakness Register](#7-weakness-register)",
+        )
+        joined = "\n".join(rcs.render_verdict(md, {}))
+        for label in ("Findings:", "Risks:", "Confirmed in code:", "Root causes:"):
+            assert label not in joined
+        assert "Rotate the key before production." in joined
+
     def test_render_verdict_without_persisted_bullets_keeps_the_report_lines(self):
         joined = "\n".join(rcs.render_verdict(_VERDICT_MD, {}))
         assert "- Admin takeover via forged JWT — key committed at lib/insecurity.ts:23." in joined

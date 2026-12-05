@@ -5328,7 +5328,6 @@ def gen_ai_exposure(yaml_data: dict):
     # Positional C-NN map (matches renderers/compose_threat_model.py component numbering).
     cmap = {c.get("id"): "C-%02d" % (i + 1) for i, c in enumerate(components) if c.get("id")}
     llm_component_ids = {c.get("id") for c in components if _is_llm_component(c)}
-    llm_component_names = [c.get("name") for c in components if _is_llm_component(c) and c.get("name")]
 
     def _llm_context(threat: dict, blob_lc: str) -> bool:
         # The threat's own prose must name the LLM surface. Living on an LLM
@@ -5483,15 +5482,9 @@ def gen_ai_exposure(yaml_data: dict):
     ai_risks.sort(key=lambda x: (-x[0], x[1]))
     payload = {"ai_risks": [r for _, _, r in ai_risks][:10]}
 
-    surface = llm_component_names[0] if llm_component_names else "an LLM/AI integration"
-    summary = (
-        f"This system embeds an LLM/AI surface ({surface}); the risks below are "
-        "architectural — they follow from how untrusted input reaches the model's "
-        "prompt, tools, and outputs."
-    )
+    # The report names the AI component itself; a summary only says what the table leaves out.
     if len(ai_risks) > 10:
         summary = f"Showing 10 of {len(ai_risks)} AI risk groups by severity; the Findings Register retains the complete findings."
-    if 20 <= len(summary) <= 300:
         payload = {"summary": summary, **payload}
 
     return json.dumps(payload, indent=2) + "\n"
