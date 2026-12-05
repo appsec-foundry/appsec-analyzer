@@ -395,7 +395,7 @@ class ModelSecrets:
         """Check Analyzer's own text after learning from the data sent with it; see `trusted`."""
         self.trusted().require_clean(data)
 
-    def frame(self, data, render):
+    def frame(self, data, render, *, project=None):
         """Protect `data`, render the prompt from it, and record the prompt's framing.
 
         `render` turns the cleaned data into the prompt text. Rendering the same
@@ -404,6 +404,8 @@ class ModelSecrets:
         holds it more often than its framing does.
         """
         clean = self.protect(data)
+        if project is not None:
+            clean = project(data, clean)
         prompt = render(clean)
         skeleton = str(render(_blank(clean)))
         if type(prompt) is str:

@@ -16,6 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Assessments use a stable source reference when redaction masks part of an allowed filename. The model can still read and cite the file without seeing the masked name.
+- The Survey time reserve uses the average time spent in successful model calls and budgets once for a repeat of the longest observed delay. A slow recovery no longer inflates the reserve for every remaining batch and causes avoidable gaps in evidence review.
 - With Codex CLI, the architecture step limits the model's choices to local component IDs and eligible authentication citations when the output schema fits. If any architecture draft contains both invalid evidence and a missing client interaction, the Analyzer reports both in one correction.
 - A run with the Claude CLI now stops within seconds when the API rejects the credential (HTTP 401 or 403), instead of after about three minutes of host retries. The message names an expired `ANTHROPIC_AUTH_TOKEN` as a possible cause.
 - An assessment no longer stops with "Model input could not be checked for secrets" or "Assessment packet exceeds its context limit" when the repository contains a short password that is also a word in Analyzer's own instructions, such as `object` or `complete`, or a blank one such as `' '` in a test, which masked every space of the code sent to the model. Short known values are masked as whole words only, so `admin` no longer masks part of `administrator`.
