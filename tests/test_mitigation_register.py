@@ -85,10 +85,10 @@ def test_each_fix_stands_once_on_its_card_and_the_register_links_to_it(tmp_path)
     assert register.index("M-001") < register.index("M-002") < register.index("M-003")
     assert register.count("[F-001](#f-001)") == 3
     assert "Bind the search term" not in register and "#### M-" not in register
-    # The most urgent fix leads; the others follow with italic labels.
+    # The most urgent fix leads with its priority and effort; the others follow with italic labels.
     assert card.count("**Fix:**") == 1 and card.count("_Also fix:_") == 2
-    assert card.index("[M-001]") < card.index("[M-002]") < card.index("[M-003]")
-    assert "**Priority:** P1 — Immediate · **Effort:** Low" in card
+    assert card.index("M-001)") < card.index("M-002)") < card.index("M-003)")
+    assert '**Fix:** <a id="m-001"></a>Parameterize product search (P1 Immediate · effort Low · M-001)' in card
     assert card.count("**Check:**") == 1 and card.count("_Check:_") == 2
 
 
@@ -106,10 +106,47 @@ def test_a_fix_shared_by_findings_stands_on_the_first_card(tmp_path):
     assert first.count("Bind every request value") == 1
     assert "Check the product route." in first and "Check the account route." in first
     assert '<a id="m-001"></a>' in first and '<a id="m-001">' not in second
-    assert "steps and check with" in second and "[F-001](#f-001)" in second.split("**Fix:**", 1)[1]
+    assert "**Fix:** same fix as [F-001](#f-001): Parameterize product search (M-001)" in second
     assert "Bind every request value" not in second and "Confirm injection input" not in second
     register = _register(tmp_path, [_mitigation(steps=[], threat_ids=["T-001", "T-002"])], findings)
     assert "[F-001](#f-001) · " in register and "[F-002](#f-002)" in register
+
+
+def test_a_card_without_a_proposed_change_shows_its_steps_and_one_check(tmp_path):
+    card = _cards(tmp_path, [_mitigation()])["F-001"]
+    fix = card.split("**Fix:**", 1)[1]
+    assert "<details>" not in fix and "**Proposed change:**" not in fix
+    assert fix.index("1. Bind the search term") < fix.index("**Check:** Confirm injection input")
+    assert card.count("**Check:**") == 1
+
+
+def test_an_undecided_evidence_review_asks_to_read_the_cited_code_first(tmp_path):
+    review = _mitigation(
+        "M-002",
+        kind="review",
+        priority="P3",
+        auto_source="evidence-check-ambiguous",
+        title="Manual review: verify the finding",
+        steps=["Verify it by hand."],
+    )
+    card = _cards(tmp_path, [_mitigation(), review])["F-001"]
+    assert (
+        '**Check first:** <a id="m-002"></a>the evidence review could not decide from the cited code. '
+        "Read the code around `routes/search.ts:23` and keep, downgrade or remove this finding (M-002)."
+    ) in card
+    assert "Verify it by hand." not in card
+    assert card.index("**Reliability:**") < card.index("**Check first:**") < card.index("**Fix:**")
+
+
+def test_a_fix_reference_joins_the_classification_once(tmp_path):
+    guide = "https://cheatsheetseries.owasp.org/cheatsheets/Query_Parameterization_Cheat_Sheet.html"
+    card = _cards(tmp_path, [_mitigation(reference=guide)])["F-001"]
+    assert "**Reference:**" not in card and card.count(guide) == 1
+    assert guide in card.split("**Classification:**", 1)[1]
+    # A reference the classification already links is not repeated.
+    cwe = "https://cwe.mitre.org/data/definitions/89.html"
+    card = _cards(tmp_path, [_mitigation(reference=cwe)])["F-001"]
+    assert card.count(cwe) == 1
 
 
 def test_a_mitigation_no_card_names_keeps_its_full_block_in_the_register(tmp_path):
@@ -376,10 +413,16 @@ def test_a_proposed_change_stands_as_a_diff_before_the_fix(tmp_path):
     )
     assert diff in card
     lead = "**Proposed change:** untested. It fulfils `SEC-INJ-1`. The term is bound as a parameter"
-    order = [lead, diff, "**Built on:** `db.query` (`lib/db.ts:3`)", "**Check the change:** Search for", "**Fix:**"]
+    folded = "<details>\n<summary>Further steps without code</summary>"
+    built = "**Built on:** `db.query` (`lib/db.ts:3`)"
+    order = ["**Fix:**", lead, diff, built, folded, "**Check:** Search for"]
     assert [card.index(part) for part in order] == sorted(card.index(part) for part in order)
-    # The finding keeps its mitigation with steps and check.
-    assert "1. Bind the search term as a query parameter." in card
+    # The mitigation's steps fold away with their own check; the change's check is the one shown.
+    steps = card.split(folded, 1)[1].split("</details>", 1)[0]
+    assert "1. Bind the search term as a query parameter." in steps
+    assert "**Check:** Confirm injection input returns no account records." in steps
+    shown = card.replace(steps, "")
+    assert shown.count("**Check:**") == 1 and "**Check the change:**" not in card
 
 
 def test_proposed_code_cannot_leave_its_code_block_or_add_markup(tmp_path):

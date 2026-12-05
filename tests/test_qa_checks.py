@@ -1957,7 +1957,7 @@ class TestSecurityPostureStructureRegexes:
 
         **3 structural threats** — Top Threats table (merged section).
 
-        | # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |
+        | # | Threat | Risk and impact | Findings | Primary measures |
         |---|--------------------|------------------------|---------------|-----|
         | <a id="path-injection"></a>① | **Injection** _(T·I)_<br/>input flows into an interpreter | •&nbsp;[F-001](#f-001)&nbsp;SQL&nbsp;Injection&nbsp;→&nbsp;[C-01](#c-01) | 🔴 **Critical**<br/>Full Admin Takeover | [M-001](#m-001) (P1) |
         | <a id="path-auth-bypass"></a>② | **Auth Bypass** _(S·E)_<br/>weak credentials | •&nbsp;[F-002](#f-002)&nbsp;JWT&nbsp;alg:none&nbsp;→&nbsp;[C-01](#c-01) | 🔴 **Critical**<br/>Full Admin Takeover | [M-002](#m-002) (P1) |
@@ -2058,7 +2058,7 @@ class TestSecurityPostureStructureRegexes:
 
             ![Figure 2 - Risk Flow: Actor to Tier to Impact]({img_src})
 
-            | # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |
+            | # | Threat | Risk and impact | Findings | Primary measures |
             |---|--------------------|------------------------|---------------|-----|
             | <a id="path-injection"></a>① | **Injection** | •&nbsp;[F-001](#f-001)&nbsp;→&nbsp;[C-01](#c-01) | 🔴 **Critical** | [M-001](#m-001) |
             | <a id="path-auth"></a>② | **Auth Bypass** | •&nbsp;[F-002](#f-002)&nbsp;→&nbsp;[C-01](#c-01) | 🔴 **Critical** | [M-002](#m-002) |
@@ -2205,7 +2205,7 @@ class TestSecurityPostureStructureRegexes:
         """2026-05: the bullet list was replaced by the Top Threats table.
         If that table header is absent, T1 must fire."""
         broken = self._CLEAN_POSTURE_SECTION.replace(
-            "| # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |",
+            "| # | Threat | Risk and impact | Findings | Primary measures |",
             "| # | Threat | Findings |",  # wrong/legacy header
         )
         md = _write_minimal_model(tmp_path, broken)
@@ -2867,7 +2867,7 @@ class TestPostureB2IdConvention:
                 linkStyle 3 stroke:#6b7280,stroke-width:1.5px,stroke-dasharray:4
             ```
 
-            | # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |
+            | # | Threat | Risk and impact | Findings | Primary measures |
             |---|--------------------|------------------------|---------------|-----|
             | <a id="path-injection"></a>① | **Injection** _(T·I)_<br/>flows | FINDINGS | 🔴 **Critical**<br/>Full Takeover | — |
             """).replace("FINDINGS", findings)

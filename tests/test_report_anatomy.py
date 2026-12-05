@@ -387,8 +387,10 @@ def contract() -> dict:
 
 def test_anatomy_parses_into_chapters_and_field_tables(anatomy: Anatomy) -> None:
     assert len(anatomy.chapters) >= 15
-    for heading in ("F-001 · SQL injection", "M-012 — Parameterize queries", "W-003 — Missing validation"):
+    for heading in ("F-001 · SQL injection", "M-012 — Parameterize queries"):
         assert sum(bool(t.owner.match(heading)) for t in anatomy.field_tables) == 1, heading
+    # A root cause is a table row, not an entry with fields.
+    assert not any(t.owner.match("W-003 — Missing validation") for t in anatomy.field_tables)
     assert not any(t.owner.match("F-1 · too short") for t in anatomy.field_tables)
 
 
@@ -554,6 +556,8 @@ def test_proposed_fixes_follow_anatomy(anatomy: Anatomy, tmp_path: Path) -> None
     }
     (source / "threat-model.yaml").write_text(yaml.safe_dump(model, sort_keys=False), encoding="utf-8")
     markdown = _render(source, tmp_path / "run", DETERMINISTIC_FRAGMENTS)
-    for label in ("Proposed change", "Built on", "Check the change", "Where to change", "Existing control"):
+    for label in ("Proposed change", "Built on", "Where to change", "Existing control"):
         assert f"**{label}:**" in markdown
+    # The change's check is the card's one visible check.
+    assert "**Check:** Repeat the request." in markdown and "**Check the change:**" not in markdown
     _assert_follows(check_report(markdown, anatomy))

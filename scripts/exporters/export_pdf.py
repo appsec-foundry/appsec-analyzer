@@ -575,7 +575,7 @@ def _colw_cell_text(cell_html: str) -> int:
 
 # Tables that stay Markdown, because QA reads their rows, but need set column shares: by content alone,
 # Risk & Impact and Fix got so narrow in the threat overview that words broke apart at 800 px.
-_SET_COLUMN_SHARES = {("#", "Threat Description"): (5, 31, 24, 17, 23)}
+_SET_COLUMN_SHARES = {("#", "Threat"): (5, 19, 20, 26, 30)}
 
 
 def _inject_table_colgroups(html: str) -> str:

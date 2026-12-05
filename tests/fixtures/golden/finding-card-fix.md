@@ -2,7 +2,7 @@
 
 **Severity:** critical  ·  **Component:** —  ·  **Location:** `routes/search.ts:23`
 
-**Reliability:** Low. Not confirmed, this may be a false positive.
+**Reliability:** Low · not confirmed, this may be a false positive
 
 **Check first:** <a id="m-002"></a>◑ [M-002](#m-002) — Review the remaining query paths
 
@@ -10,7 +10,7 @@ The remaining route guards were not examined.
 
 **Evidence:** SQL is assembled via string concatenation/interpolation of untrusted input.
 
-**Fix:** <a id="m-001"></a>● [M-001](#m-001) — Parameterize product search · **Priority:** P1 — Immediate · **Effort:** Low
+**Fix:** <a id="m-001"></a>Parameterize product search (P1 Immediate · effort Low · M-001)
 
 1. Bind the search term as a query parameter.
 

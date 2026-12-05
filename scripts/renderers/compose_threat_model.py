@@ -157,6 +157,7 @@ from renderers.compact_tables import (
     fixed_table,
     fold,
     id_list,
+    plain_text,
     severity_tally,
     spanned_table,
     split_visible,
@@ -828,18 +829,6 @@ def _build_jinja_env(ctx: RenderContext) -> jinja2.Environment:
             rendered.append(ctx.linkify_with_label(it["ref"], label_override=(it.get("label") or "").strip() or None))
         return sep.join(rendered)
 
-    def format_one_finding(item: dict[str, Any]) -> str:
-        """Render a single {ref, label?} findings dict as a markdown link string.
-
-        Used by ai-exposure.md.j2 to loop over findings individually so each
-        can be emitted as a proper indented sub-list item (``  - ↳ link``)
-        rather than inline via ``<br/>↳`` within the parent bullet.
-        Applies the same T-NNN → F-NNN normalisation as format_weakness_findings.
-        """
-        return ctx.linkify_with_label(
-            (item.get("ref") or "").strip(), label_override=(item.get("label") or "").strip() or None
-        )
-
     # Back-compat alias: callers in older templates still use the legacy
     # `format_defect_findings` name. New code uses `format_weakness_findings`.
     format_defect_findings = format_weakness_findings
@@ -939,7 +928,6 @@ def _build_jinja_env(ctx: RenderContext) -> jinja2.Environment:
     env.filters["format_mitigations"] = format_mitigations
     env.filters["format_defect_findings"] = format_defect_findings  # back-compat alias
     env.filters["format_weakness_findings"] = format_weakness_findings
-    env.filters["format_one_finding"] = format_one_finding
     env.filters["format_weakness_components"] = format_weakness_components
     env.filters["format_component_list"] = format_component_list
     env.filters["format_mitigation_addresses"] = format_mitigation_addresses
@@ -2590,48 +2578,42 @@ def _render_verdict(ctx: RenderContext, env: jinja2.Environment, section: dict) 
     # findings, so exclude them from the severity tally to keep Total honest.
     _breakdown = _weakness_basis_breakdown(ctx.yaml_data)
     counts = _risk_distribution_counts(ctx.yaml_data)
-    total = sum(counts.values())
-    rd_parts = [
-        f"🔴 Critical: {counts['critical']}",
-        f"🟠 High: {counts['high']}",
-        f"🟡 Medium: {counts['medium']}",
-        f"🟢 Low: {_severity_rollup.low_cell(ctx.yaml_data, counts)}",
-    ]
-    if counts["info"] > 0:
-        rd_parts.append(f"⚪ Info: {counts['info']}")
-    risk_distribution = "**Risk distribution:** " + " · ".join(rd_parts) + f" · **Total: {total}**"
-    # RA-7: without this line the summary names fewer Critical findings than §8 lists and the bullets below cite.
-    register = _severity_counts(ctx)
-    if register != counts:
-        register_parts = [
-            f"{icon} {label}: {register[key]}"
-            for key, icon, label in (
-                ("critical", "🔴", "Critical"),
-                ("high", "🟠", "High"),
-                ("medium", "🟡", "Medium"),
-                ("low", "🟢", "Low"),
-                ("info", "⚪", "Info"),
-            )
-            if register[key]
+    register = _severity_rollup.register_counts(ctx.yaml_data)
+
+    def _tally(c: dict[str, int]) -> str:
+        parts = [
+            f"🔴 Critical: {c['critical']}",
+            f"🟠 High: {c['high']}",
+            f"🟡 Medium: {c['medium']}",
+            f"🟢 Low: {_severity_rollup.low_cell(ctx.yaml_data, c)}",
         ]
+        if c["info"] > 0:
+            parts.append(f"⚪ Info: {c['info']}")
+        return " · ".join(parts)
+
+    # Findings are the §8 cards, one per place in the code. Risks count a practice
+    # found in several places once under its weakness and add each design risk
+    # once (`_severity_rollup`); console, overview and Figure 1 call that tally
+    # risks too, so no reader sees one number under two names.
+    risk_distribution = f"**Findings:** {sum(register.values())} · {_tally(register)}"
+    if register != counts:
         risk_distribution += (
-            f"<br/>**Findings register:** {sum(register.values())} · " + " · ".join(register_parts) + " — the "
-            "distribution above counts insecure-practice findings under their weakness; "
-            "see [§8 Findings Register](#8-findings-register)"
+            f"<br/>**Risks:** {sum(counts.values())} · {_tally(counts)} — a practice found in several places "
+            "counts once; design risks without a finding count too"
         )
     # The reporting floor that made the Low cell `n/a` is named in the
     # Method-and-limits line (`pregenerate_fragments.method_and_limits`).
-    # Findings and weakness classes are different counting units, so each gets
-    # its own line; "confirmed" is the finding-state authority (FE-21), not
-    # an exploitability claim.
+    # "Confirmed" is the finding-state authority (FE-21), not an exploitability
+    # claim, and ranges over the same findings as the line above.
     if _breakdown is not None:
-        _combined_assessment_count, _confirmed, impl, design = _breakdown
         confirmed, findings = _severity_rollup.finding_confirmation(ctx.yaml_data)
-        risk_distribution += (
-            f"<br/>**Assessment evidence:** {confirmed} of {findings} finding(s) confirmed in code"
-            f"<br/>**Weakness classes:** {impl + design} ({impl} implementation, {design} design) — "
-            "see [§7 Weakness Register](#7-weakness-register)"
-        )
+        risk_distribution += f"<br/>**Confirmed in code:** {confirmed} of {findings} findings"
+        shared = len(_shared_root_causes(ctx))
+        if shared:
+            risk_distribution += (
+                f"<br/>**Root causes:** {shared} shared by several findings — "
+                "see [§7 Weakness Register](#7-weakness-register)"
+            )
     # Method, depth and limits in one block, from the rules §1 and §11 share, so the
     # executive verdict states what kind of analysis this is and how much of the
     # system it covered without a second wording to drift.
@@ -4773,11 +4755,6 @@ _PRIO_ICON_TBL = {"p1": "🔴", "p2": "🟠", "p3": "🟡", "p4": "🟢"}
 # dots (🔴🟠🟡🟢) by section + ID prefix.
 _PRIO_RAMP_TBL = {"p1": "●", "p2": "◕", "p3": "◑", "p4": "○"}
 
-# §8 / §9 register jump-list helpers. The index lines used to be bare
-# `[F-NNN](#f-nnn)` chips with no title or criticality, which is unreadable
-# at 48 findings (2026-05-31 user report). Each chip now carries a leading
-# severity circle and the short title.
-
 
 def _paragraphize_issue_card(issue_card: str, *, min_chars: int = 300, per_para: int = 2) -> str:
     """Break a long ``**Issue:** …`` narrative into ~``per_para``-sentence
@@ -4805,36 +4782,6 @@ def _escape_heading_placeholders(title: str) -> str:
     title-exemption rule), so we escape rather than code-span. ``<br/>`` and any
     real inline HTML tag we emit are left untouched."""
     return re.sub(r"<(?!br\b)([A-Za-z][\w-]*)>", r"&lt;\1&gt;", title or "")
-
-
-def _index_short_title(title: str, limit: int = 72) -> str:
-    """Drop a trailing ` — file[:line]` tail and cap length for a jump-list chip.
-
-    The truncation MUST keep backtick code spans balanced. The chips are joined
-    into one `<br/>`-separated block, so a blind ``s[:limit]`` slice that lands
-    INSIDE a code span leaves an unclosed backtick that bleeds into every
-    following chip — markdown then renders M-018…M-025 as one giant code span
-    swallowed by M-017 (the 2026-06-12 juice-shop §10 Mitigations-index break).
-    We cut at a word boundary, close any dangling code span, and reduce stray
-    `[text](url)` fragments to their visible text first.
-    """
-    s = _strip_trailing_locator((title or "").strip())
-    # Reduce markdown links to visible text so a cut never splits `[t](url)`.
-    s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
-    # Backtick bare `<placeholder>` tokens (e.g. `@sha256:<digest>`) so the
-    # angle-bracket text is not parsed as an (unknown) HTML tag and dropped —
-    # M-007 rendered "Pin base image to @sha256:" with `<digest>` silently
-    # eaten (user report 2026-06-12). Skip `<br/>` (the chips' own separator).
-    s = re.sub(r"(?<!`)<(?!br\b)([a-z][a-z0-9_-]*)>(?!`)", r"`<\1>`", s)
-    if len(s) > limit:
-        # Prefer a whitespace break point so we never slice mid-word / mid-token.
-        cut = s.rfind(" ", 0, limit - 1)
-        if cut < limit // 2:
-            cut = limit - 1
-        s = _close_backticks(s[:cut].rstrip(",; :—–-")) + "…"
-    else:
-        s = _close_backticks(s)
-    return s
 
 
 def _severity_by_finding_num(threats: list) -> dict:
@@ -4874,53 +4821,6 @@ def _severity_ordered_ids(ctx: RenderContext, ids: list[str]) -> list[str]:
         return (rank, num, order.get(tid, 0))
 
     return sorted(ids, key=_key)
-
-
-def _severity_ordered_finding_nums(nums: list[int], sev_by_num: dict[int, str]) -> list[int]:
-    """Order finding links by visible criticality, then stable numeric ID."""
-    return sorted(
-        set(nums),
-        key=lambda number: (
-            _FINDING_INDEX_SEVERITY_RANK.get((sev_by_num.get(number) or "").strip().lower(), 99),
-            number,
-        ),
-    )
-
-
-def _build_register_index(
-    label: str,
-    prefix: str,
-    nums: list,
-    title_by_num: dict,
-    sev_by_num: dict,
-    icon_tbl: dict | None = None,
-    key_label_tbl: dict | None = None,
-    show_icon: bool = True,
-) -> str:
-    """Render a `**<label>:**<br/>🔴 [P-NNN](#p-nnn) — <title><br/>…` jump list.
-
-    ``icon_tbl`` defaults to the severity circles used by the Findings index.
-    ``key_label_tbl`` adds optional text labels after the markers, and
-    ``show_icon=False`` suppresses the markers while retaining those labels.
-    """
-    icon_tbl = icon_tbl if icon_tbl is not None else _SEV_ICON_TBL
-    chips = []
-    for n in nums:
-        key = sev_by_num.get(n, "")
-        parts: list[str] = []
-        if show_icon:
-            parts.append(icon_tbl.get(key, "⚪"))
-        if key_label_tbl:
-            tag = key_label_tbl.get(key, "")
-            if tag:
-                parts.append(f"{tag} ·")
-        ttl = _index_short_title(title_by_num.get(n, ""))
-        link = f"[{prefix}-{n:03d}](#{prefix.lower()}-{n:03d})"
-        if ttl:
-            link += f" — {ttl}"
-        parts.append(link)
-        chips.append(" ".join(parts))
-    return f"**{label}:**<br/>" + "<br/>".join(chips)
 
 
 def _measure_prio_prefix(ctx: RenderContext, mid: str) -> str:
@@ -7236,7 +7136,7 @@ def _render_security_posture_at_a_glance(ctx: RenderContext, env: jinja2.Environ
     intro_paragraph = (
         "Heatmap: **actors** (left) → **architecture tiers** (middle, "
         "Client → Application → Data) → **impact** (right). "
-        f"Numbered red arrows {glyph_range} are the threats enumerated in the Top Threats table below."
+        f"Numbered red arrows {glyph_range} are the threats enumerated in the Top Threats table above."
     )
     diagram_data = {
         "intro_paragraph": intro_paragraph,
@@ -7562,7 +7462,8 @@ def _render_security_posture_at_a_glance(ctx: RenderContext, env: jinja2.Environ
 
     table_md = _render_top_threats(ctx, env, {"template": "top-threats.md.j2"}).rstrip()
 
-    parts: list[str] = ["### Security Posture & Top Threats", ""]
+    # The table is the overview; the figures below show where each numbered threat runs.
+    parts: list[str] = ["### Security Posture & Top Threats", "", table_md, ""]
     if figure1_md:
         caption = (
             "**Figure 1a — Runtime Architecture and Threat Overview**"
@@ -7590,7 +7491,6 @@ def _render_security_posture_at_a_glance(ctx: RenderContext, env: jinja2.Environ
     )
     if legend_md:
         parts += [legend_md.rstrip(), ""]
-    parts += [table_md]
     abuse_line = _build_ms_abuse_chain_line(ctx)
     if abuse_line:
         parts += ["", abuse_line]
@@ -9322,19 +9222,104 @@ def _render_architectural_anti_patterns(ctx: RenderContext, env: jinja2.Environm
     return tpl.render(data=data)
 
 
-def _render_ai_exposure(ctx: RenderContext, env: jinja2.Environment) -> str:
-    """Render the optional '### AI / LLM Exposure' MS callout.
+_OWASP_LLM_URL = "https://genai.owasp.org/llmrisk/{}/"
+_OWASP_ASI_URL = "https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/"
 
-    Surfaces the architectural AI/LLM risks the report already articulates via the
-    OWASP LLM Top-10 lens (prompt injection, excessive agency, model supply chain,
-    …) at executive level, so the fact that the system embeds an LLM/agent — and
-    its headline risks — is visible in the Management Summary instead of scattered
-    across §7 control prose. LLM-authored fragment `ms-ai-exposure.json` —
-    OPTIONAL: the threat-renderer writes it only when the system has an LLM/AI
-    surface (KNOWN_LLM_PATTERNS != none), so an absent file renders nothing and a
-    repo with no AI usage pays zero cost (no schema load, no template). Reuses the
-    shared `format_weakness_*` filters so finding/component linkification matches
-    the rest of the Management Summary.
+
+def _ai_exposure_parts(ctx: RenderContext, data: dict) -> tuple[str, str]:
+    """The AI / LLM Exposure intro sentence and table.
+
+    One row per OWASP category, by worst finding, then by number of findings. A Component column
+    appears only when the rows name several components. Fragment text stays text.
+    """
+    meanings = _load_taxonomy("owasp-llm-top10.yaml").get("meanings") or {}
+    rows = []
+    for risk in data.get("ai_risks") or []:
+        findings = []
+        for item in risk.get("findings") or []:
+            ref = str(item.get("ref") or "").strip().upper()
+            visible = re.sub(r"^T-(?=\d+$)", "F-", ref)
+            severity = (ctx.severity_for_ref(visible) or "").strip().lower()
+            label = _title_without_locator((item.get("label") or "").strip() or ctx.lookup_label(visible))
+            findings.append((_REGISTER_SEVERITY_RANK.get(severity, 9), visible, severity, label))
+        findings.sort(key=lambda f: (f[0], f[1]))
+        llm_id = str(risk.get("owasp_llm_id") or "")
+        asi_id = str(risk.get("owasp_asi_id") or "")
+        key = llm_id or asi_id
+        rows.append(
+            {
+                "order": (min((f[0] for f in findings), default=9), -len(findings), key),
+                "risk": risk,
+                "findings": findings,
+            }
+        )
+    rows.sort(key=lambda row: row["order"])
+
+    def finding_line(severity: str, visible: str, label: str) -> str:
+        ref = f'<a href="#{visible.lower()}">{visible}</a>' if re.fullmatch(r"F-\d+", visible) else plain_text(visible)
+        mark = badge(severity)
+        return f"{mark}&nbsp;{ref} {plain_text(label)}" if mark else f"{ref} {plain_text(label)}"
+
+    def category(risk: dict) -> str:
+        name = plain_text(risk.get("name") or "")
+        llm_id = str(risk.get("owasp_llm_id") or "")
+        if re.fullmatch(r"LLM\d{2}", llm_id):
+            return f'<a href="{_OWASP_LLM_URL.format(llm_id.lower())}">{llm_id} {name}</a>'
+        asi_id = str(risk.get("owasp_asi_id") or "")
+        if re.fullmatch(r"ASI\d{2}", asi_id):
+            return f'<a href="{_OWASP_ASI_URL}">{asi_id} {name}</a>'
+        return name
+
+    components: dict[str, str] = {}
+    for row in rows:
+        for comp in row["risk"].get("affected_components") or []:
+            cid = str(comp.get("id") or "").strip() if isinstance(comp, dict) else ""
+            if re.fullmatch(r"C-\d+", cid):
+                components.setdefault(cid, str(comp.get("name") or "").strip())
+    table_rows = []
+    for row in rows:
+        risk, findings = row["risk"], row["findings"]
+        llm_id = str(risk.get("owasp_llm_id") or "")
+        meaning = meanings.get(llm_id) or risk.get("description") or "—"
+        cells = [
+            category(risk),
+            plain_text(meaning),
+            "<br/>".join(finding_line(s, v, lbl) for _, v, s, lbl in findings),
+        ]
+        if len(components) > 1:
+            ids = [
+                cid
+                for comp in risk.get("affected_components") or []
+                if isinstance(comp, dict) and (cid := str(comp.get("id") or "").strip()) in components
+            ]
+            cells.insert(2, ", ".join(f'<a href="#{cid.lower()}">{cid}</a>' for cid in ids) or "—")
+        table_rows.append(cells)
+    if len(components) > 1:
+        head, widths = ["OWASP LLM risk", "Meaning", "Component", "Findings"], [22, 26, 16, 36]
+        where = "several components"
+    else:
+        head, widths = ["OWASP LLM risk", "Meaning", "Findings"], [24, 30, 46]
+        cid, name = next(iter(components.items()), ("", ""))
+        where = f"[{cid}](#{cid.lower()}) {plain_text(name)}".rstrip() if cid else "this system"
+    intro = (
+        f"The findings below concern the language-model integration in {where}, grouped by the OWASP Top 10 for "
+        "LLM Applications. Rows run from the most severe finding down."
+    )
+    # The generator writes a summary only when the table cannot hold every category.
+    if summary := (data.get("summary") or "").strip():
+        intro += " " + plain_text(summary)
+    return intro, fixed_table(head, table_rows, widths)
+
+
+def _render_ai_exposure(ctx: RenderContext, env: jinja2.Environment) -> str:
+    """Render the optional '### AI / LLM Exposure' MS section.
+
+    Surfaces the system's AI/LLM risks through the OWASP LLM Top-10 lens at
+    executive level, so the fact that the system embeds an LLM/agent and its
+    headline risks are visible in the Management Summary. The fragment
+    `ms-ai-exposure.json` is generated from the findings' OWASP tags only when
+    the system has an LLM/AI surface, so an absent file renders nothing and a
+    repo with no AI usage pays zero cost (no schema load, no template).
     """
     if not (ctx.fragments_dir / "ms-ai-exposure.json").is_file():
         return ""
@@ -9343,9 +9328,8 @@ def _render_ai_exposure(ctx: RenderContext, env: jinja2.Environment) -> str:
     if not (data.get("ai_risks") or []):
         return ""
     _enrich_affected_components(ctx, data.get("ai_risks"))
-    tpl = env.get_template("ai-exposure.md.j2")
-    section7_present = bool(ctx.eval_context.get("render_security_architecture", True))
-    body = tpl.render(data=data, section7_present=section7_present)
+    intro, table = _ai_exposure_parts(ctx, data)
+    body = env.get_template("ai-exposure.md.j2").render(intro=intro, table=table)
     # Provenance (2026-06-26): if this AI callout was restored from a deeper
     # prior run (restore_preserved_sections recorded it), mark it as carried.
     prov = _carried_provenance(ctx.output_dir)
@@ -9602,33 +9586,45 @@ def _finding_chip(fid: str, title: str) -> str:
     return f'<a href="#{fid.lower()}" title="{tooltip(title)}">{fid}</a>'
 
 
-def _threat_findings_cell(entries: list[tuple[str, str, str, str]]) -> str:
-    """A threat's findings under their components, for (badge, finding link, component ID, component name).
+def _top_threat_numbers(ctx: RenderContext) -> dict[str, list[tuple[str, str]]]:
+    """Each finding's rows in the Top Threats table as (glyph, row anchor), in table order.
 
-    The component with the worst finding comes first, among equals the one with more findings, and a
-    component's name stands once. Below it one badge per severity carries its IDs. Medium and lower
-    may collapse, under the same names.
+    The same paths and members as `_compute_top_threats_rows`, so the findings overview and the table agree.
     """
-    by_line = {f"{entry[0]} {index}": entry for index, entry in enumerate(entries)}
-    names = {component: name for _, _, component, name in entries}
+    cached = getattr(ctx, "_top_threat_numbers", None)
+    if cached is not None:
+        return cached
+    taxonomy = _load_attack_class_taxonomy()
+    threats = _threat_lookup(ctx)
+    glyphs = taxonomy.get("glyph_sequence") or ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧"]
+    paths = _load_attack_paths_fragment(ctx, taxonomy, list(threats.values())).get("attack_paths") or []
+    numbers: dict[str, list[tuple[str, str]]] = {}
+    for glyph, ap in zip(glyphs, paths):
+        cls = ap.get("class") or ""
+        anchor = f"path-{cls}" if re.fullmatch(r"[\w-]+", cls) else ""
+        for fid in ap.get("findings") or []:
+            visible, _ = _path_finding(threats, fid)
+            if visible and (glyph, anchor) not in numbers.setdefault(visible, []):
+                numbers[visible].append((glyph, anchor))
+    ctx._top_threat_numbers = numbers
+    return numbers
 
-    def grouped(lines: list[str]) -> str:
-        groups: dict[str, list[tuple[str, str]]] = {}
-        for line in lines:
-            mark, link, component, _ = by_line[line]
-            groups.setdefault(component, []).append((mark, link))
 
-        def place(group: tuple[str, list[tuple[str, str]]]) -> tuple[int, int]:
-            return min(_SEVERITY_BADGE_ORDER.get(mark, 9) for mark, _ in group[1]), -len(group[1])
+def _threat_findings_cell(entries: list[tuple[str, str]]) -> str:
+    """A threat's findings for (badge, finding link): Critical and High as linked IDs, lighter ones counted.
 
-        parts: list[str] = []
-        for component, pairs in sorted(groups.items(), key=place):
-            name = f" {names[component]}" if names[component] else ""
-            parts += [f"→ [{component}](#{component.lower()}){name}", id_list(pairs)]
-        return "<br/>".join(parts)
-
-    shown, rest = split_visible(by_line)
-    return "<br/>".join(part for part in (grouped(shown), fold(rest, grouped(rest))) if part)
+    One badge per severity carries its IDs (REQ-013: Critical and High always stay visible). Medium and
+    lower stand as a count, because the findings overview names every finding's threat.
+    """
+    lighter = {"🟡": "Medium", "🟢": "Low", "⚪": "Info"}
+    shown = id_list((mark, link) for mark, link in entries if mark not in lighter)
+    count = Counter(mark for mark, _ in entries if mark in lighter)
+    tally = " ".join(
+        f'<span style="white-space:nowrap">{mark}&nbsp;{count[mark]}&nbsp;{name}</span>'
+        for mark, name in lighter.items()
+        if count[mark]
+    )
+    return "<br/>".join(part for part in (shown, tally) if part)
 
 
 # Primary Measures: one per root cause, so the column stays a short answer to what matters most.
@@ -9696,10 +9692,16 @@ def _primary_measures(ctx: RenderContext, findings: Iterable[str]) -> list[str]:
 
 
 def _primary_measure_line(ctx: RenderContext, mid: str) -> str:
-    """A measure's priority mark and ID, which never break apart, with its title."""
+    """A measure's priority mark with its title, linked to the finding card that holds the fix.
+
+    Plain HTML, because the report's reference passes would write a second title behind a Markdown link.
+    """
     chip, _, label = _measure_reference(ctx, mid).partition(" — ")
-    chip = f'<span style="white-space:nowrap">{chip}</span>'
-    return f"{chip} — {label}" if label else chip
+    mark = chip[:1] if chip[:1] in "●◕◑○" else ""
+    # The title is model output: it stays text, and a dollar sign cannot open a math span.
+    title = plain_text(label.replace("\\$", "$")).replace("$", "&#36;") if label.strip() else mid
+    link = f'<a href="#{mid.lower()}">{title}</a>'
+    return f"{mark} {link}" if mark else link
 
 
 def _other_threats_line(ctx: RenderContext) -> str:
@@ -9734,20 +9736,18 @@ def _compute_top_threats_rows(ctx: RenderContext) -> list[dict[str, Any]]:
       * Glyph ①–⑦ + `#path-<class>` anchor — agrees with the heatmap and
         the Security Posture bullets (same positional rule as
         `_build_finding_to_path_map`).
-      * Threat title + STRIDE — from `attack-class-taxonomy.yaml`
-        (`threat_label` / `stride`).
-      * Findings — member finding IDs by severity under their component,
-        linking into §8 Findings Register and §2.3 Components, with each
-        title as a tooltip.
-      * Risk — the MAX severity across the class's member findings.
-      * Impact — business-impact labels from the fragment.
+      * Threat title — from `attack-class-taxonomy.yaml` (`threat_label`),
+        with the build path for a build-time threat.
+      * Risk — the MAX severity across the class's member findings, with
+        the business-impact labels from the fragment.
+      * Findings — Critical and High finding IDs by severity, linking into
+        §8 with each title as a tooltip; lighter findings as a count.
       * Primary measures — `_primary_measures`, most important first, each
-        linked `[M-NNN](#m-nnn)` with its title and priority mark.
+        title linked to the card that holds the fix, after its priority mark.
     """
     taxonomy = _load_attack_class_taxonomy()
     class_meta = {c.get("id"): c for c in taxonomy.get("classes", []) if isinstance(c, dict)}
     threats = _threat_lookup(ctx)
-    components = _component_lookup(ctx)
     impact_tax = _load_business_impact_taxonomy()
     impact_label = {
         i.get("id"): (i.get("label") or i.get("id")) for i in impact_tax.get("impacts", []) if isinstance(i, dict)
@@ -9756,19 +9756,6 @@ def _compute_top_threats_rows(ctx: RenderContext) -> list[dict[str, Any]]:
     attack_paths_data = _load_attack_paths_fragment(ctx, taxonomy, list(threats.values()))
     paths = attack_paths_data.get("attack_paths") or []
     glyphs = taxonomy.get("glyph_sequence") or ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧"]
-
-    def resolve_component(slug: str | None) -> tuple[str, str]:
-        if not slug:
-            return "C-00", "—"
-        raw = slug.strip()
-        if raw in components:
-            comp = components[raw]
-            canonical = comp.get("_canonical_id") or (raw if re.match(r"^C-\d+$", raw) else raw)
-            return canonical, (comp.get("name") or raw)
-        for c_id, c in components.items():
-            if re.match(r"^C-\d+$", c_id) and (c.get("name") or "").strip() == raw:
-                return c_id, c.get("name") or c_id
-        return "C-00", raw
 
     rows: list[dict[str, Any]] = []
     for idx, ap in enumerate(paths):
@@ -9779,10 +9766,8 @@ def _compute_top_threats_rows(ctx: RenderContext) -> list[dict[str, Any]]:
         glyph = glyphs[idx]
         anchor = f"path-{cls}" if cls else ""
         title = meta.get("threat_label") or meta.get("label") or cls
-        stride = meta.get("stride") or ""
-        description = (ap.get("description") or meta.get("description") or "").strip()
 
-        finding_entries: list[tuple[str, str, str, str]] = []
+        finding_entries: list[tuple[str, str]] = []
         member_threats: list[dict[str, Any]] = []
         seen_fids: set[str] = set()
         for fid in ap.get("findings") or []:
@@ -9798,7 +9783,6 @@ def _compute_top_threats_rows(ctx: RenderContext) -> list[dict[str, Any]]:
                     t.get("title") or t.get("scenario_short") or _canonical_finding_title(t) or visible
                 )
             )
-            c_anchor, _c_name = resolve_component(t.get("component") or t.get("component_id"))
             # Severity must come from the SAME source every other section uses —
             # `ctx.severity_for_ref`, the §8 register basis (RA-20). A second
             # basis here once made one finding render two different severities
@@ -9807,14 +9791,7 @@ def _compute_top_threats_rows(ctx: RenderContext) -> list[dict[str, Any]]:
                 (ctx.severity_for_ref(visible) or t.get("risk") or t.get("severity") or "").strip().lower(),
                 "",
             )
-            finding_entries.append(
-                (
-                    f_emoji,
-                    _finding_chip(visible, short),
-                    c_anchor,
-                    _c_name if _c_name and _c_name != c_anchor else "",
-                )
-            )
+            finding_entries.append((f_emoji, _finding_chip(visible, short)))
 
         # Risk = max severity across member findings — read through the same
         # canonical resolver as the per-finding dots above, so the path's own
@@ -9828,11 +9805,12 @@ def _compute_top_threats_rows(ctx: RenderContext) -> list[dict[str, Any]]:
 
         impacts = [impact_label.get(s, s) for s in (ap.get("impact") or [])]
         impact_str = " · ".join(impacts)
+        threat_cell = f"**{title}**"
         if ap.get("actor") == "build-time" and _supply_chain_split(ctx) is not None:
             link = f"Path through the build: [Figure 1b](#{_FIGURE1B_ANCHOR})"
             if controls := _control_section_link(ctx, class_meta.get(ap.get("class")) or {}):
                 link += f" · controls: {controls}"
-            description = f"{description}<br/>{link}" if description else link
+            threat_cell += f"<br/>{link}"
 
         rows.append(
             {
@@ -9840,9 +9818,7 @@ def _compute_top_threats_rows(ctx: RenderContext) -> list[dict[str, Any]]:
                 # bullets that used to define it are gone in the merged section);
                 # the glyph then agrees positionally with the Figure 2 arrows.
                 "num_cell": f'<a id="{anchor}"></a>{glyph}' if anchor else glyph,
-                "description_cell": (
-                    f"**{title}** _({stride})_<br/>{description}" if stride else f"**{title}**<br/>{description}"
-                ),
+                "threat_cell": threat_cell,
                 "findings_cell": _threat_findings_cell(finding_entries) or "—",
                 "risk_cell": (
                     f"{risk_emoji} {risk_word}<br/>{impact_str}".strip() if risk_word else (impact_str or "—")
@@ -11652,16 +11628,15 @@ def _softwrap_prose_table_cells(md: str, width: int = 44) -> str:
         _hdr = tuple(h.strip() for h in header_cells)
         if _hdr in _FIXED_LAYOUT_TABLE_HEADERS:
             continue  # becomes fixed-layout HTML — reflows itself, don't inject <br/>
-        # Structural-threats / security-posture table (`# | Threat Description |
-        # …`): its Threat-Description cell is a `**title**<br/>_(stride)_<br/>prose`
-        # composite. The 44-char soft-wrap chopped the prose into 4-5 stub lines
+        # Top Threats table (`# | Threat | …`): its Threat cell once was a
+        # `**title**<br/>_(stride)_<br/>prose` composite. The 44-char soft-wrap chopped the prose into 4-5 stub lines
         # ("…server-side<br/>interpreter…<br/>OS<br/>shell…") that read as random
         # breaks in the PDF (user report 2026-06-12). It carries `<a id="path-*">`
         # anchors referenced by the §6 heatmap, so it can't be HTML-converted
         # safely — exempt it and let the PDF's proportional column widths wrap the
         # prose naturally. (markdown-it sizes it wider, but the Findings column's
         # `<br/>`-stacked links balance the row.)
-        if _hdr[:2] == ("#", "Threat Description"):
+        if _hdr[:2] == ("#", "Threat"):
             continue
         wrap_cols = {i for i, h in enumerate(header_cells) if _table_col_role(h) in ("desc", "default", "path")}
         if not wrap_cols:
@@ -14728,6 +14703,29 @@ _OWASP_TOP10_2025_URLS = {
 }
 
 
+def _card_title(t: dict) -> str:
+    """A finding card's title: the canonical locator-free weakness class."""
+    title = _canonical_finding_title(t)
+    if not title:
+        # Last-resort fallback — preserve old behaviour on findings with
+        # neither CWE nor a usable existing title (extremely rare).
+        title = _normalize_register_title((t.get("title") or t.get("scenario_short") or "").strip())
+        if not title:
+            scenario_full = t.get("scenario") or ""
+            title = scenario_full.split(". ", 1)[0][:80] if scenario_full else "—"
+    return title
+
+
+def _evidence_site(t: dict) -> tuple[str, Any]:
+    """The file and line of a finding's first evidence entry."""
+    ev = t.get("evidence") or {}
+    if isinstance(ev, list):
+        ev = ev[0] if ev and isinstance(ev[0], dict) else {}
+    if not isinstance(ev, dict):
+        return "", None
+    return (ev.get("file") or "").strip(), ev.get("line")
+
+
 def _build_threat_card(
     t: dict,
     sev: str,
@@ -14806,15 +14804,7 @@ def _build_threat_card(
     # Titles name the weakness only — no library names, payload snippets,
     # narrative fragments or locator; the Location row below carries the
     # file:line.
-    raw_title = _canonical_finding_title(t)
-    if not raw_title:
-        # Last-resort fallback — preserve old behaviour on findings with
-        # neither CWE nor a usable existing title (extremely rare).
-        raw_title = (t.get("title") or t.get("scenario_short") or "").strip()
-        raw_title = _normalize_register_title(raw_title)
-        if not raw_title:
-            scenario_full = t.get("scenario") or ""
-            raw_title = scenario_full.split(". ", 1)[0][:80] if scenario_full else "—"
+    raw_title = _card_title(t)
     ec = (t.get("evidence_check") or "").strip().lower()
 
     # -- 1b. Component labelled row (R-7 — 2026-05 user request) ----------
@@ -14868,16 +14858,7 @@ def _build_threat_card(
     # adding a fourth labelled row without changing remediation priority.
     # Vektor still exists in the YAML for SARIF / pentest-tasks export and
     # is documented in `Appendix A — Attack Vector Taxonomy`.
-    ev = t.get("evidence") or {}
-    ev_file = ""
-    ev_line = None
-    if isinstance(ev, dict):
-        ev_file = (ev.get("file") or "").strip()
-        ev_line = ev.get("line")
-    elif isinstance(ev, list) and ev:
-        first = ev[0] if isinstance(ev[0], dict) else {}
-        ev_file = (first.get("file") or "").strip()
-        ev_line = first.get("line")
+    ev_file, ev_line = _evidence_site(t)
 
     # Card layout: the evidence verdict renders as a glyph in the **Evidence:**
     # field (built below from ``ec``); the location is the meta line's
@@ -15222,11 +15203,11 @@ def _build_threat_card(
     # Fixed field order, every card identical:
     #   #### F-NNN · Title
     #   **Severity:** … · **Component:** … · **Location:** …
-    #   **Issue:** …
-    #   **Root cause:** …
-    #   **Evidence:** <glyph> <status> — … (+ fenced snippet)
-    #   **Fix:** <plain remediation> → [M-NNN]
-    #   **Classification:** Category · STRIDE: … · [CWE](…) · [OWASP](…) [· walkthrough]
+    #   **Reliability:** level · reason [· found by …], then **Check first** when it applies
+    #   **Issue:** …, then **Evidence review** prose and the fenced snippet
+    #   **Fix:** title (priority · effort · M-NNN), the proposed change, the steps, one **Check**
+    #   **Root cause:** the weakness, shared or with its lasting fix
+    #   **Classification:** Category · STRIDE: … · [CWE](…) · [OWASP](…) [· walkthrough] [· reference]
     tid = (t.get("t_id") or t.get("id") or "-").strip()
     m_id = re.match(r"^T-(\d+)$", tid, re.IGNORECASE)
     digits = m_id.group(1) if m_id else None
@@ -15265,23 +15246,9 @@ def _build_threat_card(
         loc_part = (f"`{ev_file}" + (f":{ev_line}" if ev_line else "") + "`") if ev_file else "—"
     meta_line = f"**Severity:** {sev_disp}  ·  **Component:** {comp_part}  ·  **Location:** {loc_part}"
 
-    # Weakness back-link (2026-07-14 redesign): if this finding is an instance or
-    # practice site of a systemic weakness, link up to it so the reader can reach
-    # the root-cause control gap. The Weakness Register links back down here.
-    weakness_card = ""
-    _wk = _get_finding_weakness_map(ctx).get(tid.upper())
-    if _wk and _wk.get("id"):
-        _wid = str(_wk["id"]).strip()
-        _wtitle = (_wk.get("title") or _wk.get("statement") or "").strip()
-        _wtitle = re.sub(r"\s+(safeguards|is not consistently enforced).*$", "", _wtitle).strip()
-        _wlabel = f" — {_wtitle}" if _wtitle else ""
-        weakness_card = f"**Weakness:** [{_wid}](#{_wid.lower()}){_wlabel}"
-        if _wid in _folded_weaknesses(ctx):
-            # This finding is the weakness's only one, so the weakness stands
-            # here instead of in §7 and links to it land on this card.
-            _lasting = (_wk.get("structural_recommendation") or "").strip().rstrip(".")
-            _lasting = f" Lasting fix: {_lasting[0].upper()}{_lasting[1:]}." if _lasting else ""
-            weakness_card = f'**Weakness:** <a id="{_wid.lower()}"></a>{_wid}{_wlabel.rstrip(".")}.{_lasting}'
+    # Root cause (2026-07-14 redesign, 2026-12 card layout): the weakness this finding
+    # belongs to, near the end of the card. The Weakness Register links back down here.
+    root_card, root_anchor = _card_root_cause(ctx, tid, head_title, root_cause_explicit)
 
     boundary_card = ""
     refs = [ref for ref in t.get("boundary_refs") or [] if isinstance(ref, dict)]
@@ -15374,18 +15341,6 @@ def _build_threat_card(
             _shown = [f"`{file}`: {', '.join(lns)}" if lns else f"`{file}`" for file, lns in _by_file.items()]
             instances_card = f"**Instances ({len(_instance_pairs)}):** " + "; ".join(_shown)
 
-    # Root cause — Option 3 (2026-07-13): the attack-class taxonomy description
-    # is TIER-GENERIC — the identical sentence repeats across every finding of a
-    # class (in the reference report, 5 distinct strings across 38 findings) and
-    # carries no finding-specific information; worse, the tier bucket sometimes
-    # mismatches the finding (a plaintext-logging finding stamped with the
-    # SSRF/path-handling sentence). It is dropped. Only a finding-authored
-    # ``root_cause`` (specific by construction) survives.
-    root_cause = root_cause_explicit
-    if root_cause:
-        root_cause = root_cause[0].upper() + root_cause[1:]
-    root_card = f"**Root cause:** {root_cause}" if root_cause else ""
-
     # Evidence — status glyph + one-sentence prose; the fenced snippet (if any)
     # follows on its own lines.
     ev_glyph = {
@@ -15414,19 +15369,24 @@ def _build_threat_card(
     # remains. Operator-authored ``evidence_summary`` is intentional content and
     # is preserved even with a snippet; findings without a snippet keep whatever
     # prose they have, since it is then the only evidence text.
+    # The review's verdict alone is in the Reliability line, so a verdict without prose
+    # leaves no Evidence field.
+    evidence_card = ""
     if ev_prose and (not (snippet_block or proposal_lines) or evidence_summary_explicit):
-        ev_parts.append(ev_prose)
-    evidence_card = ("**Evidence:** " + " — ".join(ev_parts)) if ev_parts else ""
+        evidence_card = f"**{'Evidence review' if ev_glyph else 'Evidence'}:** {ev_prose}"
+    elif ec == "carried-unverified-shallower-depth":
+        evidence_card = f"**Evidence review:** {ev_glyph} {ev_word}"
 
     # Fix (REQ-012) — the mitigation with its steps and check stands here, once,
     # on the first card that names it; §10 only indexes it. A review task is
     # shown as **Check first** near the top of the card.
-    check_first_fields, fix_fields = _card_fix_fields(
+    check_first_fields, existing_fields, fix_fields, fix_refs = _card_fix_fields(
         ctx,
         t,
         fix_plan if fix_plan is not None else _fix_plan(ctx),
         fix_views if fix_views is not None else _fix_views(ctx),
         cwe_norm,
+        proposal_fields,
     )
 
     # Classification — category + external CWE/OWASP links + optional
@@ -15435,6 +15395,13 @@ def _build_threat_card(
     if walkthrough_line.startswith("**Attack Walkthrough:** "):
         wt = walkthrough_line[len("**Attack Walkthrough:** ") :]
         classification_card = (classification_card or "**Classification:**") + f" · walkthrough {wt}"
+    # A fix's reference joins the footer unless the classification already links it.
+    for ref in fix_refs:
+        url = re.search(r"\((https?://[^)\s]+)\)", ref)
+        if not (url and url.group(1) in classification_card):
+            classification_card = (classification_card or "**Classification:**") + f" · {ref}"
+    if root_anchor:
+        classification_card = (classification_card or "**Classification:**") + root_anchor
 
     # The card has no separate Impact field — fold the carved consequence
     # back into the Issue line so it is never lost (see threatdemo.md).
@@ -15498,28 +15465,26 @@ def _build_threat_card(
             "definition of the repository refers to it. The finding does not raise the verdict; check it if this "
             "file is used beyond development."
         )
-    if verification_card := _verification_card(t):
-        fields.append(verification_card)
     fields.append(_reliability_card(t))
     fields.extend(check_first_fields)
+    if contradiction_card := _contradiction_cards(t):
+        fields.append(contradiction_card)
     if violated_card:
         fields.append(violated_card)
-    if weakness_card:
-        fields.append(weakness_card)
     if boundary_card:
         fields.append(boundary_card)
     if instances_card:
         fields.append(instances_card)
     if issue_card:
         fields.append(issue_card)
-    if root_card:
-        fields.append(root_card)
     if evidence_card:
         fields.append(evidence_card)
     if snippet_block:
         fields.append(snippet_block)
-    fields.extend(proposal_fields)
+    fields.extend(existing_fields)
     fields.extend(fix_fields)
+    if root_card:
+        fields.append(root_card)
     if classification_card:
         fields.append(classification_card)
     return f"{anchors}\n{heading}\n\n" + "\n\n".join(fields)
@@ -16826,33 +16791,31 @@ _METHOD_NAMES = {"survey": "survey", "scanners": "scanners", "verification": "ve
 
 
 def _reliability_card(t: dict) -> str:
-    """REQ-047: how sure the report is that the weakness is real, and why. Severity is a separate question."""
-    level = _finding_state.reliability(t)
-    if level == "high":
-        return "**Reliability:** High. Probably real: a model review confirmed it, and the survey and verification each found it."
-    if level == "medium":
-        if _finding_state.evidence_basis(t) == _finding_state.POST_CHECK_BASIS:
-            return "**Reliability:** Medium. An automatic check confirmed part of the claim."
-        return "**Reliability:** Medium. A model review confirmed it, but the survey and verification did not both find it."
-    if _finding_state.is_review_contradicted(t) or t.get("verification_contradicted"):
-        return "**Reliability:** Low. This may be a false positive: a review or check contradicts it."
-    unproven = t.get("evidence_review_unproven")
-    if isinstance(unproven, dict) and unproven.get("reason"):
-        # The reason is model text: it stays text and cannot create links or markup.
-        return f"**Reliability:** Low. Not confirmed, this may be a false positive: {_safe_boundary_text(unproven['reason'])}"
-    return "**Reliability:** Low. Not confirmed, this may be a false positive."
+    """REQ-047: how sure the report is that the weakness is real, and why, with the methods that found it.
 
-
-def _verification_card(t: dict) -> str:
-    """REQ-040: the methods that found this finding, or whether verification evidenced a control at its location.
-
-    A finding names its methods when more than one found it or verification did, with the verification
-    items behind it. A saved model from before ``found_by`` names verification findings linked to it.
-    A control that verification evidenced at the finding's location is shown below the methods.
+    Severity is a separate question.
     """
-    cases = [
-        str(c) for c in (t.get("verification") or {}).get("test_case_ids") or [] if _TEST_CASE_ID.fullmatch(str(c))
-    ]
+    level = _finding_state.reliability(t)
+    found = _found_by(t)
+    if level == "high":
+        reason = "confirmed by a model review"
+    elif level == "medium":
+        if _finding_state.evidence_basis(t) == _finding_state.POST_CHECK_BASIS:
+            reason = "an automatic check confirmed part of the claim"
+        else:
+            reason = "confirmed by a model review" + ("" if found else "; found by one method")
+    elif _finding_state.is_review_contradicted(t) or t.get("verification_contradicted"):
+        reason = "this may be a false positive: a review or check contradicts it"
+    elif isinstance(unproven := t.get("evidence_review_unproven"), dict) and unproven.get("reason"):
+        # The reason is model text: it stays text and cannot create links or markup.
+        reason = f"not confirmed, this may be a false positive: {_safe_boundary_text(unproven['reason']).rstrip('.')}"
+    else:
+        reason = "not confirmed, this may be a false positive"
+    return f"**Reliability:** {level.capitalize()} · {reason}" + (f" · found by {found}" if found else "")
+
+
+def _contradiction_cards(t: dict) -> str:
+    """REQ-040: whether verification or the evidence review evidenced a control at the finding's location."""
     rows = [row for row in t.get("verification_contradicted") or [] if isinstance(row, dict)]
     spots = [
         f"[{row['test_case_id']}](#{str(row['test_case_id']).lower()}) at "
@@ -16874,21 +16837,31 @@ def _verification_card(t: dict) -> str:
             + _safe_boundary_text(contradicted["reason"])
             + " Check this finding before acting on it."
         )
+    return contradiction
+
+
+def _found_by(t: dict) -> str:
+    """REQ-040: the methods that found this finding, with the verification items behind it, or nothing.
+
+    A finding names its methods when more than one found it or verification did. A saved model from
+    before ``found_by`` names verification findings linked to it.
+    """
+    cases = [
+        str(c) for c in (t.get("verification") or {}).get("test_case_ids") or [] if _TEST_CASE_ID.fullmatch(str(c))
+    ]
+    links = ", ".join(f"[{c}](#{c.lower()})" for c in cases)
     methods = [_METHOD_NAMES[m] for m in _METHOD_NAMES if m in (t.get("found_by") or [])]
     if len(methods) > 1 or "verification" in methods:
         named = methods[0] if len(methods) == 1 else ", ".join(methods[:-1]) + " and " + methods[-1]
-        links = ", ".join(f"[{c}](#{c.lower()})" for c in cases)
-        card = f"**Found by:** {named}" + (f" ({links})" if links else "")
-        return card + (f"\n\n{contradiction}" if contradiction else "")
+        return named + (f" ({links})" if links else "")
     found = [
         str(f)
         for f in (t.get("verification") or {}).get("finding_ids") or []
         if _TEST_CASE_FINDING_ID.fullmatch(str(f))
     ]
     if found:
-        links = ", ".join(f"[{c}](#{c.lower()})" for c in cases)
-        return f"**Found by:** survey and verification ({', '.join(found)}{'; ' + links if links else ''})"
-    return contradiction
+        return f"survey and verification ({', '.join(found)}{'; ' + links if links else ''})"
+    return ""
 
 
 def _render_test_case_findings(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
@@ -17091,23 +17064,6 @@ def _weakness_finding_ids(w: dict) -> list[str]:
     return ids
 
 
-def _get_finding_mitigation_map(ctx: RenderContext) -> dict[str, list[str]]:
-    """Cached ``finding id (T-NNN, upper) → [mitigation ids]`` map, for the
-    Hybrid weakness-remediation roll-up (each weakness surfaces the deduped
-    tactical mitigations of its findings)."""
-    cached = getattr(ctx, "_finding_mitigation_map", None)
-    if cached is None:
-        cached = {}
-        for t in ctx.yaml_data.get("threats") or []:
-            tid = (t.get("t_id") or t.get("id") or "").strip().upper()
-            if not tid:
-                continue
-            mids = t.get("mitigation_ids") or t.get("mitigations") or []
-            cached[tid] = [str(m).strip().upper() for m in mids if str(m).strip()]
-        ctx._finding_mitigation_map = cached
-    return cached
-
-
 def _get_finding_weakness_map(ctx: RenderContext) -> dict[str, dict]:
     """Cached ``finding id → owning weakness`` map for the current render.
 
@@ -17148,25 +17104,6 @@ def _build_finding_to_weakness_map(weaknesses: list[dict]) -> dict[str, dict]:
     return out
 
 
-def _weakness_finding_title_map(ctx: RenderContext) -> dict[str, str]:
-    """Cached ``finding id (F-/T-NNN, upper) → short title`` for the Weakness
-    Register bullet lists."""
-    cached = getattr(ctx, "_weakness_ftitle_map", None)
-    if cached is None:
-        cached = {}
-        for t in ctx.yaml_data.get("threats") or []:
-            tid = (t.get("t_id") or t.get("id") or "").strip().upper()
-            if not tid:
-                continue
-            title = _strip_trailing_locator((t.get("title") or "").strip())
-            m = re.search(r"(\d+)$", tid)
-            if m:
-                for k in (f"T-{m.group(1)}", f"F-{m.group(1)}"):
-                    cached[k] = title
-        ctx._weakness_ftitle_map = cached
-    return cached
-
-
 def _get_weakness_antipatterns(ctx: RenderContext) -> dict[str, list[dict]]:
     """Map ``weakness_id → [architectural anti-pattern, …]`` (2026-07-14 merge).
 
@@ -17203,15 +17140,45 @@ def _get_weakness_antipatterns(ctx: RenderContext) -> dict[str, list[dict]]:
     return cached
 
 
+def _carded_finding_keys(ctx: RenderContext) -> set[str]:
+    """Keys (``T-NNN``) of the findings that have a card in §8."""
+    cached = getattr(ctx, "_carded_finding_keys", None)
+    if cached is None:
+        cached = {_threat_key(t.get("t_id") or t.get("id")) for t in _register_card_order(_register_threats(ctx))}
+        ctx._carded_finding_keys = cached
+    return cached
+
+
+def _root_cause_findings(ctx: RenderContext, w: dict) -> list[str]:
+    """Keys of a weakness's findings that have a card, in the weakness's order."""
+    carded = _carded_finding_keys(ctx)
+    keys: list[str] = []
+    for fid in _weakness_finding_ids(w):
+        key = _threat_key(fid)
+        if key in carded and key not in keys:
+            keys.append(key)
+    return keys
+
+
+def _shared_root_causes(ctx: RenderContext) -> list[dict]:
+    """Weaknesses that two or more carded findings share: the root causes the verdict counts."""
+    return [
+        w
+        for w in ctx.yaml_data.get("weaknesses") or []
+        if isinstance(w, dict) and len(_root_cause_findings(ctx, w)) >= 2
+    ]
+
+
 def _folded_weaknesses(ctx: RenderContext) -> dict[str, str]:
     """Weaknesses that stand on the card of their only finding, not in §7.
 
-    REQ-012: a weakness block that names one finding repeats that finding's
-    card. Such a weakness folds into the card's **Weakness** field, which then
-    carries its `w-nnn` anchor and lasting fix, when the block would show
+    REQ-012: a §7 row that names one finding repeats that finding's card.
+    Such a weakness folds into the card's **Root cause** field, which then
+    carries its `w-nnn` anchor and lasting fix, when the row would show
     nothing else: an implementation weakness with exactly one finding, no
-    anti-pattern, and no architecture evidence, whose finding has a card that
-    names this weakness. Maps weakness ID to the finding key.
+    anti-pattern, no architecture evidence, and no place without a finding,
+    whose finding has a card that names this weakness. Maps weakness ID to
+    the finding key.
     """
     cached = getattr(ctx, "_folded_weaknesses", None)
     if cached is not None:
@@ -17239,193 +17206,195 @@ def _folded_weaknesses(ctx: RenderContext) -> dict[str, str]:
     return cached
 
 
-def _render_systemic_weaknesses(ctx: RenderContext) -> str:
-    """Render the Weakness Register (2026-07-14 redesign): a bullet index
-    followed by one card per systemic root-cause weakness, structured like the
-    Findings Register (index + per-item cards, bullet-listed evidence).
+# Root causes (§7): one row per weakness that is more than its one finding (REQ-008, REQ-012).
+_ROOT_CAUSE_HEAD = ("Root cause", "Findings", "Lasting fix")
+_ROOT_CAUSE_WIDTHS = (36, 30, 34)
+# Medium and lower findings of a root cause stay open up to this many, so a row stays about as long as its
+# other cells; Critical and High always stay open (REQ-013).
+_ROOT_CAUSE_OPEN_LIGHTER = 6
+# A longer path shows its last two parts; the full path is its tooltip.
+_PLACE_MAX_CHARS = 40
 
-    Each weakness is a fundamental control-gap CLASS (Broken Access Control,
-    Injection, …) that aggregates the findings, practice sites, and absent
-    architectural controls that prove it. Findings link back here via their
-    §-Findings `Weakness` field; the Hybrid remediation shows the structural fix
-    plus the deduped tactical mitigations rolled up from the weakness's findings.
+
+def _place_code(file: str, line: str) -> str:
+    """A place in the code for a table cell, shortened when long, with the full place as its tooltip."""
+    full = f"{file}:{line}" if line else file
+    parts = file.split("/")
+    shown = (
+        full
+        if len(full) <= _PLACE_MAX_CHARS or len(parts) < 3
+        else "…/" + "/".join(parts[-2:]) + (f":{line}" if line else "")
+    )
+    return f'<code title="{tooltip(full)}">{plain_text(shown)}</code>'
+
+
+def _weakness_places(ctx: RenderContext, w: dict, shown: set[tuple[str, str]]) -> list[tuple[str, str]]:
+    """REQ-008: a weakness's places in the code that no card of its findings shows, as (file, line).
+
+    Practice sites without a finding card and the source locations of its architecture evidence count.
     """
-    weaknesses = ctx.yaml_data.get("weaknesses") or []
+    carded = _carded_finding_keys(ctx)
+    backing = w.get("observable_backing") or {}
+    entries = [
+        p
+        for p in backing.get("practice_evidence") or []
+        if isinstance(p, dict) and not (p.get("id") and _threat_key(p["id"]) in carded)
+    ]
+    entries += [a for a in backing.get("absent_control_signal") or [] if isinstance(a, dict)]
+    places: list[tuple[str, str]] = []
+    for entry in entries:
+        file = str(entry.get("file") or "").strip()
+        line = str(entry.get("line") or "").strip()
+        if file and (file, line) not in shown and (file, line) not in places:
+            places.append((file, line))
+    return places
+
+
+def _card_places(ctx: RenderContext, keys: list[str]) -> set[tuple[str, str]]:
+    """The places in the code that the cards of these findings show."""
+    threats = {_threat_key(t.get("t_id") or t.get("id")): t for t in ctx.yaml_data.get("threats") or []}
+    shown: set[tuple[str, str]] = set()
+    for key in keys:
+        t = threats.get(key) or {}
+        file, line = _evidence_site(t)
+        if file:
+            shown.add((file, str(line or "")))
+        shown.update((f, str(n or "")) for f, n, _ in _distinct_instance_locations(t))
+    return shown
+
+
+def _root_cause_findings_cell(ctx: RenderContext, keys: list[str], places: list[tuple[str, str]]) -> str:
+    """A root cause's findings: the count, Critical and High as linked IDs, lighter ones folded when many,
+    and the places no card shows, folded."""
+    threats = {_threat_key(t.get("t_id") or t.get("id")): t for t in ctx.yaml_data.get("threats") or []}
+    entries = []
+    for key in keys:
+        visible = _finding_key(key)
+        severity = (ctx.severity_for_ref(visible) or threats.get(key, {}).get("risk") or "").strip().lower()
+        mark = _TOP_THREATS_SEVERITY_EMOJI.get(severity, "⚪" if severity in ("info", "informational") else "")
+        entries.append((mark, _finding_chip(visible, _card_title(threats.get(key, {})))))
+    lighter = {"🟡": "Medium", "🟢": "Low", "⚪": "Info"}
+    parts = [pluralize(len(keys), "finding")]
+    severe = id_list(e for e in entries if e[0] not in lighter)
+    if severe:
+        parts.append(severe)
+    light = [e for e in entries if e[0] in lighter]
+    if len(light) > _ROOT_CAUSE_OPEN_LIGHTER:
+        count = Counter(mark for mark, _ in light)
+        label = ", ".join(f"{count[mark]} {name}" for mark, name in lighter.items() if count[mark])
+        parts.append(f"<details><summary>{label}</summary>{id_list(light)}</details>")
+    elif light:
+        parts.append(id_list(light))
+    if places:
+        noun = "place" if len(places) == 1 else "places"
+        listed = "<br/>".join(_place_code(file, line) for file, line in places)
+        parts.append(f"<details><summary>{len(places)} more {noun} with this practice</summary>{listed}</details>")
+    cell = parts[0]
+    for part in parts[1:]:
+        cell += ("" if cell.endswith("</details>") else "<br/>") + part
+    return cell
+
+
+def _weakness_sentence(ctx: RenderContext, w: dict) -> str:
+    """One sentence about a weakness: its anti-pattern's description for this system, else its own."""
+    wid = str(w.get("id") or "").strip()
+    texts = [str(ap.get("description") or "") for ap in _get_weakness_antipatterns(ctx).get(wid) or []]
+    texts.append(str(w.get("description") or ""))
+    # Older models carry only a statement; one that repeats the title adds nothing.
+    statement = str(w.get("statement") or "").strip()
+    if statement.casefold() != str(w.get("title") or "").strip().casefold():
+        texts.append(statement)
+    text = next((t.strip() for t in texts if t.strip()), "")
+    sentences = _safe_sentence_split(text) if text else []
+    return sentences[0].strip() if sentences else ""
+
+
+def _render_systemic_weaknesses(ctx: RenderContext) -> str:
+    """§7: the root causes behind the findings, as one table, then the weaknesses without a finding.
+
+    A row holds a weakness that two or more finding cards share, or one that is more than its only
+    finding (REQ-012); a weakness that is only its finding stands on that card. A row names the
+    weakness with one sentence and its components, its findings with Critical and High always open
+    (REQ-013), the places in the code that no card shows (REQ-008), and its lasting fix. A weakness
+    without a finding card lists its places, so none is lost. Weakness text is model output and
+    stays text.
+    """
+    weaknesses = [w for w in ctx.yaml_data.get("weaknesses") or [] if isinstance(w, dict) and w.get("id")]
     if not weaknesses:
         return ""
-    _basis_rank = {"confirmed": 0, "observed-practice": 1, "design-risk": 2}
-    _sev_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
-
-    def _sort_key(w: dict) -> tuple:
-        return (
-            _sev_rank.get((w.get("severity") or "").strip().lower(), 9),
-            _basis_rank.get((w.get("severity_basis") or "").strip().lower(), 9),
-            w.get("id") or "",
-        )
-
-    # A weakness with a single finding stands on that finding's card (REQ-012).
+    sev_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
     folded = _folded_weaknesses(ctx)
-    ordered = [w for w in sorted(weaknesses, key=_sort_key) if str(w.get("id") or "").strip() not in folded]
     cmap = _component_slug_to_cnn_map(ctx)
-    ftitles = _weakness_finding_title_map(ctx)
 
-    def _f_link(fid_upper: str, *, with_title: bool = False) -> str:
-        m = re.search(r"(\d+)$", fid_upper)
-        if not m:
-            return ""
-        n = m.group(1)
-        link = f"[F-{n}](#f-{n})"
-        if with_title and ftitles.get(f"F-{n}"):
-            link += f" — {ftitles[f'F-{n}']}"
-        return link
+    def severity(w: dict) -> str:
+        sev = str(w.get("severity") or "").strip()
+        return f"{ctx.severity_emoji(sev.lower())} {plain_text(sev)}".strip()
 
-    # Explicit `weakness-register` alias so existing `#weakness-register` links
-    # (MS Security-Principles / Verdict) resolve alongside the numbered
-    # `#7-weakness-register` heading auto-slug.
-    out: list[str] = ['<a id="weakness-register"></a>', "## 7. Weakness Register", ""]
-    out.append(
-        "Systemic control gaps behind the findings, ordered by severity "
-        "(W-001 = most severe). Each weakness names the missing, home-grown, or "
-        "misused control, the findings that evidence it, the components it spans, "
-        "and its remediation. A weakness may also rest on observed unsafe practice "
-        "or an absent architectural control with no confirmed exploit — only "
-        "confirmed findings carry a CVSS score."
-    )
-    out.append("")
+    def title(w: dict) -> str:
+        return _strip_trailing_locator(str(w.get("title") or w.get("statement") or "Weakness").strip())
 
-    # -- Index (at-a-glance) — a bullet jump-list, mirroring the Findings Register
-    # (severity · linked id — title · basis · finding/component counts).
-    for w in ordered:
-        wid = (w.get("id") or "").strip()
-        title = (w.get("title") or "Weakness").strip()
-        sev = (w.get("severity") or "").strip()
-        sev_disp = f"{ctx.severity_emoji(sev.lower())} {sev}".strip() if sev else ""
-        basis = (w.get("severity_basis") or "").strip() or "—"
-        fids = _weakness_finding_ids(w)
-        comps = w.get("affected_components") or []
-        nf, nc = len(fids), len(comps)
-        meta = f"{basis} · {nf} finding{'s' if nf != 1 else ''} · {nc} component{'s' if nc != 1 else ''}"
-        lead = f"{sev_disp} · " if sev_disp else ""
-        out.append(f"- {lead}[{wid}](#{wid.lower()}) — {title} · {meta}")
-    if ordered:
-        out.append("")
-    if folded:
-        refs = ", ".join(
-            f"[{wid}](#{wid.lower()}) ({ctx.linkify_with_label(key, compact=True)})"
-            for wid, key in sorted(folded.items())
-        )
-        out.append(f"Weaknesses with one finding stand on that finding's card: {refs}.")
-        out.append("")
+    def lasting(w: dict) -> str:
+        text = str(w.get("structural_recommendation") or "").strip().rstrip(".")
+        return f"{text[:1].upper()}{text[1:]}." if text else ""
 
-    # -- Per-weakness cards ------------------------------------------------------
-    fmap = _get_finding_mitigation_map(ctx)
-    for w in ordered:
-        wid = (w.get("id") or "").strip()
-        title = (w.get("title") or w.get("statement") or "Security control weakness").strip()
-        sev = (w.get("severity") or "").strip()
-        sev_disp = f"{ctx.severity_emoji(sev.lower())} {sev}".strip()
-        kind = (w.get("kind") or "").strip()
-        basis = (w.get("severity_basis") or "").strip()
-        fids = _weakness_finding_ids(w)
-        # Anchor on its OWN line before the heading (like the Findings Register) so
-        # the heading auto-slug stays clean and both `#w-nnn` and the editor
-        # outline resolve. No emoji/HTML inside the heading text.
-        out.append(f'<a id="{wid.lower()}"></a>')
-        out.append(f"### {wid} — {title}")
-        out.append("")
-        _basis_txt = f"{kind} weakness · {basis}" if kind else basis
-        _count = f" · {len(fids)} finding{'s' if len(fids) != 1 else ''}" if fids else ""
-        out.append(f"{sev_disp} · {_basis_txt}{_count}")
-        body_text = (w.get("description") or w.get("statement") or "").strip()
-        if body_text and body_text != title:
-            out.extend(["", body_text])
-        out.append("")
+    rows, without = [], []
+    for w in weaknesses:
+        wid = str(w["id"]).strip()
+        if wid in folded:
+            continue
+        keys = _root_cause_findings(ctx, w)
+        (rows if keys else without).append((w, keys))
+    rows.sort(key=lambda r: (sev_rank.get(str(r[0].get("severity") or "").lower(), 9), -len(r[1]), r[0]["id"]))
 
-        # Architectural anti-pattern(s) — the architecturally-framed view of this
-        # weakness, merged in from the former separate MS callout (2026-07-14).
-        for ap in _get_weakness_antipatterns(ctx).get(wid) or []:
-            apname = (ap.get("name") or "").strip()
-            apdesc = (ap.get("description") or "").strip()
-            if apname:
-                out.append(f"**Architectural anti-pattern — {apname}.** {apdesc}".rstrip())
-                out.append("")
-
-        # Confirmed findings — bullet list (point 2).
-        inst_ids = [str(i.get("id")).strip().upper() for i in (w.get("instances") or []) if i.get("id")]
-        if inst_ids:
-            out.append("**Confirmed findings:**")
-            out.append("")
-            for fid in inst_ids:
-                link = _f_link(fid, with_title=True)
-                if link:
-                    out.append(f"- {link}")
-            out.append("")
-        # Practice sites — bullet list.
-        practice = [
-            p
-            for p in ((w.get("observable_backing") or {}).get("practice_evidence") or [])
-            if not isinstance(p, dict) or str(p.get("id") or "").upper() not in inst_ids
-        ]
-        if practice:
-            out.append("**Practice sites:**")
-            out.append("")
-            for item in practice:
-                if not isinstance(item, dict):
-                    continue
-                pid = (item.get("id") or "").strip().upper()
-                path = (item.get("file") or "").strip()
-                line_no = item.get("line")
-                link = _f_link(pid, with_title=True) if pid else ""
-                if link:
-                    out.append(f"- {link}")
-                elif path:
-                    out.append(f"- `{path}{f':{line_no}' if line_no else ''}`")
-            out.append("")
-        # Architecture evidence (absent controls) — inline (short phrases).
-        absent = (w.get("observable_backing") or {}).get("absent_control_signal") or []
-        if absent:
-            labels = []
-            for item in absent[:6]:
-                if isinstance(item, str):
-                    labels.append(item)
-                elif isinstance(item, dict):
-                    label = str(item.get("control") or item.get("pattern") or "Source evidence")
-                    if item.get("file"):
-                        path = str(item["file"]).replace("`", "&#96;")
-                        locator = f"{path}:{item['line']}" if item.get("line") else path
-                        label += f" (`{locator}`)"
-                    labels.append(label)
-            shown = ", ".join(labels)
-            if len(absent) > 6:
-                shown += f" (+{len(absent) - 6} more)"
-            out.append(f"**Architecture evidence:** {shown}")
-            out.append("")
-        # Affected components — inline C-NN links.
-        comps = w.get("affected_components") or []
+    out = ['<a id="weakness-register"></a>', "## 7. Weakness Register", ""]
+    table_rows = []
+    for w, keys in rows:
+        wid = str(w["id"]).strip()
+        cause = f'<a id="{wid.lower()}"></a>{severity(w)} · {plain_text(wid)}<br/>**{plain_text(title(w))}**'
+        sentence = _weakness_sentence(ctx, w)
+        if sentence:
+            cause += f"<br/>{plain_text(sentence)}"
+        comps = []
+        for c in w.get("affected_components") or []:
+            cnn = cmap.get(str(c).strip().lower())
+            comps.append(f"[{cnn}](#{cnn.lower()})" if cnn else plain_text(c))
         if comps:
-            comp_links = []
-            for c in comps:
-                cnn = cmap.get(str(c).strip().lower())
-                comp_links.append(f"[{cnn}](#{cnn.lower()})" if cnn else str(c))
-            out.append("**Affected components:** " + ", ".join(comp_links))
-            out.append("")
-        # Remediation (Hybrid): structural root-cause fix + deduped tactical
-        # mitigations rolled up from this weakness's findings, as a bullet list.
-        structural = (w.get("structural_recommendation") or "").strip()
-        tactical: list[str] = []
-        for fid in fids:
-            for mid in fmap.get(fid, []):
-                if mid not in tactical:
-                    tactical.append(mid)
-        if structural or tactical:
-            out.append("**Remediation:**")
-            out.append("")
-            if structural:
-                out.append(f"- **Structural** — {structural}")
-            if tactical:
-                mlinks = ", ".join(f"[{mid}](#{mid.lower()})" for mid in tactical)
-                out.append(f"- **Tactical** — {mlinks}")
-            out.append("")
+            cause += "<br/>Components: " + ", ".join(comps)
+        places = _weakness_places(ctx, w, _card_places(ctx, keys))
+        fix = lasting(w)
+        table_rows.append(
+            [
+                cause,
+                _root_cause_findings_cell(ctx, keys, places),
+                plain_text(fix) if fix else "No lasting fix stated.",
+            ]
+        )
+    if table_rows:
+        out.append(
+            "A root cause is a weakness that several findings share. Its lasting fix closes all of them at once; "
+            "each finding card still holds its own fix. A weakness behind a single finding stands on that "
+            "finding's card."
+        )
+        out.extend(["", fixed_table(_ROOT_CAUSE_HEAD, table_rows, _ROOT_CAUSE_WIDTHS), ""])
+    if without:
+        without.sort(key=lambda r: (sev_rank.get(str(r[0].get("severity") or "").lower(), 9), r[0]["id"]))
+        out.extend(
+            [
+                "### Insecure practices without a finding",
+                "",
+                "These insecure practices appear in the code, but the analysis raised no finding for them, "
+                "so they have no card.",
+                "",
+            ]
+        )
+        for w, _ in without:
+            wid = str(w["id"]).strip()
+            places = ", ".join(_code_span(f"{f}:{n}" if n else f) for f, n in _weakness_places(ctx, w, set()))
+            line = f'- <a id="{wid.lower()}"></a>{severity(w)} · {plain_text(wid)} · {plain_text(title(w))}'
+            line += f": {places}" if places else ""
+            fix = lasting(w)
+            out.append(line + (f". Lasting fix: {plain_text(fix)}" if fix else ""))
+        out.append("")
     return "\n".join(out).rstrip() + "\n"
 
 
@@ -17481,6 +17450,87 @@ def _register_card_order(threats: list[dict]) -> list[dict]:
             t.get("t_id") or t.get("id") or "",
         ),
     )
+
+
+_OVERVIEW_GROUPS = (
+    ("critical", "🔴", "Critical"),
+    ("high", "🟠", "High"),
+    ("medium", "🟡", "Medium"),
+    ("low", "🟢", "Low"),
+    ("info", "⚪", "Info"),
+)
+_OVERVIEW_HEAD = ("ID", "Finding", "Location", "Threat", "Fix", "Reliability")
+_OVERVIEW_WIDTHS = (8, 36, 26, 9, 10, 11)
+
+
+def _overview_fix(plan: _FixPlan, key: str) -> str:
+    """The Fix cell of a finding: its card's fix priority, or the decision its card asks for first."""
+    measures = plan.by_finding.get(key, [])
+    kinds = [(m.get("kind") or "fix").strip().lower() for m in measures]
+    for m, kind in zip(measures, kinds):
+        if kind not in _NON_FIX_KINDS:
+            prio = _mitigation_priority(m)
+            return f"{_PRIO_RAMP_TBL.get(prio.lower(), '')} {plain_text(prio)}".strip() or "—"
+    if kinds:
+        return "Risk decision" if kinds[0] == "accept_risk" else "Check first"
+    return "—"
+
+
+def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
+    """§8's findings overview: one row per card, in card order, grouped by severity.
+
+    Critical and High stay open (REQ-013); lighter findings fold under their count. Titles and
+    locations are model or scanner output, so they stay text.
+    """
+    plan = _fix_plan(ctx)
+    numbers = _top_threat_numbers(ctx)
+    groups: dict[str, list[list[str]]] = {}
+    for t in cards:
+        key = _threat_key(t.get("t_id") or t.get("id"))
+        visible = re.sub(r"^T-(?=\d+$)", "F-", key)
+        title = _card_title(t)
+        title = re.sub(r"\s+—\s+\S.*$", "", title).strip() or title
+        file, line = _evidence_site(t)
+        places = len(_distinct_instance_locations(t))
+        if places > 1:
+            where = f"Multiple locations ({places})"
+        elif file:
+            where = f"<code>{plain_text(file)}{f':{plain_text(line)}' if line else ''}</code>"
+        else:
+            where = "—"
+        threat = " ".join(f"[{glyph}](#{anchor})" if anchor else glyph for glyph, anchor in numbers.get(visible, []))
+        severity = (t.get("risk") or t.get("severity") or "").strip().lower()
+        groups.setdefault("info" if severity == "informational" else severity, []).append(
+            [
+                f"[{visible}](#{visible.lower()})" if re.fullmatch(r"[\w-]+", visible) else plain_text(visible),
+                plain_text(title),
+                where,
+                threat or "—",
+                _overview_fix(plan, key),
+                _finding_state.reliability(t).capitalize() or "—",
+            ]
+        )
+    if not groups:
+        return []
+    lines = [
+        '<a id="findings-overview"></a>',
+        "",
+        "**Findings overview.** One row per finding card below. *Threat* is the finding's row in the Top Threats "
+        "table, *Fix* the priority of its fix or the decision its card asks for first, and *Reliability* how sure "
+        "the report is that the finding is real.",
+        "",
+    ]
+    for severity, mark, label in _OVERVIEW_GROUPS:
+        rows = groups.get(severity)
+        if not rows:
+            continue
+        table = fixed_table(_OVERVIEW_HEAD, rows, _OVERVIEW_WIDTHS)
+        if severity in ("critical", "high"):
+            lines += [f"**{mark} {label}**", "", table, ""]
+        else:
+            summary = f"{mark} {len(rows)} {label} finding{'' if len(rows) == 1 else 's'}"
+            lines += ["<details>", f"<summary>{summary}</summary>", "", table, "", "</details>", ""]
+    return lines
 
 
 def _render_threat_register(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
@@ -17658,27 +17708,10 @@ def _render_threat_register(ctx: RenderContext, env: jinja2.Environment, section
         )
         lines.append("")
 
-    # ---- Findings index (jump-list) --------------------------------------
-    # A compact, severity-ordered list of every finding card in §8 so the reader can
-    # jump straight to an entry instead of scrolling the severity groups
-    # (2026-05-30 user request). Each chip targets the `<a id="f-NNN">` anchor
-    # the Story Card below declares, so the link always resolves.
-    _idx_nums = sorted(
-        {int(m.group(1)) for t in threats if (m := re.search(r"(\d+)$", (t.get("id") or t.get("t_id") or "").strip()))}
-    )
-    if _idx_nums:
-        # One entry per line (<br/>-stacked), each chip carrying a leading
-        # severity circle and the short title so the index is scannable at
-        # 48 findings (2026-05-31 user request — bare ID links were unreadable).
-        _sev_by_num = _severity_by_finding_num(threats)
-        _idx_nums = _severity_ordered_finding_nums(_idx_nums, _sev_by_num)
-        _title_by_num = {
-            int(m.group(1)): (_canonical_finding_title(t) or (t.get("title") or "").strip())
-            for t in threats
-            if (m := re.search(r"(\d+)$", (t.get("id") or t.get("t_id") or "").strip()))
-        }
-        lines.append(_build_register_index("Findings index", "F", _idx_nums, _title_by_num, _sev_by_num))
-        lines.append("")
+    # ---- Findings overview ------------------------------------------------
+    # One row per card, in card order, so a reader finds each finding's threat, fix priority, and
+    # reliability without opening its card. It replaced the "Findings index" jump list.
+    lines += _findings_overview(ctx, _register_card_order(threats))
 
     # ---- Category anchors (invisible) ------------------------------------
     # Each TH-NN gets an `<a id="th-NN"></a>` anchor declared exactly once
@@ -18610,31 +18643,77 @@ def _mitigation_entry_lines(
     return lines
 
 
-def _card_fix_fields(
-    ctx: RenderContext, t: dict, plan: _FixPlan, views: _FixViews, cwe_norm: str
-) -> tuple[list[str], list[str]]:
-    """The **Check first** fields and the **Fix** fields of one finding card.
+def _measure_title(ctx: RenderContext, mid: str) -> str:
+    """A measure's title for a card, without the finding ID that only tells equal titles apart."""
+    title = re.sub(r"\s*\(\[?F-\d+\]?(?:\(#f-\d+\))?\)", "", ctx.lookup_label(mid)).strip()
+    # Escape `$` (see linkify_with_label) so a `$where`-style token cannot open a math span.
+    return re.sub(r"(?<!\\)\$", r"\\$", title) or mid
 
-    A review, investigation, or risk decision becomes **Check first** (or
-    **Risk decision**) near the top of the card. A fix becomes **Fix** with its
-    priority, effort, steps, example, and check. Guidance shared with an earlier
-    card stands there once; this card names the fix and links to it.
+
+def _card_fix_guidance(lines: list[str], first: bool) -> tuple[str, str, list[str]]:
+    """A fix's guidance on a card, split into its steps, its check, and its references."""
+    check_label, ref_label = ("**Check:**", "**Reference:**") if first else ("_Check:_", "_Reference:_")
+    check, refs, kept = "", [], []
+    for line in lines:
+        if line.startswith(check_label) and not check:
+            check = line
+        elif line.startswith(ref_label):
+            refs.append(line[len(ref_label) :].strip())
+        elif line or (kept and kept[-1]):
+            kept.append(line)
+    return "\n".join(kept).strip(), check, refs
+
+
+def _card_steps_and_check(steps: str, check: str, has_change: bool, change_check: str) -> list[str]:
+    """Steps and one check of a card's first fix.
+
+    The check of a proposed change is the card's check. Beside a proposed change the steps fold away,
+    with their own check, so the card leads with the code.
+    """
+    shown = "**Check:** " + change_check.removeprefix("**Check the change:**").strip() if change_check else check
+    if not has_change:
+        return [part for part in (steps, shown) if part]
+    folded = "\n\n".join(part for part in (steps, check if change_check else "") if part)
+    details = f"<details>\n<summary>Further steps without code</summary>\n\n{folded}\n\n</details>" if folded else ""
+    return [part for part in (details, shown) if part]
+
+
+def _card_fix_fields(
+    ctx: RenderContext, t: dict, plan: _FixPlan, views: _FixViews, cwe_norm: str, proposal_fields: list[str]
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    """The **Check first** fields, an existing control, the fix block, and the references of one finding card.
+
+    A review, investigation, or risk decision becomes **Check first** (or **Risk decision**) near the top
+    of the card. The fix block names the fix with its priority and effort, then the proposed change, the
+    steps, and one check (REQ-012). Guidance shared with an earlier card stands there once; this card
+    names the fix and links to it. References join the card's classification footer.
     """
     key = _threat_key(t.get("t_id") or t.get("id"))
+    existing = [f for f in proposal_fields if f.startswith("**Existing control:**")]
+    change_check = next((f for f in proposal_fields if f.startswith("**Check the change:**")), "")
+    proposal = [f for f in proposal_fields if f not in existing and f != change_check]
+    has_change = any(f.startswith("**Proposed change:**") for f in proposal)
     checks: list[str] = []
     fixes: list[str] = []
+    refs: list[str] = []
     for m in plan.by_finding.get(key, []):
         mid = _mitigation_id(m)
         home = plan.homes.get(mid) == key
         anchor = f'<a id="{mid.lower()}"></a>' if home else ""
-        ref = ctx.linkify_with_label(mid)
         kind = (m.get("kind") or "fix").strip().lower()
-        if home:
-            shared = ""
-        else:
-            where = "steps and check with" if kind not in _NON_FIX_KINDS else "described with"
-            shared = f" · {where} " + ctx.linkify_with_label(plan.homes.get(mid, ""), compact=True)
         if kind in _NON_FIX_KINDS:
+            if home and kind == "review" and str(m.get("auto_source") or "").startswith("evidence-check-"):
+                file, line = _evidence_site(t)
+                where = _code_span(f"{file}:{line}" if line else file) if file else "the cited location"
+                checks.append(
+                    f"**Check first:** {anchor}the evidence review could not decide from the cited code. "
+                    f"Read the code around {where} and keep, downgrade or remove this finding ({mid})."
+                )
+                continue
+            ref = ctx.linkify_with_label(mid)
+            shared = (
+                "" if home else " · described with " + ctx.linkify_with_label(plan.homes.get(mid, ""), compact=True)
+            )
             label = "Risk decision" if kind == "accept_risk" else "Check first"
             checks.append(f"**{label}:** {anchor}{ref}{shared}")
             if home:
@@ -18643,19 +18722,65 @@ def _card_fix_fields(
                     checks.append(body)
             continue
         first = not fixes
-        meta = ""
-        if home:
-            prio = _MITIGATION_PRIORITY_LABELS.get(_mitigation_priority(m), "")
-            effort = str(m.get("effort") or "").strip()
-            meta = (f" · **Priority:** {prio}" if prio else "") + (f" · **Effort:** {effort}" if effort else "")
-        fixes.append(f"{'**Fix:**' if first else '_Also fix:_'} {anchor}{ref}{meta}{shared}")
-        if home:
-            body = "\n".join(_mitigation_entry_lines(ctx, m, "", views, card=True, bold=first)).strip()
-            if body:
-                fixes.append(body)
+        label = "**Fix:**" if first else "_Also fix:_"
+        title = _measure_title(ctx, mid)
+        if not home:
+            home_ref = ctx.linkify_with_label(plan.homes.get(mid, ""), compact=True)
+            fixes.append(f"{label} same fix as {home_ref}: {title} ({mid})")
+            if first:
+                fixes += proposal + _card_steps_and_check("", "", False, change_check)
+            continue
+        prio = _MITIGATION_PRIORITY_LABELS.get(_mitigation_priority(m), "").replace(" — ", " ")
+        effort = str(m.get("effort") or "").strip()
+        meta = " · ".join(part for part in (prio, f"effort {effort}" if effort else "", mid) if part)
+        fixes.append(f"{label} {anchor}{title} ({meta})")
+        lines = _mitigation_entry_lines(ctx, m, "", views, card=True, bold=first)
+        steps, check, found = _card_fix_guidance(lines, first)
+        refs += found
+        if first:
+            fixes += proposal + _card_steps_and_check(steps, check, has_change, change_check)
+        else:
+            fixes += [part for part in (steps, check) if part]
     if not fixes:
-        fixes = _card_fix_without_mitigation(t, cwe_norm)
-    return checks, fixes
+        fallback = _card_fix_without_mitigation(t, cwe_norm)
+        check = next((f for f in fallback[1:] if f.startswith("**Check:**")), "")
+        steps = "\n\n".join(f for f in fallback[1:] if f != check)
+        fixes = [fallback[0], *proposal, *_card_steps_and_check(steps, check, has_change, change_check)]
+    return checks, existing, fixes, refs
+
+
+def _card_root_cause(ctx: RenderContext, tid: str, title: str, authored: str) -> tuple[str, str]:
+    """The card's **Root cause** line, or the anchor of a folded weakness that needs no line.
+
+    A weakness shared by several findings says how many; one that has only this finding brings its
+    lasting fix. A weakness folded into its only finding that just repeats the finding's title leaves
+    no line, only its anchor. A root cause the finding states itself follows the weakness.
+    """
+    authored = authored[:1].upper() + authored[1:] if authored else ""
+    weakness = _get_finding_weakness_map(ctx).get(tid.upper())
+    if not (weakness and weakness.get("id")):
+        return (f"**Root cause:** {authored}" if authored else ""), ""
+    wid = str(weakness["id"]).strip()
+    wtitle = (weakness.get("title") or weakness.get("statement") or "").strip()
+    wtitle = re.sub(r"\s+(safeguards|is not consistently enforced).*$", "", wtitle).strip().rstrip(".")
+    lasting = (weakness.get("structural_recommendation") or "").strip().rstrip(".")
+    lasting = f" **Lasting fix:** {lasting[0].upper()}{lasting[1:]}." if lasting else ""
+    tail = f" {authored}" if authored else ""
+    shared = len(_root_cause_findings(ctx, weakness))
+    if wid in _folded_weaknesses(ctx):
+        # This finding is the weakness's only one, so the weakness stands here instead of in §7
+        # and links to it land on this card.
+        anchor = f'<a id="{wid.lower()}"></a>'
+        if not lasting and not authored and wtitle.casefold() == title.casefold():
+            return "", anchor
+        head = f"**Root cause:** {anchor}{wid} · {wtitle}"
+    elif shared > 1:
+        # The lasting fix of a shared root cause stands in the root-cause register.
+        head, lasting = f"**Root cause:** [{wid}](#{wid.lower()}) · {wtitle} · shared by {shared} findings", ""
+    else:
+        head = f"**Root cause:** [{wid}](#{wid.lower()}) · {wtitle}"
+    extra = f"{lasting}{tail}"
+    return head + (f".{extra}" if extra else ""), ""
 
 
 def _code_fence(text: str) -> str:

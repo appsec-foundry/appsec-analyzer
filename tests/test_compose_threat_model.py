@@ -283,14 +283,10 @@ def test_ai_exposure_renders_in_specialized_band(tmp_path: Path) -> None:
     ms_slice = rendered.split("## Management Summary", 1)[1].split("\n## ", 1)[0]
 
     assert "### AI / LLM Exposure" in ms_slice
-    assert "Prompt Injection" in ms_slice
-    assert "LLM01" in ms_slice
+    assert '<a href="https://genai.owasp.org/llmrisk/llm01/">LLM01 Prompt Injection</a>' in ms_slice
     assert "Excessive Agency" in ms_slice
-    # The Agentic-Top-10 (ASI) id renders as a linked badge on its own finding line.
-    asi_link = "[ASI02](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/)"
-    finding_line = next(line for line in ms_slice.splitlines() if "Unguarded agent tool use" in line)
-    assert asi_link in finding_line
-    assert all(asi_link not in line for line in ms_slice.splitlines() if "Unsanitized prompt assembly" in line)
+    # Agentic (ASI) categories of single findings stay out of the table.
+    assert "ASI02" not in ms_slice
     # Ordering (2026-07-14): Verdict → Security Posture & Top Threats → Top
     # Mitigations → AI Exposure. The LLM callout now sits in the specialized-
     # surface band after the headline threat/mitigation tables, not at MS #2.
@@ -298,36 +294,61 @@ def test_ai_exposure_renders_in_specialized_band(tmp_path: Path) -> None:
     s = ms_slice.find("### Security Posture & Top Threats")
     a = ms_slice.find("### AI / LLM Exposure")
     assert v < s < a, f"ai-exposure out of order: verdict={v} posture={s} ai={a}"
-    # A linkified finding reference (T-001 normalises to the F-001 anchor).
-    assert re.search(r"\[F-00[12]\]\(#f-00[12]\)", ms_slice), (
-        f"no linkified finding in ai-exposure callout: {ms_slice[a:s]!r}"
-    )
-    # An authored `summary` replaces the generic fallback sentence — it must
-    # not render both (juice-shop 2026-07-02: two near-identical "this system
-    # embeds an LLM surface" sentences appeared back to back).
+    # A linked finding reference (T-001 normalises to the F-001 anchor).
+    assert re.search(r'<a href="#f-00[12]">F-00[12]</a>', ms_slice), f"no linked finding: {ms_slice[a:]!r}"
+    # One sentence names the AI component; a summary from the generator follows it as a note.
+    assert "the language-model integration in [C-01](#c-01)" in ms_slice
     assert frag["summary"] in ms_slice
-    assert "This system embeds an LLM / AI-agent surface" not in ms_slice
 
 
-def test_ai_exposure_no_summary_uses_generic_fallback_sentence(tmp_path: Path) -> None:
-    """When the fragment omits the optional `summary`, the generic fallback
-    intro sentence renders exactly once (no authored summary to replace it)."""
-    out = _prepare_output_dir(tmp_path)
-    frag = {
-        "ai_risks": [
-            {
-                "name": "Prompt Injection",
-                "description": "User chat input reaches the system prompt unsanitized.",
-                "findings": [{"ref": "T-001", "label": "Unsanitized prompt assembly"}],
-            },
-        ],
+def _ai_context(tmp_path: Path, risks: list[dict]):
+    ctx = _measure_context(tmp_path, {"T-001": "Medium", "T-002": "High", "T-003": "Medium", "T-004": "Medium"}, [])
+    return ctx, {"ai_risks": risks}
+
+
+def _ai_risk(llm_id: str, refs: list[str], components=(), **extra) -> dict:
+    return {
+        "owasp_llm_id": llm_id,
+        "name": f"Risk {llm_id}",
+        "description": "A description of the risk that is long enough for the schema.",
+        "affected_components": [{"id": c, "name": f"Component {c}"} for c in components],
+        "findings": [{"ref": ref, "label": f"Finding {ref}"} for ref in refs],
+        **extra,
     }
-    (out / ".fragments" / "ms-ai-exposure.json").write_text(json.dumps(frag))
 
-    rendered, _ = compose.render(CONTRACT, out)
-    ms_slice = rendered.split("## Management Summary", 1)[1].split("\n## ", 1)[0]
 
-    assert ms_slice.count("This system embeds an LLM / AI-agent surface") == 1
+def test_ai_exposure_rows_run_by_worst_finding_then_by_count(tmp_path: Path) -> None:
+    risks = [
+        _ai_risk("LLM01", ["T-001"], ["C-01"]),
+        _ai_risk("LLM10", ["T-003", "T-004"], ["C-01"]),
+        _ai_risk("LLM06", ["T-002"], ["C-01"]),
+    ]
+    ctx, data = _ai_context(tmp_path, risks)
+    intro, table = compose._ai_exposure_parts(ctx, data)
+    order = re.findall(r"(LLM\d{2}) Risk", table)
+    assert order == ["LLM06", "LLM10", "LLM01"]
+    # The meaning comes from the data file, not from the fragment's description.
+    assert "The model can trigger actions that no separate permission check limits." in table
+    assert "A description of the risk" not in table
+    assert "<th>Component</th>" not in table and "[C-01](#c-01) Component C-01" in intro
+
+
+def test_ai_exposure_adds_a_component_column_only_for_several_components(tmp_path: Path) -> None:
+    ctx, data = _ai_context(tmp_path, [_ai_risk("LLM01", ["T-001"], ["C-01"]), _ai_risk("LLM02", ["T-002"], ["C-02"])])
+    intro, table = compose._ai_exposure_parts(ctx, data)
+    assert "<th>Component</th>" in table and '<a href="#c-02">C-02</a>' in table
+    assert "integration in several components" in intro
+
+
+def test_ai_exposure_text_from_the_fragment_stays_text(tmp_path: Path) -> None:
+    risk = _ai_risk("LLM01", ["T-001"])
+    risk["name"] = "<script>x</script>"
+    risk["findings"][0]["label"] = "</td><img src=x onerror=1> [y](#z) `c`"
+    ctx, data = _ai_context(tmp_path, [risk])
+    data["summary"] = "Showing 10 of 11 <b>groups</b>."
+    intro, table = compose._ai_exposure_parts(ctx, data)
+    assert "<script>" not in table and "<img" not in table and 'href="#z"' not in table
+    assert "<b>" not in intro and "integration in this system" in intro
 
 
 def test_render_is_deterministic(tmp_path: Path) -> None:
@@ -365,7 +386,7 @@ def test_top_threats_has_five_columns(tmp_path: Path) -> None:
     rendered, _ = compose.render(CONTRACT, out)
     # Locate the merged Top Threats header row (replaced Top Findings +
     # Architecture Assessment).
-    header = "| # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |"
+    header = "| # | Threat | Risk and impact | Findings | Primary measures |"
     assert header in rendered, "Top Threats must use exactly the 5 canonical columns"
 
 
@@ -737,27 +758,37 @@ def test_the_overview_shows_all_threats_without_critical_or_high_findings(tmp_pa
     assert compose._other_threats_line(ctx) == ""
 
 
-def test_threat_findings_stand_under_their_component_worst_first() -> None:
-    """The name stands once, and a component with the worst finding leads even with fewer findings."""
+def test_threat_findings_name_critical_and_high_by_id_worst_first() -> None:
+    """One badge per severity carries its IDs, worst first, whatever order the findings come in."""
     entries = [
-        ("🟠", compose._finding_chip("F-002", "two"), "C-01", "Api"),
-        ("🟠", compose._finding_chip("F-003", "three"), "C-01", "Api"),
-        ("🔴", compose._finding_chip("F-001", "one"), "C-02", "Auth"),
+        ("🟠", compose._finding_chip("F-002", "two")),
+        ("🟠", compose._finding_chip("F-003", "three")),
+        ("🔴", compose._finding_chip("F-001", "one")),
     ]
     parts = compose._threat_findings_cell(entries).split("<br/>")
-    assert parts[0] == "→ [C-02](#c-02) Auth" and parts[1].startswith("🔴") and "F-001" in parts[1]
-    assert parts[2] == "→ [C-01](#c-01) Api" and parts[3].count("🟠") == 1
-    assert "F-002" in parts[3] and "F-003" in parts[3]
+    assert len(parts) == 2
+    assert parts[0].startswith("🔴") and "F-001" in parts[0]
+    assert parts[1].count("🟠") == 1 and "F-002" in parts[1] and "F-003" in parts[1]
 
 
-def test_medium_findings_collapse_but_critical_and_high_never_do() -> None:
-    entries = [("🟠", compose._finding_chip(f"F-{n:03d}", "t"), "C-01", "Api") for n in range(1, 5)]
-    entries += [("🟡", compose._finding_chip(f"F-{n:03d}", "t"), "C-01", "Api") for n in range(5, 8)]
+def test_threat_findings_count_lighter_findings_but_never_hide_critical_or_high() -> None:
+    """REQ-013: every Critical and High ID stays visible; Medium and Low stand as counts."""
+    entries = [("🟠", compose._finding_chip(f"F-{n:03d}", "t")) for n in range(1, 9)]
+    entries += [("🟡", compose._finding_chip(f"F-{n:03d}", "t")) for n in range(9, 12)]
+    entries += [("🟢", compose._finding_chip("F-012", "t"))]
     cell = compose._threat_findings_cell(entries)
-    visible, collapsed = cell.split("<details>")
-    assert all(f"F-{n:03d}" in visible for n in range(1, 5))
-    assert all(f"F-{n:03d}" in collapsed for n in range(5, 8))
-    assert "<summary>3 Medium</summary>" in collapsed and "→ [C-01](#c-01) Api" in collapsed
+    assert all(f"F-{n:03d}" in cell for n in range(1, 9))
+    assert all(f"F-{n:03d}" not in cell for n in range(9, 13))
+    assert "<details>" not in cell
+    assert cell.endswith(
+        '<span style="white-space:nowrap">🟡&nbsp;3&nbsp;Medium</span> '
+        '<span style="white-space:nowrap">🟢&nbsp;1&nbsp;Low</span>'
+    )
+
+
+def test_threat_findings_of_lighter_severity_only_are_a_count() -> None:
+    cell = compose._threat_findings_cell([("🟡", compose._finding_chip("F-001", "t"))])
+    assert cell == '<span style="white-space:nowrap">🟡&nbsp;1&nbsp;Medium</span>'
 
 
 def test_a_finding_title_cannot_leave_its_tooltip() -> None:
@@ -787,7 +818,7 @@ def test_the_weakness_register_writes_a_severity_like_the_findings_register(tmp_
     ctx.yaml_data["weaknesses"][0].update(severity="Critical", title="Queries are concatenated")
     ctx.severity_taxonomy = {"critical": {"emoji": "🔴"}}
     out = compose._render_systemic_weaknesses(ctx)
-    assert out.count("🔴 Critical ·") == 2 and "**Critical**" not in out
+    assert out.count("🔴 Critical ·") == 1 and "**Critical**" not in out
 
 
 def test_primary_measures_name_one_measure_per_root_cause_worst_first(tmp_path: Path) -> None:
@@ -894,9 +925,81 @@ def test_the_primary_measures_column_shows_titles_without_finding_ids(tmp_path: 
     monkeypatch.setattr(compose, "_load_attack_paths_fragment_impl", lambda *args: {"attack_paths": paths})
     compose._load_attack_paths_fragment(ctx, compose._load_attack_class_taxonomy(), ctx.yaml_data["threats"])
     rows = compose._compute_top_threats_rows(ctx)
-    assert rows[0]["measures_cell"].endswith("[M-001](#m-001)</span> — Enforce ownership")
+    assert rows[0]["measures_cell"] == '● <a href="#m-001">Enforce ownership</a>'
     assert rows[1]["measures_cell"] == "—"
     assert rows[0]["risk_cell"].startswith("🔴 Critical")
+
+
+def _overview_context(tmp_path: Path, monkeypatch):
+    """Four findings: a Critical and a High on threat ①, two Medium ones, one in two places."""
+    risks = {"T-001": "High", "T-002": "Critical", "T-003": "Medium", "T-004": "Medium"}
+    measures = [
+        {"id": "M-001", "title": "Enforce ownership", "threat_ids": ["T-001", "T-002"], "priority": "P1"},
+        {"id": "M-002", "title": "Review the export", "threat_ids": ["T-003"], "kind": "review"},
+    ]
+    ctx = _measure_context(tmp_path, risks, measures)
+    threats = {t["id"]: t for t in ctx.yaml_data["threats"]}
+    threats["T-002"]["evidence"] = {"file": "routes/order.ts", "line": 12}
+    threats["T-004"]["instances"] = [{"file": "a.ts", "line": 1}, {"file": "b.ts", "line": 2}]
+    paths = [{"class": "auth-bypass", "findings": ["T-001", "T-002"]}]
+    monkeypatch.setattr(compose, "_load_attack_paths_fragment_impl", lambda *args: {"attack_paths": paths})
+    return ctx
+
+
+def test_the_findings_overview_lists_every_card_with_its_threat_fix_and_reliability(tmp_path, monkeypatch) -> None:
+    ctx = _overview_context(tmp_path, monkeypatch)
+    cards = compose._register_card_order(compose._register_threats(ctx))
+    out = "\n".join(compose._findings_overview(ctx, cards))
+    assert out.startswith('<a id="findings-overview"></a>')
+    rows = re.findall(r"<tr>(<td.*?)</tr>", out)
+    assert [re.search(r'href="#(f-\d+)"', row).group(1) for row in rows] == ["f-002", "f-001", "f-003", "f-004"]
+    critical = rows[0]
+    assert "<code>routes/order.ts:12</code>" in critical and 'href="#path-auth-bypass">①</a>' in critical
+    assert "● P1" in critical and critical.endswith(">Low</td>")
+    assert "Check first" in rows[2] and "Multiple locations (2)" in rows[3]
+
+
+def test_the_findings_overview_keeps_critical_and_high_open_and_folds_lighter_ones(tmp_path, monkeypatch) -> None:
+    """REQ-013: Critical and High rows stay visible; Medium rows fold under their count."""
+    ctx = _overview_context(tmp_path, monkeypatch)
+    out = "\n".join(compose._findings_overview(ctx, compose._register_card_order(compose._register_threats(ctx))))
+    shown, folded = out.split("<details>")
+    assert "**🔴 Critical**" in shown and "**🟠 High**" in shown
+    assert "f-001" in shown and "f-002" in shown and "f-003" not in shown
+    assert "<summary>🟡 2 Medium findings</summary>" in folded and "f-003" in folded and "f-004" in folded
+
+
+def test_the_findings_overview_names_the_threats_of_the_top_threats_table(tmp_path, monkeypatch) -> None:
+    ctx = _overview_context(tmp_path, monkeypatch)
+    rows = compose._compute_top_threats_rows(ctx)
+    numbers = compose._top_threat_numbers(ctx)
+    assert set(numbers) == {"F-001", "F-002"}
+    assert numbers["F-001"] == [("①", "path-auth-bypass")] and "path-auth-bypass" in rows[0]["num_cell"]
+
+
+def test_a_finding_title_and_location_stay_text_in_the_findings_overview(tmp_path, monkeypatch) -> None:
+    """Titles and locations come from model or scanner output and stand inside an HTML table."""
+    ctx = _overview_context(tmp_path, monkeypatch)
+    threat = ctx.yaml_data["threats"][0]
+    threat.update(title="</td><script>x</script> [y](#z) `c`", cwe="")
+    threat["evidence"] = {"file": "a`<img src=x onerror=1>`.ts", "line": "3</code>"}
+    monkeypatch.setattr(compose, "_canonical_finding_title", lambda t: t.get("title") or "")
+    cards = compose._register_card_order(compose._register_threats(ctx))
+    out = "\n".join(compose._findings_overview(ctx, cards))
+    assert "<script>" not in out and "<img" not in out and '</code>"' not in out
+    # Two findings have a location; the one from model output cannot close its code span early.
+    assert out.count("<code>") == out.count("</code>") == 2 and "3&lt;/code&gt;</code>" in out
+    assert 'href="#z"' not in out
+
+
+def test_a_measure_title_stays_text_in_the_primary_measures_column(tmp_path: Path) -> None:
+    """Measure titles come from model output and stand inside an HTML link of a Markdown table row."""
+    title = "</a><script>x</script> | [y](#z) `c` $where"
+    ctx = _measure_context(tmp_path, {"T-001": "High"}, [{"id": "M-001", "title": title, "threat_ids": ["T-001"]}])
+    line = compose._primary_measure_line(ctx, "M-001")
+    assert line.count("<a ") == 1 and line.endswith("</a>")
+    assert "<script>" not in line and "</a><" not in line
+    assert "|" not in line and "[y](#z)" not in line and "`" not in line and "$" not in line
 
 
 def test_a_gap_filled_class_no_longer_changes_the_order(tmp_path: Path) -> None:
@@ -1362,8 +1465,9 @@ def test_evidence_check_badge_omits_refuted_candidates_and_renders_ambiguous(tmp
 
     assert "#### F-001 ·" not in rendered
     assert "~~" not in rendered
-    assert "◌ ambiguous" in rendered, "ambiguous marker missing"
-    assert "✓ verified" in rendered
+    # The review's verdict reads in the Reliability line; a verdict without prose adds no Evidence field.
+    assert "◌ ambiguous" not in rendered and "✓ verified" not in rendered
+    assert "**Reliability:** Low · not confirmed" in rendered
     # The unchecked verdict stays silent.
     assert "(evidence unchecked)" not in rendered
 
@@ -4474,7 +4578,7 @@ class TestSecurityPostureV2:
         ctx, env = self._build_ctx(tmp_path, self._yaml_seven_classes(), self._fragment_seven_classes())
         out = compose._render_security_posture_at_a_glance(ctx, env, self._section_cfg())
         assert "### Security Posture & Top Threats" in out
-        assert "| # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |" in out
+        assert "| # | Threat | Risk and impact | Findings | Primary measures |" in out
         # One self-anchored table row per glyph.
         for glyph in ("①", "②", "③", "④", "⑤", "⑥", "⑦"):
             assert glyph in out
@@ -4521,7 +4625,7 @@ class TestSecurityPostureV2:
         # Must still produce a Figure 2 (portable SVG, or the Mermaid fallback
         # when the SVG builder yields nothing) + the Top Threats table.
         assert re.search(r"!\[Figure 2[^\]]*\]\([^)]*\.svg\)", light_images(out)) or "```mermaid" in out
-        assert "| # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |" in out
+        assert "| # | Threat | Risk and impact | Findings | Primary measures |" in out
 
     def test_v2_classify_finding_class(self):
         taxonomy = compose._load_attack_class_taxonomy()
@@ -5001,25 +5105,6 @@ def test_table_col_weight_roles() -> None:
     assert w("Route") > compose._TBL_W_DEFAULT  # and wider than plain default
 
 
-def test_register_index_chip_carries_circle_and_title() -> None:
-    """§8/§9 jump-list chips must show a criticality circle + ID + title, not a
-    bare `[F-NNN](#f-nnn)` link (2026-05-31 user report: bare list unreadable)."""
-    sev = {1: "critical", 2: "high", 3: "medium", 4: "low"}
-    titles = {
-        1: "Hardcoded RSA private key — lib/insecurity.ts:23",  # path tail stripped
-        2: "Stored XSS in feedback",
-        3: "",  # missing title → chip is circle + link only
-        4: "x" * 200,  # long title → truncated
-    }
-    out = compose._build_register_index("Findings index", "F", [1, 2, 3, 4], titles, sev)
-    assert out.startswith("**Findings index:**<br/>")
-    chips = out.split("<br/>")[1:]
-    assert chips[0] == "🔴 [F-001](#f-001) — Hardcoded RSA private key"
-    assert chips[1] == "🟠 [F-002](#f-002) — Stored XSS in feedback"
-    assert chips[2] == "🟡 [F-003](#f-003)"  # no title appended
-    assert chips[3].startswith("🟢 [F-004](#f-004) — ") and chips[3].endswith("…")
-
-
 def test_severity_by_finding_num_reads_risk_then_severity() -> None:
     threats = [
         {"id": "T-001", "risk": "Critical"},
@@ -5028,37 +5113,6 @@ def test_severity_by_finding_num_reads_risk_then_severity() -> None:
     ]
     sev = compose._severity_by_finding_num(threats)
     assert sev == {1: "critical", 2: "high", 3: "low"}
-
-
-def test_findings_index_orders_criticality_before_stable_id() -> None:
-    severities = {
-        1: "high",
-        2: "critical",
-        3: "medium",
-        4: "critical",
-        5: "low",
-        6: "informational",
-    }
-
-    ordered = compose._severity_ordered_finding_nums([6, 5, 4, 3, 2, 1], severities)
-    rendered = compose._build_register_index(
-        "Findings index",
-        "F",
-        ordered,
-        {number: f"Finding {number}" for number in severities},
-        severities,
-    )
-
-    assert ordered == [2, 4, 1, 3, 5, 6]
-    chips = rendered.split("<br/>")[1:]
-    assert [re.match(r"^(.+?) \[F-(\d{3})\]", chip).groups() for chip in chips] == [
-        ("🔴", "002"),
-        ("🔴", "004"),
-        ("🟠", "001"),
-        ("🟡", "003"),
-        ("🟢", "005"),
-        ("⚪", "006"),
-    ]
 
 
 def test_normalize_emdashes_preserves_mermaid_alt_else_labels() -> None:
@@ -6065,8 +6119,8 @@ def _two_bullets() -> list[dict]:
     ]
 
 
-def test_verdict_names_the_register_tally_when_folding_changes_it(tmp_path: Path) -> None:
-    """A Critical folded under its weakness leaves the distribution, so the summary says what §8 lists."""
+def test_verdict_names_findings_and_risks_when_folding_changes_the_tally(tmp_path: Path) -> None:
+    """A Critical folded under its weakness leaves the risk tally, so the verdict names both tallies."""
     ctx, env, section = _verdict_ctx_with_abuse(tmp_path, bullets=_two_bullets(), abuse_cases=None)
     ctx.yaml_data = {
         "threats": [
@@ -6083,16 +6137,20 @@ def test_verdict_names_the_register_tally_when_folding_changes_it(tmp_path: Path
         ],
     }
     out = compose._render_verdict(ctx, env, section)
-    assert "🔴 Critical: 1 ·" in out.split("**Findings register:**", 1)[0]
-    line = out.split("**Findings register:** ", 1)[1].split("\n", 1)[0]
-    assert line.startswith("3 · 🔴 Critical: 2 · 🟠 High: 1")
-    assert "[§8 Findings Register](#8-findings-register)" in line
+    findings = out.split("**Findings:** ", 1)[1].split("<br/>", 1)[0]
+    assert findings.startswith("3 · 🔴 Critical: 2 · 🟠 High: 1 · 🟡 Medium: 0")
+    risks = out.split("**Risks:** ", 1)[1].split("<br/>", 1)[0]
+    assert risks.startswith("1 · 🔴 Critical: 1 · 🟠 High: 0 · 🟡 Medium: 0")
+    assert "a practice found in several places counts once" in risks
+    assert "Risk distribution" not in out and "Findings register" not in out
 
 
-def test_verdict_leaves_out_the_register_tally_when_it_matches(tmp_path: Path) -> None:
+def test_verdict_leaves_out_the_risk_tally_when_it_matches(tmp_path: Path) -> None:
     ctx, env, section = _verdict_ctx_with_abuse(tmp_path, bullets=_two_bullets(), abuse_cases=None)
     ctx.yaml_data = {"threats": [{"id": "T-001", "risk": "High", "evidence_tier": "confirmed-exploitable"}]}
-    assert "Findings register" not in compose._render_verdict(ctx, env, section)
+    out = compose._render_verdict(ctx, env, section)
+    assert "**Findings:** 1 · 🔴 Critical: 0 · 🟠 High: 1" in out
+    assert "**Risks:**" not in out
 
 
 @pytest.mark.parametrize(
@@ -6114,10 +6172,10 @@ def test_verdict_bullet_names_a_cited_finding_the_evidence_review_left_open(tmp_
     assert "left open by the evidence review: [F-002]" not in out
 
 
-def test_verdict_evidence_line_counts_findings_apart_from_weakness_classes(tmp_path: Path) -> None:
-    """The evidence line states confirmation over the tallied findings only; a
-    stored `confirmed-exploitable` tier without established evidence is not
-    confirmed, and weakness classes sit on their own line."""
+def test_verdict_confirmation_line_counts_the_findings_of_the_findings_line(tmp_path: Path) -> None:
+    """Confirmation ranges over the findings the line above counts; a stored
+    `confirmed-exploitable` tier without established evidence is not confirmed,
+    and weaknesses without shared findings add no root-cause line."""
     ctx, env, section = _verdict_ctx_with_abuse(
         tmp_path,
         bullets=[
@@ -6139,10 +6197,37 @@ def test_verdict_evidence_line_counts_findings_apart_from_weakness_classes(tmp_p
     }
     out = compose._render_verdict(ctx, env, section)
     confirmed, findings = compose._severity_rollup.finding_confirmation(ctx.yaml_data)
-    assert f"**Assessment evidence:** {confirmed} of {findings} finding(s) confirmed in code" in out
     assert (confirmed, findings) == (1, 2)
-    assert "**Weakness classes:** 2 (1 implementation, 1 design)" in out
+    assert "**Findings:** 2 ·" in out
+    assert "**Confirmed in code:** 1 of 2 findings" in out
+    assert "**Root causes:**" not in out and "Weakness classes" not in out
     assert "confirmed-exploitable" not in out
+
+
+def test_verdict_counts_root_causes_that_several_carded_findings_share(tmp_path: Path) -> None:
+    """A root cause needs two findings with a card; a weakness whose second finding
+    has no card in §8 stays out of the count."""
+    ctx, env, section = _verdict_ctx_with_abuse(tmp_path, bullets=_two_bullets(), abuse_cases=None)
+    ctx.yaml_data = {
+        "threats": [
+            {"id": "T-001", "risk": "High", "evidence_check": "verified"},
+            {"id": "T-002", "risk": "High", "evidence_tier": "insecure-practice"},
+            {"id": "T-003", "risk": "Medium"},
+            {"id": "T-004", "risk": "Medium", "evidence_check": "refuted"},
+        ],
+        "weaknesses": [
+            {
+                "id": "W-001",
+                "kind": "implementation",
+                "instances": [{"id": "T-001"}],
+                "observable_backing": {"practice_evidence": [{"id": "T-002"}]},
+            },
+            {"id": "W-002", "kind": "implementation", "instances": [{"id": "T-003"}, {"id": "T-004"}]},
+            {"id": "W-003", "kind": "implementation", "instances": [{"id": "T-009"}, {"id": "T-003"}]},
+        ],
+    }
+    out = compose._render_verdict(ctx, env, section)
+    assert "**Root causes:** 1 shared by several findings — see [§7 Weakness Register](#7-weakness-register)" in out
 
 
 def test_verdict_badges_bullet_anchoring_fully_viable_chain(tmp_path: Path) -> None:
@@ -6369,30 +6454,6 @@ def test_lookup_label_is_locator_free(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_index_short_title_keeps_backticks_balanced():
-    """The §10 Mitigations-index truncation must never leave an unclosed code
-    span — an odd backtick bled M-017's title into M-018..M-025 as one giant
-    code span (the catastrophic 2026-06-12 break)."""
-    f = compose._index_short_title
-    t = (
-        "Replace `.decode(token)` with `.verify(token, key, { algorithms: [...] })` "
-        "and gate authorization on the verified payload only."
-    )
-    out = f(t)
-    assert out.count("`") % 2 == 0, out
-    assert out.endswith("…")
-    # A short title with balanced backticks is returned intact (still balanced).
-    short = f("Add `permissions: { contents: read }` at workflow root")
-    assert short.count("`") % 2 == 0
-
-
-def test_index_short_title_backticks_angle_placeholder():
-    """`<digest>`-style placeholders must be code-spanned in the index chip so
-    they are not parsed as an HTML tag and dropped (M-007 lost `<digest>`)."""
-    out = compose._index_short_title("Pin base image to @sha256:<digest>")
-    assert "`<digest>`" in out
-
-
 def test_escape_heading_placeholders():
     """Headings stay backtick-free, so a `<placeholder>` is HTML-entity escaped
     (not code-spanned) to render literally instead of vanishing."""
@@ -6404,16 +6465,16 @@ def test_escape_heading_placeholders():
 
 
 def test_softwrap_exempts_structural_threats_table():
-    """The `# | Threat Description | …` posture table must NOT get the 44-char
+    """The `# | Threat | …` posture table must NOT get the 44-char
     `<br/>` soft-wrap (it chopped the description into random stub lines)."""
     md = (
-        "| # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |\n"
-        "|---|--------------------|------------------------|---------------|-----|\n"
+        "| # | Threat | Risk and impact | Findings | Primary measures |\n"
+        "|---|--------|-----------------|----------|------------------|\n"
         "| ① | **Insecure Query** _(T·I)_ user input flows into a server-side "
         "interpreter without parameterization or schema validation here. | x | y | z |\n"
     )
     out = compose._softwrap_prose_table_cells(md)
-    # No mid-prose <br/> was injected into the Threat Description cell.
+    # No mid-prose <br/> was injected into the Threat cell.
     assert "server-side<br/>" not in out
     assert "<br/>interpreter" not in out
 
@@ -7359,26 +7420,6 @@ def test_ms_open_questions_are_omitted_when_the_selector_returns_none() -> None:
     assert compose._render_ms_open_questions(_Ctx()) == ""
 
 
-def test_weakness_remediation_rollup_is_deduped():
-    class _Ctx:
-        yaml_data = {
-            "threats": [
-                {"id": "T-008", "mitigation_ids": ["M-015"]},
-                {"id": "T-044", "mitigation_ids": ["M-015", "M-020"]},
-            ]
-        }
-
-    ctx = _Ctx()
-    w = {"instances": [{"id": "T-008"}, {"id": "T-044"}]}
-    fmap = compose._get_finding_mitigation_map(ctx)
-    tactical = []
-    for fid in compose._weakness_finding_ids(w):
-        for mid in fmap.get(fid, []):
-            if mid not in tactical:
-                tactical.append(mid)
-    assert tactical == ["M-015", "M-020"]  # M-015 deduped across the two findings
-
-
 def test_boundary_crossing_normalises_the_names_ascii_arrow():
     """`->` in the analyst-authored name must not survive into the cell.
 
@@ -7770,9 +7811,9 @@ def test_weakness_card_preserves_source_backing_without_duplicate_finding(tmp_pa
         },
     )
     result = compose._render_systemic_weaknesses(ctx)
-    assert result.count("[F-001](#f-001)") == 1
-    assert "Practice sites:" not in result
-    assert "Source evidence (`view.ts:3`)" in result
+    # Without a finding card, the weakness lists its place once, from both kinds of evidence.
+    assert result.count("view.ts:3") == 1 and "f-001" not in result
+    assert "Practice sites:" not in result and "Output encoding" not in result
 
 
 def _single_finding_weakness_render(tmp_path, **weakness):
@@ -7811,19 +7852,46 @@ def _single_finding_weakness_render(tmp_path, **weakness):
 
 def test_a_weakness_with_one_finding_stands_on_that_finding_card(tmp_path):
     register, cards = _single_finding_weakness_render(tmp_path)
-    # REQ-012: no §7 block that only repeats the card; links still land.
-    assert "### W-001" not in register and '<a id="w-001">' not in register
-    assert "### W-002 — Shared weakness" in register
-    assert "stand on that finding's card: [W-001](#w-001) (" in register
-    assert "[F-001](#f-001)" in register.split("stand on that finding's card:", 1)[1]
+    # REQ-012: no §7 row that only repeats the card; links still land.
+    assert "W-001" not in register and '<a id="w-001">' not in register
+    assert '<a id="w-002"></a>' in register and "<strong>Shared weakness</strong>" in register
     card = cards.split("#### F-001 ", 1)[1].split("#### F-", 1)[0]
     assert (
-        '**Weakness:** <a id="w-001"></a>W-001 — Application data crosses into template source.'
-        " Lasting fix: Compile fixed templates and pass values as data." in card
+        '**Root cause:** <a id="w-001"></a>W-001 · Application data crosses into template source.'
+        " **Lasting fix:** Compile fixed templates and pass values as data." in card
     )
     assert cards.count('<a id="w-001"></a>') == 1
     # The shared weakness keeps its §7 block and is linked from its cards.
-    assert "**Weakness:** [W-002](#w-002)" in cards
+    assert "**Root cause:** [W-002](#w-002) · " in cards
+
+
+def test_a_shared_root_cause_counts_its_findings_and_leaves_the_lasting_fix_to_its_register(tmp_path):
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    finding = {"id": "T-002", "title": "Template built from request", "risk": "High", "cwe": "CWE-1336"}
+    weakness = {
+        "id": "W-002",
+        "kind": "implementation",
+        "title": "Shared weakness",
+        "severity": "High",
+        "severity_basis": "confirmed",
+        "instances": [{"id": "T-002"}, {"id": "T-003"}],
+        "structural_recommendation": "render templates from fixed files",
+    }
+    model = {"threats": [finding, {**finding, "id": "T-003"}], "mitigations": [], "weaknesses": [weakness]}
+    ctx = _mk_ctx(tmp_path, yaml_data=model)
+    cards = compose._render_threat_register(ctx, None, {"heading": "## 8. Findings Register"})
+    assert cards.count("**Root cause:** [W-002](#w-002) · Shared weakness · shared by 2 findings") == 2
+    assert "Lasting fix" not in cards and "render templates from fixed files" not in cards
+
+
+def test_a_folded_weakness_that_only_repeats_the_card_title_leaves_its_anchor_in_the_footer(tmp_path):
+    title = compose._card_title({"id": "T-001", "title": "Template built from request", "cwe": "CWE-1336"})
+    _, cards = _single_finding_weakness_render(tmp_path, title=title, structural_recommendation="")
+    card = cards.split("#### F-001 ", 1)[1].split("#### F-", 1)[0]
+    assert "**Root cause:**" not in card
+    assert '<a id="w-001"></a>' in card.split("**Classification:**", 1)[1]
+    assert cards.count('<a id="w-001"></a>') == 1
 
 
 @pytest.mark.parametrize(
@@ -7838,9 +7906,11 @@ def test_a_weakness_with_one_finding_stands_on_that_finding_card(tmp_path):
 )
 def test_a_weakness_with_more_than_its_finding_keeps_its_register_block(tmp_path, change):
     register, cards = _single_finding_weakness_render(tmp_path, **change)
-    assert "### W-001 — Application data crosses into template source" in register
-    assert "stand on that finding's card" not in register
+    assert '<a id="w-001"></a>' in register and "Application data crosses into template source" in register
     assert '<a id="w-001">' not in cards
+    if "b.ts" in str(change):
+        # REQ-008: the place without a finding stays in the report.
+        assert '<code title="b.ts:9">' in register
 
 
 @pytest.mark.parametrize(

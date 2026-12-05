@@ -641,8 +641,10 @@ def test_blueprint_precedes_the_general_reference(tmp_path: Path) -> None:
     out = _fix_sections(ctx)
 
     assert "**Blueprint:**" in out
-    assert "**Reference:**" in out
-    assert out.index("**Blueprint:**") < out.index("**Reference:**"), (
+    # The general reference joins the card's classification footer.
+    reference = "[OWASP Cheat Sheet: Authorization](https://cheatsheetseries.owasp.org/x.html)"
+    assert reference in out.split("**Classification:**", 1)[1]
+    assert out.index("**Blueprint:**") < out.index(reference), (
         "the organisation's blueprint must be offered before the general OWASP reference"
     )
     # It follows the fix rather than preceding it.

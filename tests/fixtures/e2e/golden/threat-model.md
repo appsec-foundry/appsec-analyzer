@@ -75,7 +75,7 @@ _Append-only history of assessment runs. Most recent first._
 
 🔴 **Critical security concerns** - The fixture web shop can be taken over by anonymous visitors through broken authentication, injection and missing access control. It must not hold real customer data until those server-side defects are fixed.
 
-**Risk distribution:** 🔴 Critical: 3 · 🟠 High: 1 · 🟡 Medium: 0 · 🟢 Low: n/a · **Total: 4**
+**Findings:** 4 · 🔴 Critical: 3 · 🟠 High: 1 · 🟡 Medium: 0 · 🟢 Low: n/a
 
 <br/>
 
@@ -116,18 +116,16 @@ The highest-priority recorded measures. Details in the [§10 Mitigation Register
 
 ### Security Posture & Top Threats
 
+**0 threats**, worst first. Each row groups the findings of one kind of attack. *Findings* names the Critical and High findings and counts the lighter ones; the [findings overview](#findings-overview) shows each finding's threat number. *Primary measures* are the most important fixes, one per root cause, each linked to the finding card that holds it.
+
+| # | Threat | Risk and impact | Findings | Primary measures |
+|---|----------------|---------------|----------------|----------------|
+
 **Figure 2 - Attack Routes and Impact**
 
 Each numbered route names one example finding from the corresponding Top Threats group with its access prerequisite, the register weakness it is linked to, and the group's potential business harm, which depends on deployment and affected assets. W-IDs in parentheses link the example to an existing weakness. The attack step, affected component and technical consequence are listed in the findings register. Red arrows indicate attacks; dashed red arrows involve a victim; grey arrows lead to potential harm.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="figure2-dark.svg"><img src="figure2.svg" alt="Figure 2 - Actors, attack routes, weaknesses and impact"></picture>
-
-**0 structural threats**, grouped by weakness class - each row is one threat, not one finding. *Threat Description* states the general architectural weakness (STRIDE in brackets); *Findings* lists the concrete instances by severity under their component, each linked to the [§8 Findings Register](#8-findings-register), and on screen an ID shows its title when you point at it; *Risk & Impact* combines severity with business consequence; *Primary Measures* names the most important measures for this threat, most important first, one per root cause. All measures are in the [§10 Mitigation Register](#10-mitigation-register).
-
-| # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |
-|---|------------------|----------------------|--------------|----------------|
-
-_STRIDE: S spoofing · T tampering · R repudiation · I information disclosure · D denial of service · E elevation of privilege. Risk, findings, components, impact and primary measures are derived deterministically; only the one-line weakness description is authored._
 
 ### Operational Strengths
 
@@ -659,7 +657,31 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 **Risk Distribution:** 🔴 Critical: 3 · 🟠 High: 1 · 🟡 Medium: 0 · 🟢 Low: n/a · **Total findings: 4**
 **STRIDE Coverage:** Spoofing: 1 · Tampering: 3 · Repudiation: 0 · Information Disclosure: 0 · Denial of Service: 0 · Elevation of Privilege: 0
 
-**Findings index:**<br/>🔴 [F-001](#f-001) — SQL injection in product search<br/>🔴 [F-002](#f-002) — SQL injection in login<br/>🔴 [F-003](#f-003) — Hardcoded RSA private key<br/>🟠 [F-010](#f-010) — Persistent XSS via bypassSecurityTrustHtml
+<a id="findings-overview"></a>
+
+**Findings overview.** One row per finding card below. *Threat* is the finding's row in the Top Threats table, *Fix* the priority of its fix or the decision its card asks for first, and *Reliability* how sure the report is that the finding is real.
+
+**🔴 Critical**
+
+<table style="table-layout:fixed;width:100%;max-width:1240px">
+<colgroup><col width="8%" style="width:8%"><col width="36%" style="width:36%"><col width="26%" style="width:26%"><col width="9%" style="width:9%"><col width="10%" style="width:10%"><col width="11%" style="width:11%"></colgroup>
+<thead><tr><th>ID</th><th>Finding</th><th>Location</th><th>Threat</th><th>Fix</th><th>Reliability</th></tr></thead>
+<tbody>
+<tr><td style="overflow-wrap:break-word"><a href="#f-003">F-003</a></td><td style="overflow-wrap:break-word">Hardcoded RSA private key</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-001">F-001</a></td><td style="overflow-wrap:break-word">SQL injection in product search</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-002">F-002</a></td><td style="overflow-wrap:break-word">SQL injection in login</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
+</tbody>
+</table>
+
+**🟠 High**
+
+<table style="table-layout:fixed;width:100%;max-width:1240px">
+<colgroup><col width="8%" style="width:8%"><col width="36%" style="width:36%"><col width="26%" style="width:26%"><col width="9%" style="width:9%"><col width="10%" style="width:10%"><col width="11%" style="width:11%"></colgroup>
+<thead><tr><th>ID</th><th>Finding</th><th>Location</th><th>Threat</th><th>Fix</th><th>Reliability</th></tr></thead>
+<tbody>
+<tr><td style="overflow-wrap:break-word"><a href="#f-010">F-010</a></td><td style="overflow-wrap:break-word">Persistent XSS via <code>bypassSecurityTrustHtml</code></td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">◕ P2</td><td style="overflow-wrap:break-word">Low</td></tr>
+</tbody>
+</table>
 
 <a id="th-01"></a><a id="th-03"></a><a id="th-11"></a>
 
@@ -670,11 +692,11 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 
 **Severity:** 🔴 Critical  ·  **Component:** [C-02](#c-02) - Auth Service  ·  **Location:** -
 
-**Reliability:** Low. Not confirmed, this may be a false positive.
+**Reliability:** Low · not confirmed, this may be a false positive
 
 **Issue:** RSA private key committed to public repo allows offline admin JWT forgery.
 
-**Fix:** <a id="m-002"></a>● [M-002](#m-002) — Externalize RSA key · **Priority:** P1 — Immediate · **Effort:** Medium
+**Fix:** <a id="m-002"></a>Externalize RSA key (P1 Immediate · effort Medium · M-002)
 
 **Why:** Key is committed to public repo.
 
@@ -689,11 +711,11 @@ Load from env var at startup.
 
 **Severity:** 🔴 Critical  ·  **Component:** [C-01](#c-01) - REST API  ·  **Location:** -
 
-**Reliability:** Low. Not confirmed, this may be a false positive.
+**Reliability:** Low · not confirmed, this may be a false positive
 
 **Issue:** Product search builds raw SQL via template literal, enabling UNION dump.
 
-**Fix:** <a id="m-001"></a>● [M-001](#m-001) — Parameterize SQL queries · **Priority:** P1 — Immediate · **Effort:** Medium
+**Fix:** <a id="m-001"></a>Parameterize SQL queries (P1 Immediate · effort Medium · M-001)
 
 **Why:** Raw SQL enables injection.
 
@@ -708,11 +730,11 @@ Use Sequelize replacements.
 
 **Severity:** 🔴 Critical  ·  **Component:** [C-01](#c-01) - REST API  ·  **Location:** -
 
-**Reliability:** Low. Not confirmed, this may be a false positive.
+**Reliability:** Low · not confirmed, this may be a false positive
 
 **Issue:** Login concatenates email/password into SQL; `--` comments bypass the password check.
 
-**Fix:** ● [M-001](#m-001) — Parameterize SQL queries · steps and check with 🔴 [F-001](#f-001)
+**Fix:** same fix as 🔴 [F-001](#f-001): Parameterize SQL queries (M-001)
 
 **Classification:** Injection · STRIDE: Tampering · [OWASP A05:2025](https://owasp.org/Top10/2025/A05_2025-Injection/)
 
@@ -723,11 +745,11 @@ Use Sequelize replacements.
 
 **Severity:** 🟠 High  ·  **Component:** [C-01](#c-01) - REST API  ·  **Location:** -
 
-**Reliability:** Low. Not confirmed, this may be a false positive.
+**Reliability:** Low · not confirmed, this may be a false positive
 
 **Issue:** Angular component bypasses DomSanitizer, enabling stored XSS in reviews.
 
-**Fix:** <a id="m-003"></a>◕ [M-003](#m-003) — Remove DomSanitizer bypasses · **Priority:** P2 — This Sprint · **Effort:** Medium
+**Fix:** <a id="m-003"></a>Remove DomSanitizer bypasses (P2 This Sprint · effort Medium · M-003)
 
 **Why:** Unsanitized HTML enables XSS.
 
