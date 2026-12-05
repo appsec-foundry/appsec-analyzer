@@ -800,6 +800,19 @@ class _AssessmentConsole:
         "Survey": "STRIDE-based review per component: entry points, outbound calls, scanner hits",
         "Verify": "fixed verification catalog",
     }
+    # What each threat analysis method and the evidence review do, in plain words for readers who skipped the header:
+    # a line under the method's start, above the evidence review's counts. The marker sets it apart in a plain log;
+    # a terminal shows it in the models' colour.
+    EXPLAINED = "› "
+    EXPLANATIONS = {
+        "Scanners": "fixed rules search code and configuration for known weak spots, such as routes without a login"
+        " check (no AI)",
+        "Survey": "an AI model reads each component's code like a security reviewer, guided by the six STRIDE threat"
+        " categories, and reports every weakness it finds",
+        "Evidence": "an AI model rechecks the findings against the code they cite",
+        "Verify": 'an AI model works through a fixed checklist, such as "is access to a record limited to its owner?",'
+        " at every place in the code it applies to",
+    }
     # Width of the method column that starts DETAIL in the threat analysis, and of the group column in the abuse cases.
     _METHOD_WIDTH = max(len(name) for name in METHODS)
     _CASE_GROUP_WIDTH = max(len(name) for name in CASE_GROUPS)
@@ -948,6 +961,10 @@ class _AssessmentConsole:
             return self.PHASE_DESCRIPTIONS.get(phase, "")
         *first, last = names
         return f"{', '.join(first)} and {last}" if first else last
+
+    def _explained(self, method: str) -> str:
+        """A threat analysis method's explanation line for the console: ``› fixed rules search …``."""
+        return self.EXPLAINED + self.EXPLANATIONS[method]
 
     def phase_agents(self, phase: str) -> str:
         """The models of a phase's or a threat analysis method's agents as its start line names them: ``(Sonnet 5.5)``.
@@ -1361,7 +1378,9 @@ class _AssessmentConsole:
                     self.current = f"0/{components} components done"
                     shown = self._VERIFY_SHOWN.match(text)
                     agents = f" {models}" if (models := self.phase_agents("Verify")) else ""
-                    self.record("·", f"start · {shown[1]}{agents}{shown[2]}" if shown else text, now)
+                    # The explanation follows the start; the cost estimate after it takes its own line.
+                    head, rest = (f"start · {shown[1]}{agents}", shown[2].removeprefix(" · ")) if shown else (text, "")
+                    self.record("·", "\n".join(part for part in (head, self._explained("Verify"), rest) if part), now)
                 self.shown = (self.current, round(100 * self.done))
                 return True
             if text.startswith(self._VERIFY_DONE):
@@ -1633,6 +1652,12 @@ class _AssessmentConsole:
             for p in pieces
         ]
         cells = [st(piece, "warn") if event == "⚠" and piece else piece for piece in cells]
+        # A method's explanation and the lines it wraps to stand out in the models' colour.
+        explaining = False
+        for index, piece in enumerate(cells):
+            explaining = piece.startswith(self.EXPLAINED) or (explaining and piece.startswith("  "))
+            if explaining:
+                cells[index] = st(piece, "agent")
         if event == "start" or (method and detail.startswith("start")):
             # The models of the phase's or the method's roles carry the colour the header gives its models.
             key = method or self.phase or ""
@@ -1657,6 +1682,10 @@ class _AssessmentConsole:
             wrapped = self.st.enabled or self.wraps()
 
             def wrap(line, width):
+                if wrapped and width >= 20 and line.startswith(self.EXPLAINED):
+                    # A method's explanation continues under its text, after the marker.
+                    hang = " " * len(self.EXPLAINED)
+                    return textwrap.wrap(line, width, subsequent_indent=hang, break_on_hyphens=False)
                 if wrapped and width >= 20:
                     # A long entry continues under its title, other text under itself.
                     found = self._LIST_ENTRY.match(line)
@@ -1954,6 +1983,8 @@ class _AssessmentConsole:
                 )
                 if phase == "Threat analysis":
                     self.method = "Scanners"
+                    if prefix == "Running deterministic source scanners":
+                        self.record("·", "start\n" + self._explained("Scanners"), now)
                 self.shown = (self.current, round(100 * self.done))
                 if self.on_phase:
                     self.on_phase()
@@ -1968,7 +1999,7 @@ class _AssessmentConsole:
         if prefix == "Evidence · ":
             # It reviews survey findings and scanner hits, so it is a line of neither method.
             method, self.method = self.method, "Evidence"
-            self.record("·", text[len(prefix) :], now)
+            self.record("·", self._explained("Evidence") + "\n" + text[len(prefix) :], now)
             self.method = method
             return
         if prefix in self.FINAL_STEPS:
@@ -2070,9 +2101,8 @@ class _AssessmentConsole:
                     self._mark_step("Survey")
                     self.method = "Survey"
                     count = f" · {_count_noun(int(position[2]), 'component')}" if position else ""
-                    self.record(
-                        "·", " ".join(part for part in ("start" + count, self.phase_agents("Survey")) if part), now
-                    )
+                    start = " ".join(part for part in ("start" + count, self.phase_agents("Survey")) if part)
+                    self.record("·", start + "\n" + self._explained("Survey"), now)
                 if position:
                     self.count = (max(int(position[2]), self.count[0] if self.count else 0), "component")
                 self.units[name] = {"done": 0, "total": None, "stage": "STRIDE", "started": now}
