@@ -21,6 +21,7 @@ import yaml
 from appsec_analyzer import ENGINE_VERSION, INTERFACE_VERSION, resource_root
 from appsec_analyzer.artifacts import read_bounded as _bounded_file
 from appsec_analyzer.execution_limits import DEFAULT_MAX_PARALLEL, MAX_PARALLEL
+from appsec_analyzer.targets import base_url as _base_url
 from appsec_analyzer.targets import pentest_target as _pentest_target
 from appsec_analyzer.terminal import field as _terminal_field
 
@@ -80,6 +81,7 @@ _COMMAND_GROUPS = (
             ("score", "Security score from 0 to 100"),
             ("scan-sources", "Raw scanner observations without a score"),
             ("repo-profile", "Size, languages, and build manifests of a repository"),
+            ("check-https", "TLS, certificate, and security headers of a deployed HTTPS URL"),
         ),
     ),
     (
@@ -404,6 +406,40 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
     platform_formats = platform.add_mutually_exclusive_group()
     platform_formats.add_argument("--json", action="store_true", help="Print the result as JSON")
     platform_formats.add_argument("--yaml", action="store_true", help="Print the result as YAML")
+    https = commands.add_parser(
+        "check-https",
+        help="Check TLS, certificate, and security headers of one deployed HTTPS URL without model calls",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=(
+            "Check one HTTPS address of a deployment: the negotiated TLS version and cipher suite,\n"
+            "the certificate validation against the local trust store, and selected security headers.\n"
+            "Sends one anonymous GET to the given path; follows no redirect and reads no response body.\n"
+            "An http:// address without query shows whether it leads to HTTPS.\n"
+            "No repository, model account, or assessment budget is needed."
+        ),
+        epilog=(
+            "The result describes this one request from this machine at check time. It does not show\n"
+            "whether the address is reachable from other networks or which TLS versions the server\n"
+            "also accepts. HTTPS_PROXY is used like for Git retrieval; only http:// proxies work.\n"
+            "Exit codes: 0 response received, 1 target not checkable, 2 input error.\n"
+            "Examples:\n"
+            "  appsec-analyzer check-https --base-url https://app.example.com/login\n"
+            "  appsec-analyzer check-https --base-url https://intranet.example/ --expected-exposure internal --json"
+        ),
+    )
+    https.add_argument(
+        "--base-url",
+        required=True,
+        metavar="URL",
+        help="HTTPS address of the deployment, for example its login page; an http:// address shows whether it leads to HTTPS",
+    )
+    https.add_argument(
+        "--expected-exposure",
+        choices=("public", "internal", "unknown"),
+        default="unknown",
+        help="Who should reach the address, by your statement (default: unknown); shown next to the observation",
+    )
+    https.add_argument("--json", action="store_true", help="Print the result as JSON")
     cases = commands.add_parser(
         "abuse-cases",
         help="List the defined abuse cases, or show one with its recorded result, without model calls",
@@ -660,6 +696,22 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
             "Environment variable holding a read-only GitHub or GitLab token for the Platform Security Settings "
             "phase; without it only public data is checked; the repositories must share one platform host"
         ),
+    )
+    scope_group.add_argument(
+        "--base-url",
+        type=_base_url,
+        metavar="URL",
+        help="Address of the deployed application; recorded in the result and contacted only with --check-https",
+    )
+    scope_group.add_argument(
+        "--check-https",
+        action="store_true",
+        help="Send one anonymous GET to --base-url and report TLS, certificate, and security headers; no model use",
+    )
+    scope_group.add_argument(
+        "--expected-exposure",
+        choices=("public", "internal", "unknown"),
+        help="Who should reach --base-url, by your statement (default: unknown)",
     )
     provider_group.add_argument(
         "--host",
@@ -1055,6 +1107,38 @@ def _distribution(ns: argparse.Namespace) -> int:
     return 0
 
 
+def _validate_deployment(ns: argparse.Namespace) -> None:
+    """REQ-053: --check-https and --expected-exposure need --base-url; a check needs a URL it may contact."""
+    from appsec_analyzer.https_check.target import validate_options
+
+    validate_options(
+        getattr(ns, "base_url", None), getattr(ns, "check_https", False), getattr(ns, "expected_exposure", None)
+    )
+
+
+def _check_https(ns: argparse.Namespace) -> int:
+    from appsec_analyzer.https_check.service import check, render_text, route_text
+    from appsec_analyzer.https_check.target import TargetError, parse_target
+    from appsec_analyzer.https_check.transport import plan_route
+
+    try:
+        target = parse_target(ns.base_url)
+    except TargetError as exc:
+        raise ValueError(f"--base-url: {exc}") from None
+    over = " over unencrypted HTTP" if target.scheme == "http" else ""
+    print(
+        f"Sending one anonymous GET{over} to {target.authority} {route_text(plan_route(target).public())}. "
+        "No model is used, and no source code or credentials are sent.",
+        file=sys.stderr,
+    )
+    document = check(ns.base_url, ns.expected_exposure)
+    if ns.json:
+        print(json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True))
+    else:
+        print(render_text(document, width=shutil.get_terminal_size(fallback=(88, 24)).columns))
+    return 0 if document["outcome"] == "completed" else 1
+
+
 def _platform_settings(ns: argparse.Namespace) -> int:
     from appsec_analyzer.platform_settings.render import render_text
     from appsec_analyzer.platform_settings.service import PlatformSettingsError, check_platform_settings
@@ -1439,6 +1523,7 @@ def _assess(ns: argparse.Namespace) -> int:
             )
     if getattr(ns, "platform_token_env", None) and not os.environ.get(ns.platform_token_env, "").strip():
         raise ValueError(f"--platform-token-env {ns.platform_token_env} names an unset or empty environment variable")
+    _validate_deployment(ns)
     # The host-specific preflight runs only after resolving the selected profile.
     from orchestrator.orchestration_controller import assess_main
     from runtime.remote_repositories import checkout_arguments
@@ -1999,6 +2084,8 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
             )
         if ns.command == "platform-settings":
             return _platform_settings(ns)
+        if ns.command == "check-https":
+            return _check_https(ns)
         if ns.command == "repo-profile":
             _engine_imports()
             from analyzers.repo_profile import main as repo_profile

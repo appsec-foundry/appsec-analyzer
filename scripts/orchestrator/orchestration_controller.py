@@ -3315,6 +3315,10 @@ def _assessment_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-duration", type=int, metavar="SECONDS")
     parser.add_argument("--max-parallel", type=int, choices=range(1, MAX_PARALLEL + 1), metavar="N")
     parser.add_argument("--test-cases", action="store_true", help="Set by the scan profile; not a public option.")
+    # REQ-053: the deployment address, contacted only with --check-https.
+    parser.add_argument("--base-url", metavar="URL")
+    parser.add_argument("--check-https", action="store_true")
+    parser.add_argument("--expected-exposure", choices=("public", "internal", "unknown"))
     parser.add_argument(
         "--test-case-aspects",
         type=lambda text: tuple(text.split(",")),
@@ -4873,6 +4877,7 @@ def _assessment_render(
     prepared: list[str] | None = None,
     before_summary=None,
     fix_inputs: dict | None = None,
+    deployment: dict | None = None,
 ) -> list[str]:
     """Finish report authoring and all gates, optionally from a checked snapshot."""
     receipts = (
@@ -4901,6 +4906,19 @@ def _assessment_render(
         before_summary=(lambda: before_summary(receipts)) if before_summary is not None else None,
         architecture_done=prepared is not None,
     )
+    if deployment is not None:
+        # REQ-053: the deployment observation joins the model only after all model work,
+        # so no analysis or summary role sees it; composition and exports read it from here.
+        # It adds no enrichment, so a receipt that was current before stays current.
+        from model.enrichment_pass import EnrichmentContinuation
+        from shared._atomic_io import atomic_write_text
+
+        model_path = workspace / "threat-model.yaml"
+        model = yaml.safe_load(model_path.read_text(encoding="utf-8"))
+        continuation = EnrichmentContinuation(model)
+        model["meta"]["deployment"] = deployment
+        continuation.refresh(model)
+        atomic_write_text(model_path, yaml.safe_dump(model, sort_keys=False, allow_unicode=True))
     _write_assessment_stage_stats(workspace, jobs.timing, jobs.budget, show_costs=_AssessmentProgress.show_costs)
     from model.analysis_contributions import persist as persist_contributions
 
@@ -5133,6 +5151,14 @@ def assess_repositories(
         ns, rest = argv.namespace(), list(argv.configuration)
     else:
         ns, rest = _assessment_argument_parser().parse_known_args(argv)
+    from appsec_analyzer.https_check.target import TargetError, validate_options
+
+    try:
+        validate_options(
+            getattr(ns, "base_url", None), getattr(ns, "check_https", False), getattr(ns, "expected_exposure", None)
+        )
+    except TargetError as exc:
+        raise CallError(str(exc)) from None
     ns.output = _assessment_destination(ns)
     resume_blocker = None
     if run_profile is not None:
@@ -5484,6 +5510,24 @@ def assess_repositories(
                     if console
                     else (lambda symbol, text: say(f"Platform settings: {text}")),
                 )
+                https_check = None
+                if getattr(ns, "check_https", False) and getattr(ns, "base_url", None):
+                    from appsec_analyzer.https_check.phase import run_phase as run_https_check
+
+                    https_check = run_https_check(
+                        ns.base_url,
+                        getattr(ns, "expected_exposure", None),
+                        state.directory,
+                        resume=state.resume,
+                        say=(lambda symbol, text: console.preflight([(symbol, "HTTPS check", text)]))
+                        if console
+                        else (lambda symbol, text: say(f"HTTPS check: {text}")),
+                    )
+                from appsec_analyzer.https_check.phase import deployment_block
+
+                deployment = deployment_block(
+                    getattr(ns, "base_url", None), getattr(ns, "expected_exposure", None), https_check
+                )
                 from appsec_analyzer.platform_settings.projection import model_context as platform_context
 
                 platform = platform_context(platform_settings)
@@ -5631,6 +5675,7 @@ def assess_repositories(
                             prepared=saved_render["receipts"] if saved_render is not None else None,
                             before_summary=save_render if saved_render is None else None,
                             fix_inputs=fix_inputs,
+                            deployment=deployment,
                         )
                     )
                     _export_pentest_tasks_if_configured(workspace, settings)

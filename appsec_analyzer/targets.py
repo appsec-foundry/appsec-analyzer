@@ -18,3 +18,8 @@ def pentest_target(value: str) -> str:
     if not valid:
         raise argparse.ArgumentTypeError("must be an HTTP or HTTPS URL without embedded credentials")
     return value
+
+
+def base_url(value: str) -> str:
+    """The deployment address of --base-url: the same rules, and never contacted without --check-https."""
+    return pentest_target(value)

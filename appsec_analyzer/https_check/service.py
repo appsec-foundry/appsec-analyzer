@@ -1,0 +1,203 @@
+"""The HTTPS check shared by the check-https command and the assessment (REQ-053)."""
+
+from __future__ import annotations
+
+import textwrap
+from datetime import UTC, datetime
+
+from appsec_analyzer import ENGINE_VERSION
+from appsec_analyzer.https_check.evaluate import MISSING, STATES, UNUSABLE, WEAK, evaluate
+from appsec_analyzer.https_check.target import EXPOSURES, TargetError, parse_target
+from appsec_analyzer.https_check.transport import CheckFailure, exchange, plan_route
+from appsec_analyzer.terminal import field
+
+SCHEMA_VERSION = 1
+USER_AGENT = f"appsec-analyzer/{ENGINE_VERSION} (check-https)"
+STAGES = {
+    "dns": "name resolution",
+    "address": "destination check",
+    "proxy": "proxy",
+    "connect": "connection",
+    "tls": "TLS",
+    "http": "HTTP",
+}
+
+
+def limits(route_kind: str, scheme: str = "https") -> str:
+    if scheme == "http":
+        text = (
+            "One anonymous GET over unencrypted HTTP from the machine that ran Analyzer, at the time shown; "
+            "redirects were not followed and the response body was not read. The answer shows whether this "
+            "address leads to HTTPS; it does not check the HTTPS address itself."
+        )
+    else:
+        text = (
+            "One anonymous GET from the machine that ran Analyzer, at the time shown; redirects were not followed "
+            "and the response body was not read. TLS values describe this one connection: the negotiated version is "
+            "the highest both sides support from TLS 1.2 up and does not show whether the server still accepts "
+            "older versions."
+        )
+    text += (
+        " No Origin header was sent, so a server that reflects any origin in its CORS answer is not detected. An "
+        "answer, a timeout, or an error from this machine says nothing about reachability from other networks."
+    )
+    if route_kind == "proxy":
+        text += (
+            " The request went through a proxy, which sees and can change unencrypted traffic."
+            if scheme == "http"
+            else " The connection went through a proxy; a proxy that inspects TLS replaces the certificate and TLS "
+            "values with its own."
+        )
+    return text
+
+
+def scheme_of(document: dict) -> str:
+    return "http" if str(document.get("target", "")).startswith("http://") else "https"
+
+
+def check(url: str, exposure: str = "unknown", *, now: datetime | None = None) -> dict:
+    """Check one HTTPS URL, or an HTTP URL for whether it leads to HTTPS. Input errors raise TargetError first."""
+    if exposure not in EXPOSURES:
+        raise TargetError(f"the expected exposure must be one of {', '.join(EXPOSURES)}")
+    target = parse_target(url)
+    started = (now or datetime.now(UTC)).replace(microsecond=0)
+    route = plan_route(target)
+    document = {
+        "schema_version": SCHEMA_VERSION,
+        "target": target.display,
+        "checked_at": started.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "expected_exposure": exposure,
+    }
+    try:
+        result = exchange(target, route, user_agent=USER_AGENT, now=started)
+    except CheckFailure as failure:
+        return {
+            **document,
+            "route": route.public(),
+            "outcome": "failed",
+            "failure": {"stage": failure.stage, "reason": failure.reason, "detail": failure.detail},
+            "tls": failure.tls,
+            "http": None,
+            "headers": [],
+            "limits": limits(route.kind, target.scheme),
+        }
+    http, rows = evaluate(result.status, result.headers, target, result.ignored_lines)
+    return {
+        **document,
+        "route": route.public(),
+        "outcome": "completed",
+        "failure": None,
+        "tls": result.tls,
+        "http": http,
+        "headers": rows,
+        "limits": limits(route.kind, target.scheme),
+    }
+
+
+def _response(http: dict, scheme: str = "https") -> str:
+    text = f"HTTP {http['status']}"
+    redirect = http.get("redirect")
+    if redirect is not None:
+        if redirect.get("same_host"):
+            text += ", a redirect to the same host"
+        elif redirect.get("host"):
+            text += f", a redirect to {redirect['host']}"
+        else:
+            text += ", a redirect"
+        if redirect.get("scheme") == "http":
+            text += " over unencrypted HTTP"
+        elif redirect.get("scheme") == "https" and scheme == "http":
+            text += " over HTTPS"
+    return text
+
+
+def answer(document: dict) -> str:
+    """What the endpoint did, as seen from this machine."""
+    if document.get("outcome") != "completed":
+        failure = document.get("failure") or {}
+        return f"From this machine, the check failed at the {STAGES.get(failure.get('stage'), 'check')} stage: {failure.get('detail')}."
+    scheme = scheme_of(document)
+    return f"From this machine, the {scheme.upper()} endpoint answered with {_response(document['http'], scheme)}."
+
+
+def counts(rows: list[dict], separator: str = " · ", *, named: bool = False) -> str:
+    """The header results by state; with named, the headers that leave protection open are listed."""
+    parts = []
+    for state in STATES:
+        headers = [row["header"] for row in rows if row["state"] == state]
+        if headers:
+            names = f" ({', '.join(headers)})" if named and state in (WEAK, MISSING, UNUSABLE) else ""
+            parts.append(f"{len(headers)} {state}{names}")
+    return separator.join(parts)
+
+
+def start_check(document: dict) -> tuple[str, str]:
+    """The assess start check: ⚠ when a header is weak, missing, or unusable or the check failed, else ✓."""
+    if document.get("outcome") != "completed":
+        return "⚠", answer(document)
+    rows, tls = document.get("headers") or [], document.get("tls") or {}
+    facts = [_response(document["http"], scheme_of(document))]
+    if tls.get("version"):
+        facts.append(tls["version"])
+    if tls.get("days_remaining") is not None:
+        facts.append(f"certificate valid for {tls['days_remaining']} more days")
+    text = ", ".join(facts) + f"; headers: {counts(rows, ', ', named=True)}."
+    text += " Details in the report section HTTPS Check of the Deployment."
+    open_ = any(row["state"] in (WEAK, MISSING, UNUSABLE) for row in rows)
+    return ("⚠" if open_ else "✓"), text
+
+
+def route_text(route: dict) -> str:
+    if route.get("kind") == "proxy":
+        return f"through the proxy {route['proxy']}" if route.get("proxy") else "through the configured proxy"
+    return f"directly to {route['address']}" if route.get("address") else "directly"
+
+
+def certificate_text(tls: dict) -> str:
+    text = f"valid for {tls['host']}"
+    if tls.get("issuer"):
+        text += f", issued by {tls['issuer']}"
+    if tls.get("not_after"):
+        text += f", expires {tls['not_after']} ({tls['days_remaining']} days)"
+    return text
+
+
+def _wrapped(prefix: str, text: str, width: int) -> list[str]:
+    """One row whose text wraps under its own column."""
+    pieces = textwrap.wrap(text, max(20, width - len(prefix)), break_on_hyphens=False) or [""]
+    return [prefix + pieces[0]] + [" " * len(prefix) + piece for piece in pieces[1:]]
+
+
+def render_text(document: dict, *, width: int = 88) -> str:
+    width = max(60, min(width, 160))
+    facts = [
+        ("Checked:", f"{document['checked_at']}, {field(route_text(document['route']))}"),
+        ("Exposure:", f"{document['expected_exposure']} according to the operator"),
+        ("Result:", field(answer(document))),
+    ]
+    tls = document.get("tls")
+    if tls:
+        facts.append(("TLS:", f"{field(tls['version'] or '')}, {field(tls['cipher'] or '')}"))
+        facts.append(("Certificate:", field(certificate_text(tls))))
+    elif scheme_of(document) == "http":
+        facts.append(("TLS:", "not used: this address uses unencrypted HTTP"))
+    http = document.get("http")
+    if http:
+        media = http.get("content_type") or "no content type"
+        facts.append(("Response:", f"HTTP {http['status']}, {field(media)}"))
+        if http.get("ignored_header_lines"):
+            facts.append(("", f"{http['ignored_header_lines']} malformed header lines were ignored"))
+    rows = document.get("headers") or []
+    if rows:
+        facts.append(("Headers:", counts(rows)))
+    lines = [f"HTTPS check of {field(document['target'])}"]
+    for label, text in facts:
+        lines += _wrapped(f"{label:<13}", text, width)
+    if rows:
+        name = max(len(row["header"]) for row in rows)
+        state = max(len(row["state"]) for row in rows)
+        lines.append("")
+        for row in rows:
+            lines += _wrapped(f"  {row['header']:<{name}}  {row['state']:<{state}}  ", field(row["summary"]), width)
+    lines += ["", *textwrap.wrap(document["limits"], width)]
+    return "\n".join(lines)

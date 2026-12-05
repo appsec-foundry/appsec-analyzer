@@ -2246,7 +2246,8 @@ def _compute_toc_entries(ctx: RenderContext) -> list[dict[str, Any]]:
         # Computed §1 subsections fold below System Overview. Either may be
         # absent, so this is an explicit parent rule rather than adjacency.
         if (
-            sid in {"identified_actors", "trust_boundary_catalog", "platform_security_settings"}
+            sid
+            in {"identified_actors", "trust_boundary_catalog", "platform_security_settings", "deployment_https_check"}
             and entries
             and entries[-1].get("_sid") == "system_overview"
         ):
@@ -16423,6 +16424,59 @@ def _render_platform_security_settings(ctx: RenderContext, env: jinja2.Environme
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _cell(value: object) -> str:
+    return str(value or "").replace("|", "\\|").replace("\n", " ")
+
+
+def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
+    """REQ-053: one HTTPS observation of the deployment. Only the validated block values are rendered."""
+    block = (ctx.yaml_data.get("meta") or {}).get("deployment")
+    check = block.get("https_check") if isinstance(block, dict) else None
+    if not isinstance(check, dict):
+        return ""
+    route = check.get("route") or {}
+    if route.get("kind") == "proxy":
+        way = f"through the proxy {route.get('proxy') or ''}".rstrip()
+    else:
+        way = f"directly to {route['address']}" if route.get("address") else "directly"
+    lines = [
+        "### HTTPS Check of the Deployment",
+        "",
+        f"One anonymous request to `{check.get('target')}` at {check.get('checked_at')} from the machine that ran "
+        f"the assessment, {way}. It describes the deployment at that time, not a commit or one of the assessed "
+        "repositories, and it changes no finding, severity, or score.",
+        "",
+        f"Expected exposure according to the operator: {block.get('expected_exposure')}. {check.get('answer') or ''}".rstrip(),
+        "",
+        "| Check | Result | Details |",
+        "|---|---|---|",
+    ]
+    failure = check.get("failure")
+    if isinstance(failure, dict):
+        lines.append(f"| Check failed | {_cell(failure.get('stage'))} | {_cell(failure.get('detail'))} |")
+    tls = check.get("tls")
+    if isinstance(tls, dict):
+        lines.append(f"| TLS | {_cell(tls.get('version'))} | {_cell(tls.get('cipher'))} |")
+        certificate = f"valid for {tls.get('host')}"
+        if tls.get("issuer"):
+            certificate += f", issued by {tls['issuer']}"
+        if tls.get("not_after"):
+            certificate += f", expires {tls['not_after']} ({tls.get('days_remaining')} days)"
+        lines.append(f"| Certificate | valid | {_cell(certificate)} |")
+    elif str(check.get("target") or "").startswith("http://"):
+        lines.append("| TLS | not used | this address uses unencrypted HTTP |")
+    http = check.get("http")
+    if isinstance(http, dict):
+        lines.append(
+            f"| Response | HTTP {http.get('status')} | {_cell(http.get('content_type') or 'no content type')} |"
+        )
+    for row in check.get("headers") or []:
+        if isinstance(row, dict):
+            lines.append(f"| {_cell(row.get('header'))} | {_cell(row.get('state'))} | {_cell(row.get('summary'))} |")
+    lines += ["", _cell(check.get("limits"))]
+    return "\n".join(lines).rstrip() + "\n"
+
+
 # Only `control` may read like a control; partial and no-finding labels say they are none.
 _TEST_CASE_OUTCOMES = {
     "finding": "Finding",
@@ -19026,6 +19080,7 @@ def _render_by_id(ctx: RenderContext, env: jinja2.Environment, section_id: str, 
         "identified_actors": _render_identified_actors,
         "trust_boundary_catalog": _render_trust_boundary_catalog,
         "platform_security_settings": _render_platform_security_settings,
+        "deployment_https_check": _render_deployment_https_check,
         "assets": _render_assets,
         "security_posture_at_a_glance": _render_security_posture_at_a_glance,
         "skipped_sections_placeholder": _render_skipped_sections_placeholder,
@@ -19400,6 +19455,7 @@ def render(
             or any((t.get("vektor") or "").strip() for t in (yaml_data.get("threats") or []) if isinstance(t, dict)),
             "has_trust_boundaries": bool(yaml_data.get("trust_boundaries")),
             "has_platform_settings": bool((yaml_data.get("meta") or {}).get("platform_security_settings")),
+            "has_https_check": bool(((yaml_data.get("meta") or {}).get("deployment") or {}).get("https_check")),
             "has_test_case_results": bool((yaml_data.get("test_case_results") or {}).get("results")),
             "has_test_case_findings": bool(yaml_data.get("test_case_findings")),
             # Quick-mode §7 gate. False suppresses §7 in both TOC and body
