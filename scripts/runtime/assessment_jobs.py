@@ -675,6 +675,7 @@ class AssessmentJobs:
         trace=None,
         salvage=None,
         shared_context_keys=0,
+        constrain_response=None,
     ):
         """Execute or resume one job, including its accepted retrieval receipt.
 
@@ -863,6 +864,8 @@ class AssessmentJobs:
                     context_limit_bytes=self.context_limit(instructions, schema),
                     salvage=salvage,
                     shared_context_keys=shared_context_keys,
+                    constrain_response=constrain_response,
+                    prompt_capacity=self.prompt_capacity,
                 )
         except BudgetExhausted as exc:
             if on_failure is None or self.budget.unsettled or self.should_stop():

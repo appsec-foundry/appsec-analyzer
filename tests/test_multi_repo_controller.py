@@ -821,7 +821,7 @@ def test_discovery_and_architecture_receive_their_own_repository_inventories(tmp
         lambda: False,
         lambda: None,
     )
-    architecture = controller._assessment_architecture(scope, jobs, progress=lambda text: None)
+    architecture = controller._assessment_architecture(scope, jobs, progress=lambda text: None, constrain_output=True)
     rid = {repo.root.name: repo.repository_id for repo in scope.repositories}
     discovery = {
         ctx["repository_id"]: ctx["deterministic_inventory"] for role, ctx in host.calls if role == "recon_scanner"

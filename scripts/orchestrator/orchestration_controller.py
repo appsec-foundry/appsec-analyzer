@@ -1620,7 +1620,7 @@ def _assessment_flow_route_auth(scope, flows: dict, route_inventories: dict) -> 
     return result
 
 
-def _assessment_architecture(scope, jobs, *, progress, depth="standard"):
+def _assessment_architecture(scope, jobs, *, progress, depth="standard", constrain_output=False):
     """Sequence fresh per-root discovery and the existing architecture handoff.
 
     This is an internal controller stage, not a separate assessment pipeline.
@@ -1703,12 +1703,17 @@ def _assessment_architecture(scope, jobs, *, progress, depth="standard"):
                 "and cannot be added here. Cite retrieved qualified sources for every claim. Use local "
                 "asset-<slug> and ext-<slug> identifiers; the controller namespaces them. Do not infer "
                 "authentication, encryption, deployment activation, trust or identity propagation from names. "
+                "For flow authentication, cite the executable route registration, middleware, or handler that "
+                "supports the claim. Check the numbered source line itself. Comments and blank lines are "
+                "not evidence for authentication. If the code does not establish authentication, omit the claim. "
                 "The reviewed connections are already modelled; do not repeat their calls as external services. "
                 "The deterministic_inventory lists routes, role units and embedded stores, outbound destinations "
                 "and workloads found by static scanning: account for each with a flow, an external entity or an "
                 "asset after reading its cited source, or leave it out when the source does not support it. "
-                "A client component's requests to the API it calls are flows from that client component. When "
-                "exactly one regular legitimate role exists, the controller adds its use of each client itself. "
+                "Describe human use of a client with an interaction flow from external, identifying the "
+                "legitimate role in from_entity and the client in to. The client's API requests are separate "
+                "flows from that client component. The controller can add a missing interaction when the "
+                "client entry is evidenced and there is exactly one regular legitimate role. "
                 "Its model_integrations name source lines that use a model SDK or provider client: when the cited "
                 "source calls a model, record the model provider as an external entity with service role "
                 "llm-inference and the call as a flow from that component, citing that call rather than an "
@@ -1735,6 +1740,7 @@ def _assessment_architecture(scope, jobs, *, progress, depth="standard"):
                 scope, rid, components, receipt, artifact, ranges, reviewed, client_entries
             ),
             normalize=analysis.local_architecture_normalizer(local),
+            constrain_response=analysis.local_architecture_response_constraints(local) if constrain_output else None,
         )
         artifact = analysis.add_client_use(artifact, client_entries)
         external_ids = {row["id"]: _id("ext", rid, row["id"]) for row in artifact["external_entities"]}
@@ -5275,7 +5281,9 @@ def assess_repositories(
                     original = saved_render["original"]
                     architecture = saved_render["architecture"]
                 else:
-                    architecture = _assessment_architecture(scope, jobs, progress=say, depth=depth)
+                    architecture = _assessment_architecture(
+                        scope, jobs, progress=say, depth=depth, constrain_output=ns.model_host == "codex-cli"
+                    )
                     jobs.budget.components = len(architecture["components"]["components"])
                     if console:
                         console.plan_components(len(architecture["components"]["components"]))

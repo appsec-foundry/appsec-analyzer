@@ -17,7 +17,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from runtime.analyst_host import HostCancelled, HostTimeout, Transport, TransportError
-from runtime.model_secrets import ModelSecrets
+from runtime.model_secrets import ModelSecretError, ModelSecrets
 from runtime.multi_repo_scope import AssessmentScope, ScopeError, _relative
 
 MAX_EXCHANGES = 6
@@ -703,6 +703,8 @@ def run_exchange(
     context_limit_bytes=None,
     salvage=None,
     shared_context_keys=0,
+    constrain_response=None,
+    prompt_capacity=None,
 ) -> ExchangeResult:
     """Resolve model read proposals only against caller-admitted source bytes.
 
@@ -735,6 +737,9 @@ def run_exchange(
     send unchanged, such as a component's context; each prompt ends a block
     after them, after the trusted preamble, and after the context with the
     preloaded slices (see ``Prompt``).
+
+    ``constrain_response`` can narrow the host's schema using the current source
+    slices. The canonical artifact contract and review still own acceptance.
     """
     import time
 
@@ -856,6 +861,16 @@ def run_exchange(
             call_schema["properties"]["action"] = {"enum": ["complete"]}
             call_schema["properties"]["reads"]["maxItems"] = 0
             call_schema["properties"]["artifact"] = {"$ref": "#/$defs/assessment_artifact"}
+        if constrain_response is not None:
+
+            def fits(candidate, data_values):
+                try:
+                    secrets.require_clean(data_values)
+                except ModelSecretError:
+                    return False
+                return prompt_capacity is None or len(prompt.encode("utf-8")) <= prompt_capacity(system, candidate)
+
+            call_schema = constrain_response(call_schema, tuple(slices), fits)
         reply = secrets.invoke(transport, system, prompt, call_schema, remaining, should_stop)
         # A reply that arrived is used; the next turn checks the job's limit.
         if should_stop():

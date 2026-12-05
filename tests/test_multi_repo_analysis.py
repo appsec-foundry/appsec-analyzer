@@ -1522,6 +1522,125 @@ def test_local_architecture_names_a_commented_authentication_citation_as_an_anch
     stage.validate_local_architecture(*arguments, ranges)
 
 
+def test_architecture_model_schema_only_offers_local_endpoints_and_served_code(tmp_path):
+    from runtime.analyst_host import HostReply
+    from runtime.assessment_host import run_exchange
+
+    from appsec_analyzer.codex_cli import prompt_capacity
+    from appsec_analyzer.codex_schema import CodexSchema
+
+    (scope, rid, inventory, receipt, commented), _, comment = _commented_authentication(tmp_path)
+    local = inventory["components"][:1]
+    valid = copy.deepcopy(commented)
+    valid["data_flows"][0]["authentication"]["evidence"] = [dict(comment, line=2)]
+    unknown = copy.deepcopy(valid)
+    unknown["data_flows"][0]["to"] = "component-unknown"
+    wrong_file = copy.deepcopy(valid)
+    wrong_file["data_flows"][0]["authentication"]["evidence"][0]["file"] = "other.py"
+    unauthenticated = copy.deepcopy(valid)
+    del unauthenticated["data_flows"][0]["authentication"]
+    calls = []
+
+    def complete(artifact):
+        return dict(action="complete", reads=[], artifact=artifact)
+
+    class Model:
+        def invoke(self, system, prompt, schema, timeout_s, should_stop):
+            validator = Draft202012Validator(schema)
+            calls.append(schema)
+            assert validator.is_valid(complete(unauthenticated))
+            assert not validator.is_valid(complete(unknown))
+            if len(calls) == 1:
+                assert not validator.is_valid(complete(valid))
+                read = dict(repository_id=rid, path=comment["file"], start_line=1, end_line=2)
+                return HostReply(dict(action="read", reads=[read], artifact=None), 0.01)
+            assert validator.is_valid(complete(valid))
+            assert not validator.is_valid(complete(commented))
+            assert not validator.is_valid(complete(wrong_file))
+            wire = CodexSchema(schema).schema
+            assert sum(node.get("enum") == ["component-api"] for node in wire["$defs"].values()) == 1
+            assert any(node.get("minimum") == node.get("maximum") == 2 for node in wire["$defs"].values())
+            return HostReply(complete(valid), 0.01)
+
+    result = run_exchange(
+        Model(),
+        scope,
+        instructions="Return an evidenced architecture.",
+        context={},
+        artifact_schema=stage.contract("multi-repo-architecture.schema.json"),
+        allowed_sources=stage.source_selection(local),
+        timeout_s=30,
+        should_stop=lambda: False,
+        review=lambda artifact, slices: stage.validate_local_architecture(
+            scope, rid, inventory, receipt, artifact, slices
+        ),
+        constrain_response=stage.local_architecture_response_constraints(local),
+        prompt_capacity=prompt_capacity,
+    )
+    assert result.artifact == valid
+    assert result.calls == len(calls) == 2
+
+
+def test_architecture_endpoint_review_names_the_invalid_fields_when_host_constraints_do_not_fit(tmp_path):
+    from runtime.assessment_host import host_schema, response_schema
+
+    (scope, rid, inventory, receipt, artifact), ranges, _ = _commented_authentication(tmp_path)
+    constraint = stage.local_architecture_response_constraints(inventory["components"][:1])
+    schema = host_schema(response_schema(stage.contract("multi-repo-architecture.schema.json")))
+    assert constraint(schema, (), lambda candidate, values: False) == schema
+    artifact["data_flows"][0]["from"] = "component-unknown-origin"
+    artifact["data_flows"][0]["to"] = "component-unknown-target"
+    with pytest.raises(ExchangeError, match=r"data flow df-001 has unknown endpoint fields: from, to"):
+        stage.validate_local_architecture(scope, rid, inventory, receipt, artifact, ranges)
+
+
+def test_architecture_correction_reports_comment_and_missing_client_interaction_together(tmp_path):
+    from runtime.analyst_host import HostReply
+    from runtime.assessment_host import MARKER, run_exchange
+
+    (scope, rid, inventory, receipt, artifact), _, comment = _commented_authentication(tmp_path)
+    client = dict(inventory["components"][0], id="component-ui", tier="client")
+    inventory["components"].append(client)
+    code = dict(comment, line=2)
+    identity = {
+        key: artifact[key] for key in ("schema_version", "source_scope_sha256", "component_inventory_fingerprint")
+    }
+    fixed = _role_architecture(code, identity, ["basic"], via_client=True)
+    invalid = copy.deepcopy(fixed)
+    invalid["data_flows"] = invalid["data_flows"][1:]
+    invalid["data_flows"][0]["authentication"]["evidence"] = [comment]
+    calls = []
+
+    class Model:
+        def invoke(self, system, prompt, schema, timeout_s, should_stop):
+            packet = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])
+            calls.append(packet)
+            if len(calls) == 1:
+                return HostReply(dict(action="complete", reads=[], artifact=invalid), 0.01)
+            feedback = packet["rejected_result"]
+            assert "authentication[0] cites a comment (app.py:1)" in feedback["reason"]
+            assert "add an interaction flow from the role that uses each client" in feedback["reason"]
+            assert feedback["result"] == invalid
+            return HostReply(dict(action="complete", reads=[], artifact=fixed), 0.01)
+
+    result = run_exchange(
+        Model(),
+        scope,
+        instructions="Return an evidenced architecture.",
+        context={},
+        artifact_schema=stage.contract("multi-repo-architecture.schema.json"),
+        allowed_sources=stage.source_selection([client]),
+        preload=[(rid, comment["file"], 1, 2)],
+        timeout_s=30,
+        should_stop=lambda: False,
+        review=lambda artifact, slices: stage.validate_local_architecture(
+            scope, rid, inventory, receipt, artifact, slices
+        ),
+    )
+    assert result.calls == len(calls) == 2
+    assert result.artifact == fixed
+
+
 @pytest.mark.parametrize("client_id", ["component-ui", "component-portal"])
 def test_a_client_without_any_legitimate_role_returns_to_the_analyst_unless_its_entry_proves_the_user(
     tmp_path, client_id
