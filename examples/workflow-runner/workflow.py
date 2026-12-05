@@ -1,6 +1,10 @@
 """Define the steps and defaults for an interactive assessment workflow."""
 
 import argparse
+import contextlib
+import re
+import shlex
+import sys
 from pathlib import Path
 
 from actions import DEPTHS, Analyzer, Run, Settings, validate_name
@@ -12,6 +16,30 @@ DEFAULT_DEPTH = "quick"
 DEFAULT_BUDGET = "8"
 DEFAULT_PROFILE = "claude"
 REVIEW_SKILL = "/ticket-entwuerfe"
+LATEST_RUNS = 5
+# Run directories start with their creation time, see Run.create.
+RUN_DIRECTORY = re.compile(r"\d{8}-\d{6}-")
+
+USAGE = """
+  New run:    %(prog)s NAME --repo SOURCE [options]
+  Saved run:  %(prog)s NAME --run RUN_DIRECTORY [options]"""
+STEPS = """\
+Repeat --step to run several steps in the given order. Without --step, a menu opens.
+Steps with model use ask before they start.
+  assess           runs the assessment; model calls up to the budget
+  verifier-report  imports a Verifier export for the review of a saved run; local only
+  review           opens Claude with the results; uses your Claude account"""
+EXAMPLES = """\
+examples:
+  Assess a new repository and review the results:
+    python3 workflow.py service-api --repo https://git.example.org/team/service-api.git --step assess --step review
+  Assess two local sources together at standard depth:
+    python3 workflow.py shop --repo ~/src/shop-web --repo ~/src/shop-api --depth standard --budget 20
+  Continue an interrupted assessment:
+    python3 workflow.py service-api --run RUN_DIRECTORY --step assess
+  Review a finished run with a Verifier report:
+    python3 workflow.py service-api --run RUN_DIRECTORY --verification-report report.json \\
+      --step verifier-report --step review"""
 
 
 def steps_for(analyzer: Analyzer, verification_report: Path | None) -> list[Step]:
@@ -36,26 +64,76 @@ def steps_for(analyzer: Analyzer, verification_report: Path | None) -> list[Step
     return steps
 
 
+def latest_runs(root: Path) -> list[Run]:
+    """Return the newest saved workflow runs below root and skip all other content."""
+    candidates = []
+    with contextlib.suppress(OSError):
+        for parent in root.iterdir():
+            with contextlib.suppress(OSError):
+                if parent.is_dir() and not parent.is_symlink():
+                    candidates += [path for path in parent.iterdir() if RUN_DIRECTORY.match(path.name)]
+    runs = []
+    for directory in sorted(candidates, key=lambda path: path.name, reverse=True):
+        with contextlib.suppress(OSError, WorkflowError):
+            runs.append(Run.open(directory, directory.parent.name))
+        if len(runs) == LATEST_RUNS:
+            break
+    return runs
+
+
+def overview(parser: argparse.ArgumentParser) -> int:
+    """Explain the calls and list the newest saved runs as commands to copy."""
+    show(parser.format_help().rstrip())
+    runs = latest_runs(OUTPUT_ROOT)
+    if runs:
+        show("\nlatest runs (add --step, or leave it out to choose in the menu):")
+        for saved in runs:
+            show(f"  {parser.prog} {saved.settings.name} --run {shlex.quote(str(saved.directory))}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Run an AppSec Analyzer assessment and open its results in a Claude review."
+        prog="python3 workflow.py",
+        usage=USAGE,
+        description="Run an AppSec Analyzer assessment and open its results in a Claude review.",
+        epilog=EXAMPLES,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("name", help="Test name used to group runs")
-    parser.add_argument("--repo", action="append", help="Local source or Git URL, repeatable")
-    parser.add_argument("--base-url", help="Optional application URL shown during review")
-    parser.add_argument("--output-root", type=Path, help=f"Parent of all new runs (default: {OUTPUT_ROOT})")
-    parser.add_argument("--depth", choices=DEPTHS, help=f"Assessment depth (default: {DEFAULT_DEPTH})")
-    parser.add_argument("--budget", help=f"Assessment budget in USD (default: {DEFAULT_BUDGET})")
-    parser.add_argument("--run", type=Path, help="Open a saved workflow run directory")
-    parser.add_argument(
-        "--verification-report", type=Path, help="Existing AppSec Verifier annotations JSON export, requires --run"
+    parser.add_argument("name", metavar="NAME", help=f"Test name; new runs are saved under {OUTPUT_ROOT}/NAME/")
+    new = parser.add_argument_group("new run")
+    new.add_argument(
+        "--repo", action="append", metavar="SOURCE", help="Local checkout or Git URL (HTTPS or SSH), repeatable"
     )
-    parser.add_argument(
-        "--step",
-        action="append",
-        choices=("assess", "verifier-report", "review"),
-        help="Step to run, repeatable in execution order (default: choose in a menu)",
+    new.add_argument("--base-url", metavar="URL", help="Optional application URL shown during review")
+    new.add_argument(
+        "--depth",
+        choices=DEPTHS,
+        metavar="DEPTH",
+        help=f"Assessment depth: quick, standard or thorough (default: {DEFAULT_DEPTH})",
     )
+    new.add_argument(
+        "--budget", metavar="USD", help=f"Cost limit for the assessment's model calls (default: USD {DEFAULT_BUDGET})"
+    )
+    new.add_argument(
+        "--output-root", type=Path, metavar="DIRECTORY", help=f"Parent of all new runs (default: {OUTPUT_ROOT})"
+    )
+    saved = parser.add_argument_group("saved run")
+    saved.add_argument("--run", type=Path, metavar="RUN_DIRECTORY", help="Open a saved workflow run directory")
+    saved.add_argument(
+        "--verification-report",
+        type=Path,
+        metavar="FILE",
+        help="Existing AppSec Verifier annotations JSON export, requires --run",
+    )
+    steps = parser.add_argument_group("steps", STEPS)
+    steps.add_argument(
+        "--step", action="append", choices=("assess", "verifier-report", "review"), metavar="STEP", help="Step to run"
+    )
+    if argv is None:
+        argv = sys.argv[1:]
+    if not argv:
+        return overview(parser)
     options = parser.parse_args(argv)
     if "verifier-report" in (options.step or ()) and options.verification_report is None:
         parser.error("--step verifier-report requires --verification-report.")

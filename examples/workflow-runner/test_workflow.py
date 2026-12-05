@@ -4,6 +4,8 @@ import contextlib
 import io
 import json
 import os
+import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -414,6 +416,44 @@ class WorkflowTest(unittest.TestCase):
         result = self.launch("service-api", "--run", str(directory), "--step", "assess", answers="y\n")
         self.assertEqual(result.returncode, 2)
         self.assertEqual(self.calls("assess"), [])
+
+    def test_overview_explains_calls_and_lists_only_valid_saved_runs(self):
+        home = self.root / "my home"
+        runs = home / "assessments"
+        result = self.launch(
+            "service-api", "--output-root", str(runs), "--repo", "https://example.org/team/api.git", answers="0\n"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (created,) = (runs / "service-api").iterdir()
+        stamps = [f"2026120{day}-090000-run" for day in range(1, 8)]
+        for stamp in stamps:
+            shutil.copytree(created, created.with_name(stamp))
+        shutil.rmtree(created)
+        # Shared directories, runs of another test name and other files that look like runs stay hidden.
+        shared = runs / "service-api" / "20261209-090000-shared"
+        shutil.copytree(runs / "service-api" / stamps[0], shared)
+        shared.chmod(0o755)
+        (runs / "web-shop").mkdir(mode=0o700)
+        shutil.copytree(runs / "service-api" / stamps[0], runs / "web-shop" / "20261209-090000-renamed")
+        (runs / "DVWA").mkdir()
+        (runs / "DVWA" / "20261209-090000-report.md").write_text("report")
+
+        result = self.launch(HOME=str(home))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for text in ("New run:", "Saved run:", "verifier-report", "examples:", "--step assess --step review"):
+            self.assertIn(text, result.stdout)
+        listed = result.stdout.split("latest runs")[1].splitlines()[1:]
+        expected = [str(runs / "service-api" / stamp) for stamp in reversed(stamps)][:5]
+        self.assertEqual([shlex.split(line)[-1] for line in listed], expected)
+        self.assertFalse(self.trace.exists())
+
+        reopened = self.launch(*shlex.split(listed[0])[2:], answers="0\n")
+        self.assertEqual(reopened.returncode, 0, reopened.stderr)
+        self.assertIn(f"Run directory      {expected[0]}", reopened.stdout)
+
+        incomplete = self.launch("--repo", "https://example.org/team/api.git")
+        self.assertEqual(incomplete.returncode, 2)
+        self.assertIn("Saved run:  python3 workflow.py NAME --run RUN_DIRECTORY", incomplete.stderr)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,8 @@ This copyable Python example connects an AppSec Analyzer assessment to an intera
 
 ## Start a run
 
+Run `python3 workflow.py` without arguments for an overview. It explains both call forms and each step's model use, gives example calls, and lists your five latest runs as commands to copy. `--help` shows the same overview without the runs.
+
 From this directory, pass a test name and a local checkout or Git URL. The workflow uses the Claude profile, quick depth and a USD 8 assessment budget by default. Change the defaults and enabled steps in [`workflow.py`](workflow.py).
 
 ```sh
@@ -19,9 +21,9 @@ Omit `--step` to choose steps from the terminal menu. Repeat `--step` to choose 
 
 ## Open a saved run
 
-The wrapper prints the run directory and the assessment output directory at startup. It groups runs under `~/assessments/<test-name>/` and creates a separate directory for each run. You can change that base directory with `--output-root`.
+The wrapper prints the run directory and the assessment output directory at startup. It groups runs under `~/assessments/<test-name>/` and creates a separate directory for each run. You can change that base directory with `--output-root`. The overview lists only runs under the default base directory.
 
-Copy the printed **Run directory** into `--run`. Select `assess` to continue an interrupted run with its saved settings. The Analyzer decides whether the earlier work can be reused. Use the same `--run` with `--step review` to open a verified report. If the run failed, read the Analyzer's message before continuing. The example prints the path to `console.log` when the Analyzer wrote it. [Assessment output and continuation](../../docs/security-assessment.md#output-and-continuation)
+Pass the printed **Run directory** to `--run`, or copy a command from the overview. Select `assess` to continue an interrupted run with its saved settings. The Analyzer decides whether the earlier work can be reused. Use the same `--run` with `--step review` to open a verified report. If the run failed, read the Analyzer's message before continuing. The example prints the path to `console.log` when the Analyzer wrote it. [Assessment output and continuation](../../docs/security-assessment.md#output-and-continuation)
 
 ```sh
 python3 workflow.py service-api --run /path/to/saved-run --step assess
