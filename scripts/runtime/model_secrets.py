@@ -128,6 +128,11 @@ def _fields(data):
 
 
 def detected_values(text: str):
+    """The secret values the detectors find in `text`; a blank match, such as a test's password ' ', is none."""
+    return (value for value in _detections(text) if value.strip())
+
+
+def _detections(text: str):
     yield from (match[1] for match in _HTTP_AUTH.finditer(text))
     for match in _URL_PASSWORD.finditer(text):
         if not _marker(match[1]):
@@ -215,7 +220,9 @@ class ModelSecrets:
         if self._uncheckable:
             raise ModelSecretError()
         for value in values:
-            if not value:
+            # A blank value, such as a test's password ' ', is no secret. Masked, it
+            # would replace every space or tab of every model input.
+            if not value or not value.strip():
                 continue
             if value in self.values:
                 if credentials and value not in self.credentials:
@@ -417,7 +424,11 @@ class ModelSecrets:
             self.require_trusted([system, schema])
             return
         text = str(prompt)
-        self.require_trusted([system, schema, text])
+        # Detections run on Analyzer's own text, including the framing, as a whole; the data
+        # strings were protected one by one in frame. In the joined prompt a quote left open on
+        # one source line would otherwise pair with a quote lines later. Known values in the
+        # data are counted below.
+        self.require_trusted([system, schema, framing])
         with self._lock:
             sent, own = self._counts(text), self._counts(framing)
         if any(count > own.get(value, 0) for value, count in sent.items()):

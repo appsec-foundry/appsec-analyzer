@@ -258,6 +258,42 @@ def test_a_short_known_value_is_masked_as_a_word_but_not_inside_longer_words():
     )
 
 
+@pytest.mark.parametrize("blank", [" ", "  ", "\t"])
+def test_a_blank_password_is_no_secret_and_leaves_ordinary_text_alone(blank):
+    # A test that posts a blank password teaches no secret. Learned as one, the blank would
+    # replace every space of every model input and push packets past their limit.
+    guard = ModelSecrets()
+    guard.learn("password: 'pwned'\n")
+    guard.learn(f"      .send({{\n        password: '{blank}'\n      }})\n")
+    guard.learn({"password": blank})
+    text = "if (ok)  return this.http.get(url)\tdone"
+    assert guard.protect(text) == text
+    guard.require_clean(text)
+    # The source line with the blank password goes to the model unchanged.
+    source = f"        password: '{blank}'\n"
+    assert guard.protect(source) == source
+    # A real password beside the blank one is still masked.
+    assert guard.protect("login pwned now") == "login [REDACTED] now"
+
+
+def test_a_quote_left_open_on_a_source_line_is_not_read_across_the_next_lines():
+    # Each source line is its own data string, checked on its own. Joined in the prompt, the quote
+    # left open after access_token= would reach a quote lines later; only Analyzer's own text is
+    # searched for detections as a whole.
+    from runtime.assessment_host import _prompt
+
+    guard = ModelSecrets()
+    guard.learn('password = "pwned"\n')
+    lines = [
+        "1:   return this.http.get('https://example.test/userinfo?access_token=' + accessToken)",
+        "2: }",
+        "3: saveLoginIp () {",
+        "4:   return this.http.post('/rest/saveLoginIp')",
+    ]
+    prompt = _prompt({"context": {"note": "plain"}, "source_slices": [{"lines": lines}]}, secrets=guard)
+    guard.check_request("instructions", prompt, {"type": "object"})
+
+
 def test_long_learned_values_and_credentials_still_withhold_analyzer_text(tmp_path, monkeypatch):
     long_value = "fixture-long-value-0123456789"
     guard = ModelSecrets()
