@@ -649,6 +649,7 @@ class _AssessmentConsole:
         "evidence_verifier": "evidence review",
         "threat_merger": "merge review",
         "finding_combiner": "text combination",
+        "fix_proposer": "code changes",
         "actor_discoverer": "actor discovery",
         "architect_reviewer": "architect review",
         "post_stride_synthesizer": "root-cause synthesis",
@@ -696,6 +697,9 @@ class _AssessmentConsole:
         ("Reviewing promoted findings as architect", "Abuse cases"),
         # Root causes cover the findings abuse verification adds.
         ("Synthesizing cross-finding", "Finalization"),
+        # REQ-012: the proposed changes cover the final register, so they follow abuse verification.
+        ("Proposing code changes", "Finalization"),
+        ("Code changes · ", "Finalization"),
         ("Updating the assessment model", "Finalization"),
         ("Rendering the report", "Finalization"),
         ("Stage 2:", "Finalization"),

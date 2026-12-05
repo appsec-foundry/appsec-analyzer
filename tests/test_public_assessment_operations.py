@@ -238,6 +238,44 @@ def test_assess_forwards_hyphenated_export_and_control_flags(tmp_path: Path, mon
     assert not any("_" in argument for argument in observed if argument.startswith("--"))
 
 
+@pytest.mark.parametrize(("flags", "html"), [([], True), (["--html"], True), (["--no-html"], False)])
+def test_assess_writes_the_html_report_unless_the_run_switches_it_off(tmp_path: Path, monkeypatch, flags, html) -> None:
+    """REQ-014: HTML is a default output; --no-html skips it for one run."""
+    from appsec_analyzer import cli, hosts
+
+    cli._engine_imports()
+    from orchestrator import orchestration_controller
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    output = tmp_path / "output"
+    output.mkdir(mode=0o700)
+    observed = {}
+    monkeypatch.setattr(hosts, "claude_preflight", lambda: None)
+    monkeypatch.setattr(
+        orchestration_controller,
+        "assess_main",
+        lambda arguments, **kwargs: observed.update(arguments=arguments, profile=kwargs["run_profile"]) or 0,
+    )
+    command = ["assess", "--repo", str(repo), "--output", str(output), "--assessment-depth", "quick", *flags]
+    assert cli.main(command) == 0
+    assert ("--html" in observed["arguments"]) is html
+    assert ("html" in observed["profile"]["settings"]["outputs"]) is html
+    assert {"markdown", "yaml"} <= set(observed["profile"]["settings"]["outputs"])
+    # A run started before HTML became the default resumes with --no-html under the same settings.
+    assert (observed["profile"]["origins"]["settings"]["outputs"] == "CLI export flags") is (flags == ["--html"])
+
+
+def test_assess_rejects_html_and_no_html_together(capsys) -> None:
+    from appsec_analyzer import cli
+
+    with pytest.raises(SystemExit) as stopped:
+        cli._parser().parse_args(["assess", "--repo", ".", "--html", "--no-html"])
+    assert stopped.value.code == 2
+    assert "not allowed with argument" in capsys.readouterr().err
+
+
 def test_assess_starts_full_assessment_with_headless_defaults(tmp_path: Path, monkeypatch) -> None:
     from appsec_analyzer import cli, hosts
 

@@ -120,7 +120,7 @@ report:
 
 The filename supplies the name `release`. Names use lowercase letters, digits, and hyphens, starting with a letter. Use `.yaml` as the extension. `schema_version` describes the file format; it does not belong in the filename.
 
-`budget` is always USD and is available for `claude` and `codex`; `codex-cli` uses `max_calls` instead. `outputs` selects exports; Markdown and structured YAML are always retained as the base result. Supported formats are `markdown`, `yaml`, `html`, `pdf`, `sarif`, `threatdragon`, and `pentest-tasks`. HTML and PDF still need the export tools described in the [assessment guide](security-assessment.md). An unavailable optional export produces a warning.
+`budget` is always USD and is available for `claude` and `codex`; `codex-cli` uses `max_calls` instead. `outputs` selects exports; Markdown and structured YAML are always retained as the base result, and the HTML report is written unless the run passes `--no-html`. Supported formats are `markdown`, `yaml`, `html`, `pdf`, `sarif`, `threatdragon`, and `pentest-tasks`. HTML and PDF still need the export tools described in the [assessment guide](security-assessment.md). An unavailable optional export produces a warning.
 
 `max_parallel` limits how many jobs control analysis, trust-boundary review, the survey, verification, and abuse-case checks each run at once. It accepts integers from 1 to 16. Use 1 for serial processing. The default is 4, or 2 on Codex and Copilot subscriptions, and 3 for a run whose number of components divides by three. A value you set always applies as given. Higher values can run into provider rate limits. For pauses and recovery, see [rate limits and connection failures](security-assessment.md#rate-limits-and-connection-failures).
 

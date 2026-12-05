@@ -654,7 +654,7 @@ Layered defense would improve most by fixing raw SQL construction, moving signin
 
 ## 8. Findings Register
 
-Findings are grouped by severity (Critical → High → Medium → Low); within a tier they are ordered by attack vektor (Repo-Read → Internet-Anon → Internet-User → Victim-Required). Every finding card shows **Severity · Component · Location**, **Issue**, **Fix**, and **Classification** (with external CWE / OWASP links). **Evidence**, **Root cause**, violated requirements, the weakness, and the trust boundary gap appear when they apply.
+Findings are grouped by severity (Critical → High → Medium → Low); within a tier they are ordered by attack vektor (Repo-Read → Internet-Anon → Internet-User → Victim-Required). Every finding card shows **Severity · Component · Location**, **Reliability**, **Issue**, **Fix**, and **Classification** (with external CWE / OWASP links). The fix carries its priority, effort, steps, and a **Check**; a fix for several findings stands on the first of their cards. **Check first**, **Evidence**, **Root cause**, violated requirements, the weakness, and the trust boundary gap appear when they apply.
 
 **Risk Distribution:** 🔴 Critical: 3 · 🟠 High: 1 · 🟡 Medium: 0 · 🟢 Low: n/a · **Total findings: 4**
 **STRIDE Coverage:** Spoofing: 1 · Tampering: 3 · Repudiation: 0 · Information Disclosure: 0 · Denial of Service: 0 · Elevation of Privilege: 0
@@ -674,7 +674,13 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 
 **Issue:** RSA private key committed to public repo allows offline admin JWT forgery.
 
-**Fix:** ● [M-002](#m-002) — Externalize RSA key
+**Fix:** <a id="m-002"></a>● [M-002](#m-002) — Externalize RSA key · **Priority:** P1 — Immediate · **Effort:** Medium
+
+**Why:** Key is committed to public repo.
+
+Load from env var at startup.
+
+**Check:** Repo contains no BEGIN RSA PRIVATE KEY.
 
 **Classification:** Cryptographic Failures · STRIDE: Spoofing · [OWASP A04:2025](https://owasp.org/Top10/2025/A04_2025-Cryptographic_Failures/)
 
@@ -687,7 +693,13 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 
 **Issue:** Product search builds raw SQL via template literal, enabling UNION dump.
 
-**Fix:** ● [M-001](#m-001) — Parameterize SQL queries
+**Fix:** <a id="m-001"></a>● [M-001](#m-001) — Parameterize SQL queries · **Priority:** P1 — Immediate · **Effort:** Medium
+
+**Why:** Raw SQL enables injection.
+
+Use Sequelize replacements.
+
+**Check:** sqlmap shows no injectable params.
 
 **Classification:** Injection · STRIDE: Tampering · [OWASP A05:2025](https://owasp.org/Top10/2025/A05_2025-Injection/)
 
@@ -700,7 +712,7 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 
 **Issue:** Login concatenates email/password into SQL; `--` comments bypass the password check.
 
-**Fix:** ● [M-001](#m-001) — Parameterize SQL queries
+**Fix:** ● [M-001](#m-001) — Parameterize SQL queries · steps and check with 🔴 [F-001](#f-001)
 
 **Classification:** Injection · STRIDE: Tampering · [OWASP A05:2025](https://owasp.org/Top10/2025/A05_2025-Injection/)
 
@@ -715,7 +727,13 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 
 **Issue:** Angular component bypasses DomSanitizer, enabling stored XSS in reviews.
 
-**Fix:** ◕ [M-003](#m-003) — Remove DomSanitizer bypasses
+**Fix:** <a id="m-003"></a>◕ [M-003](#m-003) — Remove DomSanitizer bypasses · **Priority:** P2 — This Sprint · **Effort:** Medium
+
+**Why:** Unsanitized HTML enables XSS.
+
+Use `DomSanitizer.sanitize()`.
+
+**Check:** No `bypassSecurityTrustHtml` in codebase.
 
 **Classification:** Cross-Site Scripting (XSS) · STRIDE: Tampering · [OWASP A05:2025](https://owasp.org/Top10/2025/A05_2025-Injection/)
 
@@ -731,63 +749,16 @@ _No abuse cases were identified or mandated for this assessment._
 
 ## 10. Mitigation Register
 
-Changes are ordered by priority: P1 before deployment, P2 this sprint, P3 next quarter, P4 backlog. Each entry links its findings and gives the available implementation steps and checks.
+Each fix stands with its finding in the [Findings Register](#8-findings-register), with its steps and a check. This index lists the fixes by priority: P1 before deployment, P2 this sprint, P3 next quarter, P4 backlog.
 
 ### P1 — Immediate
 
-<a id="m-001"></a>
-#### M-001 — Parameterize SQL queries
-
-**Addresses:**
-
-- 🔴 [F-001](#f-001) — SQL injection in product search
-- 🔴 [F-002](#f-002) — SQL injection in login
-
-**Priority:** P1 - Immediate · **Effort:** Medium
-
-**Why:** Raw SQL enables injection.
-
-**How:** Use Sequelize replacements.
-
-**Verification:** sqlmap shows no injectable params.
-
----
-
-<a id="m-002"></a>
-#### M-002 — Externalize RSA key
-
-**Addresses:**
-
-- 🔴 [F-003](#f-003) — Hardcoded RSA private key
-
-**Priority:** P1 - Immediate · **Effort:** Medium
-
-**Why:** Key is committed to public repo.
-
-**How:** Load from env var at startup.
-
-**Verification:** Repo contains no BEGIN RSA PRIVATE KEY.
-
----
+- ● [M-001](#m-001) — Parameterize SQL queries → 🔴 [F-001](#f-001) · 🔴 [F-002](#f-002)
+- ● [M-002](#m-002) — Externalize RSA key → 🔴 [F-003](#f-003)
 
 ### P2 — This Sprint
 
-<a id="m-003"></a>
-#### M-003 — Remove DomSanitizer bypasses
-
-**Addresses:**
-
-- 🟠 [F-010](#f-010) — Persistent XSS via bypassSecurityTrustHtml
-
-**Priority:** P2 - This Sprint · **Effort:** Medium
-
-**Why:** Unsanitized HTML enables XSS.
-
-**How:** Use `DomSanitizer.sanitize()`.
-
-**Verification:** No `bypassSecurityTrustHtml` in codebase.
-
----
+- ◕ [M-003](#m-003) — Remove DomSanitizer bypasses → 🟠 [F-010](#f-010)
 
 ### P3 — Next Quarter
 

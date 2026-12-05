@@ -12,6 +12,7 @@ that the detail diagram is embedded in the standalone HTML.
 from __future__ import annotations
 
 import base64
+import re
 import shutil
 import subprocess
 import sys
@@ -97,6 +98,129 @@ def test_architecture_detail_standalone_html_smoke(tmp_path):
     assert '<img src="data:image/svg+xml;base64,' in html or "<svg" in html
     assert f'href="{detail}"' not in html
     assert f'src="{detail}"' not in html
+
+
+# --------------------------------------------------------------------------
+# REQ-014 presentation: coloured code, folded minor findings, no other hosts
+# --------------------------------------------------------------------------
+
+_EXCERPT = "¤¤¤ts\nroutes/a.ts\n  22 │ const q = req.query.q\n→ 23 │ db.query('SELECT ' + q) </td><script>x</script>\n  24 │ \n¤¤¤".replace(
+    "¤", "`"
+)
+
+
+def test_an_excerpt_becomes_rows_with_the_flagged_line_marked_and_all_text_encoded():
+    out = export_html.colour_code_blocks("before\n\n" + _EXCERPT + "\n\nafter")
+    assert '<div class="codecap">routes/a.ts</div>' in out
+    assert '<tr class="vuln"><td class="sym">→</td><td class="ln">23</td>' in out
+    assert out.count('<tr class="ctx">') == 2
+    assert "<script>" not in out and "&lt;/td&gt;&lt;script&gt;x&lt;/script&gt;" in out
+    # One raw HTML block: a blank line inside would end it in Markdown.
+    block = out.split("before\n\n", 1)[1].split("\n\nafter", 1)[0]
+    assert "\n\n" not in block
+
+
+def test_a_diff_shows_removed_and_added_lines():
+    fence = "`" * 3
+    diff = f"{fence}diff\n--- a.ts\n+++ a.ts\n@@ -1 +1 @@\n-old()\n+new()\n keep()\n{fence}"
+    out = export_html.colour_code_blocks(diff)
+    assert '<div class="codecap">a.ts</div>' in out
+    assert '<tr class="del"><td class="sym">−</td><td class="ln"></td><td class="code">old()</td></tr>' in out
+    assert '<tr class="add"><td class="sym">+</td><td class="ln"></td><td class="code">new()</td></tr>' in out
+    assert '<td class="code">keep()</td>' in out and '<tr class="gap">' in out
+
+
+def test_other_code_blocks_stay_as_they_are():
+    fence = "`" * 3
+    for block in (f"{fence}mermaid\ngraph TD\n  A-->B\n{fence}", f"{fence}python\nprint(1)\n{fence}"):
+        assert export_html.colour_code_blocks(block) == block
+
+
+def test_a_proposed_change_becomes_rows_by_line_kind_even_inside_a_long_fence():
+    """REQ-012: the composer's change format, with a fence longer than any backtick run in the code."""
+    from renderers import compose_threat_model as compose
+
+    change = {
+        "file": "routes/a.ts",
+        "line": 9,
+        "lines": [
+            {"op": "context", "text": "const q = req.query.q"},
+            {"op": "remove", "text": "db.query('SELECT ' + q)"},
+            {"op": "add", "text": "db.query('SELECT ?', [q]) // ``` </td><script>x</script>"},
+            {"op": "vulnerable", "text": "res.send(q)"},
+        ],
+    }
+    block = compose._proposed_change_block(change)
+    assert block.startswith("````diff\n")
+    out = export_html.colour_code_blocks("before\n\n" + block + "\n\nafter")
+    assert '<div class="codecap">routes/a.ts</div>' in out
+    rows = re.findall(r'<tr class="(\w+)"><td class="sym">[^<]*</td><td class="ln">(\d*)</td>', out)
+    assert rows == [("ctx", "9"), ("del", "10"), ("add", ""), ("vuln", "11")]
+    assert "<script>" not in out and "&lt;/td&gt;&lt;script&gt;x&lt;/script&gt;" in out
+    assert "````" not in out and out.endswith("\n\nafter")
+
+
+def _card(number: int, severity: str) -> str:
+    return (
+        f'<a id="t-{number:03d}"></a><a id="f-{number:03d}"></a>\n#### F-{number:03d} · Finding {number}\n\n'
+        f"**Severity:** 🟡 {severity}  ·  **Component:** C-01\n\n**Issue:** Text {number}.\n"
+    )
+
+
+def test_medium_and_low_cards_fold_while_critical_and_high_stay_open():
+    md = "## 8. Findings Register\n\n" + "\n".join(
+        _card(n, s) for n, s in ((1, "Critical"), (2, "High"), (3, "Medium"), (4, "Low"))
+    )
+    md += "\n_**Reliability** says how sure this report is._\n\n## 9. Abuse Cases\n"
+    out = export_html.fold_minor_findings(md)
+    assert out.count("<details") == 2
+    assert '<details class="card medium">\n<summary>\n\n#### F-003 · Finding 3\n\n</summary>' in out
+    assert '<details class="card low">' in out
+    # Anchors stay outside the fold so links land on the card's title.
+    assert out.index('<a id="f-003"></a>') < out.index('<details class="card medium">')
+    for kept in ("#### F-001", "#### F-002"):
+        assert "<summary>\n\n" + kept not in out
+    # The register's closing note and the next chapter stay outside every card.
+    assert out.rindex("</details>") < out.index("_**Reliability** says") < out.index("## 9. Abuse Cases")
+
+
+def test_the_page_policy_allows_no_script_and_no_other_host():
+    page = export_html._add_page_policy("<html><head><title>x</title></head><body></body></html>", "td{}")
+    policy = page.split('content="', 1)[1].split('"', 1)[0]
+    assert "default-src 'none'" in policy and "img-src data:" in policy and "script-src" not in policy
+    assert page.index("Content-Security-Policy") < page.index("<title>") and "<style>\ntd{}\n</style>" in page
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="pandoc is not installed")
+def test_standalone_report_embeds_its_figures_and_requests_nothing(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "appsec-assessment.figure2.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40"><text y="20">Figure 2</text></svg>'
+    )
+    report = source / "report.md"
+    report.write_text(
+        '# Review\n\n<picture><source media="(prefers-color-scheme: dark)" '
+        'srcset="appsec-assessment.figure2-dark.svg"><img src="appsec-assessment.figure2.svg" '
+        'alt="Figure 2 - Actors"></picture>\n\n'
+        + "## 8. Findings Register\n\n"
+        + _card(3, "Medium")
+        + "\n"
+        + _EXCERPT
+        + "\n"
+    )
+    css = tmp_path / "print.css"
+    css.write_text("body { color: black; }")
+    (tmp_path / "report-html.css").write_text(".codeblock{}")
+    output = tmp_path / "standalone.html"
+    assert export_html.export_html(report, output, use_mermaid=False, css_path=css) == 0
+    html = output.read_text()
+    assert 'http-equiv="Content-Security-Policy"' in html and ".codeblock{}" in html
+    assert '<img src="data:image/svg+xml;base64,' in html and 'alt="Figure 2 - Actors"' in html
+    assert "<script" not in html.lower()
+    assert not re.search(r"""(?:src|href)=["'](?:https?:)?//""", html.split("<body", 1)[0])
+    assert not re.search(r"""src=["'](?:https?:)?//""", html)
+    assert '<details class="card medium">' in html and '<tr class="vuln">' in html
 
 
 # --------------------------------------------------------------------------

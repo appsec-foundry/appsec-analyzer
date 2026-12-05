@@ -40,6 +40,7 @@ if not __package__:
 import argparse
 import base64
 import html
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -86,6 +87,134 @@ except ImportError:
         render_mermaid_blocks,
         rewrite_vscode_links,
         stage_relative_images,
+    )
+
+
+# REQ-014: the page requests nothing from other hosts and runs no script. Pandoc
+# embeds the stylesheet and images, so only inline styles and data: images remain.
+CONTENT_SECURITY_POLICY = (
+    "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"
+)
+
+# A numbered code line from the report: "→ 23 │ code" marks the flagged line; in a proposed change
+# "- 23 │ code" is removed and "+    │ code" added (REQ-012).
+_EXCERPT_LINE_RE = re.compile(r"^(?P<mark>[→ +-]) *(?P<number>\d*) │ ?(?P<code>.*)$")
+_EXCERPT_KINDS = {"→": "vuln", " ": "ctx", "-": "del", "+": "add"}
+# A fence may be longer than three backticks, so that model-written code cannot end it.
+_FENCE_RE = re.compile(r"^(?P<fence>`{3,})(?P<lang>[\w+#.-]*)\n(?P<body>.*?)\n(?P=fence)$", re.MULTILINE | re.DOTALL)
+_CARD_START_RE = re.compile(r"^#### F-\d+ ")
+_ANCHOR_LINE_RE = re.compile(r'^(?:<a id="[\w-]+"></a>)+$')
+_SEVERITY_RE = re.compile(r"^\*\*Severity:\*\* \S+ (?P<severity>\w+)")
+_SYMBOLS = {"ctx": "", "vuln": "→", "del": "−", "add": "+", "gap": ""}
+
+
+def _code_table(rows: list[tuple[str, str, str]], caption: str = "") -> str:
+    """One code block as rows of symbol, line number, and code; all text is encoded."""
+    out = ['<div class="codeblock">']
+    if caption:
+        out.append(f'<div class="codecap">{html.escape(caption)}</div>')
+    # Own column widths, so the report's table-width pass leaves this table alone.
+    out.append('<table><colgroup><col class="sym" /><col class="ln" /><col /></colgroup>')
+    for kind, number, code in rows:
+        text = "⋯" if kind == "gap" else (html.escape(code) or "&nbsp;")
+        out.append(
+            f'<tr class="{kind}"><td class="sym">{_SYMBOLS[kind]}</td>'
+            f'<td class="ln">{html.escape(number)}</td><td class="code">{text}</td></tr>'
+        )
+    out.append("</table></div>")
+    # No blank line inside: Markdown would end the raw HTML block there.
+    return "\n".join(out)
+
+
+def _excerpt_table(lang: str, body: str) -> str | None:
+    lines = body.split("\n")
+    caption = ""
+    if lines and not _EXCERPT_LINE_RE.match(lines[0]):
+        caption, lines = lines[0], lines[1:]
+    rows = []
+    for line in lines:
+        match = _EXCERPT_LINE_RE.match(line)
+        if not match:
+            return None
+        rows.append((_EXCERPT_KINDS[match["mark"]], match["number"], match["code"]))
+    return _code_table(rows, caption) if rows else None
+
+
+def _diff_table(body: str) -> str:
+    rows = []
+    caption = ""
+    for line in body.split("\n"):
+        if line.startswith(("--- ", "+++ ")):
+            caption = caption or line[4:].strip()
+        elif line.startswith("@@"):
+            rows.append(("gap", "", ""))
+        elif line.startswith("+"):
+            rows.append(("add", "", line[1:]))
+        elif line.startswith("-"):
+            rows.append(("del", "", line[1:]))
+        else:
+            rows.append(("ctx", "", line[1:] if line.startswith(" ") else line))
+    return _code_table(rows, caption)
+
+
+def colour_code_blocks(md_text: str) -> str:
+    """Show code excerpts and diffs as coloured rows (REQ-014 presentation only).
+
+    The flagged line of an excerpt and the removed and added lines of a diff
+    get their own colour and symbol. Other code blocks stay as they are.
+    """
+
+    def replace(match: re.Match[str]) -> str:
+        lang, body = match["lang"], match["body"]
+        if lang == "diff":
+            # A proposed change numbers its lines; another diff is a plain unified diff.
+            return _excerpt_table(lang, body) or _diff_table(body)
+        return _excerpt_table(lang, body) or match[0]
+
+    return _FENCE_RE.sub(replace, md_text)
+
+
+def fold_minor_findings(md_text: str) -> str:
+    """Fold Medium and lower finding cards; Critical and High always stay open.
+
+    The card's anchors stay outside the fold, so a link lands on its title.
+    """
+    lines = md_text.split("\n")
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        if not _CARD_START_RE.match(lines[i]):
+            out.append(lines[i])
+            i += 1
+            continue
+        end = i + 1
+        while end < len(lines):
+            line = lines[end]
+            if line.startswith(("#### ", "### ", "## ", "_**Reliability** says")) or (
+                _ANCHOR_LINE_RE.match(line) and end + 1 < len(lines) and _CARD_START_RE.match(lines[end + 1])
+            ):
+                break
+            end += 1
+        card = lines[i:end]
+        severity = next((m["severity"].lower() for m in map(_SEVERITY_RE.match, card) if m), "")
+        if severity in ("", "critical", "high"):
+            out.extend(card)
+        else:
+            body = card[1:]
+            while body and not body[-1].strip():
+                body.pop()
+            out += [f'<details class="card {severity}">', "<summary>", "", card[0], "", "</summary>", *body]
+            out += ["", "</details>", ""]
+        i = end
+    return "\n".join(out)
+
+
+def _add_page_policy(html_text: str, extra_css: str) -> str:
+    """Add the content security policy and the report's extra styles to the head."""
+    head = f'<meta http-equiv="Content-Security-Policy" content="{CONTENT_SECURITY_POLICY}" />'
+    style = f"<style>\n{extra_css}\n</style>" if extra_css else ""
+    return re.sub(r"(<head[^>]*>)", lambda m: m[1] + "\n" + head, html_text, count=1).replace(
+        "</head>", style + "\n</head>", 1
     )
 
 
@@ -188,6 +317,8 @@ def export_html(
     # The browser runs what reaches it, so a report composed before the filter gets it here.
     md_text = keep_known_markup(md_text)
     md_text = _expand_architecture_detail(md_text, input_md.parent)
+    # After the markup filter: these passes write their own encoded HTML.
+    md_text = fold_minor_findings(colour_code_blocks(md_text))
 
     with tempfile.TemporaryDirectory(prefix="export-html-") as tmp:
         work = Path(tmp)
@@ -244,6 +375,9 @@ def export_html(
         # content-proportional distribution. Idempotent: the helper skips any
         # <table> that already carries a <colgroup>.
         html_out = _inject_table_colgroups(html_tmp.read_text(encoding="utf-8"))
+        report_css = css_path.with_name("report-html.css")
+        extra_css = report_css.read_text(encoding="utf-8") if report_css.is_file() else ""
+        html_out = _add_page_policy(html_out, extra_css)
 
         # Atomic copy from the work dir to the final destination.
         atomic_write_text(output_html, html_out)

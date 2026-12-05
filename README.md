@@ -78,12 +78,14 @@ The build pipeline and the most severe supply-chain attacks on it:
 </picture>
 </a>
 
-Request more formats when you start the assessment, for example `assess --repo /path/to/project --sarif --html`:
+Analyzer also writes `appsec-assessment.html`, the same report as one file for the browser. It shows code lines in colour, folds Medium findings, and loads nothing from other hosts. It needs Pandoc. Figures 1 and 2 are always included; Mermaid diagrams are drawn when the Mermaid CLI and Chrome are installed and appear as text otherwise. Without Pandoc, the assessment still completes with Markdown and YAML and names the command that creates the HTML report later.
+
+Request more formats when you start the assessment, for example `assess --repo /path/to/project --sarif`:
 
 | Flag | Output |
 | --- | --- |
 | `--sarif` | SARIF 2.1.0 findings for code-scanning tools. |
-| `--html` | HTML report. Requires Pandoc. |
+| `--no-html` | Skips the HTML report for this run. |
 | `--pdf` | PDF report. Requires Pandoc and WeasyPrint; diagrams may also need Mermaid CLI and Chrome. |
 | `--threatdragon` | OWASP Threat Dragon model. |
 | `--pentest-tasks` | Tasks for follow-up penetration testing. |

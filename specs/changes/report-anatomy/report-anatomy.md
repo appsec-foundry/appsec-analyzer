@@ -153,8 +153,10 @@ The analysis writes this block. The quality checks of every run hold it to the c
 
 Covers the systemic control gaps behind the findings, each with its findings, affected components, and a structural and tactical remedy.
 
-- `## 7. Weakness Register` — only when at least one weakness was derived. A list of all weaknesses ordered by severity, then one entry per weakness.
-  - `### W-NNN — <title>` — always, one per weakness. The title names the missing or misused control.
+- `## 7. Weakness Register` — only when at least one weakness was derived. A list of the weaknesses ordered by severity, then one entry per weakness.
+  - `### W-NNN — <title>` — only when the weakness does not fold into its finding's card, as described below. One per weakness; the title names the missing or misused control.
+
+A weakness folds into its finding's card when it is an implementation weakness with exactly one finding, no architectural anti-pattern, and no architecture evidence. The card's `**Weakness:**` field then carries the weakness anchor, its title, and its lasting fix. A sentence below the list names the folded weaknesses with their findings.
 
 Each weakness entry has these fields, in this order:
 
@@ -180,7 +182,7 @@ Covers, per requirement of the checked catalog, whether it is met, violated, or 
 
 ## §8 Findings Register
 
-Covers every finding with location, attack, evidence, and fix.
+Covers every finding with location, attack, evidence, and its fix. Each fix stands in full on one card only, the first in this order that it applies to; other cards name it and link there.
 
 - `## 8. Findings Register` — always. An intro, **Risk Distribution**, **STRIDE Coverage**, and a **Findings index**, then the findings grouped by severity.
   - `### 🔴 Critical (n)` — only when there are Critical findings.
@@ -198,16 +200,30 @@ Each finding is a card `#### F-NNN · <title>`. The title names the weakness, no
 | `**Contradicted by verification:**` | A control that verification evidenced at the finding's location. | only when verification evidenced one |
 | `**Contradicted by the evidence review:**` | Why the evidence review contradicts the finding. | only when the review contradicted it |
 | `**Reliability:**` | High, Medium, or Low, and the reason. | always |
+| `**Check first:**` | A review or investigation to do before changing code, with its steps. | only when the analysis recorded one for the finding |
+| `**Risk decision:**` | A risk the team is asked to accept or fix, with its reasoning. | only when the analysis recorded one for the finding |
 | `**Violates:**` | The violated catalog requirements. | only when a checked requirement is violated |
-| `**Weakness:**` | The weakness this finding belongs to. | only when it belongs to one |
+| `**Weakness:**` | The weakness this finding belongs to; for a weakness folded from §7 also its lasting fix. | only when it belongs to one |
 | `**Trust boundary gap:**` | The trust boundary whose assumption fails. | only when one applies |
 | `**Instances (n):**` | Further locations, grouped by file. | only when there is more than one location |
 | `**Issue:**` | What the attacker does and achieves. | always |
 | `**Root cause:**` | Why the code allows it, specific to this finding. | only when the analysis wrote one |
 | `**Evidence:**` | The verification result and what the code shows. | only when evidence was recorded |
-| **code excerpt** | The source lines, secrets redacted. | only when the finding is Critical or High, or marked as important, and a source excerpt is available |
-| `**Fix:**` | The required change and its mitigation. | always |
+| **code excerpt** | The source lines with line numbers, the flagged line marked, secrets redacted; up to three locations. | only when the finding has a source location whose lines are available and no proposed change shows them |
+| `**Existing control:**` | A control in the source that may already prevent the finding, with its line, why, and how to confirm it; no change is proposed. | only when the fix proposal found such a control |
+| `**Where to change:**` | The file and line where a change that is not local to the shown lines belongs, and why. | only when the fix proposal named such a place |
+| `**Proposed change:**` | An untested change to the vulnerable code with the catalog requirements it fulfils and why it fixes the finding, then one diff block per changed location: `-` removed, `+` added, `→` vulnerable and kept, with source line numbers. | only when a proposed change passed the check against the examined source |
+| `**Built on:**` | The project parts the change uses, each with its file and line, or a note that none was found. | only when a change is proposed |
+| `**Check the change:**` | How a developer confirms that the change works. | only when a change is proposed and names a check |
+| `**Fix:**` | The mitigation with its priority and effort, or, when an earlier card shows it, a link to that card. | always |
+| `**Why:**` | Why the fix is needed. | only when the analysis wrote it |
+| **steps** | Ordered steps, optionally followed by an example implementation. | only when written; every P1 or P2 fix that changes code has them |
+| `**Check:**` | How to confirm that the fix works. | only when written; every P1 or P2 fix that changes code has it |
+| `**Blueprint:**` | The organization's implementation blueprint. | only when one is configured |
+| `**Reference:**` | An external guide. | only when one applies |
 | `**Classification:**` | Weakness class, STRIDE category, CWE, OWASP Top 10, and the walkthrough link. | always |
+
+A second fix on the same card follows the first as `_Also fix:_` with italic field labels.
 
 ## §9 Abuse Cases
 
@@ -227,15 +243,15 @@ Covers which abuse scenarios were checked against the code and with what outcome
 
 ## §10 Mitigation Register
 
-Covers every mitigation, ordered by urgency, with the steps to implement it and a way to verify it.
+Covers every mitigation, ordered by urgency. A fix stands in full on its finding card in §8, so this chapter links to it.
 
-- `## 10. Mitigation Register` — always. A legend and a **Mitigations index**, then four priority groups. An empty group shows a one-line note.
+- `## 10. Mitigation Register` — always. A short intro, then four priority groups. Each group lists its mitigations as links, each followed by the findings whose cards name it. An empty group shows a one-line note.
   - `### P1 — Immediate` — always.
   - `### P2 — This Sprint` — always.
   - `### P3 — Next Quarter` — always.
   - `### P4 — Backlog` — always.
 
-Each mitigation is a block `#### M-NNN — <title>`. The title names the action. Every finding has at least one mitigation. The fields appear in this order:
+A mitigation that no finding card names is a block `#### M-NNN — <title>` in its priority group. The title names the action. The fields appear in this order:
 
 | Field | Content | When |
 |---|---|---|
@@ -339,5 +355,7 @@ The test renders two frozen runs: `tests/fixtures/report-anatomy/quick-run` for 
 The test does not catch everything:
 
 - Level-4 headings are checked only in §8 and §10, where every one must be a finding card or a mitigation block.
+- Proposed fixes are checked on cards of the quick run into which the test inserts one of each outcome.
+- The fields of a fix are checked only on the card that shows it in full; a second fix on a card uses italic labels, which the test does not read.
 - A field is seen only when its label starts a line. A label added inside the severity or priority line goes unnoticed.
 - The frozen runs contain no §6 content, abuse-case scenario, accepted risk, composition warning, verification result, stage statistics, root cause, or why field, so those parts are described here but not yet checked against a rendered report.

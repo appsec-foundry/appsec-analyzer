@@ -1291,6 +1291,37 @@ class TestYamlMdConsistencyCheck:
         r = qa.check_yaml_md_consistency(md, yml)
         assert any("mitigation count drift" in i for i in r.issues)
 
+    def test_fixes_on_finding_cards_count_once_by_their_anchor(self, tmp_path):
+        # REQ-012: a fix stands on its finding card and §10 only links to it; a
+        # mitigation that no card names keeps its block in §10.
+        md, yml = self._write_pair(
+            tmp_path,
+            textwrap.dedent("""
+                #### F-001 · One
+
+                **Fix:** <a id="m-001"></a>● [M-001](#m-001) — A
+
+                ## 10. Mitigation Register
+
+                - ● [M-001](#m-001) — A → 🔴 [F-001](#f-001)
+
+                <a id="m-002"></a>
+                #### M-002 — B
+            """).strip(),
+            "meta: {schema_version: 1}\nthreats: [{id: T-001}]\nmitigations: [{id: M-001}, {id: M-002}]\n",
+        )
+        r = qa.check_yaml_md_consistency(md, yml)
+        assert not any("mitigation count drift" in i for i in r.issues)
+
+    def test_a_fix_on_no_card_and_not_in_the_register_is_drift(self, tmp_path):
+        md, yml = self._write_pair(
+            tmp_path,
+            '#### F-001 · One\n\n**Fix:** <a id="m-001"></a>● [M-001](#m-001) — A\n\n- ● [M-002](#m-002) — B\n',
+            "meta: {schema_version: 1}\nthreats: [{id: T-001}]\nmitigations: [{id: M-001}, {id: M-002}]\n",
+        )
+        r = qa.check_yaml_md_consistency(md, yml)
+        assert "mitigation count drift: yaml=2, md (M-NNN anchors)=1" in r.issues
+
     def test_schema_version_mismatch(self, tmp_path):
         md, yml = self._write_pair(
             tmp_path,

@@ -475,8 +475,8 @@ def test_missing_and_reordered_finding_fields_are_reported(anatomy: Anatomy, qui
     assert any("out of order" in p for p in problems)
 
 
-def test_unknown_mitigation_field_is_reported(anatomy: Anatomy, quick_markdown: str) -> None:
-    broken = quick_markdown.replace("**Addresses:**", "**Owner:** team\n\n**Addresses:**", 1)
+def test_unknown_fix_field_is_reported(anatomy: Anatomy, quick_markdown: str) -> None:
+    broken = quick_markdown.replace("\n**Fix:**", "\n**Owner:** team\n\n**Fix:**", 1)
     assert any("Owner" in p for p in check_report(broken, anatomy))
 
 
@@ -527,3 +527,33 @@ def test_field_condition_without_keyword_is_rejected(tmp_path: Path) -> None:
 def test_unknown_level4_heading_in_register_is_reported(anatomy: Anatomy, quick_markdown: str) -> None:
     broken = quick_markdown.replace("\n### P1 — Immediate\n", "\n### P1 — Immediate\n\n#### Quick wins\n", 1)
     assert any("Quick wins" in p for p in check_report(broken, anatomy))
+
+
+def test_proposed_fixes_follow_anatomy(anatomy: Anatomy, tmp_path: Path) -> None:
+    """REQ-012: every outcome of a proposed fix renders the card fields the anatomy names, in its order."""
+    source = tmp_path / "source" / QUICK_RUN.name
+    shutil.copytree(QUICK_RUN, source)
+    model = yaml.safe_load((source / "threat-model.yaml").read_text(encoding="utf-8"))
+    located = [t for t in model["threats"] if (t.get("evidence") or [{}])[0].get("file")][:3]
+    assert len(located) == 3
+    place = {"file": located[0]["evidence"][0]["file"], "line": 1}
+    lines = [{"op": "remove", "text": "old()"}, {"op": "add", "text": "new()"}]
+    located[0]["proposed_fix"] = {
+        "outcome": "change",
+        "reason": "It replaces the call.",
+        "check": "Repeat the request.",
+        "changes": [{**place, "lines": lines}],
+        "built_on": [{"name": "helper", **place}],
+    }
+    located[1]["proposed_fix"] = {"outcome": "steps", "reason": "Change it there.", "check": "Look.", "location": place}
+    located[2]["proposed_fix"] = {
+        "outcome": "existing_control",
+        "reason": "It may already prevent this.",
+        "check": "Send the request.",
+        "control": {"name": "guard", **place},
+    }
+    (source / "threat-model.yaml").write_text(yaml.safe_dump(model, sort_keys=False), encoding="utf-8")
+    markdown = _render(source, tmp_path / "run", DETERMINISTIC_FRAGMENTS)
+    for label in ("Proposed change", "Built on", "Check the change", "Where to change", "Existing control"):
+        assert f"**{label}:**" in markdown
+    _assert_follows(check_report(markdown, anatomy))

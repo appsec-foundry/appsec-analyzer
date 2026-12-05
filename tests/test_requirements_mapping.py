@@ -526,11 +526,19 @@ def _prepare_req_output_dir(tmp_path: Path) -> Path:
     return out
 
 
-# --- §10 Mitigation Register: Requirements at stake + blueprint reference ---
-# These lines are demanded by the QA reviewer and specified in the §10 block
-# template, but the renderer previously emitted neither (mitigations[] carries
-# no such field). Both are now derived deterministically from the addressed
-# threats — only when check_requirements is on.
+# --- Fix guidance: requirements at stake + blueprint reference ---
+# These lines are demanded by the QA reviewer, but the renderer previously
+# emitted neither (mitigations[] carries no such field). Both are now derived
+# deterministically from the addressed threats — only when check_requirements
+# is on. Since REQ-012 the fix stands on its finding card, where the card's
+# **Violates:** line names the requirements at stake; §10 only indexes it. A
+# mitigation that no card names keeps its full §10 block.
+
+
+def _fix_sections(ctx: compose.RenderContext) -> str:
+    """§8 finding cards followed by the §10 index."""
+    cards = compose._render_threat_register(ctx, None, {"heading": "## 8. Findings Register"})
+    return cards + compose._render_mitigation_register(ctx, None, {"heading": "## 10. Mitigation Register"})
 
 
 def test_mitigation_register_renders_fulfills_and_blueprint(tmp_path: Path) -> None:
@@ -559,8 +567,8 @@ def test_mitigation_register_renders_fulfills_and_blueprint(tmp_path: Path) -> N
         fragments_dir=tmp_path,
         eval_context={"check_requirements": True},
     )
-    out = compose._render_mitigation_register(ctx, None, {"heading": "## 10. Mitigation Register"})
-    assert "**Requirements at stake:**" in out
+    out = _fix_sections(ctx)
+    assert "**Violates:**" in out
     assert "Fulfills Requirements" not in out, "the inherited set must not be claimed as fulfilled"
     # Canonical `_format_requirement_link` shape: linked via the declared URL,
     # ID in a code span so it cannot collide with the F-/T-/M- anchor namespace.
@@ -570,7 +578,7 @@ def test_mitigation_register_renders_fulfills_and_blueprint(tmp_path: Path) -> N
     # The blueprint is a pointer, not a competing instruction block: it must not
     # sit above the fix, and it must never claim precedence over the steps.
     assert "this blueprint governs" not in out
-    assert out.index("**Blueprint:**") > out.index("**Requirements at stake:**")
+    assert out.index("**Blueprint:**") > out.index("**Fix:**") > out.index("**Violates:**")
 
 
 def test_blueprint_precedes_the_general_reference(tmp_path: Path) -> None:
@@ -630,7 +638,7 @@ def test_blueprint_precedes_the_general_reference(tmp_path: Path) -> None:
         fragments_dir=tmp_path,
         eval_context={"check_requirements": True},
     )
-    out = compose._render_mitigation_register(ctx, None, {"heading": "## 10. Mitigation Register"})
+    out = _fix_sections(ctx)
 
     assert "**Blueprint:**" in out
     assert "**Reference:**" in out
@@ -638,7 +646,7 @@ def test_blueprint_precedes_the_general_reference(tmp_path: Path) -> None:
         "the organisation's blueprint must be offered before the general OWASP reference"
     )
     # It follows the fix rather than preceding it.
-    assert out.index("**How:**") < out.index("**Blueprint:**")
+    assert out.index("Add a server-side authorization check to each route.") < out.index("**Blueprint:**")
     # The catalog excerpt no longer competes with the authored steps.
     assert "Authorize every endpoint server-side." not in out
     assert "this blueprint governs" not in out
@@ -695,13 +703,13 @@ def test_blueprint_reference_names_and_links_the_matched_sections(tmp_path: Path
         fragments_dir=tmp_path,
         eval_context={"check_requirements": True},
     )
-    out = compose._render_mitigation_register(ctx, None, {"heading": "## 10. Mitigation Register"})
+    out = _fix_sections(ctx)
 
     assert "[BP-VALIDATION](https://x/input-validation)" in out
     assert "[4. Parameterized Data Access](https://x/sql-injection)" in out, (
         "the section must link to its own page, not the blueprint's"
     )
-    # The excerpt stays out — that is what the analyst worked into **How:**.
+    # The excerpt stays out — that is what the analyst worked into the steps.
     assert "Bind every value through the driver." not in out
 
 
@@ -794,6 +802,11 @@ def test_mitigation_register_requirement_reference_renders_as_fulfills_not_refer
         fragments_dir=tmp_path,
         eval_context={"check_requirements": True},
     )
+    out = _fix_sections(ctx)
+    assert "**Reference:** [SEC-AUTH-1]" not in out
+    # A mitigation that no card names (its finding is a coverage-gap
+    # placeholder) keeps its register block with Requirements at stake.
+    ctx.yaml_data["threats"] = [dict(threats[0], source="coverage-gap")]
     out = compose._render_mitigation_register(ctx, None, {"heading": "## 10. Mitigation Register"})
     assert "**Requirements at stake:**" in out
     assert "[`SEC-AUTH-1`](https://x/auth)" in out

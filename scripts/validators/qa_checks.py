@@ -10275,9 +10275,12 @@ _MD_THREAT_HEADING_RE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 _MD_MITIGATION_HEADING_RE = re.compile(
-    r"^####\s+(?:<a\s+id=\"m-\d{3,4}\"></a>\s*)?M-\d+",
+    r"^####\s+(?:<a\s+id=\"m-\d{3,4}\"></a>\s*)?M-(\d+)",
     re.IGNORECASE | re.MULTILINE,
 )
+# Since REQ-012 a fix stands on its finding card, which carries the mitigation
+# anchor, and §10 only indexes it; a mitigation no card names keeps its block.
+_MD_MITIGATION_ANCHOR_RE = re.compile(r'<a\s+id="m-(\d{3,4})"></a>', re.IGNORECASE)
 
 
 def check_yaml_md_consistency(md_path: Path, yaml_path: Path) -> Report:
@@ -10346,7 +10349,9 @@ def check_yaml_md_consistency(md_path: Path, yaml_path: Path) -> Report:
             if (raw_id := (m.group(1) or m.group(2))) is not None
         }
     md_threat_count = len(md_threat_ids)
-    md_mitigation_count = len(_MD_MITIGATION_HEADING_RE.findall(md_text))
+    md_mitigation_ids = {int(n) for n in _MD_MITIGATION_HEADING_RE.findall(md_text)}
+    md_mitigation_ids |= {int(n) for n in _MD_MITIGATION_ANCHOR_RE.findall(md_text)}
+    md_mitigation_count = len(md_mitigation_ids)
 
     if yaml_threat_count != md_threat_count:
         report.issues.append(f"threat count drift: yaml={yaml_threat_count}, md (distinct F/T-NNN)={md_threat_count}")
@@ -10356,7 +10361,7 @@ def check_yaml_md_consistency(md_path: Path, yaml_path: Path) -> Report:
         report.issues.append(f"threat id drift: yaml-only={yaml_only}; md-only={md_only}")
     if yaml_mitigation_count != md_mitigation_count:
         report.issues.append(
-            f"mitigation count drift: yaml={yaml_mitigation_count}, md (M-NNN headings)={md_mitigation_count}"
+            f"mitigation count drift: yaml={yaml_mitigation_count}, md (M-NNN anchors)={md_mitigation_count}"
         )
 
     # meta.schema_version must be 1 — sanity check.

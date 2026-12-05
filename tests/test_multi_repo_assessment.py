@@ -94,6 +94,30 @@ class FullHost:
         if role in ("ms_renderer", "secarch_renderer"):
             context = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])["context"]
             return HostReply(dict(action="complete", reads=[], artifact=self.stage2(role, context)), 0.01)
+        if role == "fix_proposer":
+            # REQ-012: replace each finding's first location with a line copied from the served source.
+            packet = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])
+            served = {}
+            for piece in packet["source_slices"]:
+                for row in piece["lines"]:
+                    number, _, text = row.partition(": ")
+                    served[(piece["repository_id"], piece["path"], int(number))] = text
+            fixes = []
+            for finding in packet["context"]["findings"]:
+                place = finding["locations"][0]
+                key = (place["repository_id"], place["file"], place["line"])
+                if key in served:
+                    lines = [dict(op="remove", text=served[key]), dict(op="add", text="value = checked(request.args)")]
+                    fixes.append(
+                        dict(
+                            key=finding["key"],
+                            outcome="change",
+                            reason="The value is checked before use.",
+                            check="Send an unexpected value and expect a rejection.",
+                            changes=[dict(repository_id=key[0], file=key[1], start_line=key[2], lines=lines)],
+                        )
+                    )
+            return HostReply(dict(action="complete", reads=[], artifact={"fixes": fixes}), 0.01)
         reply = Host(self.scope).invoke(role, prompt)
         artifact = reply.payload.get("artifact")
         if role == "architecture_analyst" and artifact and "assets" in artifact:
@@ -277,6 +301,9 @@ def test_single_repository_controller_publishes_a_complete_report(tmp_path, monk
     # MR-8: one repository publishes the version-1 single-repository contract.
     assert "source_inventory" not in model
     assert model["meta"]["schema_version"] == 1
+    # REQ-012: a checked proposal keeps plain repository paths in the version-1 contract.
+    changes = [c for t in model["threats"] for c in (t.get("proposed_fix") or {}).get("changes", [])]
+    assert changes and all(set(c) == {"file", "line", "lines"} and c["file"] == "app.py" for c in changes)
     report = (out / "appsec-assessment.md").read_text()
     assert "app.py" in report and f"{name}/app.py" not in report
     assert "NARRATIVE_PLACEHOLDER" not in report
@@ -3656,6 +3683,7 @@ OPTIONAL_ROLES = (
     "abuse_case_verifier",
     "architect_reviewer",
     "post_stride_synthesizer",
+    "fix_proposer",
     "ms_renderer",
 )
 
@@ -5058,6 +5086,137 @@ def test_the_merge_opens_the_consolidation_and_each_says_what_it_kept():
     assert consolidation[-1][0] == "done" and consolidation[-1][1].endswith(f" · {result}")
 
 
+def test_fix_proposals_send_each_located_finding_once_and_attach_the_checked_changes(tmp_path):
+    """REQ-012: one job per component on bounded windows; only proposals that match the source join the findings."""
+    import types
+
+    from orchestrator import assessment_workspace as ws
+    from runtime.assessment_host import Rejection
+
+    sql = "  return db.query(`SELECT * FROM p WHERE n = '${term}'`)"
+    scope = _scope(
+        tmp_path,
+        ("api",),
+        {
+            "routes/search.ts": "export function search (req, res) {\n  const term = req.query.q\n" + sql + "\n}\n",
+            "server.ts": "app.use('/search', security.isAuthorized())\n",
+        },
+    )
+    component = _component(scope, "routes/search.ts")
+    rid = scope.repositories[0].repository_id
+    workspace = tmp_path / "render"
+    workspace.mkdir()
+    threats = [
+        dict(
+            id="T-001",
+            component="component-1",
+            title="SQL injection",
+            risk="High",
+            scenario="A crafted term.",
+            evidence=[dict(file="routes/search.ts", line=3)],
+        ),
+        dict(
+            id="T-002",
+            component="component-1",
+            title="Open search",
+            risk="Medium",
+            scenario="Anyone searches.",
+            evidence=[dict(file="routes/search.ts", line=1)],
+        ),
+        dict(
+            id="T-003", component="component-1", title="No location", risk="Medium", scenario="Somewhere.", evidence=[]
+        ),
+    ]
+    (workspace / "threat-model.yaml").write_text(yaml.safe_dump({"threats": threats}))
+    merged = {"threats": [{"t_id": row["id"], "proposed_fix": {"outcome": "stale"}} for row in threats]}
+    (workspace / ".threats-merged.json").write_text(json.dumps(merged))
+    change = dict(
+        repository_id=rid,
+        file="routes/search.ts",
+        start_line=3,
+        lines=[
+            dict(op="remove", text=sql),
+            dict(op="add", text="  return db.query('SELECT * FROM p WHERE n = ?', [term])"),
+        ],
+    )
+    control = dict(name="security.isAuthorized", repository_id=rid, file="server.ts", line=1)
+    reply = {
+        "fixes": [
+            dict(key="T-001", outcome="change", reason="Bind the term.", check="Send a quote.", changes=[change]),
+            dict(
+                key="T-002",
+                outcome="existing_control",
+                reason="It is authorized.",
+                check="Search without a session.",
+                control=control,
+            ),
+        ]
+    }
+    calls = []
+
+    class View:
+        def execute(self, **kwargs):
+            calls.append(kwargs)
+            kwargs["validate"](reply, [])
+            return reply
+
+    class Jobs:
+        halts = ()
+        budget = types.SimpleNamespace(workers=1)
+
+        def view(self):
+            return View()
+
+        def join(self, view):
+            pass
+
+    said = []
+    controller._assessment_fix_proposals(
+        scope,
+        Jobs(),
+        ws.Namespaces(scope),
+        workspace,
+        architecture={"components": {"components": [component]}, "data_flows": {"data_flows": []}},
+        controls=[dict(id="ctl-1", component_ids=["component-1"], evidence=[dict(control, name=None)])],
+        captured=None,
+        progress=said.append,
+    )
+    (call,) = calls
+    assert call["role"] == "fix_proposer" and call["selector"] == "fix:component-1"
+    assert call["schema"]["title"] == "Proposed fixes"
+    assert [row["key"] for row in call["context"]["findings"]] == ["T-001", "T-002"]
+    assert call["allowed_sources"] == {(rid, "routes/search.ts"), (rid, "server.ts")}
+    assert {key[:2] for key in call["preload"]} == {(rid, "routes/search.ts"), (rid, "server.ts")}
+    assert said == ["Proposing code changes for 2 findings", "Code changes · 1 change · 1 existing control"]
+    rows = {row["t_id"]: row for row in json.loads((workspace / ".threats-merged.json").read_text())["threats"]}
+    assert rows["T-001"]["proposed_fix"]["changes"][0] == dict(file="routes/search.ts", line=3, lines=change["lines"])
+    assert rows["T-002"]["proposed_fix"]["control"] == {"name": "security.isAuthorized", "file": "server.ts", "line": 1}
+    assert "proposed_fix" not in rows["T-003"]
+    # A change that does not match the source goes back for correction; what still fails is dropped.
+    wrong = {"fixes": [dict(reply["fixes"][0], changes=[dict(change, start_line=2)]), reply["fixes"][1]]}
+    with pytest.raises(Rejection):
+        call["validate"](wrong, [])
+    assert [row["key"] for row in call["salvage"](wrong, None)["fixes"]] == ["T-002"]
+    # A failed or unaffordable job leaves its findings with their steps.
+    assert call["on_failure"]("budget") == {"fixes": []}
+
+
+def test_published_findings_carry_their_checked_proposed_change(tmp_path, monkeypatch):
+    """REQ-012: a checked proposal reaches the qualified model and the report; proposed code is never run."""
+    outcome, host, out = _assess(tmp_path, monkeypatch, ("edge", "service"), ("--no-pdf",))
+    assert outcome["status"] == "complete" and "fix_proposer" in host.roles
+    model = yaml.safe_load((out / "appsec-assessment.yaml").read_text())
+    fixes = [row["proposed_fix"] for row in model["threats"] if "proposed_fix" in row]
+    assert fixes and {fix["outcome"] for fix in fixes} == {"change"}
+    for fix in fixes:
+        (change,) = fix["changes"]
+        assert set(change) == {"file", "line", "lines", "repository_id", "sha256"}
+        assert change["lines"][-1] == {"op": "add", "text": "value = checked(request.args)"}
+    report = (out / "appsec-assessment.md").read_text()
+    assert report.count("**Proposed change:** untested.") == len(fixes)
+    assert "+   │ value = checked(request.args)" in report or "+    │ value = checked(request.args)" in report
+
+
 def test_a_terminal_shows_running_verification_jobs_on_the_status_line_only():
     """REQ-040: on a terminal a job's start gets no row; the status line names the verification step."""
     lines, clock = [], _Clock()
@@ -5213,6 +5372,58 @@ def test_closing_summary_aligns_values_keeps_extensions_and_names_review_gaps(tm
         assert name in compact
     continuation = next(line for line in lines if "repository rule" not in line and "component check" in line)
     assert continuation.startswith(" " * value_column)
+
+
+def test_the_completion_names_the_html_report_first(tmp_path):
+    from renderers.term_style import Style
+
+    outcome = dict(
+        repositories=["demo"],
+        output=str(tmp_path),
+        deliverables=["appsec-assessment.md", "appsec-assessment.yaml", "appsec-assessment.html"],
+        calls=1,
+        spent_usd=0.1,
+    )
+    stream = io.StringIO()
+    controller._print_completion(outcome, "1m", Style(False), stream)
+    report = "".join(line.strip() for line in stream.getvalue().splitlines() if "appsec-assessment" in line)
+    assert report.index("appsec-assessment.html") < report.index("appsec-assessment.md")
+
+
+@pytest.mark.parametrize(
+    ("tools", "args", "note"),
+    [
+        ({"pandoc", "mmdc"}, ["--require-mermaid"], None),
+        ({"pandoc"}, ["--no-mermaid"], "Mermaid diagrams as text"),
+        ({"mmdc"}, None, "Pandoc is not installed"),
+    ],
+)
+def test_the_default_html_report_never_fails_the_run(tmp_path, monkeypatch, tools, args, note):
+    """REQ-014: without Pandoc the run names the later export; without mmdc diagrams stay as text."""
+    monkeypatch.setattr(controller.shutil, "which", lambda name: f"/usr/bin/{name}" if name in tools else None)
+    result, notes = controller._html_export_args(["--require-mermaid"], tmp_path / "out")
+    assert result == args
+    assert [n for n in notes if note and note in n] == notes and len(notes) == (1 if note else 0)
+    if args is None:
+        assert f"appsec-analyzer export --assessment {tmp_path / 'out'} --output {tmp_path / 'out'}-html" in notes[0]
+        assert notes[0].endswith("--formats html")
+
+
+def test_a_failing_diagram_renderer_keeps_the_html_report_with_its_figures(monkeypatch):
+    """REQ-014: when Mermaid cannot be drawn, the report is written with the diagrams as text."""
+    calls = []
+
+    def export(script, args):
+        calls.append(args)
+        return "mmdc: Chrome could not start" if "--require-mermaid" in args or "broken" in args else None
+
+    monkeypatch.setattr(controller, "_script_failure", export)
+    failure, notes = controller._html_without_drawings("export_html.py", ["--input", "r.md"], "mmdc failed")
+    assert failure is None and calls == [["--no-mermaid", "--input", "r.md"]]
+    assert notes == ["The HTML report shows its Mermaid diagrams as text because drawing them failed: mmdc failed"]
+    # A failure that is not about the diagrams stays a failure.
+    failure, notes = controller._html_without_drawings("export_html.py", ["broken"], "mmdc failed")
+    assert failure == "mmdc: Chrome could not start" and notes == []
 
 
 def test_model_cost_columns_align_for_different_name_and_call_lengths():

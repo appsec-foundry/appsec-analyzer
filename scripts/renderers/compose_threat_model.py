@@ -14468,36 +14468,18 @@ def _lang_class_for_file(file_path: str) -> str:
 
 
 # Per-severity rendering depth knobs for the Story Card. The numbers are
-# tuned for readability: Critical findings get a full case description plus
-# evidence snippet; Low findings get a one-sentence root cause only.
+# tuned for readability: Critical findings get a full case description and the
+# widest code context; Low findings a one-sentence issue and one context line.
 _FINDING_DEPTH: dict[str, dict[str, int]] = {
     "critical": {"snippet_context": 3, "scenario_sentences": 4},
     "high": {"snippet_context": 2, "scenario_sentences": 3},
     "medium": {"snippet_context": 1, "scenario_sentences": 2},
-    "low": {"snippet_context": 0, "scenario_sentences": 1},
+    "low": {"snippet_context": 1, "scenario_sentences": 1},
 }
 
-# CWE classes where a code snippet does NOT add meaningful information beyond
-# the title + scenario. These are configuration / absence findings — the
-# defect is the absence of a control, not a specific buggy line of code, so
-# the snippet would just show benign surrounding lines. Restricting snippets
-# to CWEs where the bug IS the code yields ~30% narrower §8 cells without
-# losing analytical signal. The check is best-effort: when the CWE is
-# missing or not in either list we keep the snippet (legacy behaviour).
-_FINDING_SKIP_SNIPPET_CWES: set[str] = {
-    "CWE-352",  # CSRF — absence of token
-    "CWE-693",  # Protection Mechanism Failure
-    "CWE-1021",  # Restriction of Rendered UI (CSP missing)
-    "CWE-942",  # Permissive CORS — config-class
-    "CWE-922",  # Insecure Storage of Sensitive Information (localStorage)
-    "CWE-602",  # Client-Side Enforcement of Server-Side Security
-    "CWE-200",  # Generic information disclosure (often config / file-serve)
-    "CWE-916",  # Use of Password Hash With Insufficient Computational Effort
-    "CWE-326",  # Inadequate Encryption Strength
-    "CWE-327",  # Use of a Broken or Risky Cryptographic Algorithm
-    "CWE-321",  # Hard-coded Cryptographic Key (snippet redacted anyway)
-    "CWE-400",  # Resource Consumption (DoS configuration)
-}
+# A finding at several locations shows code for at most this many of them; its
+# **Instances** field lists every location (REQ-012, REQ-008).
+_SNIPPET_MAX_LOCATIONS = 3
 
 
 def _first_n_sentences(text: str, n: int) -> str:
@@ -14758,6 +14740,8 @@ def _build_threat_card(
     requirement_catalog: dict[str, dict[str, str]] | None = None,
     evidence_requirements: dict[str, list[str]] | None = None,
     requirement_status: dict[str, str] | None = None,
+    fix_plan: _FixPlan | None = None,
+    fix_views: _FixViews | None = None,
 ) -> str:
     """Build one §8 finding card.
 
@@ -14799,9 +14783,8 @@ def _build_threat_card(
         CWE · OWASP` LABEL form (R-7) — was italic-only `_TH · CWE · OWASP_`
         in R-5. The label keeps the line readable as part of the
         structured form rather than a citation footer.
-      * Code snippets remain CWE-gated (``_FINDING_SKIP_SNIPPET_CWES``)
-        and severity-gated (Critical/High by default; Medium opt-in via
-        ``important_snippet: true``).
+      * Code excerpts appear at every severity when the finding has a source
+        location (REQ-012), for up to ``_SNIPPET_MAX_LOCATIONS`` locations.
       * Title strips the redundant ``(file.ext)`` suffix — the file lives in
         the **Location** row immediately below; repeating it in the title
         is noise.
@@ -15146,14 +15129,9 @@ def _build_threat_card(
                     impact_text += "."
                 impact_line = f"**Impact:** {impact_text}"
 
-    # -- 6. CWE + mitigation links (used by the card's Fix + Classification) --
-    # The card's **Fix:** line is assembled later (plain remediation lead via
-    # `_fix_action_lead` → mitigation link); here we only normalise the CWE and
-    # resolve the mitigation links.
+    # -- 6. CWE (used by the card's Classification and the fallback Fix) ---
     cwe_raw = (t.get("cwe") or "").strip()
     cwe_norm = cwe_raw if cwe_raw.upper().startswith("CWE-") else (f"CWE-{cwe_raw}" if cwe_raw.isdigit() else cwe_raw)
-    mit_ids = t.get("mitigation_ids") or t.get("mitigations") or []
-    mit_links = [ctx.linkify_with_label(mid) for mid in mit_ids[:2]]
 
     # -- 7. Classification (TH-NN · CWE · OWASP) --------------------------
     # R-5 (2026-05 user request): renamed from the legacy italicised
@@ -15206,40 +15184,39 @@ def _build_threat_card(
         # reference citations sit one notch quieter.
         classification_line = "**Classification:** " + " · ".join(refs_parts)
 
-    # -- 8. Code snippet — collapsed in <details> -------------------------
-    # Severity-tier policy (post-2026-05):
-    #   Critical / High   → snippet on (subject to CWE skip-list)
-    #   Medium            → snippet only when YAML opts in via
-    #                       `important_snippet: true` — most Medium findings
-    #                       are configuration / boundary issues where 3-5
-    #                       lines of surrounding code add noise, not signal
-    #   Low               → snippet off (already gated by snippet_context=0)
-    important_snippet = bool(t.get("important_snippet"))
-    snippet_severity_ok = sev in ("critical", "high") or important_snippet
-    snippet_relevant = (
-        depth["snippet_context"] > 0
-        and bool(ev_file)
-        and bool(ev_line)
-        and bool(repo_root)
-        and cwe_norm.upper() not in _FINDING_SKIP_SNIPPET_CWES
-        and snippet_severity_ok
-    )
-    # Card layout: the evidence proof renders as a normal fenced code block
-    # (a few lines, not a <details> fold — see threatdemo.md). No table-cell
-    # `&#10;` encoding is needed since a card is a markdown block, not a cell.
-    snippet_block = ""
-    if snippet_relevant:
-        snippet_text = _read_evidence_snippet(repo_root, ev_file, ev_line, depth["snippet_context"])
-        if snippet_text:
-            lang = (_lang_class_for_file(ev_file) or "").replace("language-", "")
-            # Same window start as _read_evidence_snippet.
-            first_line = max(1, ev_line - depth["snippet_context"])
-            numbered = _number_snippet_lines(snippet_text, first_line, ev_line)
-            # A single-location card names `file:line` in its Location field; a
-            # consolidated card does not, so its block carries the file as a
-            # caption line (no comment syntax — it is not valid in every language).
-            caption = f"{ev_file}\n" if len(_distinct_instance_locations(t)) > 1 else ""
-            snippet_block = f"```{lang}\n{caption}{numbered}\n```"
+    # -- 8. Code excerpt ----------------------------------------------------
+    # REQ-012: every finding with a source location shows its affected lines,
+    # at every severity, with line numbers and the flagged line marked. A
+    # finding at several locations shows up to _SNIPPET_MAX_LOCATIONS of them;
+    # its **Instances** field lists every location. Context lines grow with
+    # severity. Secrets are masked report-wide before the Markdown is written.
+    # Card layout: a normal fenced code block (a few lines, not a <details>
+    # fold — see threatdemo.md).
+    _instance_pairs = _distinct_instance_locations(t)
+    if len(_instance_pairs) > 1:
+        snippet_sites = [(file, line) for file, line, _severity in _instance_pairs if line]
+    else:
+        snippet_sites = [(ev_file, ev_line)] if ev_file and isinstance(ev_line, int) else []
+    # A proposed change shows its lines itself, so their excerpt is left out.
+    proposal_fields, proposal_lines = _proposed_fix_fields(t)
+    snippet_sites = [site for site in snippet_sites if site not in proposal_lines]
+    context = depth["snippet_context"]
+    snippet_parts: list[str] = []
+    for site_file, site_line in snippet_sites:
+        if len(snippet_parts) >= _SNIPPET_MAX_LOCATIONS:
+            break
+        snippet_text = _read_evidence_snippet(repo_root, site_file, site_line, context)
+        if not snippet_text:
+            continue
+        lang = (_lang_class_for_file(site_file) or "").replace("language-", "")
+        # Same window start as _read_evidence_snippet.
+        numbered = _number_snippet_lines(snippet_text, max(1, site_line - context), site_line)
+        # A single-location card names `file:line` in its Location field; a
+        # consolidated card does not, so each block carries its file as a
+        # caption line (no comment syntax — it is not valid in every language).
+        caption = f"{site_file}\n" if len(_instance_pairs) > 1 else ""
+        snippet_parts.append(f"```{lang}\n{caption}{numbered}\n```")
+    snippet_block = "\n\n".join(snippet_parts)
 
     # ---- Assemble the card (threatdemo.md layout) -----------------------
     # Fixed field order, every card identical:
@@ -15279,7 +15256,6 @@ def _build_threat_card(
     # A consolidated finding has no canonical representative location. Its
     # Instances row below is the complete location evidence; naming the first
     # evidence hit here duplicates and over-emphasises it.
-    _instance_pairs = _distinct_instance_locations(t)
     if len(_instance_pairs) > 1:
         loc_part = f"Multiple locations ({len(_instance_pairs)})"
     else:
@@ -15300,6 +15276,12 @@ def _build_threat_card(
         _wtitle = re.sub(r"\s+(safeguards|is not consistently enforced).*$", "", _wtitle).strip()
         _wlabel = f" — {_wtitle}" if _wtitle else ""
         weakness_card = f"**Weakness:** [{_wid}](#{_wid.lower()}){_wlabel}"
+        if _wid in _folded_weaknesses(ctx):
+            # This finding is the weakness's only one, so the weakness stands
+            # here instead of in §7 and links to it land on this card.
+            _lasting = (_wk.get("structural_recommendation") or "").strip().rstrip(".")
+            _lasting = f" Lasting fix: {_lasting[0].upper()}{_lasting[1:]}." if _lasting else ""
+            weakness_card = f'**Weakness:** <a id="{_wid.lower()}"></a>{_wid}{_wlabel.rstrip(".")}.{_lasting}'
 
     boundary_card = ""
     refs = [ref for ref in t.get("boundary_refs") or [] if isinstance(ref, dict)]
@@ -15382,15 +15364,15 @@ def _build_threat_card(
             # Grouped by file ("`a.ts`: 11, 18"). No per-instance severity
             # dots: the card's severity glyph is the finding's, and a second
             # set of the same glyphs without a legend misreads as findings.
-            _cap = 8
+            # Every location is listed (REQ-008): the code excerpts above show
+            # only the first few.
             _by_file: dict[str, list[str]] = {}
-            for file, line, _severity in _instance_pairs[:_cap]:
+            for file, line, _severity in _instance_pairs:
                 _lines = _by_file.setdefault(file, [])
                 if line and str(line) not in _lines:
                     _lines.append(str(line))
             _shown = [f"`{file}`: {', '.join(lns)}" if lns else f"`{file}`" for file, lns in _by_file.items()]
-            _tail = f" … (+{len(_instance_pairs) - _cap} more)" if len(_instance_pairs) > _cap else ""
-            instances_card = f"**Instances ({len(_instance_pairs)}):** " + "; ".join(_shown) + _tail
+            instances_card = f"**Instances ({len(_instance_pairs)}):** " + "; ".join(_shown)
 
     # Root cause — Option 3 (2026-07-13): the attack-class taxonomy description
     # is TIER-GENERIC — the identical sentence repeats across every finding of a
@@ -15432,19 +15414,20 @@ def _build_threat_card(
     # remains. Operator-authored ``evidence_summary`` is intentional content and
     # is preserved even with a snippet; findings without a snippet keep whatever
     # prose they have, since it is then the only evidence text.
-    if ev_prose and (not snippet_block or evidence_summary_explicit):
+    if ev_prose and (not (snippet_block or proposal_lines) or evidence_summary_explicit):
         ev_parts.append(ev_prose)
     evidence_card = ("**Evidence:** " + " — ".join(ev_parts)) if ev_parts else ""
 
-    # Fix — remediation in a few plain words, then the mitigation link(s).
-    _lead_raw = _fix_action_lead(cwe_norm)
-    lead = _codify_inline_identifiers(_lead_raw) if _lead_raw else ""
-    if mit_links:
-        fix_card = "**Fix:** " + (f"{lead} → " if lead else "") + " · ".join(mit_links)
-    elif lead:
-        fix_card = f"**Fix:** {lead} → _not yet mapped ([§10](#10-mitigation-register))_"
-    else:
-        fix_card = "**Fix:** _no mitigation mapped — see [§10](#10-mitigation-register)_"
+    # Fix (REQ-012) — the mitigation with its steps and check stands here, once,
+    # on the first card that names it; §10 only indexes it. A review task is
+    # shown as **Check first** near the top of the card.
+    check_first_fields, fix_fields = _card_fix_fields(
+        ctx,
+        t,
+        fix_plan if fix_plan is not None else _fix_plan(ctx),
+        fix_views if fix_views is not None else _fix_views(ctx),
+        cwe_norm,
+    )
 
     # Classification — category + external CWE/OWASP links + optional
     # walkthrough tail (classification_line already carries the linked refs).
@@ -15518,6 +15501,7 @@ def _build_threat_card(
     if verification_card := _verification_card(t):
         fields.append(verification_card)
     fields.append(_reliability_card(t))
+    fields.extend(check_first_fields)
     if violated_card:
         fields.append(violated_card)
     if weakness_card:
@@ -15534,8 +15518,8 @@ def _build_threat_card(
         fields.append(evidence_card)
     if snippet_block:
         fields.append(snippet_block)
-    if fix_card:
-        fields.append(fix_card)
+    fields.extend(proposal_fields)
+    fields.extend(fix_fields)
     if classification_card:
         fields.append(classification_card)
     return f"{anchors}\n{heading}\n\n" + "\n\n".join(fields)
@@ -17219,6 +17203,42 @@ def _get_weakness_antipatterns(ctx: RenderContext) -> dict[str, list[dict]]:
     return cached
 
 
+def _folded_weaknesses(ctx: RenderContext) -> dict[str, str]:
+    """Weaknesses that stand on the card of their only finding, not in §7.
+
+    REQ-012: a weakness block that names one finding repeats that finding's
+    card. Such a weakness folds into the card's **Weakness** field, which then
+    carries its `w-nnn` anchor and lasting fix, when the block would show
+    nothing else: an implementation weakness with exactly one finding, no
+    anti-pattern, and no architecture evidence, whose finding has a card that
+    names this weakness. Maps weakness ID to the finding key.
+    """
+    cached = getattr(ctx, "_folded_weaknesses", None)
+    if cached is not None:
+        return cached
+    carded = {_threat_key(t.get("t_id") or t.get("id")) for t in _register_card_order(_register_threats(ctx))}
+    owners = _get_finding_weakness_map(ctx)
+    antipatterns = _get_weakness_antipatterns(ctx)
+    cached = {}
+    for w in ctx.yaml_data.get("weaknesses") or []:
+        wid = str(w.get("id") or "").strip()
+        backing = w.get("observable_backing") or {}
+        fids = _weakness_finding_ids(w)
+        if not wid or (w.get("kind") or "").strip().lower() == "design" or len(fids) != 1:
+            continue
+        if backing.get("absent_control_signal") or antipatterns.get(wid):
+            continue
+        # A practice site without a finding ID shows only in the §7 block.
+        if any(not (isinstance(p, dict) and p.get("id")) for p in backing.get("practice_evidence") or []):
+            continue
+        key = _threat_key(fids[0])
+        owner = owners.get(fids[0]) or owners.get(key) or {}
+        if key in carded and str(owner.get("id") or "").strip() == wid:
+            cached[wid] = key
+    ctx._folded_weaknesses = cached
+    return cached
+
+
 def _render_systemic_weaknesses(ctx: RenderContext) -> str:
     """Render the Weakness Register (2026-07-14 redesign): a bullet index
     followed by one card per systemic root-cause weakness, structured like the
@@ -17243,7 +17263,9 @@ def _render_systemic_weaknesses(ctx: RenderContext) -> str:
             w.get("id") or "",
         )
 
-    ordered = sorted(weaknesses, key=_sort_key)
+    # A weakness with a single finding stands on that finding's card (REQ-012).
+    folded = _folded_weaknesses(ctx)
+    ordered = [w for w in sorted(weaknesses, key=_sort_key) if str(w.get("id") or "").strip() not in folded]
     cmap = _component_slug_to_cnn_map(ctx)
     ftitles = _weakness_finding_title_map(ctx)
 
@@ -17285,7 +17307,15 @@ def _render_systemic_weaknesses(ctx: RenderContext) -> str:
         meta = f"{basis} · {nf} finding{'s' if nf != 1 else ''} · {nc} component{'s' if nc != 1 else ''}"
         lead = f"{sev_disp} · " if sev_disp else ""
         out.append(f"- {lead}[{wid}](#{wid.lower()}) — {title} · {meta}")
-    out.append("")
+    if ordered:
+        out.append("")
+    if folded:
+        refs = ", ".join(
+            f"[{wid}](#{wid.lower()}) ({ctx.linkify_with_label(key, compact=True)})"
+            for wid, key in sorted(folded.items())
+        )
+        out.append(f"Weaknesses with one finding stand on that finding's card: {refs}.")
+        out.append("")
 
     # -- Per-weakness cards ------------------------------------------------------
     fmap = _get_finding_mitigation_map(ctx)
@@ -17399,25 +17429,8 @@ def _render_systemic_weaknesses(ctx: RenderContext) -> str:
     return "\n".join(out).rstrip() + "\n"
 
 
-def _render_threat_register(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
-    """Render §8 Findings Register in the canonical 8.A/B/C/D layout.
-
-    Structure:
-      * Header: Risk Distribution + STRIDE Coverage + Category Distribution
-      * 8.A Categories at a glance      — category-level summary table
-      * 8.B Critical Categories (N)     — per-TH sub-sections with findings
-      * 8.C High Categories (N)
-      * 8.D Medium Categories (N)
-      * 8.E Low Categories (N)          — only when non-empty
-      * 8.F Compound Attack Chains      — from LLM fragment (conditional)
-      * 8.G Architectural Findings      — from LLM fragment (conditional)
-
-    The four severity tiers used to share a single ``8.B`` label, which
-    produced duplicate-anchor headings (``#8b-critical-categories`` /
-    ``#8b-high-categories`` / …) — the right-side TOC outlines could only
-    distinguish them by suffix. Each tier now gets its own letter (B–E)
-    and a unique anchor.
-    """
+def _register_threats(ctx: RenderContext) -> list[dict]:
+    """The threats §8 counts and shows as cards, refuted ones included."""
     threats = ctx.yaml_data.get("threats") or []
     # Issue 3 (2026-05-28 follow-up): drop self-declared duplicate
     # threats whose scenario explicitly cross-references another
@@ -17450,7 +17463,46 @@ def _render_threat_register(ctx: RenderContext, env: jinja2.Environment, section
     # coverage-gap section. Filter them out here so the §8 count and index
     # reflect only real, evidence-backed findings.
     _COVERAGE_GAP_SOURCES = {"coverage-gap", "architectural-anti-pattern"}
-    threats = [t for t in threats if t.get("source") not in _COVERAGE_GAP_SOURCES]
+    return [t for t in threats if t.get("source") not in _COVERAGE_GAP_SOURCES]
+
+
+_REGISTER_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+# Within a severity tier, scan dirtier paths first.
+_REGISTER_VEKTOR_ORDER = {"repo-read": 0, "internet-anon": 1, "internet-user": 2, "victim-required": 3}
+
+
+def _register_card_order(threats: list[dict]) -> list[dict]:
+    """The §8 card order: severity, then attack vektor, then ID; refuted findings have no card."""
+    return sorted(
+        (threat for threat in threats if not _finding_state.is_refuted(threat)),
+        key=lambda t: (
+            _REGISTER_SEVERITY_RANK.get((t.get("risk") or t.get("severity") or "").lower(), 99),
+            _REGISTER_VEKTOR_ORDER.get((t.get("vektor") or "").strip().lower(), 99),
+            t.get("t_id") or t.get("id") or "",
+        ),
+    )
+
+
+def _render_threat_register(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
+    """Render §8 Findings Register in the canonical 8.A/B/C/D layout.
+
+    Structure:
+      * Header: Risk Distribution + STRIDE Coverage + Category Distribution
+      * 8.A Categories at a glance      — category-level summary table
+      * 8.B Critical Categories (N)     — per-TH sub-sections with findings
+      * 8.C High Categories (N)
+      * 8.D Medium Categories (N)
+      * 8.E Low Categories (N)          — only when non-empty
+      * 8.F Compound Attack Chains      — from LLM fragment (conditional)
+      * 8.G Architectural Findings      — from LLM fragment (conditional)
+
+    The four severity tiers used to share a single ``8.B`` label, which
+    produced duplicate-anchor headings (``#8b-critical-categories`` /
+    ``#8b-high-categories`` / …) — the right-side TOC outlines could only
+    distinguish them by suffix. Each tier now gets its own letter (B–E)
+    and a unique anchor.
+    """
+    threats = _register_threats(ctx)
     # Weakness-Register redesign (2026-07-14, Phase 1): practice-tier findings are
     # now FIRST-CLASS §8 cards, not suppressed. They previously were dropped here
     # ("never three peers") while still being referenced by F-NNN across
@@ -17554,10 +17606,12 @@ def _render_threat_register(ctx: RenderContext, env: jinja2.Environment, section
         "Findings are grouped by severity (Critical → High → Medium → Low); "
         "within a tier they are ordered by attack vektor (Repo-Read → "
         "Internet-Anon → Internet-User → Victim-Required). Every finding card "
-        "shows **Severity · Component · Location**, **Issue**, **Fix**, and "
-        "**Classification** (with external CWE / OWASP links). **Evidence**, "
-        "**Root cause**, violated requirements, the weakness, and the trust "
-        "boundary gap appear when they apply."
+        "shows **Severity · Component · Location**, **Reliability**, **Issue**, "
+        "**Fix**, and **Classification** (with external CWE / OWASP links). The "
+        "fix carries its priority, effort, steps, and a **Check**; a fix for "
+        "several findings stands on the first of their cards. **Check first**, "
+        "**Evidence**, **Root cause**, violated requirements, the weakness, and "
+        "the trust boundary gap appear when they apply."
     )
     lines.append("")
     # Risk Distribution: always show Critical/High/Medium/Low; show Info
@@ -17664,16 +17718,10 @@ def _render_threat_register(ctx: RenderContext, env: jinja2.Environment, section
     #   Evidence (+ fenced snippet) → Fix → Classification (external CWE/OWASP).
     attack_tax = _load_attack_class_taxonomy()
 
-    # Vektor sort key — within a severity tier, scan dirtier paths first.
-    vektor_order = {"repo-read": 0, "internet-anon": 1, "internet-user": 2, "victim-required": 3}
-    all_threats_sorted = sorted(
-        (threat for threat in threats if not _finding_state.is_refuted(threat)),
-        key=lambda t: (
-            sev_rank.get((t.get("risk") or t.get("severity") or "").lower(), 99),
-            vektor_order.get((t.get("vektor") or "").strip().lower(), 99),
-            t.get("t_id") or t.get("id") or "",
-        ),
-    )
+    all_threats_sorted = _register_card_order(threats)
+    # Which card shows which fix in full (REQ-012), resolved once for all cards.
+    fix_plan = _fix_plan(ctx)
+    fix_views = _fix_views(ctx)
 
     # Carried-forward footnote condition — detected up front so the footnote
     # below renders once. (The raw-Critical and evidence-drift footnotes were
@@ -17723,6 +17771,8 @@ def _render_threat_register(ctx: RenderContext, env: jinja2.Environment, section
                     requirement_catalog=_card_req_catalog,
                     evidence_requirements=_card_ev_reqs,
                     requirement_status=_card_req_status,
+                    fix_plan=fix_plan,
+                    fix_views=fix_views,
                 )
             )
             lines.append("")
@@ -17964,527 +18014,803 @@ def _render_abuse_cases(ctx: RenderContext, env: jinja2.Environment, section: di
     return md.rstrip() + "\n"
 
 
+# ---------------------------------------------------------------------------
+# Fixes (REQ-012): each mitigation's guidance stands once, on the card of its
+# finding. §10 is the priority index that links to those cards.
+# ---------------------------------------------------------------------------
+
+# Mitigation kinds that ask for a decision instead of a code change.
+_NON_FIX_KINDS = frozenset({"review", "investigate", "accept_risk"})
+_MITIGATION_PRIORITY_LABELS = {
+    "P1": "P1 — Immediate",
+    "P2": "P2 — This Sprint",
+    "P3": "P3 — Next Quarter",
+    "P4": "P4 — Backlog",
+}
+# The orchestrator sometimes writes a severity word instead of a P-value.
+_SEVERITY_TO_PRIORITY = {"critical": "P1", "high": "P2", "medium": "P3", "low": "P4"}
+_PRIORITY_ORDER = {"P1": 0, "P2": 1, "P3": 2, "P4": 3}
+
+
+def _mitigation_id(m: dict) -> str:
+    return str(m.get("m_id") or m.get("id") or "").strip()
+
+
+def _mitigation_priority(m: dict) -> str:
+    raw = str(m.get("priority") or "").strip()
+    return _SEVERITY_TO_PRIORITY.get(raw.lower()) or raw
+
+
+def _threat_key(ref: object) -> str:
+    """Upper-case finding key in the YAML's ``T-NNN`` form; ``F-NNN`` maps to it."""
+    key = str(ref or "").strip().upper()
+    match = re.fullmatch(r"F-(\d+)", key)
+    return f"T-{match.group(1)}" if match else key
+
+
+@dataclass
+class _FixViews:
+    """Requirement views and the threat index that fix guidance reads, resolved once per section."""
+
+    requirements: bool
+    known_ids: dict[str, str]
+    status: dict[str, str]
+    blueprints: dict[str, str]
+    blueprint_sections: dict[str, Any]
+    catalog: dict[str, dict[str, str]]
+    evidence_requirements: dict[str, list[str]]
+    threats_by_id: dict[str, dict]
+
+
+def _fix_views(ctx: RenderContext) -> _FixViews:
+    # Gated on check_requirements so default runs read no catalog.
+    on = bool(ctx.eval_context.get("check_requirements"))
+    return _FixViews(
+        requirements=on,
+        known_ids=_known_requirement_ids(ctx) if on else {},
+        status=_requirements_status_map(ctx) if on else {},
+        blueprints=_requirement_blueprints(ctx) if on else {},
+        blueprint_sections=_requirement_blueprint_sections(ctx) if on else {},
+        catalog=_requirement_catalog_entries(ctx) if on else {},
+        evidence_requirements=_findings_evidence_requirements_map(ctx) if on else {},
+        threats_by_id={
+            (t.get("t_id") or t.get("id") or "").strip().upper(): t for t in (ctx.yaml_data.get("threats") or [])
+        },
+    )
+
+
+@dataclass
+class _FixPlan:
+    """Which finding card shows which mitigation.
+
+    ``by_finding`` maps a finding key to the mitigations its card names, most
+    urgent first. ``homes`` maps a mitigation to the first card in §8 order
+    that names it: that card shows the guidance in full and carries the
+    ``m-nnn`` anchor every other section links to. ``findings_of`` lists, per
+    mitigation, every card that names it, in §8 order.
+    """
+
+    by_finding: dict[str, list[dict]]
+    homes: dict[str, str]
+    findings_of: dict[str, list[str]]
+
+
+def _fix_plan(ctx: RenderContext) -> _FixPlan:
+    mitigations = [m for m in (ctx.yaml_data.get("mitigations") or []) if isinstance(m, dict) and _mitigation_id(m)]
+    by_id = {_mitigation_id(m): m for m in mitigations}
+    # Links run both ways: a finding names its mitigations, a mitigation its findings.
+    reverse: dict[str, list[str]] = {}
+    for m in mitigations:
+        for ref in m.get("addresses") or m.get("threat_ids") or []:
+            reverse.setdefault(_threat_key(ref), []).append(_mitigation_id(m))
+    plan = _FixPlan({}, {}, {})
+    for t in _register_card_order(_register_threats(ctx)):
+        key = _threat_key(t.get("t_id") or t.get("id"))
+        named = [str(i).strip() for i in (t.get("mitigation_ids") or t.get("mitigations") or []) if isinstance(i, str)]
+        shown: list[dict] = []
+        for mid in [*named, *reverse.get(key, [])]:
+            if mid in by_id and by_id[mid] not in shown:
+                shown.append(by_id[mid])
+        shown.sort(key=lambda m: (_PRIORITY_ORDER.get(_mitigation_priority(m), 9), _mitigation_id(m)))
+        plan.by_finding[key] = shown
+        for m in shown:
+            plan.homes.setdefault(_mitigation_id(m), key)
+            plan.findings_of.setdefault(_mitigation_id(m), []).append(key)
+    return plan
+
+
+def _mitigation_entry_lines(
+    ctx: RenderContext,
+    m: dict,
+    sub_label: str,
+    views: _FixViews,
+    *,
+    card: bool = False,
+    bold: bool = True,
+) -> list[str]:
+    """Lines of one mitigation: a full §10 block, or with `card` its guidance on a finding card.
+
+    The register block carries the heading, Addresses, Weaknesses addressed,
+    Prevents CWEs, Requirements at stake, and the Priority line. A card already
+    shows those through its own fields, so card mode keeps only Why, the steps,
+    an example, the check, Blueprint, and Reference. With `bold` False the field
+    labels are italic, for a second fix on the same card.
+    """
+    lines: list[str] = []
+
+    def _label(name: str) -> str:
+        return f"**{name}:**" if bold else f"_{name}:_"
+
+    _req_enabled = views.requirements
+    _known_req_ids = views.known_ids
+    _req_status_map = views.status
+    _req_blueprints = views.blueprints
+    _req_bp_sections = views.blueprint_sections
+    _req_catalog = views.catalog
+    _ev_reqs = views.evidence_requirements
+    _threats_by_id = views.threats_by_id
+
+    mid = m.get("m_id") or m.get("id") or "-"
+    title = (m.get("title") or m.get("mitigation_title") or "(untitled)").strip()
+    if not card:
+        lines.append(f'<a id="{mid.lower()}"></a>')
+        lines.append(f"#### {mid} — {_escape_heading_placeholders(_clamp_heading_title(mid, title))}")
+        lines.append("")
+
+    # Addresses as a bulleted list of linkified refs (reference layout).
+    # M3.13 — each bullet is prefixed by the addressed FINDING's
+    # severity emoji so per-finding severity is visible at the
+    # point of reference; the mitigation block itself no longer
+    # carries a standalone `**Severity:**` line further down.
+    addressed = m.get("addresses") or m.get("threat_ids") or []
+    # A card names its own finding and weakness; the register block lists them.
+    if addressed and not card:
+        lines.append("**Addresses:**")
+        lines.append("")
+        for ref in addressed:
+            # linkify_with_label already prepends the effective-severity
+            # criticality dot for finding refs — emitting a manual badge
+            # here too would double it (and risk a raw-vs-effective
+            # mismatch). Single source of truth: linkify_with_label.
+            lines.append(f"- {ctx.linkify_with_label(ref)}")
+        lines.append("")
+        # Weaknesses these findings roll up to (2026-07-14): a mitigation
+        # that fixes findings also addresses the systemic weakness(es)
+        # behind them, so it links up to the §6 Weakness Register.
+        _fw = _get_finding_weakness_map(ctx)
+        _wids: list[str] = []
+        for ref in addressed:
+            _w = _fw.get((str(ref) or "").strip().upper())
+            if _w and _w.get("id") and _w["id"] not in _wids:
+                _wids.append(_w["id"])
+        if _wids:
+            _wl = ", ".join(f"[{wid}](#{wid.lower()})" for wid in _wids)
+            lines.append(f"**Weaknesses addressed:** {_wl}")
+            lines.append("")
+
+    # Prevents CWEs — prefer explicit field; else derive from addressed findings.
+    # Auto-derived CWEs are SUPPRESSED when the rest of the mitigation
+    # block is sparse (no how_code/code_example/steps/verification). In
+    # that case the CWE list dominates a block that has nothing else
+    # actionable and reads as filler. An EXPLICIT prevents_cwes/cwes
+    # field is always rendered (the author wanted it).
+    explicit_cwes = m.get("prevents_cwes") or m.get("cwes") or []
+    cwes = list(explicit_cwes)
+    if not cwes and addressed:
+        derived: list[str] = []
+        seen_cwe: set[str] = set()
+        threats_idx = {(t.get("t_id") or t.get("id") or "").upper(): t for t in (ctx.yaml_data.get("threats") or [])}
+        for ref in addressed:
+            tt = threats_idx.get((ref or "").strip().upper()) or {}
+            c = (tt.get("cwe") or "").strip()
+            if c and c not in seen_cwe:
+                derived.append(c)
+                seen_cwe.add(c)
+        # Only render auto-derived CWEs when actionable content
+        # (how_code / code_example / steps / verification) is also
+        # present. Otherwise this block becomes the entire mitigation
+        # body and the reader cannot tell that real content is missing.
+        has_actionable = bool(
+            m.get("how_code")
+            or m.get("code_example")
+            or (isinstance(m.get("steps"), list) and m.get("steps"))
+            or (m.get("verification") or "").strip()
+        )
+        if has_actionable:
+            cwes = derived
+    if cwes and not card:
+        # Render as a bullet list so the CWE name (if known) can be
+        # appended — matches the reference threat model layout.
+        _CWE_NAMES = {
+            "CWE-89": "SQL Injection",
+            "CWE-79": "Cross-site Scripting",
+            "CWE-94": "Code Injection",
+            "CWE-611": "XML External Entity (XXE)",
+            "CWE-798": "Use of Hard-coded Credentials",
+            "CWE-321": "Use of Hard-coded Cryptographic Key",
+            "CWE-327": "Use of a Broken or Risky Cryptographic Algorithm",
+            "CWE-347": "Improper Verification of Cryptographic Signature",
+            "CWE-307": "Improper Restriction of Excessive Authentication Attempts",
+            "CWE-918": "Server-Side Request Forgery (SSRF)",
+            "CWE-352": "Cross-Site Request Forgery (CSRF)",
+            "CWE-862": "Missing Authorization",
+            "CWE-284": "Improper Access Control",
+            "CWE-639": "Authorization Bypass Through User-Controlled Key (IDOR)",
+            "CWE-434": "Unrestricted Upload of File with Dangerous Type",
+            "CWE-640": "Weak Password Recovery Mechanism",
+            "CWE-922": "Insecure Storage of Sensitive Information",
+            "CWE-943": "Special-Element Injection in Data Query",
+            "CWE-200": "Exposure of Sensitive Information",
+            "CWE-778": "Insufficient Logging",
+            "CWE-400": "Uncontrolled Resource Consumption",
+            "CWE-1104": "Use of Unmaintained Third-Party Components",
+            "CWE-346": "Origin Validation Error",
+        }
+        lines.append("**Prevents CWEs:**")
+        lines.append("")
+        for c in cwes:
+            key = c if c.upper().startswith("CWE-") else f"CWE-{c}"
+            num = key.split("-", 1)[-1]
+            nm = _CWE_NAMES.get(key.upper(), "")
+            # M3.13 — em-dash separator (was hyphen) for consistency
+            # with the rest of the report's id-to-label convention.
+            suffix = f" — {nm}" if nm else ""
+            lines.append(f"- [{key}](https://cwe.mitre.org/data/definitions/{num}.html){suffix}")
+        lines.append("")
+
+    # Requirements at stake + the blueprint pointer — only when
+    # requirements are loaded. mitigations[] carries neither field, so
+    # both are derived from the addressed threats here. The
+    # requirements list sits after Prevents CWEs; the blueprint is
+    # emitted further down, with the references.
+    # Set when a blueprint applies; emitted with the references below.
+    _blueprint_ref = ""
+    if _req_enabled:
+        _addr = m.get("addresses") or m.get("threat_ids") or []
+        _fulfilled: list[str] = []
+        _bp_cell = ""
+        _rids = mitigation_requirement_ids(m, _threats_by_id, _known_req_ids, _ev_reqs)
+        for _tid in _addr:
+            _tt = _threats_by_id.get((_tid or "").strip().upper()) or {}
+            if not _bp_cell:
+                _rem = _tt.get("remediation") if isinstance(_tt.get("remediation"), dict) else {}
+                _bp_cell = _format_blueprint_cell(_rem.get("blueprint")) if _rem else ""
+        for _rid in _rids:
+            if _requirement_is_traceable_violation(_rid, _req_status_map) and _rid not in _fulfilled:
+                _fulfilled.append(_rid)
+        if not _bp_cell:
+            for _rid in _fulfilled:
+                if _req_blueprints.get(_rid):
+                    _bp_cell = _req_blueprints[_rid]
+                    break
+        # A card shows these as its finding's **Violates:** line.
+        if _fulfilled and not card:
+            # NOT "Fulfills Requirements". The set is inherited whole
+            # from the addressed threats' `violated_requirements`
+            # (build_threat_model_yaml.annotate_requirements_and_blueprints),
+            # and nothing checks that THIS mitigation closes each entry.
+            # Sound as the requirements the finding puts at stake;
+            # unsound as a fulfilment claim. With one requirement the
+            # two readings coincide, but where a threat breaks several,
+            # a single fix rarely closes them all — juice-shop
+            # 2026-08-28 asserted that moving a key into a secret store
+            # fulfilled a resource-server token-validation requirement.
+            # Narrowing per mitigation needs a judgement no code here
+            # makes, so state what the data supports.
+            lines.append("**Requirements at stake:**")
+            lines.append("")
+            for _rid in _fulfilled:
+                _rmeta = _req_catalog.get(_rid) or {}
+                _lbl = _format_requirement_link(_rid, _known_req_ids)
+                if _rmeta.get("priority"):
+                    _lbl += f" ({_rmeta['priority']})"
+                _rtxt = _shorten_requirement_title(_rmeta.get("text", ""))
+                lines.append(f"- {_lbl} — {_rtxt}" if _rtxt else f"- {_lbl}")
+            lines.append("")
+
+        # What the organisation prescribes for those requirements — not
+        # just a pointer to where it is written. The blueprint is picked
+        # by fit to this mitigation, not by which fulfilled requirement
+        # the list happens to start with: an allowlist-the-request-body
+        # fix must surface the catalog's unexpected-field section, not
+        # an authorization one that shares a requirement with it.
+        _rank_ctx = requirements_trace.RankContext(
+            primary=str(m.get("title") or ""),
+            # The scenario carries the concrete wording the title
+            # abbreviates ("resource", "ownership"), which is what
+            # separates a resource-level from a method-level section.
+            secondary=" ".join(
+                f"{_at.get('title') or ''} {_at.get('scenario') or ''}"
+                for _at in (_threats_by_id.get((_a or "").strip().upper()) or {} for _a in _addr)
+            ),
+        )
+        # The blueprint belongs with the references, not above the fix.
+        # It used to render as its own block of catalog excerpts topped
+        # by "where the implementation steps below differ, this
+        # blueprint governs" — a precedence claim the selection cannot
+        # support. `select_blueprint` ranks by content-word overlap
+        # against the mitigation title, and `is_grounded` is satisfied
+        # by ONE shared word, so the claim was made on 34 of 37
+        # mitigations in the juice-shop 2026-08-28 run while only 7
+        # carried a blueprint the analyst had actually chosen. The other
+        # 30 were compose-time guesses: a CI action-pinning fix was told
+        # that a browser Subresource-Integrity section governed it.
+        #
+        # The analyst already receives `blueprint_guidance` in its
+        # requirement context and is instructed to write the steps
+        # against it (data/stride-analysis-policy.md), so the
+        # prescription reaches the reader through `**How:**`, expressed
+        # against this codebase. What is left for the report is the
+        # pointer — placed before the general reference so the
+        # organisation's own guidance is the first link offered.
+        _bp = requirements_trace.select_blueprint(_req_bp_sections, _fulfilled, _rank_ctx)
+        if _bp is not None:
+            _head = f"[{_bp.blueprint_id}]({_bp.blueprint_url})" if _bp.blueprint_url else f"`{_bp.blueprint_id}`"
+            if _bp.blueprint_title:
+                _head += f" — {_bp.blueprint_title}"
+            # Name the matched sections and link each to its OWN page.
+            # A blueprint routinely cites several sources — 36 of the 68
+            # sections in the juice-shop catalog resolve somewhere other
+            # than the blueprint's own URL — so dropping the section link
+            # sends the reader to the wrong page for half of them. The
+            # section CONTENT stays out: it is what the analyst already
+            # worked into `**How:**`, and repeating it here is what made
+            # this a competing instruction block.
+            _secs = [
+                f"[{_sec.title}]({_sec.url})" if _sec.url else f"{_sec.title}"
+                for _sec in _bp.sections[:_BLUEPRINT_MAX_SECTIONS]
+                if _sec.title
+            ]
+            if _secs:
+                _head += " · " + " · ".join(_secs)
+            _by = ", ".join(_format_requirement_link(_r, _known_req_ids) for _r in _bp.requirement_ids)
+            _blueprint_ref = f"{_head} (for {_by})" if _by else _head
+        elif _bp_cell:
+            _blueprint_ref = _bp_cell
+
+    # M3.13 — consolidate Priority + Effort + File on ONE line.
+    # The standalone Severity row is REMOVED (severity is now shown
+    # per-finding in the Addresses bullets above). File location
+    # comes from the same resolution chain that previously produced
+    # the German "Datei:" line — surfaced inline here.
+    meta_parts: list[str] = [f"**Priority:** {sub_label}"]
+    meta_parts.append(f"**Effort:** {m.get('effort', 'Medium')}")
+    # Resolve file label inline (same resolution chain as below).
+    _how_for_loc_inline = (m.get("how") or "").strip()
+    file_line_inline = ""
+    _expl = (m.get("file") or m.get("location") or "").strip()
+    if _expl:
+        file_line_inline = _expl
+    elif _how_for_loc_inline:
+        _fl_re_inline = re.compile(r"`?([\w./\-]+\.[a-zA-Z0-9]{1,6}:\d+)`?")
+        _fmi = _fl_re_inline.search(_how_for_loc_inline)
+        if _fmi:
+            file_line_inline = _fmi.group(1)
+    if not file_line_inline and addressed:
+        _t_idx = {(t.get("t_id") or t.get("id") or "").upper(): t for t in (ctx.yaml_data.get("threats") or [])}
+        _first = _t_idx.get((addressed[0] or "").strip().upper()) or {}
+        _ev = _first.get("evidence") or []
+        if isinstance(_ev, dict):
+            _ev = [_ev]
+        if _ev and isinstance(_ev[0], dict):
+            _f = (_ev[0].get("file") or "").strip()
+            _ln = _ev[0].get("line")
+            if _f and _ln is not None:
+                file_line_inline = f"{_f}:{_ln}"
+            elif _f:
+                file_line_inline = _f
+    if file_line_inline:
+        meta_parts.append(f"**File:** `{file_line_inline}`")
+    # A card carries priority and effort on its **Fix:** line.
+    if not card:
+        lines.append(" · ".join(meta_parts))
+        lines.append("")
+
+    # M3.13 — the legacy standalone `**Datei:**` line was removed:
+    # the File reference is now inline in the meta line above
+    # ("**Priority:** P1 — Immediate · **Effort:** Low · **File:**
+    # `routes/login.ts:34`"). Keeping both produced redundant
+    # repetition of the same path.
+
+    # Why / How / Verification are emitted ONLY when the yaml
+    # carries authored content. Earlier versions of this renderer
+    # synthesised boilerplate fallbacks for every empty field —
+    # producing identical-looking sentences in 20+ mitigation
+    # blocks that added length without information. The §9
+    # preamble above tells the reader where to look when a field
+    # is omitted.
+    why = (m.get("why") or "").strip()
+    if why:
+        lines.append(f"{_label('Why')} {_wrap_inline_code(why)}")
+        lines.append("")
+
+    how = (m.get("how") or "").strip()
+    how_code = m.get("how_code")
+    # `code_example` is the alternate field name the threat-merger
+    # / Phase-10 yaml-builder populates today (a Markdown blob that
+    # already contains its own ``` fence). Treat as a synonym for
+    # `how_code` — emit verbatim when it carries fences, else wrap.
+    code_example = m.get("code_example")
+    how_lang = m.get("how_code_lang", "javascript")
+    steps = m.get("steps") or []
+    # Fallback: when the mitigation entry itself carries no `steps`
+    # / `how` content, harvest from the addressed threats'
+    # `remediation.steps` blocks. STRIDE analyzers populate
+    # `threats[].remediation` with concrete per-finding remediation
+    # but the merger only forwards `mitigation_title` to
+    # `mitigations[]`, leaving the body empty unless Stage 2
+    # explicitly authored it. Without this fallback the §9
+    # Mitigation Register is just a list of titles + addresses.
+    mitigation_reference = (m.get("reference") or "").strip()
+    verification_field = (m.get("verification") or "").strip()
+    # F4.5: per-field harvest from addressed threats' `remediation.*`
+    # (previously the harvest only ran when ALL of steps/how/how_code/
+    # code_example were empty, so the common case "how is a 1-sentence
+    # placeholder" prevented us from pulling in the threat's
+    # code_example / verification / steps). The per-field harvest
+    # respects authored mitigation content — it only fills the
+    # specific fields that are missing.
+    # A review/investigation/risk decision keeps its own instructions. Inheriting the
+    # finding's fix would repeat a separate fix card and present it as settled guidance.
+    if addressed and (m.get("kind") or "fix").strip().lower() == "fix":
+        threats_idx_for_steps = {
+            (t.get("t_id") or t.get("id") or "").upper(): t for t in (ctx.yaml_data.get("threats") or [])
+        }
+        merged_steps: list[str] = []
+        harvested_code: str = ""
+        harvested_verification: str = ""
+        for ref in addressed:
+            tt = threats_idx_for_steps.get((ref or "").strip().upper()) or {}
+            rem = tt.get("remediation") or {}
+            # Threats may carry a TOP-LEVEL `code_example` field
+            # (older shape) instead of `remediation.code_example`.
+            threat_code = tt.get("code_example") or ""
+            if isinstance(rem, dict):
+                source_steps = []
+                for st in rem.get("steps") or []:
+                    s = (st or "").strip() if isinstance(st, str) else ""
+                    if s:
+                        source_steps.append(s)
+                merged_steps = _merge_action_lists(merged_steps, source_steps)
+                if not mitigation_reference:
+                    r = (rem.get("reference") or "").strip() if isinstance(rem.get("reference"), str) else ""
+                    # A `remediation.reference` that is actually a
+                    # requirement ID (STRIDE analyzers park matched
+                    # requirements there) is surfaced via Fulfills
+                    # Requirements above — do NOT also render it as a
+                    # cheatsheet `**Reference:**` line.
+                    if (
+                        r
+                        and _known_req_ids
+                        and any(tok.strip() in _known_req_ids for tok in re.findall(r"\[([^\]]+)\]", r))
+                    ):
+                        r = ""
+                    if r:
+                        mitigation_reference = r
+                if not harvested_code:
+                    rc = rem.get("code_example") or ""
+                    if isinstance(rc, str) and rc.strip():
+                        harvested_code = rc.strip()
+                if not harvested_verification:
+                    rv = rem.get("verification") or ""
+                    if isinstance(rv, str) and rv.strip():
+                        harvested_verification = rv.strip()
+            if not harvested_code and isinstance(threat_code, str) and threat_code.strip():
+                harvested_code = threat_code.strip()
+        # Per-field fill — only overwrite mitigation fields that
+        # the author left empty. authored values always win.
+        if not steps and merged_steps:
+            steps = merged_steps
+        if not code_example and not how_code and harvested_code:
+            code_example = harvested_code
+        if not verification_field and harvested_verification:
+            verification_field = harvested_verification
+
+    # Quick-depth content backstop — render the mitigation's
+    # `description` as the **How:** paragraph when the orchestrator
+    # did not author a richer `how` / `steps` / `code_example` block.
+    # The yaml-builder always writes a one-sentence `description`,
+    # so this turns the bare-skeleton entries (only Addresses /
+    # Priority / Effort) into actionable guidance without burning
+    # another agent dispatch. Authored content always wins.
+    mit_description = (m.get("description") or "").strip()
+    if mit_description and not how and not steps and not how_code and not code_example:
+        how = mit_description
+
+    # Examples must come from this mitigation or its findings. A CWE category alone
+    # establishes neither the affected technology nor an appropriate implementation.
+    how, steps = _mitigation_actions(how, steps if isinstance(steps, list) else [])
+    if how:
+        # Multi-line `how:` blobs frequently start with a numbered or
+        # bulleted list ("1. Generate a key…\n2. Store it in env…").
+        # When concatenated onto the `**How:**` label on the same
+        # line, GitHub's Markdown engine no longer recognises it as
+        # an ordered list — every step renders as a single soft-
+        # wrapped paragraph. Detect that case (any newline OR a
+        # leading list marker) and emit the label on its own line
+        # so the steps render as the list the author intended.
+        _list_re = re.compile(r"^\s*(?:\d+\.|[-*])\s")
+        # On a card the steps follow the **Fix:** line without a label of their own.
+        if "\n" in how or _list_re.match(how):
+            if not card:
+                lines.append("**How:**")
+                lines.append("")
+            for hl in how.splitlines() or [how]:
+                lines.append(_wrap_inline_code(hl))
+        elif card:
+            lines.append(_wrap_inline_code(how))
+        else:
+            lines.append(f"**How:** {_wrap_inline_code(how)}")
+        lines.append("")
+    # Keep the procedure ordered after combining repeated introductions.
+    if steps:
+        if not how and not card:
+            lines.append("**How:**")
+            lines.append("")
+        for number, step in enumerate(steps, 1):
+            lines.append(f"{number}. {_wrap_inline_code(step)}")
+        lines.append("")
+    # Introduce every code example with its source location and the
+    # mitigation it demonstrates. A bare fenced block forces the reader
+    # to infer both its file and purpose from surrounding prose; this
+    # deterministic sentence keeps examples skimmable.
+    _caption_title = _escape_heading_placeholders(title)
+    if file_line_inline:
+        _code_caption = f"_Example implementation in `{file_line_inline}`: it applies **{_caption_title}**._"
+    else:
+        _code_caption = f"_Example implementation for **{_caption_title}**:_"
+    if how_code:
+        lines.append(_code_caption)
+        lines.append("")
+        lines.append(_fenced_code(how_code.rstrip(), how_lang))
+        lines.append("")
+    elif code_example:
+        # `code_example` arrives as a Markdown blob authored by the
+        # phase-10 yaml-builder. Two shapes are accepted:
+        #   1. Already-fenced — starts with "```<lang>" and ends with
+        #      "```". Emit verbatim (do NOT double-fence).
+        #   2. Bare code without fences — wrap with how_code_lang.
+        # Model text: an inner fence line must not end the block and turn the rest into report markup,
+        # so an already-fenced example loses its own fence and gets one it cannot close (REQ-012).
+        ce = code_example.strip() if isinstance(code_example, str) else ""
+        if ce:
+            lines.append(_code_caption)
+            lines.append("")
+            fenced = re.fullmatch(r"(`{3,}|~{3,})([^\n]*)\n(.*)\n\1\s*", ce, re.DOTALL)
+            if fenced:
+                lines.append(_fenced_code(fenced.group(3), fenced.group(2).strip()))
+            else:
+                lines.append(_fenced_code(ce, how_lang))
+            lines.append("")
+
+    # F4.5: prefer the per-field-harvested value (set above when the
+    # mitigation entry left this empty but an addressed threat carries
+    # a `remediation.verification` string).
+    ver = verification_field or (m.get("verification") or "").strip()
+    if ver:
+        lines.append(f"{_label('Check') if card else '**Verification:**'} {_wrap_inline_code(ver)}")
+        lines.append("")
+
+    # Use the harvested fallback reference when the mitigation
+    # entry itself has none (mitigation_reference was set by the
+    # threats[].remediation fallback above).
+    # The organisation's own guidance ranks above the general cheat
+    # sheet, so it is offered first.
+    if _blueprint_ref:
+        lines.append(f"{_label('Blueprint')} {_blueprint_ref}")
+        lines.append("")
+    ref = _normalize_reference(m.get("reference") or mitigation_reference or "")
+    if ref:
+        lines.append(f"{_label('Reference')} {ref}")
+        lines.append("")
+
+    if not card:
+        lines.append("---")
+        lines.append("")
+    return lines
+
+
+def _card_fix_fields(
+    ctx: RenderContext, t: dict, plan: _FixPlan, views: _FixViews, cwe_norm: str
+) -> tuple[list[str], list[str]]:
+    """The **Check first** fields and the **Fix** fields of one finding card.
+
+    A review, investigation, or risk decision becomes **Check first** (or
+    **Risk decision**) near the top of the card. A fix becomes **Fix** with its
+    priority, effort, steps, example, and check. Guidance shared with an earlier
+    card stands there once; this card names the fix and links to it.
+    """
+    key = _threat_key(t.get("t_id") or t.get("id"))
+    checks: list[str] = []
+    fixes: list[str] = []
+    for m in plan.by_finding.get(key, []):
+        mid = _mitigation_id(m)
+        home = plan.homes.get(mid) == key
+        anchor = f'<a id="{mid.lower()}"></a>' if home else ""
+        ref = ctx.linkify_with_label(mid)
+        kind = (m.get("kind") or "fix").strip().lower()
+        if home:
+            shared = ""
+        else:
+            where = "steps and check with" if kind not in _NON_FIX_KINDS else "described with"
+            shared = f" · {where} " + ctx.linkify_with_label(plan.homes.get(mid, ""), compact=True)
+        if kind in _NON_FIX_KINDS:
+            label = "Risk decision" if kind == "accept_risk" else "Check first"
+            checks.append(f"**{label}:** {anchor}{ref}{shared}")
+            if home:
+                body = "\n".join(_mitigation_entry_lines(ctx, m, "", views, card=True, bold=False)).strip()
+                if body:
+                    checks.append(body)
+            continue
+        first = not fixes
+        meta = ""
+        if home:
+            prio = _MITIGATION_PRIORITY_LABELS.get(_mitigation_priority(m), "")
+            effort = str(m.get("effort") or "").strip()
+            meta = (f" · **Priority:** {prio}" if prio else "") + (f" · **Effort:** {effort}" if effort else "")
+        fixes.append(f"{'**Fix:**' if first else '_Also fix:_'} {anchor}{ref}{meta}{shared}")
+        if home:
+            body = "\n".join(_mitigation_entry_lines(ctx, m, "", views, card=True, bold=first)).strip()
+            if body:
+                fixes.append(body)
+    if not fixes:
+        fixes = _card_fix_without_mitigation(t, cwe_norm)
+    return checks, fixes
+
+
+def _code_fence(text: str) -> str:
+    """A backtick fence longer than any backtick run in ``text``, so the text cannot end its block."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def _fenced_code(body: str, lang: str = "") -> str:
+    """``body`` as a fenced code block it cannot leave; the info string keeps only a plain language name."""
+    lang = lang if re.fullmatch(r"[\w+#.-]{1,30}", lang or "") else ""
+    fence = _code_fence(body)
+    return f"{fence}{lang}\n{body}\n{fence}"
+
+
+def _code_span(text: str) -> str:
+    """``text`` as one inline code span that no backtick inside it can end."""
+    text = " ".join(str(text).split())
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    ticks = "`" * (longest + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{ticks}{pad}{text}{pad}{ticks}"
+
+
+# REQ-012: how a proposed change marks its lines, in the Markdown report and its HTML view.
+_CHANGE_MARKS = {"context": " ", "vulnerable": "→", "remove": "-", "add": "+"}
+
+
+def _proposed_change_block(change: dict) -> str:
+    """One proposed change as a code block: its file, then each line with its mark and source line number."""
+    rows: list[tuple[str, int | None, str]] = []
+    number = change["line"]
+    for row in change["lines"]:
+        if row["op"] == "add":
+            rows.append((row["op"], None, row["text"]))
+        else:
+            rows.append((row["op"], number, row["text"]))
+            number += 1
+    width = len(str(max(number - 1, change["line"])))
+    body = "\n".join(f"{_CHANGE_MARKS[op]} {'' if n is None else n:>{width}} │ {text}".rstrip() for op, n, text in rows)
+    return _fenced_code(f"{change['file']}\n{body}", "diff")
+
+
+def _proposed_fix_fields(t: dict) -> tuple[list[str], set[tuple[str, int]]]:
+    """REQ-012: the proposed change, the place a change belongs, or an existing control, and the lines it shows.
+
+    The proposal is untrusted model output that the controller checked against the examined source: its code
+    stands only in fenced blocks it cannot leave, and its texts pass the report's markup rules like other
+    analysis text. A finding without a proposal shows its steps only.
+    """
+    fix = t.get("proposed_fix")
+    if not isinstance(fix, dict):
+        return [], set()
+    outcome = fix.get("outcome")
+    reason = _wrap_inline_code(str(fix.get("reason") or "").strip())
+    check = _wrap_inline_code(str(fix.get("check") or "").strip())
+
+    def place(row: dict) -> str:
+        return _code_span(f"{row.get('file')}:{row.get('line')}")
+
+    if outcome == "existing_control" and isinstance(fix.get("control"), dict):
+        control = fix["control"]
+        text = (
+            f"**Existing control:** {_code_span(control.get('name', ''))} at {place(control)} may already "
+            f"prevent this finding, so no change is proposed. {reason}"
+        )
+        return [text.strip() + (f" Check: {check}" if check else "")], set()
+    if outcome == "steps" and isinstance(fix.get("location"), dict):
+        return [f"**Where to change:** {place(fix['location'])}. {reason}".strip()], set()
+    changes = [c for c in fix.get("changes") or [] if isinstance(c, dict)] if outcome == "change" else []
+    if not changes:
+        return [], set()
+    requirements = [rid for rid in fix.get("requirement_ids") or [] if re.fullmatch(r"[\w.:/-]{1,80}", str(rid))]
+    fulfils = f" It fulfils {', '.join(_code_span(rid) for rid in requirements)}." if requirements else ""
+    fields = [f"**Proposed change:** untested.{fulfils} {reason}".rstrip()]
+    shown: set[tuple[str, int]] = set()
+    for change in changes:
+        fields.append(_proposed_change_block(change))
+        kept = sum(1 for row in change["lines"] if row["op"] != "add")
+        shown.update((change["file"], n) for n in range(change["line"], change["line"] + kept))
+    built = [row for row in fix.get("built_on") or [] if isinstance(row, dict)]
+    if built:
+        fields.append(
+            "**Built on:** " + " · ".join(f"{_code_span(row.get('name', ''))} ({place(row)})" for row in built)
+        )
+    else:
+        fields.append("**Built on:** no suitable framework feature or helper was found in the repository.")
+    if check:
+        fields.append(f"**Check the change:** {check}")
+    return fields, shown
+
+
+def _card_fix_without_mitigation(t: dict, cwe_norm: str) -> list[str]:
+    """Show the finding's own remediation when no mitigation names it."""
+    rem = t.get("remediation") if isinstance(t.get("remediation"), dict) else {}
+    steps = [s.strip() for s in rem.get("steps") or [] if isinstance(s, str) and s.strip()]
+    check = rem.get("verification").strip() if isinstance(rem.get("verification"), str) else ""
+    title = str(t.get("mitigation_title") or "").strip()
+    if not steps and not check:
+        # Last resort: the weakness-class lead, marked as such.
+        lead = _fix_action_lead(cwe_norm)
+        lead = f"{_codify_inline_identifiers(lead)}. " if lead else ""
+        return [f"**Fix:** {lead}_No mitigation was recorded for this finding._"]
+    fields = [
+        f"**Fix:** {_wrap_inline_code(title)}"
+        if title
+        else "**Fix:** _No mitigation was recorded; the steps come from the finding._"
+    ]
+    if steps:
+        fields.append("\n".join(f"{number}. {_wrap_inline_code(step)}" for number, step in enumerate(steps, 1)))
+    if check:
+        fields.append(f"**Check:** {_wrap_inline_code(check)}")
+    return fields
+
+
 def _render_mitigation_register(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
-    """Render §10 Mitigation Register.
+    """Render §10 Mitigation Register: the priority index of all fixes.
 
-    Each M-NNN entry carries the full detail block required by the reference:
-        <a id="m-nnn"></a>M-NNN — Title
-        **Addresses:** bulleted list of [F/T-NNN](#…) — label
-        **Prevents CWEs:** (optional)
-        **Priority:** **P1 — Immediate** / …
-        **Severity:** 🔴 Critical / …
-        **Effort:** Low/Medium/High
-        **Why:** paragraph
-        **How:** paragraph + optional ```lang code block
-        **Verification:** paragraph
-        **Reference:** (optional link)
-
-    The `how_code` field (if present in yaml) is rendered as a fenced code
-    block with `how_code_lang` (default `javascript`). Missing fields can inherit
-    detail from linked findings; the renderer invents no code or verification.
+    Each fix stands in full on the card of its finding in §8 (REQ-012: show
+    each fix once, with its finding), so this section only links to it. A
+    mitigation that no finding card names keeps its full block here, so its
+    guidance and its `m-nnn` anchor stay in the report.
     """
     mitigations = ctx.yaml_data.get("mitigations") or []
+    views = _fix_views(ctx)
+    plan = _fix_plan(ctx)
     lines = [section["heading"], ""]
     lines += [
-        "Changes are ordered by priority: P1 before deployment, P2 this sprint, P3 next quarter, P4 backlog. "
-        "Each entry links its findings and gives the available implementation steps and checks.",
+        "Each fix stands with its finding in the [Findings Register](#8-findings-register), with its steps "
+        "and a check. This index lists the fixes by priority: P1 before deployment, P2 this sprint, "
+        "P3 next quarter, P4 backlog.",
         "",
     ]
-
-    # Requirements + blueprint provenance for the per-mitigation blocks below.
-    # mitigations[] carries neither field, so derive from each mitigation's
-    # addressed threats (violated_requirements / requirement_id /
-    # remediation.reference for Fulfills; remediation.blueprint for the guidance
-    # line). Gated on check_requirements so default runs stay byte-unchanged.
-    _req_enabled = bool(ctx.eval_context.get("check_requirements"))
-    _known_req_ids = _known_requirement_ids(ctx) if _req_enabled else {}
-    _req_status_map = _requirements_status_map(ctx) if _req_enabled else {}
-    _req_blueprints = _requirement_blueprints(ctx) if _req_enabled else {}
-    _req_bp_sections = _requirement_blueprint_sections(ctx) if _req_enabled else {}
-    _req_catalog = _requirement_catalog_entries(ctx) if _req_enabled else {}
-    _ev_reqs = _findings_evidence_requirements_map(ctx) if _req_enabled else {}
-    _threats_by_id = {
-        (t.get("t_id") or t.get("id") or "").strip().upper(): t for t in (ctx.yaml_data.get("threats") or [])
-    }
-
-    # Normalise severity-word priorities that the orchestrator sometimes
-    # emits instead of P-values (e.g. "Critical" → "P1").
-    _sev_to_prio = {"critical": "P1", "high": "P2", "medium": "P3", "low": "P4"}
     for prio in ("P1", "P2", "P3", "P4"):
-        bucket = [
-            m
-            for m in mitigations
-            if (_sev_to_prio.get((m.get("priority") or "").strip().lower()) or (m.get("priority") or "").strip())
-            == prio
-        ]
+        bucket = [m for m in mitigations if isinstance(m, dict) and _mitigation_priority(m) == prio]
         bucket.sort(key=lambda m: m.get("m_id") or m.get("id") or "")
-        sub_label = {"P1": "P1 — Immediate", "P2": "P2 — This Sprint", "P3": "P3 — Next Quarter", "P4": "P4 — Backlog"}[
-            prio
-        ]
+        sub_label = _MITIGATION_PRIORITY_LABELS[prio]
         lines.append(f"### {sub_label}")
         lines.append("")
         if not bucket:
             lines.append(f"_No {prio} mitigations._")
             lines.append("")
             continue
+        indexed = [m for m in bucket if _mitigation_id(m) in plan.homes]
+        for m in indexed:
+            mid = _mitigation_id(m)
+            findings = " · ".join(ctx.linkify_with_label(f, compact=True) for f in plan.findings_of.get(mid, []))
+            lines.append(f"- {ctx.linkify_with_label(mid)} → {findings}")
+        if indexed:
+            lines.append("")
         for m in bucket:
-            mid = m.get("m_id") or m.get("id") or "-"
-            title = (m.get("title") or m.get("mitigation_title") or "(untitled)").strip()
-            lines.append(f'<a id="{mid.lower()}"></a>')
-            lines.append(f"#### {mid} — {_escape_heading_placeholders(_clamp_heading_title(mid, title))}")
-            lines.append("")
-
-            # Addresses as a bulleted list of linkified refs (reference layout).
-            # M3.13 — each bullet is prefixed by the addressed FINDING's
-            # severity emoji so per-finding severity is visible at the
-            # point of reference; the mitigation block itself no longer
-            # carries a standalone `**Severity:**` line further down.
-            addressed = m.get("addresses") or m.get("threat_ids") or []
-            if addressed:
-                lines.append("**Addresses:**")
-                lines.append("")
-                for ref in addressed:
-                    # linkify_with_label already prepends the effective-severity
-                    # criticality dot for finding refs — emitting a manual badge
-                    # here too would double it (and risk a raw-vs-effective
-                    # mismatch). Single source of truth: linkify_with_label.
-                    lines.append(f"- {ctx.linkify_with_label(ref)}")
-                lines.append("")
-                # Weaknesses these findings roll up to (2026-07-14): a mitigation
-                # that fixes findings also addresses the systemic weakness(es)
-                # behind them, so it links up to the §6 Weakness Register.
-                _fw = _get_finding_weakness_map(ctx)
-                _wids: list[str] = []
-                for ref in addressed:
-                    _w = _fw.get((str(ref) or "").strip().upper())
-                    if _w and _w.get("id") and _w["id"] not in _wids:
-                        _wids.append(_w["id"])
-                if _wids:
-                    _wl = ", ".join(f"[{wid}](#{wid.lower()})" for wid in _wids)
-                    lines.append(f"**Weaknesses addressed:** {_wl}")
-                    lines.append("")
-
-            # Prevents CWEs — prefer explicit field; else derive from addressed findings.
-            # Auto-derived CWEs are SUPPRESSED when the rest of the mitigation
-            # block is sparse (no how_code/code_example/steps/verification). In
-            # that case the CWE list dominates a block that has nothing else
-            # actionable and reads as filler. An EXPLICIT prevents_cwes/cwes
-            # field is always rendered (the author wanted it).
-            explicit_cwes = m.get("prevents_cwes") or m.get("cwes") or []
-            cwes = list(explicit_cwes)
-            if not cwes and addressed:
-                derived: list[str] = []
-                seen_cwe: set[str] = set()
-                threats_idx = {
-                    (t.get("t_id") or t.get("id") or "").upper(): t for t in (ctx.yaml_data.get("threats") or [])
-                }
-                for ref in addressed:
-                    tt = threats_idx.get((ref or "").strip().upper()) or {}
-                    c = (tt.get("cwe") or "").strip()
-                    if c and c not in seen_cwe:
-                        derived.append(c)
-                        seen_cwe.add(c)
-                # Only render auto-derived CWEs when actionable content
-                # (how_code / code_example / steps / verification) is also
-                # present. Otherwise this block becomes the entire mitigation
-                # body and the reader cannot tell that real content is missing.
-                has_actionable = bool(
-                    m.get("how_code")
-                    or m.get("code_example")
-                    or (isinstance(m.get("steps"), list) and m.get("steps"))
-                    or (m.get("verification") or "").strip()
-                )
-                if has_actionable:
-                    cwes = derived
-            if cwes:
-                # Render as a bullet list so the CWE name (if known) can be
-                # appended — matches the reference threat model layout.
-                _CWE_NAMES = {
-                    "CWE-89": "SQL Injection",
-                    "CWE-79": "Cross-site Scripting",
-                    "CWE-94": "Code Injection",
-                    "CWE-611": "XML External Entity (XXE)",
-                    "CWE-798": "Use of Hard-coded Credentials",
-                    "CWE-321": "Use of Hard-coded Cryptographic Key",
-                    "CWE-327": "Use of a Broken or Risky Cryptographic Algorithm",
-                    "CWE-347": "Improper Verification of Cryptographic Signature",
-                    "CWE-307": "Improper Restriction of Excessive Authentication Attempts",
-                    "CWE-918": "Server-Side Request Forgery (SSRF)",
-                    "CWE-352": "Cross-Site Request Forgery (CSRF)",
-                    "CWE-862": "Missing Authorization",
-                    "CWE-284": "Improper Access Control",
-                    "CWE-639": "Authorization Bypass Through User-Controlled Key (IDOR)",
-                    "CWE-434": "Unrestricted Upload of File with Dangerous Type",
-                    "CWE-640": "Weak Password Recovery Mechanism",
-                    "CWE-922": "Insecure Storage of Sensitive Information",
-                    "CWE-943": "Special-Element Injection in Data Query",
-                    "CWE-200": "Exposure of Sensitive Information",
-                    "CWE-778": "Insufficient Logging",
-                    "CWE-400": "Uncontrolled Resource Consumption",
-                    "CWE-1104": "Use of Unmaintained Third-Party Components",
-                    "CWE-346": "Origin Validation Error",
-                }
-                lines.append("**Prevents CWEs:**")
-                lines.append("")
-                for c in cwes:
-                    key = c if c.upper().startswith("CWE-") else f"CWE-{c}"
-                    num = key.split("-", 1)[-1]
-                    nm = _CWE_NAMES.get(key.upper(), "")
-                    # M3.13 — em-dash separator (was hyphen) for consistency
-                    # with the rest of the report's id-to-label convention.
-                    suffix = f" — {nm}" if nm else ""
-                    lines.append(f"- [{key}](https://cwe.mitre.org/data/definitions/{num}.html){suffix}")
-                lines.append("")
-
-            # Requirements at stake + the blueprint pointer — only when
-            # requirements are loaded. mitigations[] carries neither field, so
-            # both are derived from the addressed threats here. The
-            # requirements list sits after Prevents CWEs; the blueprint is
-            # emitted further down, with the references.
-            # Set when a blueprint applies; emitted with the references below.
-            _blueprint_ref = ""
-            if _req_enabled:
-                _addr = m.get("addresses") or m.get("threat_ids") or []
-                _fulfilled: list[str] = []
-                _bp_cell = ""
-                _rids = mitigation_requirement_ids(m, _threats_by_id, _known_req_ids, _ev_reqs)
-                for _tid in _addr:
-                    _tt = _threats_by_id.get((_tid or "").strip().upper()) or {}
-                    if not _bp_cell:
-                        _rem = _tt.get("remediation") if isinstance(_tt.get("remediation"), dict) else {}
-                        _bp_cell = _format_blueprint_cell(_rem.get("blueprint")) if _rem else ""
-                for _rid in _rids:
-                    if _requirement_is_traceable_violation(_rid, _req_status_map) and _rid not in _fulfilled:
-                        _fulfilled.append(_rid)
-                if not _bp_cell:
-                    for _rid in _fulfilled:
-                        if _req_blueprints.get(_rid):
-                            _bp_cell = _req_blueprints[_rid]
-                            break
-                if _fulfilled:
-                    # NOT "Fulfills Requirements". The set is inherited whole
-                    # from the addressed threats' `violated_requirements`
-                    # (build_threat_model_yaml.annotate_requirements_and_blueprints),
-                    # and nothing checks that THIS mitigation closes each entry.
-                    # Sound as the requirements the finding puts at stake;
-                    # unsound as a fulfilment claim. With one requirement the
-                    # two readings coincide, but where a threat breaks several,
-                    # a single fix rarely closes them all — juice-shop
-                    # 2026-08-28 asserted that moving a key into a secret store
-                    # fulfilled a resource-server token-validation requirement.
-                    # Narrowing per mitigation needs a judgement no code here
-                    # makes, so state what the data supports.
-                    lines.append("**Requirements at stake:**")
-                    lines.append("")
-                    for _rid in _fulfilled:
-                        _rmeta = _req_catalog.get(_rid) or {}
-                        _lbl = _format_requirement_link(_rid, _known_req_ids)
-                        if _rmeta.get("priority"):
-                            _lbl += f" ({_rmeta['priority']})"
-                        _rtxt = _shorten_requirement_title(_rmeta.get("text", ""))
-                        lines.append(f"- {_lbl} — {_rtxt}" if _rtxt else f"- {_lbl}")
-                    lines.append("")
-
-                # What the organisation prescribes for those requirements — not
-                # just a pointer to where it is written. The blueprint is picked
-                # by fit to this mitigation, not by which fulfilled requirement
-                # the list happens to start with: an allowlist-the-request-body
-                # fix must surface the catalog's unexpected-field section, not
-                # an authorization one that shares a requirement with it.
-                _rank_ctx = requirements_trace.RankContext(
-                    primary=str(m.get("title") or ""),
-                    # The scenario carries the concrete wording the title
-                    # abbreviates ("resource", "ownership"), which is what
-                    # separates a resource-level from a method-level section.
-                    secondary=" ".join(
-                        f"{_at.get('title') or ''} {_at.get('scenario') or ''}"
-                        for _at in (_threats_by_id.get((_a or "").strip().upper()) or {} for _a in _addr)
-                    ),
-                )
-                # The blueprint belongs with the references, not above the fix.
-                # It used to render as its own block of catalog excerpts topped
-                # by "where the implementation steps below differ, this
-                # blueprint governs" — a precedence claim the selection cannot
-                # support. `select_blueprint` ranks by content-word overlap
-                # against the mitigation title, and `is_grounded` is satisfied
-                # by ONE shared word, so the claim was made on 34 of 37
-                # mitigations in the juice-shop 2026-08-28 run while only 7
-                # carried a blueprint the analyst had actually chosen. The other
-                # 30 were compose-time guesses: a CI action-pinning fix was told
-                # that a browser Subresource-Integrity section governed it.
-                #
-                # The analyst already receives `blueprint_guidance` in its
-                # requirement context and is instructed to write the steps
-                # against it (data/stride-analysis-policy.md), so the
-                # prescription reaches the reader through `**How:**`, expressed
-                # against this codebase. What is left for the report is the
-                # pointer — placed before the general reference so the
-                # organisation's own guidance is the first link offered.
-                _bp = requirements_trace.select_blueprint(_req_bp_sections, _fulfilled, _rank_ctx)
-                if _bp is not None:
-                    _head = (
-                        f"[{_bp.blueprint_id}]({_bp.blueprint_url})" if _bp.blueprint_url else f"`{_bp.blueprint_id}`"
-                    )
-                    if _bp.blueprint_title:
-                        _head += f" — {_bp.blueprint_title}"
-                    # Name the matched sections and link each to its OWN page.
-                    # A blueprint routinely cites several sources — 36 of the 68
-                    # sections in the juice-shop catalog resolve somewhere other
-                    # than the blueprint's own URL — so dropping the section link
-                    # sends the reader to the wrong page for half of them. The
-                    # section CONTENT stays out: it is what the analyst already
-                    # worked into `**How:**`, and repeating it here is what made
-                    # this a competing instruction block.
-                    _secs = [
-                        f"[{_sec.title}]({_sec.url})" if _sec.url else f"{_sec.title}"
-                        for _sec in _bp.sections[:_BLUEPRINT_MAX_SECTIONS]
-                        if _sec.title
-                    ]
-                    if _secs:
-                        _head += " · " + " · ".join(_secs)
-                    _by = ", ".join(_format_requirement_link(_r, _known_req_ids) for _r in _bp.requirement_ids)
-                    _blueprint_ref = f"{_head} (for {_by})" if _by else _head
-                elif _bp_cell:
-                    _blueprint_ref = _bp_cell
-
-            # M3.13 — consolidate Priority + Effort + File on ONE line.
-            # The standalone Severity row is REMOVED (severity is now shown
-            # per-finding in the Addresses bullets above). File location
-            # comes from the same resolution chain that previously produced
-            # the German "Datei:" line — surfaced inline here.
-            meta_parts: list[str] = [f"**Priority:** {sub_label}"]
-            meta_parts.append(f"**Effort:** {m.get('effort', 'Medium')}")
-            # Resolve file label inline (same resolution chain as below).
-            _how_for_loc_inline = (m.get("how") or "").strip()
-            file_line_inline = ""
-            _expl = (m.get("file") or m.get("location") or "").strip()
-            if _expl:
-                file_line_inline = _expl
-            elif _how_for_loc_inline:
-                _fl_re_inline = re.compile(r"`?([\w./\-]+\.[a-zA-Z0-9]{1,6}:\d+)`?")
-                _fmi = _fl_re_inline.search(_how_for_loc_inline)
-                if _fmi:
-                    file_line_inline = _fmi.group(1)
-            if not file_line_inline and addressed:
-                _t_idx = {(t.get("t_id") or t.get("id") or "").upper(): t for t in (ctx.yaml_data.get("threats") or [])}
-                _first = _t_idx.get((addressed[0] or "").strip().upper()) or {}
-                _ev = _first.get("evidence") or []
-                if isinstance(_ev, dict):
-                    _ev = [_ev]
-                if _ev and isinstance(_ev[0], dict):
-                    _f = (_ev[0].get("file") or "").strip()
-                    _ln = _ev[0].get("line")
-                    if _f and _ln is not None:
-                        file_line_inline = f"{_f}:{_ln}"
-                    elif _f:
-                        file_line_inline = _f
-            if file_line_inline:
-                meta_parts.append(f"**File:** `{file_line_inline}`")
-            lines.append(" · ".join(meta_parts))
-            lines.append("")
-
-            # M3.13 — the legacy standalone `**Datei:**` line was removed:
-            # the File reference is now inline in the meta line above
-            # ("**Priority:** P1 — Immediate · **Effort:** Low · **File:**
-            # `routes/login.ts:34`"). Keeping both produced redundant
-            # repetition of the same path.
-
-            # Why / How / Verification are emitted ONLY when the yaml
-            # carries authored content. Earlier versions of this renderer
-            # synthesised boilerplate fallbacks for every empty field —
-            # producing identical-looking sentences in 20+ mitigation
-            # blocks that added length without information. The §9
-            # preamble above tells the reader where to look when a field
-            # is omitted.
-            why = (m.get("why") or "").strip()
-            if why:
-                lines.append(f"**Why:** {_wrap_inline_code(why)}")
-                lines.append("")
-
-            how = (m.get("how") or "").strip()
-            how_code = m.get("how_code")
-            # `code_example` is the alternate field name the threat-merger
-            # / Phase-10 yaml-builder populates today (a Markdown blob that
-            # already contains its own ``` fence). Treat as a synonym for
-            # `how_code` — emit verbatim when it carries fences, else wrap.
-            code_example = m.get("code_example")
-            how_lang = m.get("how_code_lang", "javascript")
-            steps = m.get("steps") or []
-            # Fallback: when the mitigation entry itself carries no `steps`
-            # / `how` content, harvest from the addressed threats'
-            # `remediation.steps` blocks. STRIDE analyzers populate
-            # `threats[].remediation` with concrete per-finding remediation
-            # but the merger only forwards `mitigation_title` to
-            # `mitigations[]`, leaving the body empty unless Stage 2
-            # explicitly authored it. Without this fallback the §9
-            # Mitigation Register is just a list of titles + addresses.
-            mitigation_reference = (m.get("reference") or "").strip()
-            verification_field = (m.get("verification") or "").strip()
-            # F4.5: per-field harvest from addressed threats' `remediation.*`
-            # (previously the harvest only ran when ALL of steps/how/how_code/
-            # code_example were empty, so the common case "how is a 1-sentence
-            # placeholder" prevented us from pulling in the threat's
-            # code_example / verification / steps). The per-field harvest
-            # respects authored mitigation content — it only fills the
-            # specific fields that are missing.
-            # A review/investigation/risk decision keeps its own instructions. Inheriting the
-            # finding's fix would repeat a separate fix card and present it as settled guidance.
-            if addressed and (m.get("kind") or "fix").strip().lower() == "fix":
-                threats_idx_for_steps = {
-                    (t.get("t_id") or t.get("id") or "").upper(): t for t in (ctx.yaml_data.get("threats") or [])
-                }
-                merged_steps: list[str] = []
-                harvested_code: str = ""
-                harvested_verification: str = ""
-                for ref in addressed:
-                    tt = threats_idx_for_steps.get((ref or "").strip().upper()) or {}
-                    rem = tt.get("remediation") or {}
-                    # Threats may carry a TOP-LEVEL `code_example` field
-                    # (older shape) instead of `remediation.code_example`.
-                    threat_code = tt.get("code_example") or ""
-                    if isinstance(rem, dict):
-                        source_steps = []
-                        for st in rem.get("steps") or []:
-                            s = (st or "").strip() if isinstance(st, str) else ""
-                            if s:
-                                source_steps.append(s)
-                        merged_steps = _merge_action_lists(merged_steps, source_steps)
-                        if not mitigation_reference:
-                            r = (rem.get("reference") or "").strip() if isinstance(rem.get("reference"), str) else ""
-                            # A `remediation.reference` that is actually a
-                            # requirement ID (STRIDE analyzers park matched
-                            # requirements there) is surfaced via Fulfills
-                            # Requirements above — do NOT also render it as a
-                            # cheatsheet `**Reference:**` line.
-                            if (
-                                r
-                                and _known_req_ids
-                                and any(tok.strip() in _known_req_ids for tok in re.findall(r"\[([^\]]+)\]", r))
-                            ):
-                                r = ""
-                            if r:
-                                mitigation_reference = r
-                        if not harvested_code:
-                            rc = rem.get("code_example") or ""
-                            if isinstance(rc, str) and rc.strip():
-                                harvested_code = rc.strip()
-                        if not harvested_verification:
-                            rv = rem.get("verification") or ""
-                            if isinstance(rv, str) and rv.strip():
-                                harvested_verification = rv.strip()
-                    if not harvested_code and isinstance(threat_code, str) and threat_code.strip():
-                        harvested_code = threat_code.strip()
-                # Per-field fill — only overwrite mitigation fields that
-                # the author left empty. authored values always win.
-                if not steps and merged_steps:
-                    steps = merged_steps
-                if not code_example and not how_code and harvested_code:
-                    code_example = harvested_code
-                if not verification_field and harvested_verification:
-                    verification_field = harvested_verification
-
-            # Quick-depth content backstop — render the mitigation's
-            # `description` as the **How:** paragraph when the orchestrator
-            # did not author a richer `how` / `steps` / `code_example` block.
-            # The yaml-builder always writes a one-sentence `description`,
-            # so this turns the bare-skeleton entries (only Addresses /
-            # Priority / Effort) into actionable guidance without burning
-            # another agent dispatch. Authored content always wins.
-            mit_description = (m.get("description") or "").strip()
-            if mit_description and not how and not steps and not how_code and not code_example:
-                how = mit_description
-
-            # Examples must come from this mitigation or its findings. A CWE category alone
-            # establishes neither the affected technology nor an appropriate implementation.
-            how, steps = _mitigation_actions(how, steps if isinstance(steps, list) else [])
-            if how:
-                # Multi-line `how:` blobs frequently start with a numbered or
-                # bulleted list ("1. Generate a key…\n2. Store it in env…").
-                # When concatenated onto the `**How:**` label on the same
-                # line, GitHub's Markdown engine no longer recognises it as
-                # an ordered list — every step renders as a single soft-
-                # wrapped paragraph. Detect that case (any newline OR a
-                # leading list marker) and emit the label on its own line
-                # so the steps render as the list the author intended.
-                _list_re = re.compile(r"^\s*(?:\d+\.|[-*])\s")
-                if "\n" in how or _list_re.match(how):
-                    lines.append("**How:**")
-                    lines.append("")
-                    for hl in how.splitlines() or [how]:
-                        lines.append(_wrap_inline_code(hl))
-                else:
-                    lines.append(f"**How:** {_wrap_inline_code(how)}")
-                lines.append("")
-            # Keep the procedure ordered after combining repeated introductions.
-            if steps:
-                if not how:
-                    lines.append("**How:**")
-                    lines.append("")
-                for number, step in enumerate(steps, 1):
-                    lines.append(f"{number}. {_wrap_inline_code(step)}")
-                lines.append("")
-            # Introduce every code example with its source location and the
-            # mitigation it demonstrates. A bare fenced block forces the reader
-            # to infer both its file and purpose from surrounding prose; this
-            # deterministic sentence keeps examples skimmable.
-            _caption_title = _escape_heading_placeholders(title)
-            if file_line_inline:
-                _code_caption = f"_Example implementation in `{file_line_inline}`: it applies **{_caption_title}**._"
-            else:
-                _code_caption = f"_Example implementation for **{_caption_title}**:_"
-            if how_code:
-                lines.append(_code_caption)
-                lines.append("")
-                lines.append(f"```{how_lang}")
-                lines.append(how_code.rstrip())
-                lines.append("```")
-                lines.append("")
-            elif code_example:
-                # `code_example` arrives as a Markdown blob authored by the
-                # phase-10 yaml-builder. Two shapes are accepted:
-                #   1. Already-fenced — starts with "```<lang>" and ends with
-                #      "```". Emit verbatim (do NOT double-fence).
-                #   2. Bare code without fences — wrap with how_code_lang.
-                ce = code_example.strip() if isinstance(code_example, str) else ""
-                if ce:
-                    lines.append(_code_caption)
-                    lines.append("")
-                    if ce.startswith("```") and ce.rstrip().endswith("```"):
-                        lines.append(ce)
-                    else:
-                        lines.append(f"```{how_lang}")
-                        lines.append(ce)
-                        lines.append("```")
-                    lines.append("")
-
-            # F4.5: prefer the per-field-harvested value (set above when the
-            # mitigation entry left this empty but an addressed threat carries
-            # a `remediation.verification` string).
-            ver = verification_field or (m.get("verification") or "").strip()
-            if ver:
-                lines.append(f"**Verification:** {_wrap_inline_code(ver)}")
-                lines.append("")
-
-            # Use the harvested fallback reference when the mitigation
-            # entry itself has none (mitigation_reference was set by the
-            # threats[].remediation fallback above).
-            # The organisation's own guidance ranks above the general cheat
-            # sheet, so it is offered first.
-            if _blueprint_ref:
-                lines.append(f"**Blueprint:** {_blueprint_ref}")
-                lines.append("")
-            ref = _normalize_reference(m.get("reference") or mitigation_reference or "")
-            if ref:
-                lines.append(f"**Reference:** {ref}")
-                lines.append("")
-
-            lines.append("---")
-            lines.append("")
-    # Strip the trailing `---` separator that follows the last mitigation
-    # block in the final bucket. The document-level section separator
-    # already inserts one `---` between sections, so leaving the
-    # per-block separator on the last entry produced a doubled rule
-    # right above the next section heading (most visible above §10).
+            if _mitigation_id(m) not in plan.homes:
+                lines += _mitigation_entry_lines(ctx, m, sub_label, views)
+    # Strip the trailing `---` separator after the last full block: the
+    # document-level section separator already inserts one.
     out = "\n".join(lines).rstrip()
     out = re.sub(r"\n-{3,}\s*$", "", out)
     return out.rstrip() + "\n"
@@ -20016,7 +20342,13 @@ def _section_substance_ok(ctx: RenderContext, sid: str, body: str) -> bool:
         # heading-only §10. A model with zero threats may legitimately have none.
         if not threats:
             return True
-        return bool(re.search(r"(?m)^#{2,4}\s.*\bM-\d{2,}", body)) or '<a id="m-' in body.lower()
+        # Since REQ-012 the fixes stand on the finding cards and §10 indexes
+        # them, so an index link counts as substance as well.
+        return (
+            bool(re.search(r"(?m)^#{2,4}\s.*\bM-\d{2,}", body))
+            or '<a id="m-' in body.lower()
+            or bool(re.search(r"\[M-\d{2,}\]\(#m-\d", body))
+        )
     if sid == "threat_register":
         if not threats:
             return True

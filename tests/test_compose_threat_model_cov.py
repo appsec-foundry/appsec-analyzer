@@ -2555,20 +2555,17 @@ class TestInstancesCard:
         card = self._card(tmp_path, t)
         assert "**Instances (2):** `server.ts`: 310, 311" in card  # grouped by file
 
-    def test_high_cardinality_instances_capped_with_more_suffix(self, tmp_path):
-        # A systemic finding with many instances (e.g. a component with a dozen
-        # same-CWE injection sinks) must NOT dump every location into the §8
-        # card — that just relocates the "too many near-identical entries" bloat.
-        # The card shows the true total, caps the shown locations at 8, and
-        # collapses the rest into "… (+N more)". Guards the _cap=8 branch.
+    def test_high_cardinality_instances_list_every_location(self, tmp_path):
+        # REQ-008: grouping preserves each affected location. A systemic finding
+        # with a dozen sinks lists all of them; the code excerpts above show
+        # only the first few, so this list is where the rest stand.
         t = self._systemic_threat(
             [{"file": f"routes/r{i:02d}.ts", "line": i, "severity": "Critical"} for i in range(1, 13)]
         )  # 12 instances
         card = self._card(tmp_path, t)
         assert "Instances (12):" in card  # true total surfaced
-        assert "… (+4 more)" in card  # 12 - 8 cap = 4 collapsed
-        assert "`routes/r08.ts`: 8" in card  # 8th shown
-        assert "routes/r09.ts" not in card  # 9th collapsed into "+more"
+        assert "`routes/r12.ts`: 12" in card  # the last location is listed
+        assert "more)" not in card
 
 
 class TestWeaknessBasisBreakdown:

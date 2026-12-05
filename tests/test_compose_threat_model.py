@@ -782,7 +782,8 @@ def _measure_context(tmp_path: Path, risks: dict[str, str], measures: list[dict]
 
 def test_the_weakness_register_writes_a_severity_like_the_findings_register(tmp_path: Path) -> None:
     """The coloured dot marks a severity, so its word stays plain in the list and on the card."""
-    ctx = _measure_context(tmp_path, {"T-001": "Critical"}, [], [("W-001", ["T-001"])])
+    # Two findings: a weakness with one finding stands on its card instead.
+    ctx = _measure_context(tmp_path, {"T-001": "Critical", "T-002": "High"}, [], [("W-001", ["T-001", "T-002"])])
     ctx.yaml_data["weaknesses"][0].update(severity="Critical", title="Queries are concatenated")
     ctx.severity_taxonomy = {"critical": {"emoji": "🔴"}}
     out = compose._render_systemic_weaknesses(ctx)
@@ -7772,6 +7773,74 @@ def test_weakness_card_preserves_source_backing_without_duplicate_finding(tmp_pa
     assert result.count("[F-001](#f-001)") == 1
     assert "Practice sites:" not in result
     assert "Source evidence (`view.ts:3`)" in result
+
+
+def _single_finding_weakness_render(tmp_path, **weakness):
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    finding = {"id": "T-001", "title": "Template built from request", "risk": "High", "cwe": "CWE-1336"}
+    model = {
+        "threats": [finding, {**finding, "id": "T-002"}, {**finding, "id": "T-003"}],
+        "mitigations": [],
+        "weaknesses": [
+            {
+                "id": "W-001",
+                "kind": "implementation",
+                "title": "Application data crosses into template source",
+                "severity": "High",
+                "severity_basis": "observed-practice",
+                "observable_backing": {"practice_evidence": [{"id": "T-001", "file": "a.ts", "line": 3}]},
+                "structural_recommendation": "compile fixed templates and pass values as data",
+                **weakness,
+            },
+            {
+                "id": "W-002",
+                "kind": "implementation",
+                "title": "Shared weakness",
+                "severity": "High",
+                "severity_basis": "confirmed",
+                "instances": [{"id": "T-002"}, {"id": "T-003"}],
+            },
+        ],
+    }
+    ctx = _mk_ctx(tmp_path, yaml_data=model)
+    register = compose._render_systemic_weaknesses(ctx)
+    cards = compose._render_threat_register(ctx, None, {"heading": "## 8. Findings Register"})
+    return register, cards
+
+
+def test_a_weakness_with_one_finding_stands_on_that_finding_card(tmp_path):
+    register, cards = _single_finding_weakness_render(tmp_path)
+    # REQ-012: no §7 block that only repeats the card; links still land.
+    assert "### W-001" not in register and '<a id="w-001">' not in register
+    assert "### W-002 — Shared weakness" in register
+    assert "stand on that finding's card: [W-001](#w-001) (" in register
+    assert "[F-001](#f-001)" in register.split("stand on that finding's card:", 1)[1]
+    card = cards.split("#### F-001 ", 1)[1].split("#### F-", 1)[0]
+    assert (
+        '**Weakness:** <a id="w-001"></a>W-001 — Application data crosses into template source.'
+        " Lasting fix: Compile fixed templates and pass values as data." in card
+    )
+    assert cards.count('<a id="w-001"></a>') == 1
+    # The shared weakness keeps its §7 block and is linked from its cards.
+    assert "**Weakness:** [W-002](#w-002)" in cards
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"kind": "design"},
+        {"observable_backing": {"practice_evidence": [{"id": "T-001"}], "absent_control_signal": ["Output encoding"]}},
+        {"observable_backing": {"practice_evidence": [{"id": "T-001"}, {"file": "b.ts", "line": 9}]}},
+        {"observable_backing": {"practice_evidence": [{"id": "T-404"}]}},
+    ],
+    ids=["design", "architecture-evidence", "practice-site-without-finding", "finding-without-card"],
+)
+def test_a_weakness_with_more_than_its_finding_keeps_its_register_block(tmp_path, change):
+    register, cards = _single_finding_weakness_render(tmp_path, **change)
+    assert "### W-001 — Application data crosses into template source" in register
+    assert "stand on that finding's card" not in register
+    assert '<a id="w-001">' not in cards
 
 
 @pytest.mark.parametrize(
