@@ -434,6 +434,19 @@ Existing files under `docs/security/abuse-cases/` and `.appsec/abuse-cases/` rem
 
 The report shows confirmed and partially blocked attack scenarios in detail. Cases that were checked but remain inconclusive appear in a compact table with their unresolved evidence. Cases whose verification did not run appear separately under “Not verified”; an empty verifier result does not count as a completed check. Mitigated and inapplicable cases remain in the coverage overview. Proposed fixes address confirmed steps, but their effectiveness still needs validation; a review task is not a fix.
 
+## Check the deployment's HTTPS settings
+
+With `--base-url URL --check-https`, `assess` also checks the TLS settings, certificate, and security headers of the deployed application at that address. With an `http://` address, it shows whether the deployment leads to HTTPS. The check follows the rules of the [`check-https` command](../README.md#check-https-https-settings-of-a-deployment).
+
+- It runs once per run, after the sources are admitted and before the first model call. The start checks show the response, TLS version, remaining certificate days, and how many headers are weak or missing.
+- It sends one anonymous GET to the given path and follows no redirect.
+- The report shows the result in the section HTTPS Check of the Deployment under System Overview, in Markdown, HTML, and YAML (`meta.deployment`). The result describes the deployment, not a commit or one repository of a combined assessment.
+- No model sees the result. It changes no finding, severity, ranking, or score.
+- A failed check appears in the report and does not stop the assessment.
+- `--resume` reuses a completed check with the same address and expected exposure and otherwise checks once more. Re-rendering and exports use the saved result.
+
+`--base-url URL` without `--check-https` only records the address and `--expected-exposure` in the result and contacts nothing. `--pentest-target` stays a separate option for pentest exports; neither option takes the other's value.
+
 ## Review an assessment with AI
 
 Analyzer checks the launch context and the Markdown and YAML reports before opening the assistant. A report that contains a recognized secret blocks the handoff. After launch, the assistant controls its own file reads and model calls.

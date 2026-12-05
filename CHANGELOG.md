@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - `assess` and `audit-requirements` accept up to eight catalogs by repeating `--requirements`, such as guidelines, blueprints and OSCAL catalogs, and map them as one set; blueprints apply to requirements from another file. A requirement or blueprint ID in two catalogs stops the run before any model call. See [several catalogs](docs/security-requirements-audit-skill.md#several-catalogs).
 - `APPSEC_CLAUDE_EXECUTABLE` accepts a command with arguments, such as `my-launcher claude`, and now applies to `review`, `audit-requirements`, `authnz-review` and `analyze-threats` too, which used to start `claude` from PATH. Options and shell syntax are refused; see [provider access](docs/configuration.md#provider-access).
+- `check-https --base-url URL` shows the TLS version, certificate check, security headers, CORS answer, and disclosed server versions that one anonymous request to a deployed HTTPS address receives, without model calls. An `http://` address shows whether it leads to HTTPS. `assess --base-url URL --check-https` adds the same check to the report; no model sees it. See [`check-https`](README.md#check-https-https-settings-of-a-deployment).
 - Commands that use the Claude CLI accept `--claude-token-env NAME` to read the Claude API key or OAuth token from a variable you name instead of `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`. See [provider access](docs/configuration.md#provider-access).
 
 ### Fixed

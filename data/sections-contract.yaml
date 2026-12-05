@@ -69,6 +69,7 @@ document:
     - { id: identified_actors, condition: "has_resolved_actors" }
     - { id: trust_boundary_catalog, condition: "has_trust_boundaries" }
     - { id: platform_security_settings, condition: "has_platform_settings" }
+    - { id: deployment_https_check, condition: "has_https_check" }
     - architecture_diagrams
     # §3 Attack Walkthroughs — conditional on `not skip_attack_walkthroughs`.
     # `--quick` sets `skip_attack_walkthroughs=true` in `.skill-config.json`
@@ -151,6 +152,7 @@ document:
         - { id: identified_actors, condition: "has_resolved_actors" }
         - { id: trust_boundary_catalog, condition: "has_trust_boundaries" }
         - { id: platform_security_settings, condition: "has_platform_settings" }
+        - { id: deployment_https_check, condition: "has_https_check" }
         - architecture_diagrams
         # §3 conditional on `not skip_attack_walkthroughs` — see main `order:` block.
         - { id: attack_walkthroughs, condition: "not skip_attack_walkthroughs" }
@@ -691,6 +693,14 @@ sections:
     # REQ-038: settings of the hosting platform per selected repository, read at check time. Present only
     # when the model carries `meta.platform_security_settings`; older models render no such section. A
     # local repository shows a skipped line instead of a result.
+
+  deployment_https_check:
+    heading: "### HTTPS Check of the Deployment"
+    heading_numbered: false
+    fragment_type: computed
+    # REQ-053: one anonymous HTTPS request to the --base-url of an assessment run with --check-https.
+    # Present only when the model carries `meta.deployment.https_check`; older models and runs without
+    # the option render no such section. It describes the deployment, not a commit or one repository.
 
   architecture_diagrams:
     heading: "## 2. Architecture Diagrams"

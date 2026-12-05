@@ -211,6 +211,7 @@ The [Dockerfile](Dockerfile) builds an image that runs one `appsec-analyzer` com
 - [`score`](#score-deterministic-security-score): Quick security score from 0 to 100.
 - [`scan-sources`](#scan-sources-raw-scanner-observations): Raw scanner observations without a score. It runs other checks than `score`.
 - [`repo-profile`](#repo-profile-size-languages-and-layout): Size, languages, and build manifests of a local directory before an assessment.
+- [`check-https`](#check-https-https-settings-of-a-deployment): TLS, certificate, and security headers of a deployed HTTPS address.
 
 **Focused analysis with model calls**
 
@@ -341,6 +342,30 @@ appsec-analyzer scan-sources --repo /path/to/project
 # Profile the current directory, or print JSON for scripts
 appsec-analyzer repo-profile /path/to/project --json
 ```
+
+### `check-https`: HTTPS settings of a deployment
+
+`check-https` checks one HTTPS address of a deployed application, for example after a certificate renewal or a change at the reverse proxy. An `http://` address shows whether the deployment redirects to HTTPS or answers without encryption. It shows the negotiated TLS version and cipher suite, the certificate check against the local trust store with the expiry date, and selected headers: `Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, the Content Security Policy, framing protection, CORS, and headers that name server or framework versions.
+
+- Sends one anonymous GET to the given path. Follows no redirect and reads no response body. Makes no model calls and needs no repository.
+- Reports each header as observed, weak, missing, unusable, not checkable, or not applicable. `weak` means the header is present but leaves the protection open, such as a CSP that allows inline scripts or a `Server` header with a version number. Rules for HTML pages do not apply to a JSON response or a redirect.
+- Judges CORS only from the answer to a request without an `Origin` header, so a server that reflects any origin is not detected.
+- Refuses an `http://` address with a query, because the query would travel unencrypted. To check both the HTTP and the HTTPS address, run the command twice.
+- Describes this one request from this machine. It does not show whether other networks can reach the address or whether the server still accepts older TLS versions.
+
+```sh
+appsec-analyzer check-https --base-url https://app.example.com/login
+
+# Does the HTTP address lead to HTTPS?
+appsec-analyzer check-https --base-url http://app.example.com/
+
+# An internal address, with the result as JSON
+appsec-analyzer check-https --base-url https://intranet.example/ --expected-exposure internal --json
+```
+
+`--expected-exposure` states who should reach the address: `public`, `internal`, or `unknown` (default). The output shows your statement next to the observation. Private addresses work, and so does a company CA in the certificates your system trusts. Loopback, link-local, and cloud metadata addresses are refused, also when DNS returns them. `APPSEC_URL_ALLOWLIST` limits the hosts, and `HTTPS_PROXY`, `HTTP_PROXY` for `http://` addresses, and `NO_PROXY` apply as for Git retrieval; only `http://` proxies work. The exit code is 0 when a response arrived, 1 when the address could not be checked, and 2 for an input error.
+
+`assess --base-url URL --check-https` runs the same check once before the first model call and shows the result in the report. See [deployment HTTPS check](docs/security-assessment.md#check-the-deployments-https-settings).
 
 ### `analyze-threats`: answer a security question
 

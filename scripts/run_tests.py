@@ -541,6 +541,8 @@ GROUPS = {
         organization_distribution
         platform_security_settings
         platform_settings_controller
+        https_check
+        https_check_controller
         profiles
         public_abuse_cases_cli
         public_assessment_operations

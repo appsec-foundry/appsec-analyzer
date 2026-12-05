@@ -44,6 +44,10 @@ class AssessmentOptions:
     platform_token_env: str | None = None
     # --skip-preflight: optional start checks, such as the repository link check, do not run.
     skip_preflight: bool = False
+    # REQ-053: the deployment address, contacted only with check_https, and the operator's expected exposure.
+    base_url: str | None = None
+    check_https: bool = False
+    expected_exposure: str | None = None
 
     def __post_init__(self):
         from appsec_analyzer.execution_limits import validate_max_parallel

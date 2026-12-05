@@ -260,6 +260,50 @@ requirements:
       - tests/test_platform_security_settings.py::test_report_block_validates_against_the_output_schema
       - tests/test_platform_security_settings.py::test_section_renders_checked_and_skipped_selections_and_is_absent_without_a_block
 
+  REQ-053:
+    applies_to:
+      - appsec_analyzer/cli.py
+      - appsec_analyzer/https_check/**
+      - appsec_analyzer/targets.py
+      - appsec_analyzer/assessment/request.py
+      - scripts/orchestrator/orchestration_controller.py
+      - scripts/renderers/compose_threat_model.py
+      - schemas/threat-model.output.schema.yaml
+      - schemas/threat-model.output-v2.schema.yaml
+      - data/sections-contract.yaml
+    decisions: []
+    documents:
+      - README.md
+      - docs/security-assessment.md
+      - skills/appsec-analyzer/SKILL.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/https-deployment-check/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_https_check_controller.py::test_the_observation_reaches_the_report_but_no_model_role
+      - tests/test_https_check.py::test_invalid_targets_are_rejected_before_any_network_access
+      - tests/test_https_check.py::test_allow_list_and_assess_options_fail_before_the_run
+      - tests/test_https_check.py::test_a_check_reports_tls_certificate_and_headers_from_one_request
+      - tests/test_https_check.py::test_certificate_failures_are_named_and_no_request_is_sent
+      - tests/test_https_check.py::test_dns_failure_timeout_and_refusal_are_distinguished
+      - tests/test_https_check.py::test_a_prohibited_dns_answer_stops_the_check_without_a_connection
+      - tests/test_https_check.py::test_private_addresses_are_allowed_and_only_checked_addresses_are_contacted
+      - tests/test_https_check.py::test_a_redirect_is_reported_and_never_followed
+      - tests/test_https_check.py::test_oversized_headers_end_the_check_with_a_diagnosis
+      - tests/test_https_check.py::test_the_proxy_route_reaches_only_the_proxy_and_keeps_its_credentials_private
+      - tests/test_https_check.py::test_an_unsupported_proxy_is_named_before_any_connection
+      - tests/test_https_check.py::test_an_http_address_shows_whether_it_leads_to_https
+      - tests/test_https_check.py::test_plain_http_goes_through_http_proxy_in_absolute_form
+      - tests/test_https_check.py::test_header_rules_follow_the_response_type_and_status
+      - tests/test_https_check.py::test_content_security_policy_is_evaluated_for_the_named_points_only
+      - tests/test_https_check.py::test_hsts_and_other_header_values_are_validated
+      - tests/test_https_check.py::test_cors_is_judged_only_from_the_answer_without_an_origin
+      - tests/test_https_check.py::test_version_headers_are_reduced_to_safe_names_and_weak_with_a_version
+      - tests/test_https_check.py::test_console_output_counts_states_wraps_and_names_open_headers
+      - tests/test_https_check.py::test_the_assess_phase_checks_once_records_failures_and_reuses_a_completed_result
+      - tests/test_https_check.py::test_the_report_block_validates_against_both_schemas
+      - tests/test_https_check.py::test_the_report_section_renders_the_observation_and_is_absent_without_it
+
   REQ-042:
     applies_to:
       - appsec_analyzer/cli.py
