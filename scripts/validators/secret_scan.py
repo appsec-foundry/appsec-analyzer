@@ -26,6 +26,7 @@ if not __package__:
 
 import base64
 import binascii
+import bisect
 import json
 import re
 import sys
@@ -527,21 +528,14 @@ def _value_is_masked(value: str) -> bool:
 
 
 def _line_lookup(text: str):
-    starts = [0]
-    for i, ch in enumerate(text):
-        if ch == "\n":
-            starts.append(i + 1)
+    starts: list[int] = []
 
     def line_of(pos: int) -> int:
+        # Line starts are found at the first hit only: most scanned texts have none.
+        if not starts:
+            starts.extend([0, *(match.end() for match in re.finditer("\n", text))])
         # Binary search — large reports can be tens of thousands of lines.
-        lo, hi = 0, len(starts) - 1
-        while lo < hi:
-            mid = (lo + hi + 1) // 2
-            if starts[mid] <= pos:
-                lo = mid
-            else:
-                hi = mid - 1
-        return lo + 1
+        return bisect.bisect_right(starts, pos)
 
     return line_of
 

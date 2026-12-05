@@ -443,6 +443,12 @@ def test_line_number_reported(secret_scan):
     assert aws_hits[0].line == 3
 
 
+def test_line_numbers_of_hits_on_the_first_and_the_last_line(secret_scan):
+    text = "AKIAIOSFODNN7EXAMPLE\nline 2\n\nline 4\nAKIAIOSFODNN7EXAMPLE"
+    lines = [hit.line for hit in secret_scan.scan_text(text) if hit.pattern == "aws_access_key"]
+    assert lines == [1, 5]
+
+
 def test_snippet_truncated_to_80(secret_scan):
     # PEM headers are short; manufacture a long match by stacking a JWT segment.
     long_jwt = "eyJ" + "A" * 200 + ".eyJ" + "B" * 200 + "." + "C" * 200

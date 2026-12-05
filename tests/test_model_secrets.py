@@ -371,3 +371,40 @@ def test_a_value_that_begins_with_a_redaction_marker_is_masked_whole():
     # A plain marker elsewhere still stands for a removed value and is left alone.
     assert cleaned.endswith("kept = '[PEM PRIVATE KEY — REDACTED]'\n")
     secrets.require_clean(cleaned)
+
+
+def test_a_source_without_a_secret_is_returned_as_it_is_without_a_second_scan(monkeypatch):
+    from runtime.multi_repo_scope import _masked_source
+
+    checked = []
+    monkeypatch.setattr(ModelSecrets, "require_clean", lambda self, data: checked.append(data))
+    text = 'print("hi")\n'
+    assert _masked_source(text) == text
+    assert checked == []
+
+
+def test_a_source_with_a_secret_is_masked_and_checked_again(monkeypatch):
+    from runtime.multi_repo_scope import _masked_source
+
+    checked = []
+    original = ModelSecrets.require_clean
+
+    def record(self, data):
+        checked.append(data)
+        return original(self, data)
+
+    monkeypatch.setattr(ModelSecrets, "require_clean", record)
+    masked = _masked_source('password = "fixture-value-0123"\n')
+    assert masked == 'password = "**** (18 chars)"\n'
+    assert checked == [masked]
+
+
+def test_a_masked_source_whose_check_fails_is_withheld(monkeypatch):
+    from runtime.multi_repo_scope import _masked_source
+
+    def refuse(self, data):
+        raise ModelSecretError()
+
+    monkeypatch.setattr(ModelSecrets, "require_clean", refuse)
+    with pytest.raises(ModelSecretError):
+        _masked_source('password = "fixture-value-0123"\n')

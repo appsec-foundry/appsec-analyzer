@@ -5247,6 +5247,7 @@ def assess_repositories(
     _AssessmentProgress.show_costs = display_costs
     console = None if progress or ns.quiet else _AssessmentConsole(ns.verbose, show_costs=display_costs)
     if console:
+        console.prepare("Reading the selected repositories")
         console.start_ticker()
     emit = progress or (console.step if console else (lambda text: None))
     review_coverage: dict[str, str] = {}
@@ -5307,6 +5308,12 @@ def assess_repositories(
                 f"{row['label']} has no source files to analyze: the directory is empty, or every file is "
                 f"excluded (.gitignore, binary, too large, or secret-named){hint}"
             )
+    if console:
+        # Masking every file takes most of the time before the header on a large repository.
+        count = sum(len(repository.files) for repository in scope.repositories)
+        console.prepare(
+            f"Preparing {count:,} source file{'' if count == 1 else 's'} · masking secrets before any model call"
+        )
     # Before the run holds its output: a stopped start leaves nothing to resume.
     if _repository_link_check_applies(ns, scope):
         link_row = _assessment_repository_links(ns, scope, console, say, progress=progress)
