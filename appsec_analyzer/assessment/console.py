@@ -782,6 +782,10 @@ class _AssessmentConsole:
     # analysis (Juice Shop, 2026-10-26: the survey of nine components took about
     # 11.5 minutes, 19 verification jobs about 12.5).
     VERIFY_JOB_WEIGHT = PER_COMPONENT["Threat analysis"] / 2
+    # Until the verification plan counts its jobs, each verified aspect lets a component expect this many: the
+    # Juice Shop standard runs of November and December 2026 planned 19 to 24 jobs for five aspects and nine
+    # components, the thorough run of 2026-11-12 28 jobs for six.
+    VERIFY_JOBS_PER_ASPECT = 0.45
     # Finalization follows the depth's quality checks: 3.2 minutes with the core
     # checks of quick, 7 with the full checks of standard. The extended checks of
     # thorough are not measured yet and count as full.
@@ -855,11 +859,16 @@ class _AssessmentConsole:
         # survey jobs and the current stage; and the components finished.
         self.units: dict[str, dict] = {}
         self.units_done = 0
+        # Each component's planned survey jobs, once known, and the components whose survey has finished.
+        self.survey_jobs: dict[str, int] = {}
+        self.surveyed: list[str] = []
         # Verification jobs after the survey, planned before it (REQ-040), and
         # the finished ones; the components they verify, the finished ones,
         # and each component's parts by its number.
         self.verify_jobs, self.verify_done = 0, 0
         self.verify_components, self.verify_components_done = 0, 0
+        # The aspects the depth verifies; until the plan arrives, they stand for its jobs.
+        self.verify_aspects = 0
         self.verify_running: dict[str, dict] = {}
         # Start times and durations of the threat analysis steps, Survey and Verify.
         self.steps: dict[str, float] = {}
@@ -1072,14 +1081,17 @@ class _AssessmentConsole:
         qa_depth: str = "full",
         architect_review: bool = False,
         business_cases: bool = True,
+        verify_aspects: int = 0,
     ) -> None:
         """Number the phases this run will execute; skipped abuse cases shorten the count.
 
-        The depth's quality checks and architect review weigh finalization and consolidation. A run that
-        verifies no business cases does not name their group.
+        The depth's quality checks and architect review weigh finalization and consolidation, its verified
+        aspects the threat analysis until the verification plan counts the jobs. A run that verifies no
+        business cases does not name their group.
         """
         self.plan = self.planned_phases(abuse_cases=abuse_cases)
         self.qa_depth, self.architect_review = qa_depth, architect_review
+        self.verify_aspects = verify_aspects
         if not business_cases:
             self.case_groups = [group for group in self.case_groups if group != "Business"]
 
@@ -1264,14 +1276,50 @@ class _AssessmentConsole:
         else:
             weight = self.WEIGHTS[phase]
         if phase == "Threat analysis":
-            weight += self.verify_jobs * self.VERIFY_JOB_WEIGHT
+            weight += self._verify_jobs() * self.VERIFY_JOB_WEIGHT
         elif phase == "Consolidation" and self.architect_review:
             weight += self.ARCHITECT_REVIEW
         return weight
 
+    def _verify_jobs(self) -> float:
+        """The planned verification jobs; before the plan, those the verified aspects let expect.
+
+        Without them, the time left jumped by a third when the plan arrived at the start of the threat analysis.
+        The phase weights assume nine components until the run counts its own.
+        """
+        return self.verify_jobs + self.verify_aspects * self.VERIFY_JOBS_PER_ASPECT * (self.components or 9)
+
+    def _plan_verification(self, jobs: int) -> None:
+        """Weigh the threat analysis with ``jobs`` planned verification jobs instead of the expected ones."""
+        weight = self._weight(self.phase)
+        self.verify_jobs, self.verify_aspects = jobs, 0
+        if (changed := self._weight(self.phase)) != weight:
+            # The finished part keeps its weight in the changed phase.
+            self.fraction *= weight / changed
+            self._advance(self.fraction)
+
     def _survey_share(self) -> float:
         """The survey's part of the threat analysis; the verification jobs take the rest."""
-        return 1 - self.verify_jobs * self.VERIFY_JOB_WEIGHT / self._weight("Threat analysis")
+        return 1 - self._verify_jobs() * self.VERIFY_JOB_WEIGHT / self._weight("Threat analysis")
+
+    def _surveyed(self, total: int) -> float:
+        """The finished part of the survey, each component weighed by its survey jobs.
+
+        Components differ up to tenfold in jobs, and the small ones finish first. Counted alike, they made the
+        run look faster than it was, and LEFT stood still while the large ones ran. A component whose job
+        count is not known yet weighs as much as the known ones on average.
+        """
+        known = self.survey_jobs
+        average = sum(known.values()) / len(known) if known else 1
+
+        def weight(name: str) -> float:
+            return known.get(name, average)
+
+        finished = sum(weight(name) for name in self.surveyed)
+        running = sum(weight(name) * self._unit_progress(unit) / 100 for name, unit in self.units.items())
+        waiting = max(0, total - len(self.surveyed) - len(self.units)) * average
+        whole = finished + sum(weight(name) for name in self.units) + waiting
+        return (finished + running) / whole if whole else 0.0
 
     def _survey_done(self, now: float, found: str = "") -> None:
         """The survey's done line: components, what it found, duration and cost, and what came from the earlier run."""
@@ -1299,12 +1347,7 @@ class _AssessmentConsole:
                 # The job count only weighs the step; the line shows the components.
                 text = text[: text.rindex(" · ")]
                 self.verify_components = components
-                if jobs != self.verify_jobs:
-                    # The finished part keeps its weight in the larger phase.
-                    weight = self._weight(self.phase)
-                    self.verify_jobs = jobs
-                    self.fraction *= weight / self._weight(self.phase)
-                    self._advance(self.fraction)
+                self._plan_verification(jobs)
                 if text.startswith(self._VERIFY_START):
                     # The survey's own line, when it came, already ended its step.
                     if "Survey" in self.steps and "Survey" not in self.step_times:
@@ -1884,6 +1927,7 @@ class _AssessmentConsole:
                 self.phase, self.started, self.finished_jobs = phase, now, 0
                 self.current, self.count, self.positioned, self.parts = "", None, False, {}
                 self.units, self.units_done = {}, 0
+                self.survey_jobs, self.surveyed = {}, []
                 self.verify_done, self.verify_running, self.steps, self.step_times = 0, {}, {}, {}
                 self.verify_components_done = 0
                 # The threat analysis opens with the scanners; its start line belongs to the phase.
@@ -2019,6 +2063,9 @@ class _AssessmentConsole:
             if prefix == "Surveying component":
                 self.positioned = True
                 if "Survey" not in self.steps:
+                    if self.verify_aspects:
+                        # The plan comes before the survey: without one, verification has nothing to check.
+                        self._plan_verification(self.verify_jobs)
                     self.steps["Survey"] = now
                     self._mark_step("Survey")
                     self.method = "Survey"
@@ -2034,6 +2081,8 @@ class _AssessmentConsole:
                     self.record("·", line, now)
             elif prefix == "Finished survey job":
                 unit = self.units.get(name)
+                if position:
+                    self.survey_jobs[name] = int(position[2])
                 if unit is not None and position:
                     unit["done"], unit["total"] = int(position[1]), int(position[2])
             elif prefix == "Independently verifying evidence":
@@ -2043,6 +2092,7 @@ class _AssessmentConsole:
             if prefix == "Analyzed component":
                 unit = self.units.pop(name, None)
                 self.units_done += 1
+                self.surveyed.append(name)
                 finished = name + (f" · {found[1]}" if found else "")
                 # A component taken from the earlier run took no time worth naming; the done line counts it.
                 if reused:
@@ -2051,8 +2101,7 @@ class _AssessmentConsole:
                     finished += f" · {_duration(now - unit['started'])}{self._spent()}"
             total = self.count[0] if self.count else 0
             if total:
-                running = sum(self._unit_progress(unit) / 100 for unit in self.units.values())
-                self._advance(self._survey_share() * (self.units_done + running) / total)
+                self._advance(self._survey_share() * self._surveyed(total))
                 # Under concurrency no single component is current; the bars name the running ones.
                 self.current = f"{self.units_done}/{total} components done"
             if finished is not None:

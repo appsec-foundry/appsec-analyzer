@@ -971,6 +971,47 @@ def test_quality_checks_and_architect_review_weigh_their_phases():
     assert _prior_minutes(architect_review=True) == pytest.approx(full + console.ARCHITECT_REVIEW)
 
 
+def test_the_verified_aspects_weigh_the_run_until_the_verification_plan():
+    """Without them, LEFT jumped by a third when the plan arrived at the start of the threat analysis."""
+    console = controller._AssessmentConsole(False, [].append, clock=_Clock())
+    console.plan_phases(abuse_cases=True, verify_aspects=5)
+    console.step("Discovering every selected repository")
+    console.plan_components(9)
+    assert console._verify_jobs() == pytest.approx(5 * console.VERIFY_JOBS_PER_ASPECT * 9)
+    # Standard depth verifies five aspects; its prior matches the measured standard run before any plan.
+    assert _prior_minutes(9, qa_depth="full", verify_aspects=5) == pytest.approx(41.0, rel=0.1)
+    console.step("Running deterministic source scanners")
+    console.step("Verify planned · 6 components for AuthN after the survey · 24 jobs")
+    assert console._verify_jobs() == 24
+    # The plan comes before the survey: a survey that starts without one has nothing to verify after it.
+    other = controller._AssessmentConsole(False, [].append, clock=_Clock())
+    other.plan_phases(abuse_cases=True, verify_aspects=5)
+    other.plan_components(2)
+    other.step("Running deterministic source scanners")
+    other.step("Surveying component: API (1/2)")
+    assert other._verify_jobs() == 0
+
+
+def test_the_survey_weighs_each_component_by_its_jobs():
+    """Components differ up to tenfold in jobs and the small ones finish first; counted alike, LEFT stood still.
+
+    A component with one job of ten finished counts for a tenth of the survey, not half of it.
+    """
+    console = controller._AssessmentConsole(False, [].append, clock=_Clock())
+    console.plan_components(2)
+    console.step("Running deterministic source scanners")
+    console.step("Surveying component: Big (1/2)")
+    console.step("Surveying component: Small (2/2)")
+    console.step("Finished survey job: Big (1/9)")
+    console.step("Finished survey job: Small (1/1)")
+    console.step("Analyzed component: Small · 1 finding (1/2)")
+    # Small is done (1 of 10 jobs); Big counts 90 % of its finished share of jobs, 1 of 9.
+    assert console.fraction == pytest.approx((1 + 9 * 0.9 / 9) / 10)
+    console.step("Finished survey job: Big (9/9)")
+    console.step("Analyzed component: Big · 4 findings (2/2)")
+    assert console.fraction == pytest.approx(1.0)
+
+
 def test_phase_results_and_skipped_phases_shape_the_done_lines():
     lines, clock = [], _Clock()
     console = controller._AssessmentConsole(False, lines.append, clock=clock)

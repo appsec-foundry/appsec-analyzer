@@ -5468,6 +5468,10 @@ def assess_repositories(
                         qa_depth=cfg.get("qa_depth", "full"),
                         architect_review=bool(cfg.get("architect_review")),
                         business_cases=_business_cases_planned(cfg),
+                        # REQ-040: until the plan counts the verification jobs, the verified aspects stand for them.
+                        verify_aspects=len(cfg["test_cases"].get("aspects") or ())
+                        if isinstance(cfg.get("test_cases"), dict)
+                        else 0,
                     )
                     if state.worked_before:
                         # ELAPSED adds the working time of a resumed run's earlier attempts, or of the
