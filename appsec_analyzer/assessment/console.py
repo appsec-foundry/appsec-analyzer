@@ -915,6 +915,8 @@ class _AssessmentConsole:
         self._call_notices: set[tuple[str, str]] = set()
         self.prompting = False
         self.activity, self.activity_started = "", time.monotonic()
+        # Before the header: what the start is doing, and since when, for the status line.
+        self.preparing, self.preparing_started = "", 0.0
 
     _MODEL_ID = re.compile(r"(?:claude-)?(haiku|sonnet|opus|fable)(?:-(\d+)(?:-(\d{1,2}))?)?(?:-\d{8})?")
 
@@ -987,9 +989,23 @@ class _AssessmentConsole:
             if isinstance(sys.stdout, _StatusGuard):
                 sys.stdout = sys.stdout.stream
 
+    def prepare(self, text: str) -> None:
+        """Name what the start is doing before the header; the status line shows it with its age."""
+        self.preparing, self.preparing_started = text, time.monotonic()
+
     def tick(self) -> None:
         """Redraw the status line: what runs right now and for how long."""
-        if not self.phase or self.prompting:
+        if self.prompting:
+            return
+        if not self.phase:
+            if self.preparing:
+                # Before the header there is no grid yet: the spinner, the step and its age,
+                # broken between its parts where the window is too narrow for one line.
+                self.frame += 1
+                detail = f"{self.preparing} · {_duration(time.monotonic() - self.preparing_started)}"
+                indent, pieces = self._wrap_detail(2, detail, self.clock(), live=True)
+                spin = self.st(SPINNER[self.frame % len(SPINNER)], "accent")
+                self._status(self._join(f"{spin} ", indent, pieces), [])
             return
         now = time.monotonic()
         # Copied first: calls register and leave from their own threads.
@@ -1680,6 +1696,8 @@ class _AssessmentConsole:
 
     def facts(self, title: str | None, rows: list[tuple[str, str]], *, sectioned: bool = False) -> None:
         """Run facts as ``Key : value`` rows, the single-repository wrapper's header format."""
+        # The header ends the start's preparation; its status line does not come back below it.
+        self.preparing = ""
         st = self.st
         if named := [key for key, value in rows if key in self.METHODS and not value.startswith("skipped")]:
             self.methods = named

@@ -3715,6 +3715,36 @@ def test_a_stopped_console_draws_no_further_status(capsys, monkeypatch):
     assert capsys.readouterr().err == "" and not controller._AssessmentConsole.status_shown
 
 
+def test_the_start_shows_what_it_prepares_until_the_header(capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "140")
+    monkeypatch.setattr(controller._AssessmentConsole, "max_columns", None)
+    console = controller._AssessmentConsole(False, [].append, live=True)
+    console.tick()
+    assert capsys.readouterr().err == ""
+    console.prepare("Preparing 3 source files · masking secrets before any model call")
+    console.tick()
+    assert "Preparing 3 source files · masking secrets before any model call · 0s" in capsys.readouterr().err
+    # A narrow window breaks the line between its parts instead of cutting off its age.
+    monkeypatch.setenv("COLUMNS", "60")
+    console.tick()
+    rows = [row for row in _screen(capsys.readouterr().err, 60) if row]
+    assert (
+        rows[-2].endswith("Preparing 3 source files")
+        and rows[-1].strip() == "masking secrets before any model call · 0s"
+    )
+    # A question at the start keeps its line free.
+    console.prompting = True
+    console.tick()
+    assert capsys.readouterr().err == ""
+    console.prompting = False
+    console.facts(None, [("Output", "out")])
+    controller._AssessmentConsole.clear_status()
+    capsys.readouterr()
+    # Below the header the preparation line does not come back.
+    console.tick()
+    assert capsys.readouterr().err == "" and not controller._AssessmentConsole.status_shown
+
+
 class _FailingHost(FullHost):
     """Every call of the named roles fails with its cost settled, as a host without a result does."""
 
