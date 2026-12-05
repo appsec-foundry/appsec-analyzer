@@ -194,6 +194,12 @@ Generate a comparison from recorded assessment artifacts without model calls. Di
 
 Explain each finding in developer language: affected location, attack mechanism, harm, and required change. Provide prioritized, system-specific mitigations; urgent actions need concrete steps and verification criteria. State every unresolved decision explicitly.
 
+Show the affected lines of every finding that has a source location, at every severity, with line numbers, and mark the vulnerable lines. Show the fix as a change to those lines that marks removed lines, added lines, and vulnerable lines that stay. Removed and remaining lines must match the examined source at the cited repository, file, and lines. When they do not, or when the fix is not a local code change, such as a missing control, configuration, or design, name where the change belongs and give concrete steps and the reason.
+
+Build the change from frameworks, helpers, and conventions found in the examined repository, and name where each one is defined; a named location must exist in the examined source. When nothing suitable exists, say so. When a requirements catalog is configured, name the requirement the fix fulfils and follow its prescribed implementation first; without a catalog, name no requirement. When the evidence shows an existing control that may already prevent the finding, propose no change and name that control and how to check it.
+
+Mark every proposed change as untested and give every fix a way to check the result. Show each fix once, with its finding; priority lists and other sections link to it without repeating its content. A proposed change is model output: validate it against its schema, render it only as encoded code that cannot end its block or add markup, and never run it. Assessments without proposed changes stay readable and show their steps.
+
 List the threat overview by risk: a threat with a higher risk never stands below one with a lower risk, and among equal risks the one whose most severe findings weigh more comes first. The same findings always give the same order, whatever a model answered. A threat keeps one number in the overview table, Figure 2, and the attack path list.
 
 When any threat has a Critical or High finding, the overview table, the figures, and the attack path list show only such threats, and a line below the table names the others with their finding counts. All counts of threats in the report follow the same selection. Without Critical or High findings, all threats appear.
@@ -210,7 +216,9 @@ The optional version-1 `verification_context` is analysis data, never execution 
 
 ## REQ-014: Use results in other tools
 
-Publish Markdown and structured YAML and offer requested HTML, PDF, SARIF, Threat Dragon, and pentest-task exports. Preserve applicable references, requirements results, abuse outcomes, and bounded context provenance. Explain unsupported content and missing export tools.
+Publish an HTML report, Markdown, and structured YAML, and offer requested PDF, SARIF, Threat Dragon, and pentest-task exports. Preserve applicable references, requirements results, abuse outcomes, and bounded context provenance. Explain unsupported content and missing export tools.
+
+`assess` writes the HTML report by default next to the Markdown and YAML results, and the completion message names the HTML report first. Users can switch it off for a run. Without the HTML tool, the assessment still completes with Markdown and YAML and says how to create the HTML report later. The HTML report shows the same findings, fixes, and counts as the Markdown report and adds only presentation, such as coloured code lines, folding, and navigation. It is one file that requests nothing from other hosts when opened.
 
 For the focused AuthNZ review, offer text, JSON and YAML results derived from the same validated report. Reuse the legacy pentest endpoint catalog and task plan with independently selected generic/Strix dialect and JSON/YAML serialization. Preserve evidence status, source locations and requirement references for AuthNZ tasks; identify findings omitted by the existing CWE/evidence filter. Export does not execute or authorize dynamic tests.
 
