@@ -1,0 +1,213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://appsec-advisor/schemas/fix-proposal.schema.json",
+  "title": "Proposed fixes",
+  "description": "REQ-012: for each supplied finding, a change to the examined lines, the place where a change that is not local belongs, or an existing control that may already prevent it. The controller checks every line against the admitted source; proposed code is never run.",
+  "type": "object",
+  "required": [
+    "fixes"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "fixes": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "outcome",
+          "reason",
+          "check"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^T-[0-9]{3,}$"
+          },
+          "outcome": {
+            "enum": [
+              "change",
+              "steps",
+              "existing_control"
+            ]
+          },
+          "changes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "required": [
+                "repository_id",
+                "file",
+                "start_line",
+                "lines"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "repository_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "file": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "start_line": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "lines": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 40,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "op",
+                      "text"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "op": {
+                        "enum": [
+                          "context",
+                          "vulnerable",
+                          "remove",
+                          "add"
+                        ]
+                      },
+                      "text": {
+                        "type": "string",
+                        "maxLength": 400,
+                        "pattern": "^[^\\x00-\\x08\\x0a-\\x1f\\x7f]*$"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "built_on": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "repository_id",
+                "file",
+                "line"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "pattern": "^[^\\x00-\\x08\\x0a-\\x1f\\x7f]*$"
+                },
+                "repository_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "file": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "requirement_ids": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          },
+          "location": {
+            "type": "object",
+            "required": [
+              "repository_id",
+              "file",
+              "line"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "repository_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "file": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "control": {
+            "type": "object",
+            "required": [
+              "name",
+              "repository_id",
+              "file",
+              "line"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120,
+                "pattern": "^[^\\x00-\\x08\\x0a-\\x1f\\x7f]*$"
+              },
+              "repository_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "file": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 600,
+            "pattern": "^[^\\x00-\\x08\\x0a-\\x1f\\x7f]*$"
+          },
+          "check": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 600,
+            "pattern": "^[^\\x00-\\x08\\x0a-\\x1f\\x7f]*$"
+          }
+        }
+      }
+    }
+  }
+}

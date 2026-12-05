@@ -254,7 +254,7 @@ def test_compose_renders_canonical_document(rendered_run: Path) -> None:
     assert "## 8. Findings Register" in md
     assert "**Risk Distribution:**" in md
     assert "**STRIDE Coverage:**" in md
-    assert "**Findings index:**" in md
+    assert '<a id="findings-overview"></a>' in md
     assert "### 🔴 Critical" in md
     assert "#### F-003 · " in md
 
@@ -804,9 +804,11 @@ def test_weakness_register_renders_and_is_qa_safe(e2e_run: Path) -> None:
     # Weaknesses are a first-class register (renamed + repositioned before the
     # Findings Register in the 2026-07-14 redesign), not a §8 class roll-up.
     assert "## 7. Weakness Register" in rendered
-    assert "W-001 — Database query safety" in rendered
+    # One root-cause row: the weakness, its sentence, and its two findings.
+    assert "<th>Root cause</th><th>Findings</th><th>Lasting fix</th>" in rendered
+    assert "<strong>Database query safety</strong>" in rendered
     assert "SQL built by concatenation; no parametrized layer." in rendered
-    assert "**Confirmed findings:**" in rendered
+    assert "2 findings" in rendered.split("## 7. Weakness Register", 1)[1].split("\n## ", 1)[0]
     # The standalone "### Security Principles" verdict table was retired from the
     # Management Summary (2026-07-14): it duplicated the root-cause view as a
     # second systemic-framing block and only partially linked to the register.
@@ -820,9 +822,8 @@ def test_weakness_register_renders_and_is_qa_safe(e2e_run: Path) -> None:
     assert '<a href="#w-001">W-001</a>' in rendered[ms_start:ms_end]
     assert "[Weakness Register](#weakness-register)" in rendered
     # Findings and systemic weaknesses are reported as separate evidence types.
-    assert "**Assessment evidence:**" in rendered
-    assert "finding(s) confirmed in code" in rendered
-    assert "**Weakness classes:**" in rendered
+    assert "**Confirmed in code:**" in rendered
+    assert "**Root causes:** 1 shared by several findings" in rendered
     # QA invariants pass on the rendered document (the block adds no anchor /
     # section that check_invariants would reject).
     (e2e_run / "threat-model.md").write_text(rendered, encoding="utf-8")

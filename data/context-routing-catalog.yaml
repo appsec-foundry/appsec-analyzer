@@ -93,6 +93,12 @@ agents:
       its parts, without source files.
     scope: whole_run
     stage: Threat consolidation
+  - id: fix_proposer
+    name: Fix proposer
+    purpose: Propose a change to the vulnerable lines of one component's register findings, or name where a change
+      belongs, from bounded source windows.
+    scope: one_component
+    stage: Report preparation
   - id: architect_reviewer
     name: Architect reviewer
     purpose: Review the ratings and fixes of one component's evidenced findings through bounded correction proposals.
@@ -371,6 +377,12 @@ contexts:
     category: threat_analysis
     description: The method, location, and texts of each part of the findings that several methods found.
     scope: whole_run
+  - id: fixes.findings
+    name: Findings to fix
+    category: threat_analysis
+    description: One component's register findings with their locations, recommended steps and catalog requirements,
+      and the component's existing controls.
+    scope: one_component
   - id: threats.merge_scope
     name: Merge decision scope
     category: threat_analysis
@@ -825,6 +837,15 @@ assignments:
     importance: essential
     applies_to: whole_run
     reason: The combiner writes only from the parts' texts and locations; the controller keeps every other field.
+  - id: findings-to-fix
+    context: fixes.findings
+    agents:
+      - fix_proposer
+    delivery: required
+    importance: essential
+    applies_to: current_component
+    reason: The fix proposer receives only the component's register findings and serves source windows within the
+      component's admitted sources; the controller checks every proposed line against that source.
   - id: merge-decision-scope
     context: threats.merge_scope
     agents:
@@ -911,6 +932,7 @@ assignments:
       - architect_reviewer
       - evidence_verifier
       - post_stride_synthesizer
+      - fix_proposer
     delivery: forbidden
     importance: essential
     applies_to: whole_run
@@ -968,6 +990,7 @@ assignments:
       - threat_merger
       - finding_combiner
       - triage_validator
+      - fix_proposer
     delivery: forbidden
     importance: essential
     applies_to: whole_run
@@ -981,6 +1004,7 @@ assignments:
       - threat_merger
       - finding_combiner
       - triage_validator
+      - fix_proposer
     delivery: forbidden
     importance: essential
     applies_to: whole_run

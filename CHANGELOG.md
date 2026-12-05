@@ -14,6 +14,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `APPSEC_CLAUDE_EXECUTABLE` accepts a command with arguments, such as `my-launcher claude`, and now applies to `review`, `audit-requirements`, `authnz-review` and `analyze-threats` too, which used to start `claude` from PATH. Options and shell syntax are refused; see [provider access](docs/configuration.md#provider-access).
 - Commands that use the Claude CLI accept `--claude-token-env NAME` to read the Claude API key or OAuth token from a variable you name instead of `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`. See [provider access](docs/configuration.md#provider-access).
 
+### Changed
+
+- `assess` now also writes `appsec-assessment.html` and names it first when the run ends. It shows code in colour, folds Medium findings, and loads nothing from other hosts; `--no-html` skips it, and without Pandoc the run names the command that creates it later.
+- Each finding in the report now shows its affected code lines and its fix on one card, at every severity, with a proposed change to that code when it matches the examined source. Proposing changes adds model cost that is not measured yet; the Mitigation Register lists the fixes and links to their cards.
+
 ### Fixed
 
 - Assessments use a stable source reference when redaction masks part of an allowed filename. The model can still read and cite the file without seeing the masked name.

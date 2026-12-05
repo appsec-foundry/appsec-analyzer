@@ -1772,6 +1772,71 @@ properties:
             for the threat. Consumed by `scripts/exporters/export_sarif.py` as the SARIF
             `rule.helpUri`. When null, the exporter falls back to the first
             non-null `mitigations[m].reference` reachable via `mitigation_ids`.
+        proposed_fix:
+          description: >-
+            REQ-012: how to fix the finding in the examined code, proposed by a model and checked against the
+            admitted source: a change to the vulnerable lines, the place where a change that is not local belongs,
+            or an existing control that may already prevent the finding. Proposed code is untested and never run.
+            Absent on findings without an accepted proposal and on models from before the field.
+          type: object
+          additionalProperties: false
+          required: [outcome, reason, check]
+          properties:
+            outcome: { type: string, enum: [change, steps, existing_control] }
+            reason: { type: string, minLength: 1, maxLength: 600, pattern: "^[^\\x00-\\x08\\x0a-\\x1f\\x7f]*$" }
+            check: { type: string, minLength: 1, maxLength: 600, pattern: "^[^\\x00-\\x08\\x0a-\\x1f\\x7f]*$" }
+            changes:
+              type: array
+              minItems: 1
+              maxItems: 3
+              items:
+                type: object
+                additionalProperties: false
+                required: [file, line, lines]
+                properties:
+                  file: { type: string, minLength: 1 }
+                  line: { type: integer, minimum: 1 }
+                  lines:
+                    type: array
+                    minItems: 1
+                    maxItems: 40
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [op, text]
+                      properties:
+                        op: { type: string, enum: [context, vulnerable, remove, add] }
+                        text: { type: string, maxLength: 400, pattern: "^[^\\x00-\\x08\\x0a-\\x1f\\x7f]*$" }
+            built_on:
+              type: array
+              maxItems: 5
+              items:
+                type: object
+                additionalProperties: false
+                required: [name, file, line]
+                properties:
+                  name: { type: string, minLength: 1, maxLength: 120, pattern: "^[^\\x00-\\x08\\x0a-\\x1f\\x7f]*$" }
+                  file: { type: string, minLength: 1 }
+                  line: { type: integer, minimum: 1 }
+            requirement_ids:
+              type: array
+              maxItems: 5
+              items: { type: string, minLength: 1, maxLength: 80 }
+            location:
+              type: object
+              additionalProperties: false
+              required: [file, line]
+              properties:
+                file: { type: string, minLength: 1 }
+                line: { type: integer, minimum: 1 }
+            control:
+              type: object
+              additionalProperties: false
+              required: [name, file, line]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 120, pattern: "^[^\\x00-\\x08\\x0a-\\x1f\\x7f]*$" }
+                file: { type: string, minLength: 1 }
+                line: { type: integer, minimum: 1 }
         source:
           type: string
           enum:

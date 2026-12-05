@@ -281,20 +281,6 @@ class TestEscapeHeadingPlaceholders:
         assert "<br>" in out
 
 
-class TestIndexShortTitle:
-    def test_drops_path_tail(self):
-        out = compose._index_short_title("SQL Injection — routes/login.ts:18")
-        assert "routes/login.ts" not in out
-
-    def test_long_truncated(self):
-        out = compose._index_short_title("word " * 40, limit=30)
-        assert out.endswith("…")
-
-    def test_placeholder_backticked(self):
-        out = compose._index_short_title("pin @sha256:<digest>")
-        assert "`<digest>`" in out
-
-
 class TestSeverityByFindingNum:
     def test_maps_numbers(self):
         out = compose._severity_by_finding_num([{"id": "F-001", "risk": "High"}, {"t_id": "T-002", "severity": "Low"}])
@@ -2555,20 +2541,17 @@ class TestInstancesCard:
         card = self._card(tmp_path, t)
         assert "**Instances (2):** `server.ts`: 310, 311" in card  # grouped by file
 
-    def test_high_cardinality_instances_capped_with_more_suffix(self, tmp_path):
-        # A systemic finding with many instances (e.g. a component with a dozen
-        # same-CWE injection sinks) must NOT dump every location into the §8
-        # card — that just relocates the "too many near-identical entries" bloat.
-        # The card shows the true total, caps the shown locations at 8, and
-        # collapses the rest into "… (+N more)". Guards the _cap=8 branch.
+    def test_high_cardinality_instances_list_every_location(self, tmp_path):
+        # REQ-008: grouping preserves each affected location. A systemic finding
+        # with a dozen sinks lists all of them; the code excerpts above show
+        # only the first few, so this list is where the rest stand.
         t = self._systemic_threat(
             [{"file": f"routes/r{i:02d}.ts", "line": i, "severity": "Critical"} for i in range(1, 13)]
         )  # 12 instances
         card = self._card(tmp_path, t)
         assert "Instances (12):" in card  # true total surfaced
-        assert "… (+4 more)" in card  # 12 - 8 cap = 4 collapsed
-        assert "`routes/r08.ts`: 8" in card  # 8th shown
-        assert "routes/r09.ts" not in card  # 9th collapsed into "+more"
+        assert "`routes/r12.ts`: 12" in card  # the last location is listed
+        assert "more)" not in card
 
 
 class TestWeaknessBasisBreakdown:
@@ -2635,7 +2618,7 @@ class TestSystemicWeaknessesRender:
     def test_empty_when_no_register(self):
         assert compose._render_systemic_weaknesses(self._Ctx({"threats": []})) == ""
 
-    def test_renders_heading_instances_and_practice(self):
+    def test_a_weakness_without_a_finding_card_lists_its_places(self):
         ctx = self._Ctx(
             {
                 "weaknesses": [
@@ -2654,42 +2637,104 @@ class TestSystemicWeaknessesRender:
             }
         )
         block = compose._render_systemic_weaknesses(ctx)
-        # 2026-07-14: numbered heading + index table + bullet cards.
-        assert "## 7. Weakness Register" in block
-        assert "### W-001 — no parametrized layer" in block
-        assert "design weakness · confirmed" in block
-        assert "[F-001](#f-001)" in block and "[F-002](#f-002)" in block
-        assert "**Practice sites:**" in block and "`a`" in block and "`b`" in block
-        assert "**Affected components:** api" in block
+        assert "## 7. Weakness Register" in block and "<table" not in block
+        assert "### Insecure practices without a finding" in block
+        assert '- <a id="w-001"></a>🔴 Critical · W-001 · no parametrized layer: `a`, `b`' in block
 
-    def test_sorted_by_severity_then_basis(self):
-        ctx = self._Ctx(
-            {
-                "weaknesses": [
-                    {
-                        "id": "W-001",
-                        "weakness_class": "dos",
-                        "kind": "implementation",
-                        "severity": "Low",
-                        "severity_basis": "confirmed",
-                        "statement": "x",
-                        "observable_backing": {"practice_evidence": [{"file": "a"}]},
-                    },
-                    {
-                        "id": "W-002",
-                        "weakness_class": "injection",
-                        "kind": "design",
-                        "severity": "Critical",
-                        "severity_basis": "design-risk",
-                        "statement": "y",
-                        "observable_backing": {"absent_control_signal": [{"hit_count": 0}]},
-                    },
-                ]
-            }
-        )
+    @staticmethod
+    def _finding(n, risk, file="src/a.ts"):
+        return {
+            "id": f"T-{n:03d}",
+            "title": f"SQL injection {n}",
+            "risk": risk,
+            "cwe": "CWE-89",
+            "evidence": [{"file": file, "line": n}],
+        }
+
+    def test_a_shared_root_cause_is_one_table_row(self, tmp_path):
+        threats = [self._finding(1, "Critical"), self._finding(2, "High")]
+        weakness = {
+            "id": "W-001",
+            "kind": "design",
+            "severity": "Critical",
+            "severity_basis": "confirmed",
+            "title": "Database access relies on concatenated queries",
+            "description": "Queries are built from request values. Each call site must keep the structure.",
+            "instances": [{"id": "T-001"}, {"id": "T-002"}],
+            "observable_backing": {
+                "practice_evidence": [{"file": "src/a.ts", "line": 2}, {"file": "c.ts", "line": 3}],
+                "absent_control_signal": ["Parameterized Queries", {"file": "d.ts", "line": 4}],
+            },
+            "affected_components": ["api"],
+            "structural_recommendation": "bind every value",
+        }
+        ctx = _mk_ctx(tmp_path, yaml_data={"threats": threats, "weaknesses": [weakness], "mitigations": []})
         block = compose._render_systemic_weaknesses(ctx)
-        # Critical weakness must render before Low weakness.
-        assert block.index("W-002 — y") < block.index("W-001 — x")
+        assert "<th>Root cause</th><th>Findings</th><th>Lasting fix</th>" in block
+        assert "Critical · W-001<br/><strong>Database access relies on concatenated queries</strong>" in block
+        assert "<br/>Queries are built from request values.<br/>Components: api" in block
+        assert "Each call site" not in block
+        assert "2 findings" in block and 'href="#f-001"' in block and 'href="#f-002"' in block
+        # REQ-008: places no card shows fold under the findings; a card's place and control names do not repeat.
+        assert "2 more places with this practice" in block
+        assert '<code title="c.ts:3">' in block and '<code title="d.ts:4">' in block
+        assert "src/a.ts:2" not in block and "Parameterized Queries" not in block
+        assert "Bind every value." in block and "### Insecure practices" not in block
+
+    def test_lighter_findings_fold_only_when_many_and_severe_ones_stay_open(self, tmp_path):
+        threats = [self._finding(1, "High")] + [self._finding(n, "Medium") for n in range(2, 10)]
+
+        def render(count):
+            weakness = {
+                "id": "W-001",
+                "severity": "High",
+                "title": "Shared",
+                "instances": [{"id": t["id"]} for t in threats[:count]],
+            }
+            ctx = _mk_ctx(tmp_path, yaml_data={"threats": threats, "weaknesses": [weakness], "mitigations": []})
+            return compose._render_systemic_weaknesses(ctx)
+
+        many = render(8)
+        assert "8 findings" in many and many.index('href="#f-001"') < many.index("<details><summary>7 Medium</summary>")
+        few = render(7)
+        assert "<details>" not in few and 'href="#f-007"' in few
+
+    def test_root_causes_sort_by_severity_then_number_of_findings(self, tmp_path):
+        threats = [self._finding(n, "High") for n in range(1, 9)]
+
+        def weakness(wid, severity, ids):
+            return {"id": wid, "severity": severity, "title": wid, "instances": [{"id": f"T-{n:03d}"} for n in ids]}
+
+        weaknesses = [
+            weakness("W-001", "Low", [1, 2, 3]),
+            weakness("W-002", "Critical", [4, 5]),
+            weakness("W-003", "Critical", [6, 7, 8]),
+        ]
+        ctx = _mk_ctx(tmp_path, yaml_data={"threats": threats, "weaknesses": weaknesses, "mitigations": []})
+        block = compose._render_systemic_weaknesses(ctx)
+        assert block.index('id="w-003"') < block.index('id="w-002"') < block.index('id="w-001"')
+
+    def test_weakness_text_stays_text(self, tmp_path):
+        threats = [self._finding(1, "High"), self._finding(2, "High")]
+        weakness = {
+            "id": "W-001",
+            "severity": "High",
+            "title": "[x](#evil) <img src=x>",
+            "description": "Uses <script>alert(1)</script>.",
+            "structural_recommendation": "**bold** fix",
+            "instances": [{"id": "T-001"}, {"id": "T-002"}],
+        }
+        ctx = _mk_ctx(tmp_path, yaml_data={"threats": threats, "weaknesses": [weakness], "mitigations": []})
+        block = compose._render_systemic_weaknesses(ctx)
+        assert "<img" not in block and "<script>" not in block and 'href="#evil"' not in block
+        assert "<strong>bold</strong>" not in block
+
+    def test_a_long_place_shows_its_last_two_parts_and_the_full_place_as_tooltip(self):
+        path = "frontend/src/app/administration/administration.component.ts"
+        assert compose._place_code(path, "42") == (
+            f'<code title="{path}:42">…/administration/administration.component.ts:42</code>'
+        )
+        assert compose._place_code("server.ts", "") == '<code title="server.ts">server.ts</code>'
 
 
 class TestTopFindingsDesignRiskRow:

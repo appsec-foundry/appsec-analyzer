@@ -2796,7 +2796,7 @@ def _render(
     boundary_label = _boundary_count_label(tbs, interfaces=not d.get("_overview"))
     threat_total = sum(risk_distribution_counts(d).values())
     # Figure 1a keeps the model-wide tally the Management Summary shows (RA-29) and says so.
-    threat_label = f"{threat_total} threats in the model" if d.get("_runtime_view") else f"{threat_total} threats"
+    threat_label = f"{threat_total} risks in the model" if d.get("_runtime_view") else f"{threat_total} risks"
     c.text(
         MARGIN,
         42,

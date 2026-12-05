@@ -145,7 +145,7 @@ def test_with_build_evidence_figure_1a_drops_the_pipeline_and_figure_1b_carries_
     figure_1a = (evidence / "figure1.svg").read_text()
     assert "Release Automation" not in figure_1a
     assert "Figure 1a — Runtime Architecture and Threat Overview" in figure_1a
-    assert "threats in the model" in figure_1a
+    assert "risks in the model" in figure_1a
     assert "![Figure 1a - Runtime Architecture and Threat Overview](figure1.svg)" in markdown
     strip = compose._figure1b_strip(ctx)
     assert strip.startswith("**Build pipeline**, not drawn in this runtime view: GitHub Actions.")

@@ -234,10 +234,12 @@ def test_weakness_basis_breakdown_excludes_design_sources_and_bad_evidence():
 
 
 @pytest.mark.parametrize("with_register", [True, False])
-def test_finding_confirmation_counts_the_risk_distribution_findings(with_register):
-    """In "X of N findings confirmed", N is exactly the threats the Risk distribution
-    tallies (no design-risk weakness, no folded practice site), and X is the
-    finding-state authority, so a stored tier alone confirms nothing."""
+def test_finding_confirmation_counts_the_findings_of_the_verdict_tally(with_register):
+    """In "X of N findings", N is the verdict's Findings tally: every finding with
+    a card, folded practice sites included, but no placeholder, refuted or unrated
+    row, whether or not practice sites fold. X is the finding-state authority, so
+    a stored tier alone confirms nothing and an insecure practice is never
+    confirmed exploitable."""
     threats = [
         {"risk": "High", "evidence_tier": "confirmed-exploitable", "evidence_check": "verified"},
         {"risk": "Medium", "evidence_tier": "confirmed-exploitable", "evidence_check": "ambiguous"},
@@ -254,11 +256,9 @@ def test_finding_confirmation_counts_the_risk_distribution_findings(with_registe
     )
     data = _model(threats, weaknesses=weaknesses)
     confirmed, findings = sr.finding_confirmation(data)
-    design_risk = sum(1 for w in weaknesses if w.get("severity_basis") == "design-risk")
-    assert findings == sum(sr.risk_distribution_counts(data).values()) - design_risk
-    assert findings == (5 if with_register else 6)
+    assert findings == sum(sr.register_counts(data).values()) == 4
+    assert sr.register_counts(data) == {"critical": 0, "high": 2, "medium": 2, "low": 0, "info": 0}
     assert confirmed == 1
-    assert 0 <= confirmed <= findings
 
 
 def test_composer_delegates_to_this_module():

@@ -2889,6 +2889,133 @@ def _assessment_finding_combination(jobs, requests: list[dict], *, progress) -> 
     return replies
 
 
+def _assessment_fix_proposals(
+    scope, jobs, names, workspace: Path, *, architecture, controls, captured, progress
+) -> None:
+    """REQ-012: propose a change to the vulnerable lines of every register finding with a source location.
+
+    Jobs run per component on bounded source windows: the findings' locations and the component's controls,
+    with further reads limited to the component's sources. Every proposed line is checked against the admitted
+    source; a proposal that still fails after its corrections is dropped, and a failed or unaffordable job
+    leaves its findings with their steps. The accepted proposals join the merged findings, so the next model
+    build carries them into the report. Proposed code is never run.
+    """
+    from contexts import multi_repo_analysis as analysis
+    from model import fix_proposals
+    from runtime.assessment_host import MAX_PRELOAD_WINDOWS, Rejection, preload_room
+
+    from orchestrator.assessment_workspace import write_json
+
+    model = yaml.safe_load((workspace / "threat-model.yaml").read_text(encoding="utf-8")) or {}
+    groups = fix_proposals.findings_to_fix(model, names.split, (captured or {}).get("requirements"))
+    components, flows = architecture["components"], architecture["data_flows"]
+    by_id = {row["id"]: row for row in components["components"]}
+    items = []
+    for component_id, findings in groups.items():
+        component = by_id.get(component_id)
+        if component is None:
+            continue
+        neighborhood = analysis.component_neighborhood(components, flows, component_id)
+        component_controls = [row for row in controls if component_id in row["component_ids"]]
+        allowed = analysis.source_selection(neighborhood) | {
+            (row["repository_id"], row["file"]) for control in component_controls for row in control["evidence"]
+        }
+        size = fix_proposals.FINDINGS_PER_JOB
+        batches = [findings[n : n + size] for n in range(0, len(findings), size)]
+        for number, batch in enumerate(batches, 1):
+            # A location outside the neighborhood, such as a shared helper, is readable for its own finding.
+            readable = allowed | {(row["repository_id"], row["file"]) for f in batch for row in f["locations"]}
+            selector = f"fix:{component_id}" + (f":{number}/{len(batches)}" if len(batches) > 1 else "")
+            items.append((selector, component, neighborhood, component_controls, readable, batch))
+    if not items:
+        return
+    total = sum(len(item[-1]) for item in items)
+    progress(f"Proposing code changes for {_count_noun(total, 'finding')}")
+    schema = json.loads((PLUGIN_ROOT / "schemas/fix-proposal.schema.json").read_text(encoding="utf-8"))
+    instructions = _assessment_role_instructions(
+        "fix_proposer",
+        "Return at most one entry per supplied finding. The controller serves the source around every location "
+        "and the component's existing controls in source_slices; request any further source in one read action. "
+        "Every removed, vulnerable and context line must match the served source. Proposed code is shown to "
+        "developers as an untested proposal and is never run.",
+    )
+
+    def propose(item, view):
+        selector, component, neighborhood, component_controls, readable, batch = item
+        context = {
+            "component": analysis.listed_components([component])[0],
+            "readable_sources": analysis.owned_sources(neighborhood, readable),
+            "existing_controls": component_controls,
+            "findings": batch,
+        }
+        room = preload_room(context)
+        preload = analysis.evidence_preload(
+            scope,
+            [row for finding in batch for row in finding["locations"]],
+            readable,
+            room=room * 3 // 4,
+            max_windows=MAX_PRELOAD_WINDOWS * 3 // 4,
+            before=12,
+            after=20,
+            ordered=True,
+        )
+        served = {key[:2] for key in preload}
+        preload += [
+            key
+            for key in analysis.evidence_preload(
+                scope,
+                [row for control in component_controls for row in control["evidence"]],
+                readable,
+                room=room // 4,
+                max_windows=MAX_PRELOAD_WINDOWS // 4,
+                before=4,
+                after=12,
+            )
+            if key[:2] not in served
+        ]
+
+        def validate(artifact, ranges):
+            errors = fix_proposals.check(scope, batch, artifact, readable)
+            if errors:
+                raise Rejection("Proposed fixes do not match the examined source", errors)
+
+        def salvage(artifact, exc):
+            return fix_proposals.keep_valid(scope, batch, artifact, readable)
+
+        salvage.version = "fix-proposal-salvage-1"
+        artifact = view.execute(
+            role="fix_proposer",
+            selector=selector,
+            instructions=instructions,
+            context=context,
+            schema=schema,
+            allowed_sources=readable,
+            preload=preload,
+            validate=validate,
+            salvage=salvage,
+            # Without an answer, the findings keep their steps (OR-39).
+            on_failure=lambda reason: {"fixes": []},
+        )
+        return artifact["fixes"]
+
+    accepted = {}
+    for fixes in _assessment_components_concurrently(jobs, items, lambda _, item, view: propose(item, view)):
+        accepted.update((row["key"], row) for row in fixes)
+    merged_path = workspace / ".threats-merged.json"
+    merged = json.loads(merged_path.read_text(encoding="utf-8"))
+    fix_proposals.attach(merged, accepted, names.qualify)
+    write_json(merged_path, merged)
+    outcomes = Counter(row["outcome"] for row in accepted.values())
+    parts = [_count_noun(outcomes["change"], "change")]
+    if outcomes["steps"]:
+        parts.append(f"{outcomes['steps']} named where to change")
+    if outcomes["existing_control"]:
+        parts.append(_count_noun(outcomes["existing_control"], "existing control"))
+    if total - len(accepted):
+        parts.append(f"{total - len(accepted)} keep their steps only")
+    progress("Code changes · " + " · ".join(parts))
+
+
 def _assessment_evidence_review(
     jobs,
     analysis,
@@ -3651,7 +3778,7 @@ _PHASE_ROLES = {
     "Verify": ("test_case_investigator", "open_reviewer"),
     "Consolidation": ("threat_merger", "triage_validator", "architect_reviewer", "actor_discoverer"),
     "Abuse cases": ("abuse_case_deriver", "abuse_case_verifier"),
-    "Finalization": ("post_stride_synthesizer", "ms_renderer", "secarch_renderer"),
+    "Finalization": ("post_stride_synthesizer", "fix_proposer", "ms_renderer", "secarch_renderer"),
 }
 
 
@@ -4419,6 +4546,7 @@ def _write_assessment_stage_stats(workspace: Path, timing: dict, budget=None, *,
         "triage_validator": (10, "Scan Synthesis"),
         "architect_reviewer": (10, "Scan Synthesis"),
         "post_stride_synthesizer": (10, "Scan Synthesis"),
+        "fix_proposer": (11, "Finalization"),
         "abuse_case_deriver": (11, "Finalization"),
         "abuse_case_verifier": (11, "Finalization"),
     }
@@ -4504,8 +4632,13 @@ def _assessment_prepare_render(
     progress,
     history: Path | None = None,
     platform_settings=None,
+    fix_inputs: dict | None = None,
 ) -> list[str]:
-    """Prepare the ranked model and deterministic fragments; retain tolerated failures."""
+    """Prepare the ranked model and deterministic fragments; retain tolerated failures.
+
+    ``fix_inputs`` holds the architecture and controls the proposed fixes need (REQ-012); without it the
+    report shows each finding's steps only.
+    """
     receipts: list[str] = []
     _run_script("validators/validate_intermediate.py", ["threats_merged", str(workspace / ".threats-merged.json")])
     progress("Building the deterministic route inventory and coverage checks")
@@ -4672,6 +4805,9 @@ def _assessment_prepare_render(
     )
     if json.loads((workspace / ".threats-merged.json").read_text(encoding="utf-8")).get("threats"):
         _assessment_synthesis(jobs, workspace, progress=progress)
+        if fix_inputs is not None:
+            # The register is final here; the rebuild below carries the proposals into the model.
+            _assessment_fix_proposals(scope, jobs, names, workspace, captured=captured, progress=progress, **fix_inputs)
         build_model("Updating the assessment model with the root causes")
         _run_script("model/triage_compute_ranking.py", [str(workspace), "--if-deterministic-owner"])
         if not cfg.get("skip_abuse_case_verification"):
@@ -4704,6 +4840,7 @@ def _assessment_render(
     platform_settings=None,
     prepared: list[str] | None = None,
     before_summary=None,
+    fix_inputs: dict | None = None,
 ) -> list[str]:
     """Finish report authoring and all gates, optionally from a checked snapshot."""
     receipts = (
@@ -4718,6 +4855,7 @@ def _assessment_render(
             progress=progress,
             history=history,
             platform_settings=platform_settings,
+            fix_inputs=fix_inputs,
         )
         if prepared is None
         else list(prepared)
@@ -4811,11 +4949,19 @@ def _assessment_publish(
     for key, script, basename, extra in _DOCUMENT_EXPORTS:
         if not cfg.get(key):
             continue
-        failure = _script_failure(
-            script, [*extra, "--input", str(staging / REPORT), "--output", str(staging / basename)]
-        )
+        if key == "write_html":
+            extra, notes = _html_export_args(extra, output)
+            warnings.extend(notes)
+            if extra is None:
+                continue
+        args = ["--input", str(staging / REPORT), "--output", str(staging / basename)]
+        failure = _script_failure(script, [*extra, *args])
+        if failure and key == "write_html" and "--require-mermaid" in extra:
+            failure, notes = _html_without_drawings(script, args, failure)
+            warnings.extend(notes)
         if failure or not (staging / basename).is_file():
-            warnings.append(f"{basename} was not exported: {_cap_reason(failure or 'no output')}")
+            later = f". {_html_later(output)}" if key == "write_html" else ""
+            warnings.append(f"{basename} was not exported: {_cap_reason(failure or 'no output')}{later}")
         else:
             delivered[basename] = hashlib.sha256((staging / basename).read_bytes()).hexdigest()
     # --slug adds the same postfix-stamped copy set a single-repository run ships.
@@ -4842,6 +4988,46 @@ def _assessment_publish(
     # Appended: warnings collected before publication, such as excluded files, stay named.
     delivered_warnings.extend(warnings)
     return delivered
+
+
+def _html_export_args(extra: list[str], output: Path) -> tuple[list[str] | None, list[str]]:
+    """The HTML export's arguments on this machine, or None to skip it, and what the run says about it.
+
+    REQ-014: the default HTML report never fails the run. Without Pandoc the run
+    says how to create it later. Without the Mermaid CLI, Figures 1 and 2 are
+    still embedded (they are SVG files) and the Mermaid diagrams stay as text.
+    """
+    if shutil.which("pandoc") is None:
+        return None, [f"The HTML report was not written because Pandoc is not installed. {_html_later(output)}"]
+    if shutil.which("mmdc") is None:
+        return ["--no-mermaid"], [
+            "The HTML report shows its Mermaid diagrams as text; install the Mermaid CLI (mmdc) to draw them."
+        ]
+    return extra, []
+
+
+def _html_without_drawings(script: str, args: list[str], reason: str) -> tuple[str | None, list[str]]:
+    """Write the HTML report with Mermaid as text after the diagram renderer failed.
+
+    REQ-014: a Mermaid CLI that is installed but cannot start (no usable browser)
+    costs the drawn diagrams, not the report with its embedded Figures 1 and 2.
+    """
+    failure = _script_failure(script, ["--no-mermaid", *args])
+    if failure:
+        return failure, []
+    return None, [
+        f"The HTML report shows its Mermaid diagrams as text because drawing them failed: {_cap_reason(reason)}"
+    ]
+
+
+def _html_later(output: Path) -> str:
+    """How to create the HTML report of a finished run later, without model calls."""
+    import shlex
+
+    command = shlex.join(
+        ["appsec-analyzer", "export", "--assessment", str(output), "--output", f"{output}-html", "--formats", "html"]
+    )
+    return f"Create it later with: {command}"
 
 
 def _default_output(repos: list[str]) -> str:
@@ -5274,6 +5460,8 @@ def assess_repositories(
 
                 workspace = state.directory / "render"
                 checkpoint_inputs = {"context": captured, "platform": platform}
+                # REQ-012: a run that resumes at the Management Summary keeps the proposals it saved.
+                fix_inputs = None
                 saved_render = assessment_checkpoint.restore(state, jobs, workspace, inputs=checkpoint_inputs)
                 if saved_render is not None:
                     review_coverage.update(saved_render.get("review_coverage") or {})
@@ -5335,6 +5523,7 @@ def assess_repositories(
                         pilot=pilot,
                         show_costs=display_costs,
                     )
+                    fix_inputs = {"architecture": architecture, "controls": controls}
                     original, _ = build_assessment_model(
                         scope,
                         skill_cfg={**cfg, "mode": "full"},
@@ -5409,6 +5598,7 @@ def assess_repositories(
                             platform_settings=platform_settings,
                             prepared=saved_render["receipts"] if saved_render is not None else None,
                             before_summary=save_render if saved_render is None else None,
+                            fix_inputs=fix_inputs,
                         )
                     )
                     _export_pentest_tasks_if_configured(workspace, settings)
@@ -5995,9 +6185,10 @@ def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> N
     )
     print(out(head, "ok", "bold"), file=stream)
     output = Path(outcome["output"])
+    # REQ-014: the HTML report comes first, then the Markdown report.
     files = sorted(
         (str(output / name) for name in outcome["deliverables"] if not name.endswith(".svg")),
-        key=lambda path: not path.endswith(".md"),
+        key=lambda path: (not path.endswith(".html"), not path.endswith(".md")),
     )
     # The trust mode matters when it is not the default.
     rows = [

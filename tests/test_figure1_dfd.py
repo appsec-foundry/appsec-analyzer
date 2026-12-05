@@ -3475,7 +3475,7 @@ def test_figure1_tallies_follow_the_report_basis(shape):
         ratings = [rating for rating in ratings if rating]
         assert scenario["risk"] == (min(ratings, key=F.SEV_RANK.get) if ratings else "")
     svg, state = F._build(model, scenarios, actors, detail=False)
-    assert f"· {sum(risk_distribution_counts(model).values())} threats" in svg
+    assert f"· {sum(risk_distribution_counts(model).values())} risks" in svg
     expected = collections.Counter((t["component"], register_severity(t)) for t in register_threats(model))
     for component in model["components"]:
         for severity in ("Critical", "High", "Medium"):

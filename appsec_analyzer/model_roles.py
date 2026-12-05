@@ -96,6 +96,13 @@ SEMANTIC_ROLE_REGISTRY: dict[str, dict[str, Any]] = {
         "tools": (),
         "output_contracts": ("schemas/finding-combination.schema.json",),
     },
+    # REQ-012: a change to the vulnerable lines of each register finding, checked against the source.
+    "fix_proposer": {
+        "agent": "appsec-fix-proposer",
+        "instruction": PLUGIN_ROOT / "data" / "fix-proposal-policy.md",
+        "tools": (),
+        "output_contracts": ("schemas/fix-proposal.schema.json",),
+    },
     "threat_merger": {
         "agent": "appsec-threat-merger",
         "instruction": PLUGIN_ROOT / "agents" / "appsec-threat-merger.md",
@@ -133,6 +140,7 @@ SEMANTIC_ROLE_MODEL_KEYS = {
     "test_case_investigator": "stride_model",
     "open_reviewer": "stride_model",
     "finding_combiner": "merger_model",
+    "fix_proposer": "evidence_verifier_model",
     "threat_merger": "merger_model",
     "triage_validator": "triage_model",
     "trust_boundary_analyst": "orchestrator_model",
@@ -146,6 +154,7 @@ PROFILE_ROLE_ALIASES = {
     "test_case_investigator": "stride_analyzer",
     "open_reviewer": "stride_analyzer",
     "finding_combiner": "threat_merger",
+    "fix_proposer": "evidence_verifier",
 }
 
 

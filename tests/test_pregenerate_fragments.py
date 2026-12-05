@@ -502,7 +502,8 @@ class TestAiExposure:
                 assert 5 <= len(f["label"]) <= 80
             for c in r.get("affected_components", []):
                 assert re.match(r"^C-\d{2,}$", c)
-        assert 20 <= len(data.get("summary", "")) <= 300
+        # A summary appears only when the table leaves categories out.
+        assert "summary" not in data
 
     def test_role_confusion_title_categorised_as_prompt_injection(self):
         """Regression (juice-shop 2026-07-02): a client-supplied message-array/
