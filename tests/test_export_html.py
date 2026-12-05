@@ -191,6 +191,74 @@ def test_the_page_policy_allows_no_script_and_no_other_host():
     assert page.index("Content-Security-Policy") < page.index("<title>") and "<style>\ntd{}\n</style>" in page
 
 
+def test_critical_and_high_cards_stay_open_in_a_frame_of_their_colour():
+    md = "## 8. Findings Register\n\n" + "\n".join(
+        _card(n, s) for n, s in ((1, "Critical"), (2, "High"), (3, "Medium"))
+    )
+    out = export_html.fold_minor_findings(md)
+    assert out.count("<section") == 2 and out.count("</section>") == 2
+    for number, severity in ((1, "critical"), (2, "high")):
+        start = out.index(f'<section class="card {severity}">')
+        # Anchors stay outside the frame so links land on the card's title.
+        assert (
+            out.index(f'<a id="f-00{number}"></a>')
+            < start
+            < out.index(f"#### F-00{number}")
+            < out.index("</section>", start)
+        )
+
+
+_PAGE = (
+    '<html><head></head><body>\n<h1 id="report">Report</h1>\n'
+    '<nav class="toc">\n<h2 id="table-of-contents">Table of Contents</h2>\n'
+    '<ul><li><a href="#summary">Summary</a></li></ul>\n</nav>\n'
+    '<h2 id="summary">Summary</h2>\n<h3 id="verdict">Verdict</h3>\n'
+    '<h2 id="8-findings-register">8. Findings Register</h2>\n'
+    '<h3 id="-critical-1">🔴 Critical (1)</h3>\n<h4 id="f-001--x">F-001 · X</h4>\n'
+    '<h3 id="-medium-2">🟡 Medium (2)</h3>\n'
+    '<h2 id="9-abuse-cases">9. Abuse Cases</h2>\n</body></html>'
+)
+
+
+def _panel(page: str) -> str:
+    return page.split('<nav class="report-nav"', 1)[1].split("</nav>", 1)[0]
+
+
+def test_the_contents_panel_lists_the_sections_and_jumps_to_the_severity_groups():
+    page = export_html.add_navigation(_PAGE)
+    panel = _panel(page)
+    assert page.index("<body>") < page.index('<nav class="report-nav"') < page.index('<h1 id="report">')
+    assert '<div class="report-nav-title"><a href="#report">Report</a></div>' in panel
+    assert '<a href="#-critical-1">🔴 Critical 1</a><a href="#-medium-2">🟡 Medium 2</a></div>' in panel
+    assert (
+        '<li><details><summary><a href="#summary">Summary</a></summary>'
+        '<ul><li><a href="#verdict">Verdict</a></li></ul></details></li>'
+    ) in panel
+    assert '<li><a class="leaf" href="#9-abuse-cases">9. Abuse Cases</a></li>' in panel
+    # The table of contents is no entry of its own; the button for narrow windows leads to it.
+    assert "#table-of-contents" not in panel and '<a class="to-contents" href="#table-of-contents">' in page
+    # Every heading below the title links to itself, finding cards included.
+    assert '<h4 id="f-001--x">F-001 · X<a class="heading-link" href="#f-001--x"' in page
+    assert '<h1 id="report">Report</h1>' in page and "<script" not in page
+
+
+def test_heading_text_reaches_the_panel_only_as_encoded_text():
+    page = export_html.add_navigation(
+        '<html><body><h1 id="r">R</h1>'
+        '<h2 id="a&amp;b">Use &lt;img src=x onerror=alert(1)&gt; &amp; <code>&quot;q&quot;</code></h2></body></html>'
+    )
+    panel = _panel(page)
+    assert '<a class="leaf" href="#a&amp;b">Use &lt;img src=x onerror=alert(1)&gt; &amp; &quot;q&quot;</a>' in panel
+    assert "<img" not in page and "<code>" not in panel
+    # Without a table of contents there is no button that would lead nowhere.
+    assert "to-contents" not in page
+
+
+def test_a_page_without_sections_stays_as_it_is():
+    page = '<html><body><h1 id="r">R</h1><p>Text</p></body></html>'
+    assert export_html.add_navigation(page) == page
+
+
 @pytest.mark.skipif(not shutil.which("pandoc"), reason="pandoc is not installed")
 def test_standalone_report_embeds_its_figures_and_requests_nothing(tmp_path):
     source = tmp_path / "source"
@@ -221,6 +289,7 @@ def test_standalone_report_embeds_its_figures_and_requests_nothing(tmp_path):
     assert not re.search(r"""(?:src|href)=["'](?:https?:)?//""", html.split("<body", 1)[0])
     assert not re.search(r"""src=["'](?:https?:)?//""", html)
     assert '<details class="card medium">' in html and '<tr class="vuln">' in html
+    assert '<nav class="report-nav"' in html and 'class="heading-link"' in html
 
 
 # --------------------------------------------------------------------------

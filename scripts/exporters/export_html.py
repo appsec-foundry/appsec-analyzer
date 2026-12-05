@@ -106,6 +106,12 @@ _CARD_START_RE = re.compile(r"^#### F-\d+ ")
 _ANCHOR_LINE_RE = re.compile(r'^(?:<a id="[\w-]+"></a>)+$')
 _SEVERITY_RE = re.compile(r"^\*\*Severity:\*\* \S+ (?P<severity>\w+)")
 _SYMBOLS = {"ctx": "", "vuln": "→", "del": "−", "add": "+", "gap": ""}
+# Headings the contents panel lists, and the severity groups of the findings register ("🔴 Critical (4)").
+_HEADING_RE = re.compile(
+    r'<h(?P<level>[1-4]) id="(?P<id>[^"]+)"(?P<attrs>[^>]*)>(?P<inner>.*?)</h(?P=level)>', re.DOTALL
+)
+_SEVERITY_GROUP_RE = re.compile(r"^(?P<mark>\W*)(?P<label>Critical|High|Medium|Low|Info\w*) \((?P<count>\d+)\)$")
+_TOC_ID = "table-of-contents"
 
 
 def _code_table(rows: list[tuple[str, str, str]], caption: str = "") -> str:
@@ -175,9 +181,9 @@ def colour_code_blocks(md_text: str) -> str:
 
 
 def fold_minor_findings(md_text: str) -> str:
-    """Fold Medium and lower finding cards; Critical and High always stay open.
+    """Fold Medium and lower finding cards; Critical and High stay open in a frame of their colour.
 
-    The card's anchors stay outside the fold, so a link lands on its title.
+    The card's anchors stay outside the fold and the frame, so a link lands on its title.
     """
     lines = md_text.split("\n")
     out: list[str] = []
@@ -197,8 +203,12 @@ def fold_minor_findings(md_text: str) -> str:
             end += 1
         card = lines[i:end]
         severity = next((m["severity"].lower() for m in map(_SEVERITY_RE.match, card) if m), "")
-        if severity in ("", "critical", "high"):
+        if severity == "":
             out.extend(card)
+        elif severity in ("critical", "high"):
+            while card and not card[-1].strip():
+                card.pop()
+            out += [f'<section class="card {severity}">', "", *card, "", "</section>", ""]
         else:
             body = card[1:]
             while body and not body[-1].strip():
@@ -207,6 +217,67 @@ def fold_minor_findings(md_text: str) -> str:
             out += ["", "</details>", ""]
         i = end
     return "\n".join(out)
+
+
+def _heading_text(inner: str) -> str:
+    """The visible text of a heading, decoded; the caller encodes it again where it writes it."""
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", "", inner)).split())
+
+
+def _with_heading_link(match: re.Match[str]) -> str:
+    if match["level"] == "1":
+        return match[0]
+    link = f'<a class="heading-link" href="#{match["id"]}" aria-label="Link to this section">#</a>'
+    return f'<h{match["level"]} id="{match["id"]}"{match["attrs"]}>{match["inner"]}{link}</h{match["level"]}>'
+
+
+def add_navigation(page: str) -> str:
+    """Keep every section within reach on screen (REQ-014 presentation only).
+
+    A contents panel lists the sections with their subsections and jumps to the severity groups
+    of the findings register; narrow windows get a button back to the table of contents instead.
+    Each heading links to itself for sharing. All of it is plain links, so the page still runs no
+    script, and heading text is encoded again wherever it is copied.
+    """
+    headings = [
+        (int(m["level"]), html.unescape(m["id"]), _heading_text(m["inner"])) for m in _HEADING_RE.finditer(page)
+    ]
+    page = _HEADING_RE.sub(_with_heading_link, page)
+    title = next(((ident, text) for level, ident, text in headings if level == 1), None)
+    sections: list[tuple[str, str, list[tuple[str, str]]]] = []
+    groups: list[tuple[str, str]] = []
+    for level, ident, text in headings:
+        if ident == _TOC_ID:
+            continue
+        if level == 2:
+            sections.append((ident, text, []))
+        elif level == 3 and sections:
+            sections[-1][2].append((ident, text))
+            if group := _SEVERITY_GROUP_RE.match(text):
+                groups.append((ident, f"{group['mark']}{group['label']} {group['count']}"))
+    if not sections:
+        return page
+
+    def link(ident: str, text: str, css_class: str = "") -> str:
+        attribute = f' class="{css_class}"' if css_class else ""
+        return f'<a{attribute} href="#{html.escape(ident)}">{html.escape(text)}</a>'
+
+    items = []
+    for ident, text, subsections in sections:
+        if subsections:
+            nested = "".join(f"<li>{link(sub_ident, sub_text)}</li>" for sub_ident, sub_text in subsections)
+            items.append(f"<li><details><summary>{link(ident, text)}</summary><ul>{nested}</ul></details></li>")
+        else:
+            items.append(f"<li>{link(ident, text, 'leaf')}</li>")
+    panel = '<nav class="report-nav" aria-label="Report contents">'
+    if title:
+        panel += f'<div class="report-nav-title">{link(*title)}</div>'
+    if groups:
+        panel += '<div class="report-nav-groups">' + "".join(link(*group) for group in groups) + "</div>"
+    panel += f"<ul>{''.join(items)}</ul></nav>"
+    if any(ident == _TOC_ID for _, ident, _ in headings):
+        panel += f'<a class="to-contents" href="#{_TOC_ID}">&#9776; Contents</a>'
+    return re.sub(r"<body[^>]*>", lambda m: m[0] + "\n" + panel, page, count=1)
 
 
 def _add_page_policy(html_text: str, extra_css: str) -> str:
@@ -374,7 +445,7 @@ def export_html(
         # same helper here so the standalone HTML gets the same sensible,
         # content-proportional distribution. Idempotent: the helper skips any
         # <table> that already carries a <colgroup>.
-        html_out = _inject_table_colgroups(html_tmp.read_text(encoding="utf-8"))
+        html_out = add_navigation(_inject_table_colgroups(html_tmp.read_text(encoding="utf-8")))
         report_css = css_path.with_name("report-html.css")
         extra_css = report_css.read_text(encoding="utf-8") if report_css.is_file() else ""
         html_out = _add_page_policy(html_out, extra_css)
