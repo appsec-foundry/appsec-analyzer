@@ -3369,6 +3369,60 @@ def test_failure_summaries_keep_distinct_errors_and_sanitise_names():
     assert not any("\n" in text or "\x1b" in text or "PRIVATE" in text for text in warnings)
 
 
+def test_model_refusals_keep_their_category_in_the_gap_line_and_the_summary():
+    gaps = [
+        {
+            "role": "evidence_verifier",
+            "selector": f"evidence:c-{i}",
+            "failure_code": "model_refusal",
+            "refusal_category": "cyber",
+            "reason": "PRIVATE_PROVIDER_TEXT",
+        }
+        for i in range(2)
+    ]
+    gaps += [
+        {
+            "role": "evidence_verifier",
+            "selector": "evidence:c-1",
+            "failure_code": "model_refusal",
+            "refusal_category": "INJECTED text\n",
+        },
+        {"role": "evidence_verifier", "selector": "evidence:c-0", "failure_code": "validation"},
+    ]
+    message = controller._assessment_gap_message(gaps[0])
+    assert message.endswith(
+        "declined the request under its usage policy (category: cyber); deterministic replacement used"
+    )
+    assert controller._assessment_gap_message(gaps[2]).endswith("usage policy; deterministic replacement used")
+    components = [{"id": "c-0", "name": "Gateway"}, {"id": "c-1", "name": "Ledger"}]
+    warnings = controller._assessment_gap_warnings(gaps, components, verbose=False)
+    # Each category keeps its own line; other failures keep theirs.
+    assert len(warnings) == 3
+    assert "2 jobs across 2 components" in warnings[0] and "(category: cyber); choose another model" in warnings[0]
+    assert "usage policy; choose another model" in warnings[1] and "(validation)" in warnings[2]
+    details = controller._assessment_gap_details(gaps)
+    assert sum("(model_refusal, category: cyber)" in text for text in details) == 2
+    texts = [message, *warnings, *details]
+    assert not any("PRIVATE" in text or "INJECTED" in text or "\n" in text for text in texts)
+
+
+def test_answers_of_a_fallback_model_are_named_once_per_model_pair_and_category():
+    labels = controller._AssessmentConsole.ROLE_LABELS
+    rows = [
+        {"original_model": "claude-sonnet-5-5", "fallback_model": "claude-opus-5-5", "category": "cyber", "role": role}
+        for role in ("stride_analyzer", "stride_analyzer", "evidence_verifier")
+    ]
+    rows.append({"original_model": "bad\nmodel", "fallback_model": None, "category": "INJECTED text", "role": "x\x1b"})
+    roles = ", ".join(sorted({labels["stride_analyzer"], labels["evidence_verifier"]}))
+    assert controller._refusal_fallback_warnings(rows) == [
+        "claude-sonnet-5-5 declined 3 requests under its usage policy (category: cyber); "
+        f"the host's fallback model claude-opus-5-5 answered instead, in {roles}",
+        "unknown model declined 1 request under its usage policy; "
+        "the host's fallback model unknown model answered instead, in analysis",
+    ]
+    assert controller._refusal_fallback_warnings([]) == []
+
+
 def _closing_lines(tmp_path, monkeypatch, capsys, yaml_text, deliverables):
     (tmp_path / "appsec-assessment.yaml").write_text(yaml_text)
     outcome = {"repositories": ["edge"], "output": str(tmp_path), "calls": 1, "spent_usd": 0.1}
@@ -3541,7 +3595,7 @@ def test_budget_skips_of_one_role_get_one_line_per_phase_unless_verbose(verbose)
     skipped = [text for text in notices if "abuse-case verification" in text and "skipped" in text]
     assert len(skipped) == (4 if verbose else 2)
     assert sum("architect review job skipped" in text for text in notices) == 1
-    assert sum("using fallback" in text for text in notices) == 2
+    assert sum("deterministic replacement used" in text for text in notices) == 2
     summary = "3 abuse cases" if verbose else "2 more abuse-case verification jobs skipped for budget"
     assert done[0].endswith(summary)
     # The next phase counts on its own.
@@ -3674,6 +3728,28 @@ class _FailingHost(FullHost):
         if role in self.failing:
             raise TransportError("host call failed: no_result", reason="no_result", usd=0.0)
         return super().invoke(role, *args)
+
+
+class _CyberHost(FullHost):
+    """The model declines one role under its cyber safeguard; for threat analysis another model answers instead."""
+
+    def __init__(self, declining):
+        super().__init__()
+        self.declining = declining
+
+    def invoke(self, role, *args):
+        from runtime.analyst_host import TransportError
+
+        if role == self.declining:
+            raise TransportError(
+                "host call failed: model_refusal", reason="model_refusal", usd=0.0, refusal_category="cyber"
+            )
+        reply = super().invoke(role, *args)
+        if role == "stride_analyzer":
+            reply.refusal_fallbacks = (
+                {"original_model": "claude-sonnet-5-5", "fallback_model": "claude-opus-5-5", "category": "cyber"},
+            )
+        return reply
 
 
 OPTIONAL_ROLES = (
@@ -3818,6 +3894,43 @@ def test_after_stride_a_failed_optional_job_is_replaced_and_named_not_fatal(tmp_
     # Findings no independent review read stay unproven.
     model = yaml.safe_load((out / "appsec-assessment.yaml").read_text())
     assert model["threats"] and all(t.get("evidence_check") != "verified" for t in model["threats"])
+
+
+def test_a_cyber_refusal_stays_named_after_the_run_whether_a_job_was_replaced_or_another_model_answered(
+    tmp_path, monkeypatch
+):
+    seen = []
+    outcome, _, _ = _assess(
+        tmp_path,
+        monkeypatch,
+        ("edge", "service"),
+        ("--assessment-depth", "thorough"),
+        progress=seen.append,
+        host=_CyberHost("evidence_verifier"),
+    )
+    assert outcome["status"] == "complete"
+    labels = controller._AssessmentConsole.ROLE_LABELS
+    # The line while the run goes on, the summary line, and the job details all name the category.
+    assert any(text.startswith("Coverage gap: ") and "(category: cyber)" in text for text in seen)
+    declined = [text for text in outcome["warnings"] if text.startswith(labels["evidence_verifier"] + ": ")]
+    assert declined and all("(category: cyber); choose another model" in text for text in declined)
+    assert any("(model_refusal, category: cyber)" in text for text in outcome["job_failure_details"])
+    assert any(
+        text.startswith("claude-sonnet-5-5 declined ")
+        and "(category: cyber); the host's fallback model claude-opus-5-5 answered instead" in text
+        and labels["stride_analyzer"] in text
+        for text in outcome["warnings"]
+    )
+
+
+def test_a_cyber_refusal_of_required_threat_analysis_stops_the_run_with_its_category(tmp_path, monkeypatch):
+    from runtime.analyst_host import TransportError
+
+    with pytest.raises(TransportError) as caught:
+        _assess(tmp_path, monkeypatch, ("edge", "service"), host=_CyberHost("stride_analyzer"))
+    message = str(caught.value)
+    assert caught.value.reason == "model_refusal" and caught.value.refusal_category == "cyber"
+    assert "usage policy (category: cyber); choose another model" in message
 
 
 @pytest.mark.parametrize("selector", ["stage2:requirements-compliance", "actors"])

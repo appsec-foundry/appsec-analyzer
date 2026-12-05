@@ -298,6 +298,8 @@ class DiscoveryBudget:
         # What hosts reported per finished call, summed by (job group, role, model id). A call without a
         # report (failed, stopped, or a host that reports none) is only in `calls` and `spent_usd`.
         self.ledger: dict[tuple[str | None, str | None, str], dict[str, float]] = {}
+        # Declined turns another model answered, with the calling role (`HostReply.refusal_fallbacks`).
+        self.refusal_fallbacks: list[dict] = []
         self.call_time: dict[str | None, float] = {}
         # What this session's settled calls were charged per job group, failed and stopped calls included.
         self.charged: dict[str | None, float] = {}
@@ -588,6 +590,7 @@ class DiscoveryBudget:
                 http_status=exc.http_status,
                 usage_window=exc.usage_window,
                 response_issue=exc.response_issue,
+                refusal_category=exc.refusal_category,
             ) from None
         except HostCancelled:
             # A timed-out or cancelled call's process group is stopped; its
@@ -598,6 +601,7 @@ class DiscoveryBudget:
         except BaseException:
             self._settle(ceiling, None)
             raise
+        self._record_fallbacks(reply)
         cost = reply.usd
         with self._lock:
             valid_cost = (self.subscription and cost is None) or (
@@ -625,6 +629,12 @@ class DiscoveryBudget:
 
     def _measured_call(self, usd: float) -> None:
         """What a call that finished cost, for a budget that sets its next ceilings from it."""
+
+    def _record_fallbacks(self, reply: HostReply) -> None:
+        """Keep each declined turn another model answered, with the calling job's role, for the closing summary."""
+        _group, role, _optional = getattr(self._local, "job", (None, None, False))
+        with self._lock:
+            self.refusal_fallbacks.extend({**row, "role": role} for row in getattr(reply, "refusal_fallbacks", ()))
 
     def _record_usage(self, usage: dict[str, dict[str, float]] | None, seconds: float = 0.0) -> None:
         """Add a finished call's reported usage to the ledger under the calling job's group and role."""

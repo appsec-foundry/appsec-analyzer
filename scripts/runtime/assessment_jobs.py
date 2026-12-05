@@ -933,7 +933,15 @@ class AssessmentJobs:
             failure = failure_fields(exc)
             self._debug(trace, exc, "replaced; the run continued without this check", role, selector, context)
             reason = re.sub(r"\s+", " ", str(exc))[:300]
-            self._gap({"role": role, "selector": selector, "reason": reason, "failure_code": failure["reason"]})
+            self._gap(
+                {
+                    "role": role,
+                    "selector": selector,
+                    "reason": reason,
+                    "failure_code": failure["reason"],
+                    **({"refusal_category": failure["refusal_category"]} if "refusal_category" in failure else {}),
+                }
+            )
             self._record(role, seconds=time.monotonic() - started)
             if trace:
                 trace.emit("job_replaced", **failure)

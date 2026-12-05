@@ -3492,7 +3492,14 @@ def _assessment_gap_message(gap: dict) -> str:
     if gap.get("budget"):
         limit = "time" if gap.get("limit") == "time" else "budget"
         return f"Coverage gap: {role}{subject} job skipped: {limit} reserved for required completion work"
-    return f"Coverage gap: {role}{subject} job incomplete: no accepted model result; using fallback"
+    if gap.get("failure_code") == "model_refusal":
+        category = _assessment_gap_category(gap)
+        named = f" (category: {category})" if category else ""
+        return (
+            f"Coverage gap: {role}{subject} job incomplete: the model declined the request under its usage policy"
+            f"{named}; deterministic replacement used"
+        )
+    return f"Coverage gap: {role}{subject} job incomplete: no accepted model result; deterministic replacement used"
 
 
 def _assessment_gap_code(gap: dict) -> str:
@@ -3504,13 +3511,29 @@ def _assessment_gap_code(gap: dict) -> str:
     )
 
 
+def _assessment_gap_category(gap: dict) -> str | None:
+    """The provider's reduced category of a job the model declined, or None when it names none."""
+    from runtime.analyst_host import refusal_category
+
+    if gap.get("failure_code") != "model_refusal":
+        return None
+    category = refusal_category(gap.get("refusal_category"))
+    return None if category == "unspecified" else category
+
+
+def _assessment_gap_cause(gap: dict) -> str:
+    """The failure code, with the category of a model refusal."""
+    category = _assessment_gap_category(gap)
+    return _assessment_gap_code(gap) + (f", category: {category}" if category else "")
+
+
 def _assessment_gap_details(gaps: list[dict]) -> list[str]:
     from runtime.assessment_diagnostics import identifier
 
     return [
         f"{_AssessmentConsole.ROLE_LABELS.get(gap.get('role'), 'optional analysis')} job "
         f"{identifier(gap.get('selector', 'unknown'))} was replaced after a model failure "
-        f"({_assessment_gap_code(gap)}); the check remains incomplete"
+        f"({_assessment_gap_cause(gap)}); the check remains incomplete"
         for gap in gaps
         if not gap.get("budget")
     ]
@@ -3518,6 +3541,8 @@ def _assessment_gap_details(gaps: list[dict]) -> list[str]:
 
 def _assessment_gap_warnings(gaps: list[dict], components: list[dict], *, verbose: bool) -> list[str]:
     """Group equivalent failures while retaining every job in diagnostics and verbose output."""
+    from runtime.analyst_host import refusal_hint
+
     from appsec_analyzer.terminal import field
 
     names = {row["id"]: field(row["name"]) for row in components}
@@ -3525,7 +3550,8 @@ def _assessment_gap_warnings(gaps: list[dict], components: list[dict], *, verbos
     for gap in gaps:
         if not gap.get("budget"):
             role = _AssessmentConsole.ROLE_LABELS.get(gap.get("role"), "optional analysis")
-            groups.setdefault((role, _assessment_gap_code(gap)), []).append(gap)
+            # A model refusal is grouped by its category, so each category keeps its own line.
+            groups.setdefault((role, _assessment_gap_cause(gap)), []).append(gap)
     warnings = []
     for (role, code), entries in groups.items():
         affected = sorted(
@@ -3541,6 +3567,12 @@ def _assessment_gap_warnings(gaps: list[dict], components: list[dict], *, verbos
             if len(affected) > 3:
                 listed += f", +{len(affected) - 3} more"
             scope = f" across {_count_noun(len(affected), 'component')} ({listed})"
+        if entries[0].get("failure_code") == "model_refusal":
+            warnings.append(
+                f"{role}: {_count_noun(len(entries), 'job')}{scope} without an accepted result; "
+                f"{refusal_hint(_assessment_gap_category(entries[0]))}; coverage is incomplete"
+            )
+            continue
         warnings.append(
             f"{role}: {_count_noun(len(entries), 'job')}{scope} without an accepted result ({code}); "
             "coverage is incomplete"
@@ -5631,6 +5663,8 @@ def assess_repositories(
                 )
                 if retry_warning:
                     warnings.append(retry_warning)
+                # Results another model produced after a declined turn; the live console named each one.
+                warnings.extend(_refusal_fallback_warnings(budget.refusal_fallbacks))
                 warnings.extend(
                     f"{name} references a model SDK or provider in its source, but the architecture models no "
                     "LLM inference service for it; review its AI exposure manually"
@@ -5905,6 +5939,31 @@ def _assessment_legacy(ns, output: Path) -> str | None:
     except (LegacyImportError, OSError) as exc:
         raise CallError(f"the earlier assessment could not be imported: {exc}") from exc
     return f"imported the earlier assessment from {legacy.directory} ({len(delivered)} files); its files there stay"
+
+
+def _refusal_fallback_warnings(rows: list[dict]) -> list[str]:
+    """One line per declining model, fallback model and category, naming the roles another model answered for."""
+    from runtime.analyst_host import _MODEL_ID_RE, refusal_category
+
+    def model(value):
+        return value if isinstance(value, str) and _MODEL_ID_RE.fullmatch(value) else "unknown model"
+
+    groups: dict[tuple[str, str, str], list[str]] = {}
+    for row in rows:
+        key = (
+            model(row.get("original_model")),
+            model(row.get("fallback_model")),
+            refusal_category(row.get("category")),
+        )
+        groups.setdefault(key, []).append(_AssessmentConsole.ROLE_LABELS.get(row.get("role"), "analysis"))
+    warnings = []
+    for (original, fallback, category), roles in groups.items():
+        named = f" (category: {category})" if category != "unspecified" else ""
+        warnings.append(
+            f"{original} declined {_count_noun(len(roles), 'request')} under its usage policy{named}; "
+            f"the host's fallback model {fallback} answered instead, in {', '.join(sorted(set(roles)))}"
+        )
+    return warnings
 
 
 def _assessment_retry_warning(retries: list[dict], *, show_costs=True, api_prices=False) -> str | None:
