@@ -251,6 +251,8 @@ After an interruption at Management Summary, repeat the command with `--resume`.
 
 Provider connection failures, server errors and rate limits pause new model calls together. If bounded recovery attempts fail, the run pauses with exit code 3 and retains accepted results, including when an optional check was affected. Check the connection or wait for the provider to recover, then repeat the command with `--resume`. See [connection failures and recovery](docs/security-assessment.md#rate-limits-and-connection-failures).
 
+To check at low cost whether a repository gets through the first phases, add `--pause-after controls`. The run stops before the survey with exit code 4 and can be finished later with `--resume`. See [stop after a phase](docs/security-assessment.md#stop-after-a-phase).
+
 A finished report can still lack some optional checks. The closing status then lists the failures by cause. Use `--verbose` or the private `.run-issues.json` file to see individual jobs.
 
 If an analysis job fails, the run names a private debug file with the model requests and answers. See [progress and diagnostics](docs/security-assessment.md#progress-and-diagnostics).

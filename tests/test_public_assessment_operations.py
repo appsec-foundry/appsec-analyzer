@@ -267,6 +267,62 @@ def test_assess_writes_the_html_report_unless_the_run_switches_it_off(tmp_path: 
     assert (observed["profile"]["origins"]["settings"]["outputs"] == "CLI export flags") is (flags == ["--html"])
 
 
+def test_assess_forwards_the_pause_phase_by_name_outside_the_run_settings(tmp_path: Path, monkeypatch) -> None:
+    """REQ-016: --pause-after reaches the run, but a resume without it keeps the run's settings."""
+    from appsec_analyzer import cli, hosts
+
+    cli._engine_imports()
+    from orchestrator import orchestration_controller
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    output = tmp_path / "output"
+    output.mkdir(mode=0o700)
+    observed = {}
+    monkeypatch.setattr(hosts, "claude_preflight", lambda: None)
+    monkeypatch.setattr(
+        orchestration_controller,
+        "assess_main",
+        lambda arguments, **kwargs: observed.update(arguments=list(arguments), profile=kwargs["run_profile"]) or 0,
+    )
+    command = ["assess", "--repo", str(repo), "--output", str(output), "--assessment-depth", "quick"]
+    assert cli.main([*command, "--pause-after", "controls"]) == 0
+    paused = observed
+    observed = {}
+    monkeypatch.setattr(
+        orchestration_controller,
+        "assess_main",
+        lambda arguments, **kwargs: observed.update(arguments=list(arguments), profile=kwargs["run_profile"]) or 0,
+    )
+    assert cli.main(command) == 0
+    index = paused["arguments"].index("--pause-after")
+    assert paused["arguments"][index + 1] == "controls"
+    assert "--pause-after" not in observed["arguments"]
+    assert paused["profile"]["settings"] == observed["profile"]["settings"]
+
+
+@pytest.mark.parametrize("phase", ["4", "finalization", "Controls", "survey"])
+def test_assess_refuses_an_unknown_pause_phase_before_the_run(phase, capsys) -> None:
+    from appsec_analyzer import cli
+    from appsec_analyzer.assessment.request import PAUSE_PHASES
+
+    with pytest.raises(SystemExit) as stopped:
+        cli._parser().parse_args(["assess", "--repo", ".", "--pause-after", phase])
+    assert stopped.value.code == 2
+    error = capsys.readouterr().err
+    assert all(name in error for name in PAUSE_PHASES)
+
+
+def test_pause_phases_are_the_console_phases_before_finalization() -> None:
+    from appsec_analyzer.assessment.console import _AssessmentConsole
+    from appsec_analyzer.assessment.request import PAUSE_PHASES
+
+    names = [name.lower().replace(" ", "-") for name in _AssessmentConsole.WEIGHTS]
+    assert names[-1] == "finalization"
+    assert list(PAUSE_PHASES) == names[:-1]
+
+
 def test_assess_rejects_html_and_no_html_together(capsys) -> None:
     from appsec_analyzer import cli
 

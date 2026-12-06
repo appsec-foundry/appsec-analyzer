@@ -88,6 +88,7 @@ from shared.artifact_names import (  # noqa: E402
 )
 
 from appsec_analyzer.assessment.console import (
+    ASSESS_PLANNED_PAUSE_EXIT,
     KEPT,
     RESUME,
     ConsoleLog,
@@ -97,6 +98,7 @@ from appsec_analyzer.assessment.console import (
     _elapsed,
     stop_message,
 )
+from appsec_analyzer.assessment.request import PAUSE_PHASES
 from appsec_analyzer.model_roles import (
     PROFILE_ROLE_ALIASES,
     SEMANTIC_ROLE_MODEL_KEYS,
@@ -3327,13 +3329,12 @@ def _assessment_argument_parser() -> argparse.ArgumentParser:
         metavar="A,B",
         help="Set by the scan profile; not a public option.",
     )
-    # appsec-analyzer runs one phase per invocation and continues with --resume.
+    # REQ-016: stop before the phase that follows PHASE; --resume continues the run.
     parser.add_argument(
         "--pause-after",
-        type=int,
-        choices=range(1, len(_AssessmentConsole.WEIGHTS)),
+        choices=PAUSE_PHASES,
         metavar="PHASE",
-        help="Stop before the phase after PHASE (1-based); --resume continues the run.",
+        help="Stop before the phase after PHASE; --resume continues the run.",
     )
     parser.add_argument("--model")
     parser.add_argument("--project", help="Name of the combined system in the report.")
@@ -3616,20 +3617,27 @@ def _budget_skip_info(gaps: list[dict], components: list[dict], budget, *, show_
     )
 
 
-def _pausing_progress(progress, after: int, plan: list[str], console):
-    """Stop the run at the first step of a phase after phase ``after`` of ``plan``.
+def _pausing_progress(progress, after: str, plan: list[str], console):
+    """Stop the run at the first step of a phase that follows phase ``after`` (a name of ``PAUSE_PHASES``).
+
+    The pause reports the last phase of ``plan`` it completed, which is ``after``
+    unless this run skips that phase.
 
     Every phase begins with a step on the controller's own thread, so the
     pause never lands inside a running model job.
     """
     from runtime.assessment_state import AssessmentPaused
 
+    order = list(_AssessmentConsole.WEIGHTS)
+    boundary = next(index for index, name in enumerate(order) if name.lower().replace(" ", "-") == after)
+    done = [name for name in plan if order.index(name) <= boundary]
+
     def step(text: str) -> None:
         phase = next((name for prefix, name in _AssessmentConsole.PHASES if text.startswith(prefix)), None)
-        if phase in plan and plan.index(phase) >= after:
+        if phase in plan and order.index(phase) > boundary:
             if console:
                 console.close()
-            raise AssessmentPaused(after, len(plan), plan[after - 1])
+            raise AssessmentPaused(len(done), len(plan), done[-1])
         progress(text)
 
     return step
@@ -6630,10 +6638,16 @@ def _assess_main(argv: list[str], *, api_profile=None, run_profile=None) -> int:
         _stop("⏸ Assessment interrupted", *_resume_rows(capacity=_AssessmentProgress.recent_rate_limit()))
         return 130
     except AssessmentPaused as exc:
+        used = _AssessmentProgress.cost_row()
         _stop(
-            f"⏸ Assessment paused after phase {exc.number}/{exc.total} {exc.phase}", *_resume_rows(), stream=sys.stdout
+            f"⏸ Assessment paused as requested after phase {exc.number}/{exc.total} {exc.phase}",
+            ("Report", "none yet; the later phases did not run"),
+            KEPT,
+            *([used] if used else []),
+            ("Continue", "run the same command again with --resume and without --pause-after, or with a later phase"),
+            stream=sys.stdout,
         )
-        return ASSESS_PAUSED_EXIT
+        return ASSESS_PLANNED_PAUSE_EXIT
     except BudgetExhausted as exc:
         rows = [
             ("Reason", _cap_reason(str(exc))),

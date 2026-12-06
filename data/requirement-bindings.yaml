@@ -1762,6 +1762,7 @@ requirements:
     documents:
       - specs/changes/concise-completion-coverage/proposal.md
       - specs/changes/https-check-in-startup-scope/proposal.md
+      - specs/changes/pause-after-phase/proposal.md
       - specs/changes/shared-provider-outage-pause/proposal.md
       - docs/internal/contracts/orchestration-actions.md
       - docs/providers.md
@@ -1773,6 +1774,11 @@ requirements:
     coverage: partial
     guards:
       - tests/test_public_assessment_operations.py::test_resume_without_a_depth_keeps_the_depth_of_the_saved_run
+      - tests/test_public_assessment_operations.py::test_assess_forwards_the_pause_phase_by_name_outside_the_run_settings
+      - tests/test_public_assessment_operations.py::test_assess_refuses_an_unknown_pause_phase_before_the_run
+      - tests/test_single_repo_controller.py::test_pause_after_stops_at_the_phase_boundary_and_resume_reuses_its_jobs
+      - tests/test_single_repo_controller.py::test_pause_after_a_named_phase_stops_at_the_next_phase
+      - tests/test_multi_repo_assessment.py::test_a_requested_pause_has_its_own_exit_code_and_says_how_to_continue
       - tests/test_multi_repo_assessment.py::test_failed_jobs_are_summarised_by_role_and_cause_with_details_only_when_verbose
       - tests/test_multi_repo_assessment.py::test_failure_summaries_keep_distinct_errors_and_sanitise_names
       - tests/test_multi_repo_assessment.py::test_a_recorded_error_closes_with_the_local_diagnostic_file

@@ -62,7 +62,7 @@ Each requirement keeps its `REQ-NNN` ID when it moves or is reworded. Retired ID
 
 ## Run and maintain assessments
 
-- **REQ-016:** **Follow, stop, and resume a run.** Progress is visible while an assessment runs. A run can be stopped and later resumed in its result directory. Time while a run is stopped does not count against its time limit. Resuming reuses accepted steps that are still valid and says what changed since the stop. If something fails, Analyzer explains the cause and how to recover. Interrupted or unfinished work is never reported as complete.
+- **REQ-016:** **Follow, stop, and resume a run.** Progress is visible while an assessment runs. A run can be stopped and later resumed in its result directory. Before a run starts, users can choose a phase after which it stops; the run then ends as paused at that phase, in a way automation can tell apart from a failure, a budget stop, or an interruption, and it can be resumed later. Time while a run is stopped does not count against its time limit. Resuming reuses accepted steps that are still valid and says what changed since the stop. If something fails, Analyzer explains the cause and how to recover. Interrupted or unfinished work is never reported as complete.
 
 - **REQ-050:** **Find the cause of a failed run.** When model work fails, Analyzer writes one private debug file that lets a person or a model find the root cause and test a fix.
 

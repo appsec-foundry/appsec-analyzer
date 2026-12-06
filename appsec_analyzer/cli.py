@@ -20,6 +20,7 @@ import yaml
 
 from appsec_analyzer import ENGINE_VERSION, INTERFACE_VERSION, resource_root
 from appsec_analyzer.artifacts import read_bounded as _bounded_file
+from appsec_analyzer.assessment.request import PAUSE_PHASES
 from appsec_analyzer.execution_limits import DEFAULT_MAX_PARALLEL, MAX_PARALLEL
 from appsec_analyzer.targets import base_url as _base_url
 from appsec_analyzer.targets import pentest_target as _pentest_target
@@ -285,6 +286,9 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
             "  # Continue an interrupted run in its --output directory, or start over\n"
             "  %(prog)s --repo . --output ~/assessments/project --resume\n"
             "  %(prog)s --repo . --output ~/assessments/project --rebuild\n"
+            "\n"
+            "  # Cheap check that a repository gets through the first phases; stops before the survey\n"
+            "  %(prog)s --repo . --output ~/assessments/project --pause-after controls\n"
             "\n"
             "  # CI: fixed provider profile, no questions\n"
             "  %(prog)s --repo . --profile claude --non-interactive\n"
@@ -804,6 +808,13 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
         "docs/related-repos.yaml; trusted skips that check. Use trusted only after reviewing the repository",
     )
     control_group.add_argument("--resume", action="store_true", help="Continue the unfinished assessment in --output")
+    control_group.add_argument(
+        "--pause-after",
+        choices=PAUSE_PHASES,
+        metavar="PHASE",
+        help="Stop before the phase after PHASE and exit with code 4, for example to check cheaply that a repository "
+        "gets through the first phases; --resume continues the run. PHASE is one of: " + ", ".join(PAUSE_PHASES),
+    )
     control_group.add_argument(
         "--rebuild", action="store_true", help="Start over, discarding earlier accepted steps and history in --output"
     )
@@ -1600,6 +1611,7 @@ def _assess(ns: argparse.Namespace) -> int:
         "fail_on",
         "evidence_verifier_cap",
         "context",
+        "pause_after",
     ):
         if value := getattr(ns, flag):
             args += ["--" + flag.replace("_", "-"), str(value)]

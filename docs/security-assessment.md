@@ -225,6 +225,20 @@ appsec-analyzer assess --repo /path/to/project --profile codex-cli --max-calls 1
 
 This experimental profile runs at most two components at a time, rejects USD budgets, and reports monetary cost as unavailable. A plan limit stops the run and keeps accepted work. Wait for allowance, then resume with the same output. See [Codex CLI setup and recovery](profiles.md#use-your-chatgpt-plan-with-codex-cli) for model access, data use, local limits, and qualification status.
 
+### Stop after a phase
+
+`--pause-after PHASE` stops the run before the phase that follows PHASE. Use it to check at low cost whether a repository gets through the first phases, for example before you assess many repositories in a row:
+
+```sh
+appsec-analyzer assess --repo /path/to/project --output ~/assessments/project --pause-after controls
+```
+
+PHASE is one of `reconnaissance`, `architecture`, `trust-boundaries`, `controls`, `threat-analysis`, `consolidation`, or `abuse-cases`. `controls` is the last phase that runs once for the whole system. From `threat-analysis` on, work and cost grow with the number of components. In Juice Shop standard runs, the phases up to `controls` cost about a tenth of the complete run.
+
+The run stops between two phases, never inside a model call. It writes no report and exits with code 4. The start checks run as for a complete run. Accepted steps stay in the output directory. To continue, run the same command with `--resume` and without `--pause-after`, or with a later phase. The finished phases are not paid again. If the run skips the named phase, for example abuse cases when they are not checked, the message names the last phase that ran.
+
+A run that pauses has passed the phases up to PHASE. That does not show that the rest will finish: the survey, verification, rate limits, and the report can still stop it.
+
 ### Source-read failures
 
 Survey jobs receive the exact repository IDs and repository-relative paths they may read. If a required file is not on that list, they must report missing evidence. A file named in an import or an earlier analysis grants no permission to read it.

@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+### Added
+
+- `assess --pause-after controls` stops a run before the survey with exit code 4, so you can check at low cost whether a repository gets through the first phases; `--resume` finishes the run later. See [stop after a phase](docs/security-assessment.md#stop-after-a-phase).
+
 ### Fixed
 
 - `assess`, `scan-sources`, `audit-requirements`, and `authnz-review` no longer refuse a repository because it contains IDE configuration such as `.devcontainer/devcontainer.json` or `.vscode/tasks.json`. When the repository check still stops a run, it lists each path with its reason and names `--trust-mode trusted` only for commands that offer it.

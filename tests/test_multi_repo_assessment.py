@@ -937,6 +937,7 @@ def test_the_progress_file_names_every_row_field_by_field(tmp_path):
         (0, "complete", False),
         (20, "complete", False),
         (3, "paused", True),
+        (4, "paused", True),
         (130, "interrupted", True),
         (1, "failed", False),
         (2, "failed", False),
@@ -2149,6 +2150,23 @@ def test_a_stop_request_is_an_incomplete_resumable_run_not_a_failure(tmp_path, m
     monkeypatch.setattr(controller, "assess_repositories", stop)
     assert controller.assess_main(["--repo", "a", "--repo", "b", "--output", str(tmp_path / "out")]) == code
     assert ("--resume" in capsys.readouterr().err) is (error == "cancelled")
+
+
+def test_a_requested_pause_has_its_own_exit_code_and_says_how_to_continue(tmp_path, monkeypatch, capsys):
+    """REQ-016: a pause at --pause-after is told apart from failures, budget stops and interruptions."""
+    from runtime.assessment_state import AssessmentPaused
+
+    def pause(*args, **kwargs):
+        raise AssessmentPaused(4, 8, "Controls")
+
+    monkeypatch.setattr(controller, "assess_repositories", pause)
+    code = controller.assess_main(["--repo", "a", "--repo", "b", "--output", str(tmp_path / "out")])
+    assert code == controller.ASSESS_PLANNED_PAUSE_EXIT == 4
+    assert code not in (0, 1, 2, 20, controller.ASSESS_PAUSED_EXIT, 130)
+    out = capsys.readouterr().out
+    assert "paused as requested after phase 4/8 Controls" in out
+    # Repeating the same command with --pause-after would stop again at once.
+    assert "--resume and without --pause-after" in out
 
 
 @pytest.mark.parametrize(

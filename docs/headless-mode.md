@@ -43,7 +43,7 @@ This uses the CLI's existing login and sends selected context to OpenAI. It reje
 
 ## Running and resuming an assessment
 
-`assess` shows progress and creates a private default destination if you omit `--output`. A stop request keeps accepted work. `--resume` reuses the steps that still match, and `--rebuild` starts over. Rate limits, connection failures and server errors pause the run with exit code 3. Wait, then repeat the command with `--resume`. See [rate limits and connection failures](security-assessment.md#rate-limits-and-connection-failures).
+`assess` shows progress and creates a private default destination if you omit `--output`. A stop request keeps accepted work. `--resume` reuses the steps that still match, and `--rebuild` starts over. Rate limits, connection failures and server errors pause the run with exit code 3. Wait, then repeat the command with `--resume`. See [rate limits and connection failures](security-assessment.md#rate-limits-and-connection-failures). `--pause-after controls` stops a run before the survey with exit code 4, for example to check many repositories at low cost. See [stop after a phase](security-assessment.md#stop-after-a-phase).
 
 Normal progress shows skipped optional model jobs at once as `Coverage gap` warnings. The final summary lists omitted work. `--quiet` hides live progress. Add `--verbose` to match model messages to their jobs and calls. Private diagnostics for every attempt are saved under the output directory in `.assessment-work/diagnostics/`, also with `--quiet`. See [progress and diagnostics](security-assessment.md#progress-and-diagnostics).
 
@@ -56,6 +56,7 @@ Exit codes of `assess`:
 | `0` | The assessment completed and the selected gate passed. |
 | `20` | The assessment completed, but the findings gate failed. Keep the reports. |
 | `3` | The run paused or stopped before completion, also after one Ctrl+C, `SIGTERM`, or `stop`. Keep the output and resume. |
+| `4` | The run stopped as requested by `--pause-after`. There is no report yet. Resume without `--pause-after` to finish it. |
 | `130` | Interrupted at once by a second Ctrl+C, or by Ctrl+C or `SIGTERM` before the analysis started, for example while cloning. Temporary checkouts are removed. |
 | `1` or `2` | Operational, configuration, or invocation error. |
 

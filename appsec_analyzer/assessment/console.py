@@ -26,6 +26,8 @@ initialize()
 from renderers.term_style import _PALETTE, ANSI_RE, SPINNER, Style, color_enabled, logo
 
 ASSESS_PAUSED_EXIT = 3
+# REQ-016: the run stopped where --pause-after asked; --resume continues it.
+ASSESS_PLANNED_PAUSE_EXIT = 4
 
 
 def _duration(seconds: float) -> str:
@@ -302,7 +304,13 @@ class _AssessmentProgress:
     budget = None
     show_costs = False
     # Exit code -> the end record's status; any other code failed.
-    STATUS = {0: "complete", 20: "complete", ASSESS_PAUSED_EXIT: "paused", 130: "interrupted"}
+    STATUS = {
+        0: "complete",
+        20: "complete",
+        ASSESS_PAUSED_EXIT: "paused",
+        ASSESS_PLANNED_PAUSE_EXIT: "paused",
+        130: "interrupted",
+    }
 
     @classmethod
     def open(cls, path: str | None) -> None:
@@ -320,7 +328,7 @@ class _AssessmentProgress:
 
     @classmethod
     def end(cls, code: int) -> None:
-        resumable = code in (ASSESS_PAUSED_EXIT, 130)
+        resumable = code in (ASSESS_PAUSED_EXIT, ASSESS_PLANNED_PAUSE_EXIT, 130)
         cls.emit("end", status=cls.STATUS.get(code, "failed"), exit_code=code, resumable=resumable)
         cls.path = None
 
