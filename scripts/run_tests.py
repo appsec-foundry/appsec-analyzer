@@ -51,6 +51,7 @@ GROUPS = {
         compact_tables
         mitigation_register
         report_markup
+        mermaid_svg
         analysis_contributions
         actor_attribution
         actor_presentation
@@ -1744,6 +1745,7 @@ SOURCE_TESTS = {
         check_target_specificity
         e2e_pipeline
         export_html
+        mermaid_svg
         export_threat_model_skill
         gate_preconditions
         requirements_verification
@@ -5410,6 +5412,11 @@ SOURCE_TESTS = {
         figure_theme
         compose_threat_model
         check_target_specificity
+    """),
+    "scripts/renderers/mermaid_svg.py": _tests("""
+        mermaid_svg
+        export_html
+        public_export_cli
     """),
     "scripts/runtime/assessment_diagnostics.py": _tests("""
         assessment_diagnostics

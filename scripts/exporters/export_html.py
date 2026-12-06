@@ -9,8 +9,9 @@ attachments, or hand-off to a styling pipeline.
 
 Pipeline:
   1. Pre-process Mermaid blocks (same logic as exporters/export_pdf.py). When mmdc is
-     available, each ```mermaid``` block is rendered to an inline SVG; when
-     missing, blocks stay as code.
+     available, each ```mermaid``` block is rendered to an inline SVG. The
+     built-in renderer (renderers/mermaid_svg.py) draws the blocks mmdc did not,
+     or all of them without mmdc; a block that neither can draw stays as code.
   2. Pandoc Markdown → standalone HTML5 with print.css embedded.
 
 Hard dependency (preflight aborts if missing):
@@ -18,7 +19,7 @@ Hard dependency (preflight aborts if missing):
 
 Optional dependency:
   - mmdc            (npm install -g @mermaid-js/mermaid-cli)
-                    Without it, Mermaid blocks render as <pre><code>.
+                    Without it, the built-in renderer draws the Mermaid blocks.
 
 Exit codes:
   0  success
@@ -57,6 +58,7 @@ try:
     from exporters.export_pdf import (  # noqa: E402
         DETAIL_LINK_RE,
         INSTALL_HINTS,
+        MERMAID_FENCE_RE,
         _inject_table_colgroups,
         check_tool,
         keep_known_markup,
@@ -75,6 +77,7 @@ except ImportError:
     from exporters.export_pdf import (  # noqa: E402
         DETAIL_LINK_RE,
         INSTALL_HINTS,
+        MERMAID_FENCE_RE,
         _inject_table_colgroups,
         check_tool,
         keep_known_markup,
@@ -89,6 +92,8 @@ except ImportError:
         stage_relative_images,
     )
 
+
+from renderers.mermaid_svg import render_svg  # noqa: E402
 
 # REQ-014: the page requests nothing from other hosts and runs no script. Pandoc
 # embeds the stylesheet and images, so only inline styles and data: images remain.
@@ -324,6 +329,28 @@ def _expand_architecture_detail(md_text: str, base_dir: Path | None = None) -> s
     return DETAIL_LINK_RE.sub(expand, md_text)
 
 
+def draw_mermaid_blocks(md_text: str, work_dir: Path) -> tuple[str, int, int]:
+    """Draw the Mermaid blocks that are still text with the built-in renderer (REQ-014).
+
+    Returns (rewritten_md, drawn_count, kept_count). A block the renderer does
+    not support stays as code, as it would without any renderer.
+    """
+    drawn = kept = 0
+
+    def replace(match: re.Match[str]) -> str:
+        nonlocal drawn, kept
+        svg = render_svg(match.group(1))
+        if svg is None:
+            kept += 1
+            return match.group(0)
+        drawn += 1
+        name = f"diagram-drawn-{drawn}.svg"
+        (work_dir / name).write_text(svg, encoding="utf-8")
+        return f"\n![Diagram {drawn}]({name})\n"
+
+    return MERMAID_FENCE_RE.sub(replace, md_text), drawn, kept
+
+
 def preflight(require_mermaid: bool) -> tuple[bool, list[str]]:
     """Probe required tools. Returns (ok, messages).
 
@@ -355,7 +382,7 @@ def preflight(require_mermaid: bool) -> tuple[bool, list[str]]:
             messages.append("  [miss] mmdc        not found (required by --require-mermaid)")
             messages.append(f"           install: {INSTALL_HINTS['mmdc']}")
         else:
-            messages.append("  [skip] mmdc        not found — Mermaid blocks will stay as code")
+            messages.append("  [skip] mmdc        not found — the built-in renderer draws the Mermaid blocks")
     elif require_mermaid:
         # `which mmdc` is insufficient: mmdc shells out to Puppeteer/Chrome,
         # and a missing or blocked browser would leave every diagram as raw
@@ -394,6 +421,7 @@ def export_html(
     with tempfile.TemporaryDirectory(prefix="export-html-") as tmp:
         work = Path(tmp)
 
+        rendered = failed = 0
         if use_mermaid and check_tool("mmdc"):
             # SVG, not PNG: HTML is rendered by a browser (no WeasyPrint), which
             # handles mermaid SVG faithfully, and the embedded vector asset is a
@@ -401,23 +429,27 @@ def export_html(
             # PNG for WeasyPrint's sake — this path opts into SVG explicitly.
             md_text, rendered, failed = render_mermaid_blocks(md_text, work, fmt="svg")
             sys.stderr.write(f"[export_html] mermaid: {rendered} rendered, {failed} failed\n")
-            # Preflight only proves mmdc is *present*; rendering can still die
-            # per-diagram (under a sandbox, Chrome's process_singleton socket()
-            # is blocked, so every block fails while `which mmdc` succeeds).
-            # Writing anyway ships a diagram-less document that looks complete —
-            # the 2026-08-18 juice-shop HTML carried 0/18 diagrams and exit 0.
-            # When the caller asked for diagrams, refuse instead.
-            if require_mermaid and failed and not rendered:
-                sys.stderr.write(
-                    "[export_html] Mermaid renderer cannot run (mmdc present but every diagram "
-                    "failed — under a sandbox Chrome's process_singleton socket() syscall is "
-                    "blocked).\n"
-                    "[export_html] Refusing to ship a diagram-less HTML. Do one of:\n"
-                    "[export_html]   - re-run the export with the sandbox disabled, or\n"
-                    "[export_html]   - pass --no-mermaid to deliberately export with diagrams "
-                    "kept as code blocks.\n"
-                )
-                return 1
+        # The built-in renderer draws what mmdc did not, or everything without it.
+        md_text, drawn, kept = draw_mermaid_blocks(md_text, work)
+        if drawn or kept:
+            sys.stderr.write(f"[export_html] built-in renderer: {drawn} drawn, {kept} kept as text\n")
+        # Preflight only proves mmdc is *present*; rendering can still die
+        # per-diagram (under a sandbox, Chrome's process_singleton socket()
+        # is blocked, so every block fails while `which mmdc` succeeds).
+        # Writing anyway ships a diagram-less document that looks complete —
+        # the 2026-08-18 juice-shop HTML carried 0/18 diagrams and exit 0.
+        # When the caller asked for diagrams and no renderer drew any, refuse instead.
+        if require_mermaid and failed and not rendered and not drawn:
+            sys.stderr.write(
+                "[export_html] Mermaid renderer cannot run (mmdc present but every diagram "
+                "failed — under a sandbox Chrome's process_singleton socket() syscall is "
+                "blocked).\n"
+                "[export_html] Refusing to ship a diagram-less HTML. Do one of:\n"
+                "[export_html]   - re-run the export with the sandbox disabled, or\n"
+                "[export_html]   - pass --no-mermaid to deliberately export with diagrams "
+                "kept as code blocks.\n"
+            )
+            return 1
 
         # Stage relative image assets (e.g. the hand-built figure1.svg) from the
         # document's own directory into the work dir, so pandoc — whose
@@ -478,7 +510,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--no-mermaid",
         action="store_true",
-        help="Skip Mermaid SVG pre-rendering even if mmdc is installed",
+        help="Do not use mmdc even if it is installed; the built-in renderer still draws the diagrams it supports",
     )
     parser.add_argument(
         "--require-mermaid",

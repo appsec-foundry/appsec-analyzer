@@ -5788,12 +5788,12 @@ def test_the_completion_names_the_html_report_first(tmp_path):
     ("tools", "args", "note"),
     [
         ({"pandoc", "mmdc"}, ["--require-mermaid"], None),
-        ({"pandoc"}, ["--no-mermaid"], "Mermaid diagrams as text"),
+        ({"pandoc"}, ["--no-mermaid"], None),
         ({"mmdc"}, None, "Pandoc is not installed"),
     ],
 )
 def test_the_default_html_report_never_fails_the_run(tmp_path, monkeypatch, tools, args, note):
-    """REQ-014: without Pandoc the run names the later export; without mmdc diagrams stay as text."""
+    """REQ-014: without Pandoc the run names the later export; without mmdc the built-in renderer draws."""
     monkeypatch.setattr(controller.shutil, "which", lambda name: f"/usr/bin/{name}" if name in tools else None)
     result, notes = controller._html_export_args(["--require-mermaid"], tmp_path / "out")
     assert result == args
@@ -5803,8 +5803,8 @@ def test_the_default_html_report_never_fails_the_run(tmp_path, monkeypatch, tool
         assert notes[0].endswith("--formats html")
 
 
-def test_a_failing_diagram_renderer_keeps_the_html_report_with_its_figures(monkeypatch):
-    """REQ-014: when Mermaid cannot be drawn, the report is written with the diagrams as text."""
+def test_a_failing_diagram_renderer_keeps_the_html_report_with_its_diagrams(monkeypatch):
+    """REQ-014: when the Mermaid CLI cannot start, the report is written again without it."""
     calls = []
 
     def export(script, args):
@@ -5812,12 +5812,41 @@ def test_a_failing_diagram_renderer_keeps_the_html_report_with_its_figures(monke
         return "mmdc: Chrome could not start" if "--require-mermaid" in args or "broken" in args else None
 
     monkeypatch.setattr(controller, "_script_failure", export)
-    failure, notes = controller._html_without_drawings("export_html.py", ["--input", "r.md"], "mmdc failed")
-    assert failure is None and calls == [["--no-mermaid", "--input", "r.md"]]
-    assert notes == ["The HTML report shows its Mermaid diagrams as text because drawing them failed: mmdc failed"]
+    assert controller._html_with_fallback("export_html.py", ["--require-mermaid"], ["--input", "r.md"]) == (
+        None,
+        "mmdc: Chrome could not start",
+    )
+    assert calls == [["--require-mermaid", "--input", "r.md"], ["--no-mermaid", "--input", "r.md"]]
     # A failure that is not about the diagrams stays a failure.
-    failure, notes = controller._html_without_drawings("export_html.py", ["broken"], "mmdc failed")
-    assert failure == "mmdc: Chrome could not start" and notes == []
+    calls.clear()
+    failure, cli_failure = controller._html_with_fallback("export_html.py", ["--require-mermaid"], ["broken"])
+    assert failure == "mmdc: Chrome could not start" and cli_failure == "mmdc: Chrome could not start"
+    # Without the Mermaid CLI there is nothing to retry.
+    calls.clear()
+    assert controller._html_with_fallback("export_html.py", ["--no-mermaid"], ["broken"])[1] is None
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("blocks", "tools", "cli_failure", "note"),
+    [
+        (0, set(), None, None),
+        (0, set(), "mmdc failed", None),
+        (2, set(), None, "The HTML report shows 2 Mermaid diagrams as text; install the Mermaid CLI (mmdc)"),
+        (1, {"mmdc"}, "mmdc failed", "shows 1 Mermaid diagram as text because drawing them failed: mmdc failed"),
+        (1, {"mmdc"}, None, "shows 1 Mermaid diagram as text because they could not be drawn"),
+    ],
+)
+def test_the_run_names_only_diagrams_left_as_text(tmp_path, monkeypatch, blocks, tools, cli_failure, note):
+    """REQ-014: diagrams the built-in renderer drew need no warning; those still shown as text do."""
+    monkeypatch.setattr(controller.shutil, "which", lambda name: f"/usr/bin/{name}" if name in tools else None)
+    report = tmp_path / "appsec-assessment.html"
+    drawn = '<p><img src="data:image/svg+xml;base64,PHN2Zz4=" alt="Diagram 1" /></p>'
+    report.write_text(drawn + '<pre class="mermaid"><code>gantt</code></pre>' * blocks, encoding="utf-8")
+    notes = controller._diagrams_as_text(report, cli_failure)
+    assert notes == ([] if note is None else [notes[0]])
+    if note:
+        assert note in notes[0]
 
 
 def test_model_cost_columns_align_for_different_name_and_call_lengths():

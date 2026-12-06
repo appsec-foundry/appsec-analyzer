@@ -78,7 +78,7 @@ The build pipeline and the most severe supply-chain attacks on it:
 </picture>
 </a>
 
-The HTML report is one file. It shows code lines in colour, folds Medium findings, keeps a contents list beside the page in wide windows, and loads nothing from other hosts. It needs Pandoc. Figures 1 and 2 are always included; Mermaid diagrams are drawn when the Mermaid CLI and Chrome are installed and appear as text otherwise. Without Pandoc, the assessment still completes with Markdown and YAML and names the command that creates the HTML report later.
+The HTML report is one file. It shows code lines in colour, folds Medium findings, keeps a contents list beside the page in wide windows, and loads nothing from other hosts. It needs Pandoc. Figures 1 and 2 are always included. Mermaid diagrams are drawn by the Mermaid CLI when it and Chrome are installed, and otherwise by a built-in renderer that needs no browser; a diagram that neither can draw appears as text, and the run says so. Without Pandoc, the assessment still completes with Markdown and YAML and names the command that creates the HTML report later.
 
 Request more formats when you start the assessment, for example `assess --repo /path/to/project --sarif`:
 

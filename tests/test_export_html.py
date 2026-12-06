@@ -463,6 +463,66 @@ def test_export_html_with_mermaid(tmp_path, monkeypatch, capsys):
     assert "wrote" in err
 
 
+def test_export_html_draws_mermaid_without_mmdc(tmp_path, monkeypatch, capsys):
+    """REQ-014: without the Mermaid CLI the built-in renderer draws; other diagrams stay as code."""
+    inp = tmp_path / "diagram.md"
+    inp.write_text(
+        "# Title\n\n```mermaid\nsequenceDiagram\n    A->>B: hello\n```\n\n```mermaid\ngantt\n    title Plan\n```\n",
+        encoding="utf-8",
+    )
+    seen = {}
+
+    def _md_to_html(pre_md, html_tmp, css_path, title):
+        seen["md"] = pre_md.read_text(encoding="utf-8")
+        seen["svg"] = (pre_md.parent / "diagram-drawn-1.svg").read_text(encoding="utf-8")
+        html_tmp.write_text("<html><body>ok</body></html>", encoding="utf-8")
+
+    monkeypatch.setattr(export_html, "check_tool", lambda name: None)
+    monkeypatch.setattr(export_html, "md_to_html", _md_to_html)
+    rc = export_html.export_html(
+        input_md=inp, output_html=tmp_path / "out.html", use_mermaid=True, css_path=tmp_path / "print.css"
+    )
+    assert rc == 0
+    assert "![Diagram 1](diagram-drawn-1.svg)" in seen["md"] and "```mermaid\ngantt" in seen["md"]
+    assert ">hello</text>" in seen["svg"]
+    assert "built-in renderer: 1 drawn, 1 kept as text" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("diagram", "code"), [("sequenceDiagram\n    A->>B: hello", 0), ("gantt\n    title Plan", 1)])
+def test_a_failing_mermaid_cli_refuses_only_when_no_diagram_is_drawn(tmp_path, monkeypatch, diagram, code):
+    """REQ-014: --require-mermaid refuses a diagram-less report, not one the built-in renderer drew."""
+    inp = tmp_path / "diagram.md"
+    inp.write_text(f"# Title\n\n```mermaid\n{diagram}\n```\n", encoding="utf-8")
+    monkeypatch.setattr(export_html, "check_tool", lambda name: "/usr/bin/mmdc")
+    monkeypatch.setattr(export_html, "render_mermaid_blocks", lambda md_text, work, fmt="png": (md_text, 0, 1))
+    monkeypatch.setattr(export_html, "md_to_html", _stub_md_to_html)
+    rc = export_html.export_html(
+        input_md=inp,
+        output_html=tmp_path / "out.html",
+        use_mermaid=True,
+        css_path=tmp_path / "print.css",
+        require_mermaid=True,
+    )
+    assert rc == code
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="pandoc is not installed")
+def test_standalone_report_embeds_drawn_diagrams_and_keeps_its_page_policy(tmp_path):
+    report = tmp_path / "report.md"
+    report.write_text(
+        '# Review\n\n```mermaid\nflowchart LR\n    a["<script>x</script>"] --> b\n```\n', encoding="utf-8"
+    )
+    css = tmp_path / "print.css"
+    css.write_text("body { color: black; }")
+    output = tmp_path / "standalone.html"
+    assert export_html.export_html(report, output, use_mermaid=False, css_path=css) == 0
+    html = output.read_text()
+    assert '<pre class="mermaid"' not in html
+    assert '<img src="data:image/svg+xml;base64,' in html or "<svg" in html
+    assert "<script" not in html.lower()
+    assert 'http-equiv="Content-Security-Policy"' in html
+
+
 # --------------------------------------------------------------------------
 # main()
 # --------------------------------------------------------------------------

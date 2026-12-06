@@ -278,6 +278,24 @@ def test_current_composed_report_exports_to_html(tmp_path):
     assert (output / "appsec-assessment.html").stat().st_size > 1000
 
 
+def test_html_export_draws_diagrams_and_names_only_those_left_as_text(tmp_path):
+    """REQ-014: the HTML export draws Mermaid diagrams without the Mermaid CLI or a browser."""
+    if not shutil.which("pandoc"):
+        pytest.skip("Pandoc is not installed")
+    markdown = (
+        "# Saved assessment\n\n```mermaid\nsequenceDiagram\n    A->>B: hello\n```\n\n"
+        "```mermaid\ngantt\n    title Plan\n```\n"
+    )
+    source = _bundle(tmp_path, markdown=markdown)
+    output = tmp_path / "export"
+    public = export_assessment(str(source), str(output), ("html",))
+    html = (output / "appsec-assessment.html").read_text(encoding="utf-8")
+    assert html.count('<pre class="mermaid"') == 1 and "<script" not in html.lower()
+    assert [w for w in public["warnings"] if "Mermaid" in w] == [
+        "The HTML export shows 1 Mermaid diagram(s) as text; the built-in renderer cannot draw them."
+    ]
+
+
 def test_converter_timeout_terminates_process(tmp_path, monkeypatch):
     from appsec_analyzer import exports
 

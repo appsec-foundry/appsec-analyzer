@@ -1590,6 +1590,7 @@ requirements:
       - scripts/shared/profile_metadata.py
       - skills/export-security-assessment/**
       - scripts/exporters/**
+      - scripts/renderers/mermaid_svg.py
       - scripts/assets/report-html.css
       - appsec_analyzer/cli.py
       - scripts/model/build_threat_model_yaml.py
@@ -1630,7 +1631,12 @@ requirements:
       - tests/test_controller_fixture.py::test_generated_routes_reach_pilot_and_report_with_the_same_identity
       - tests/test_public_assessment_operations.py::test_assess_writes_the_html_report_unless_the_run_switches_it_off
       - tests/test_multi_repo_assessment.py::test_the_default_html_report_never_fails_the_run
-      - tests/test_multi_repo_assessment.py::test_a_failing_diagram_renderer_keeps_the_html_report_with_its_figures
+      - tests/test_multi_repo_assessment.py::test_a_failing_diagram_renderer_keeps_the_html_report_with_its_diagrams
+      - tests/test_multi_repo_assessment.py::test_the_run_names_only_diagrams_left_as_text
+      - tests/test_export_html.py::test_export_html_draws_mermaid_without_mmdc
+      - tests/test_public_export_cli.py::test_html_export_draws_diagrams_and_names_only_those_left_as_text
+      - tests/test_mermaid_svg.py::test_every_diagram_of_the_reference_reports_is_drawn_and_passes_the_svg_check
+      - tests/test_mermaid_svg.py::test_labels_stay_text_and_only_plain_colours_reach_the_drawing
       - tests/test_multi_repo_assessment.py::test_the_completion_names_the_html_report_first
       - tests/test_export_html.py::test_standalone_report_embeds_its_figures_and_requests_nothing
       - tests/test_export_html.py::test_an_excerpt_becomes_rows_with_the_flagged_line_marked_and_all_text_encoded

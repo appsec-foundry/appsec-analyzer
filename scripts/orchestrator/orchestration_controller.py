@@ -5006,15 +5006,17 @@ def _assessment_publish(
             if extra is None:
                 continue
         args = ["--input", str(staging / REPORT), "--output", str(staging / basename)]
-        failure = _script_failure(script, [*extra, *args])
-        if failure and key == "write_html" and "--require-mermaid" in extra:
-            failure, notes = _html_without_drawings(script, args, failure)
-            warnings.extend(notes)
+        if key == "write_html":
+            failure, cli_failure = _html_with_fallback(script, extra, args)
+        else:
+            failure, cli_failure = _script_failure(script, [*extra, *args]), None
         if failure or not (staging / basename).is_file():
             later = f". {_html_later(output)}" if key == "write_html" else ""
             warnings.append(f"{basename} was not exported: {_cap_reason(failure or 'no output')}{later}")
         else:
             delivered[basename] = hashlib.sha256((staging / basename).read_bytes()).hexdigest()
+            if key == "write_html":
+                warnings.extend(_diagrams_as_text(staging / basename, cli_failure))
     # --slug adds the same postfix-stamped copy set a single-repository run ships.
     slug = str(cfg.get("slug") or "").strip()
     if slug:
@@ -5058,29 +5060,40 @@ def _html_export_args(extra: list[str], output: Path) -> tuple[list[str] | None,
 
     REQ-014: the default HTML report never fails the run. Without Pandoc the run
     says how to create it later. Without the Mermaid CLI, Figures 1 and 2 are
-    still embedded (they are SVG files) and the Mermaid diagrams stay as text.
+    still embedded (they are SVG files) and the built-in renderer draws the
+    Mermaid diagrams it supports.
     """
     if shutil.which("pandoc") is None:
         return None, [f"The HTML report was not written because Pandoc is not installed. {_html_later(output)}"]
     if shutil.which("mmdc") is None:
-        return ["--no-mermaid"], [
-            "The HTML report shows its Mermaid diagrams as text; install the Mermaid CLI (mmdc) to draw them."
-        ]
+        return ["--no-mermaid"], []
     return extra, []
 
 
-def _html_without_drawings(script: str, args: list[str], reason: str) -> tuple[str | None, list[str]]:
-    """Write the HTML report with Mermaid as text after the diagram renderer failed.
+def _html_with_fallback(script: str, extra: list[str], args: list[str]) -> tuple[str | None, str | None]:
+    """Run the HTML export, and again without the Mermaid CLI when that failed.
 
     REQ-014: a Mermaid CLI that is installed but cannot start (no usable browser)
-    costs the drawn diagrams, not the report with its embedded Figures 1 and 2.
+    costs neither the report nor its diagrams; the built-in renderer draws the
+    ones it supports. Returns the export's failure and the Mermaid CLI's, if any.
     """
-    failure = _script_failure(script, ["--no-mermaid", *args])
-    if failure:
-        return failure, []
-    return None, [
-        f"The HTML report shows its Mermaid diagrams as text because drawing them failed: {_cap_reason(reason)}"
-    ]
+    failure = _script_failure(script, [*extra, *args])
+    if not failure or "--require-mermaid" not in extra:
+        return failure, None
+    return _script_failure(script, ["--no-mermaid", *args]), failure
+
+
+def _diagrams_as_text(report: Path, cli_failure: str | None) -> list[str]:
+    """What the run says about Mermaid diagrams that the HTML report still shows as text (REQ-014)."""
+    count = report.read_text(encoding="utf-8", errors="replace").count('<pre class="mermaid"')
+    if not count:
+        return []
+    shown = f"{count} Mermaid diagram{'s' if count != 1 else ''} as text"
+    if cli_failure:
+        return [f"The HTML report shows {shown} because drawing them failed: {_cap_reason(cli_failure)}"]
+    if shutil.which("mmdc") is None:
+        return [f"The HTML report shows {shown}; install the Mermaid CLI (mmdc) to draw them."]
+    return [f"The HTML report shows {shown} because they could not be drawn."]
 
 
 def _html_later(output: Path) -> str:
