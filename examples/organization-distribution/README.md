@@ -6,7 +6,7 @@ The default assessment uses Claude, standard depth, a USD 20 limit, and Markdown
 
 ## Build and install
 
-Use Python 3.12 or later and Git. Start from a copy of this directory in your own organization repository. Build the matching Analyzer wheel from a reviewed upstream checkout first. The engine dependency and `src/nordlicht_appsec/organization.yaml` both select `0.2.1.dev0`.
+Use Python 3.12 or later and Git. Start from a copy of this directory in your own organization repository. Build the matching Analyzer wheel from a reviewed upstream checkout first. The engine dependency and `src/nordlicht_appsec/organization.yaml` both select `0.2.0`.
 
 Create a build environment and use your approved package index to install the pinned build tools:
 
