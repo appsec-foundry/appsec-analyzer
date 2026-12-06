@@ -38,7 +38,7 @@
 # required column) are breaking changes. Bump `contract_version` and
 # record in CHANGELOG.
 
-contract_version: 5   # v5 adds the unnumbered Systemic Weaknesses chapter
+contract_version: 6   # v6 drops the Changelog section
 
 # ---------------------------------------------------------------------------
 # Document-wide settings
@@ -55,7 +55,6 @@ document:
   # "condition false".
   order:
     - infobox
-    - changelog
     - { id: quick_mode_notice, condition: "is_quick_depth" }
     - toc
     - management_summary
@@ -124,7 +123,7 @@ document:
     - appendix_vektor_taxonomy
 
   # Inter-section separator. Rendered between every two consecutive
-  # sections. Infobox, changelog, toc share the same separator.
+  # sections. Infobox and toc share the same separator.
   section_separator: "\n\n---\n\n"
 
   # ---------------------------------------------------------------------------
@@ -142,7 +141,6 @@ document:
       output_file: "threat-model.md"
       order:
         - infobox
-        - changelog
         - { id: quick_mode_notice, condition: "is_quick_depth" }
         - toc
         - management_summary
@@ -302,22 +300,7 @@ sections:
     required_fields: [name, version, repository, license]
     optional_fields: [description, homepage, author, runtime, tags]
 
-  changelog:
-    heading: "## Changelog"
-    heading_numbered: false
-    fragment_type: template
-    # `render_style` selects the template:
-    #   * "table"   (default) → one row per version, compact
-    #   * "bullets"           → legacy per-version H3 with delta bullets
-    # The choice is centralised here so the renderer does not need to know
-    # about the template layout. The composer reads `render_style` and picks
-    # the matching file; unknown values fall back to the legacy bullets.
-    render_style: table
-    template: "changelog-table.md.j2"
-    data_source: "threat-model.yaml#changelog"
-    conditional: "len(changelog) > 0"
-
-  # Quick-mode transparency banner. Rendered between Changelog and TOC
+  # Quick-mode transparency banner. Rendered between the infobox and the TOC
   # when the assessment ran at `quick` depth. Lists what is materially
   # reduced (no code examples in mitigations, max 2 threats per STRIDE
   # category, max 3 components, no QA, no architect review, no per-finding

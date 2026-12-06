@@ -1,9 +1,9 @@
 """Tests for the full change-log audit export (`renderers/render_changelog_audit.py`).
 
 The module renders the COMPLETE, uncapped change history beside the report from
-`threat-model.yaml`'s `changelog[]`. Unlike the report's own `## Changelog`
-section (capped at five IDs per bucket), this export must show every ID, every
-run, and capture removals/changes — and must archive (not delete) on --rebuild.
+`threat-model.yaml`'s `changelog[]`. The report itself shows no run history;
+this export must show every ID, every run, and capture removals/changes — and
+must archive (not delete) on --rebuild.
 """
 
 from __future__ import annotations

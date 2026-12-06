@@ -20,6 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `assess` shows from the first second what it prepares before the run header, such as masking secrets in the source files, and reaches the header sooner: on a repository the size of Juice Shop after about 16 instead of 27 seconds.
 - `assess` now also writes `appsec-assessment.html` and names it first when the run ends. It shows code in colour, folds Medium findings, keeps a contents list beside the page in wide windows, and loads nothing from other hosts; `--no-html` skips it, and without Pandoc the run names the command that creates it later.
 - Each finding in the report now shows its affected code lines and its fix on one card, at every severity, with a proposed change to that code when it matches the examined source. Proposing changes adds model cost that is not measured yet; the Mitigation Register lists the fixes and links to their cards.
+- The report no longer shows the table of earlier runs. Labels under its title show when the assessment ran, at which depth, and that no finding was tested in the running application; the run history stays in `appsec-assessment.yaml`.
 
 ### Fixed
 

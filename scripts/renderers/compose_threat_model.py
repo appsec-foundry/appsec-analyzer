@@ -1989,103 +1989,6 @@ def _render_infobox(ctx: RenderContext, env: jinja2.Environment, section: dict) 
     return tpl.render(project=project, contact=contact).rstrip() + "\n"
 
 
-def _rebind_latest_added_mitigations(changelog: list, mitigations: list) -> list:
-    """Make the latest entry's ``added.mitigations`` name IDs of the final model.
-
-    The entry is written while mitigation IDs are still provisional; later
-    stages renumber them. Stored IDs then point at anchors that do not exist
-    and break the report's link closure. Mitigations are identified across
-    runs by title fingerprint, so when a stored ID is unknown the list is
-    derived again the way the builder derives it: current mitigations whose
-    fingerprint is absent from the previous entry's fingerprints.
-    """
-    latest = changelog[0] if changelog else None
-    added = latest.get("added") if isinstance(latest, dict) else None
-    stored = (added or {}).get("mitigations") or []
-    current = [m for m in mitigations if isinstance(m, dict) and m.get("id")]
-    known = {m["id"] for m in current}
-    if not stored or all(mid in known for mid in stored):
-        return changelog
-    from model.build_threat_model_yaml import _mitigation_fp
-
-    prior = changelog[1] if len(changelog) > 1 and isinstance(changelog[1], dict) else None
-    prior_fps = set((prior or {}).get("mitigation_fingerprints") or [])
-    if prior is None:
-        rebound = [m["id"] for m in current]
-    elif not prior_fps:
-        rebound = []
-    else:
-        rebound = [m["id"] for m in current if _mitigation_fp(m) not in prior_fps]
-    return [{**latest, "added": {**added, "mitigations": sorted(rebound)}}, *changelog[1:]]
-
-
-def _render_changelog(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
-    changelog = ctx.yaml_data.get("changelog") or []
-
-    # Drop malformed/out-of-contract entries (2026-06-26). The deterministic
-    # build_changelog always sets delta_basis, threat_count, and
-    # assessment_depth. An entry with ALL THREE missing is a hand-written stub
-    # (e.g. a noise-only no-op that wrote a changelog row out of contract — the
-    # no-op path is supposed to write none). Such an entry renders as
-    # "incremental | - | -" with a truncated prose note and poisons the
-    # baseline framing of the next real run. Filter them at render so a stray
-    # entry can't surface even if it slipped into the yaml.
-    def _is_wellformed(e: dict) -> bool:
-        if not isinstance(e, dict):
-            return False
-        # An entry carrying real identity (version + date/mode) is well-formed
-        # even if it predates the delta-accounting fields — legacy,
-        # carried-forward, and v1 initial entries legitimately lack
-        # delta_basis/threat_count/assessment_depth and must NOT be dropped
-        # (that would silently delete real changelog history on the first run
-        # after upgrade). Only an identity-less stub is out of contract.
-        if e.get("version") is not None and (e.get("date") or e.get("mode")):
-            return True
-        return any(e.get(k) is not None for k in ("delta_basis", "threat_count", "assessment_depth"))
-
-    dropped = [e for e in changelog if not _is_wellformed(e)]
-    if dropped:
-        changelog = [e for e in changelog if _is_wellformed(e)]
-        sys.stderr.write(
-            f"  changelog: {len(dropped)} malformed/out-of-contract entr"
-            f"{'y' if len(dropped) == 1 else 'ies'} dropped at render "
-            "(missing delta_basis/threat_count/assessment_depth)\n"
-        )
-    if not changelog:
-        return ""  # conditional — skip when empty
-    changelog = _rebind_latest_added_mitigations(changelog, ctx.yaml_data.get("mitigations") or [])
-    # Contract-driven style selection:
-    #   render_style: "table"   → compact one-row-per-version layout (default)
-    #   render_style: "bullets" → legacy per-version H3 + delta bullets
-    # An explicit `template:` field overrides both styles when it is a custom
-    # filename that the composer does not recognise.
-    explicit_template = section.get("template")
-    style = (section.get("render_style") or "table").lower()
-    if explicit_template and explicit_template not in (
-        "changelog.md.j2",
-        "changelog-table.md.j2",
-    ):
-        template_name = explicit_template
-    elif style == "bullets":
-        template_name = "changelog.md.j2"
-    else:
-        template_name = "changelog-table.md.j2"
-    tpl = env.get_template(template_name)
-    # Build a T-ID → title lookup so the per-bullet detail block can
-    # render `[T-NNN](#t-nnn) - <title>` instead of bare ID links.
-    # Falls back to the empty string when a threat has no title (legacy
-    # yaml shape); the template handles that case by emitting just the
-    # link.
-    threats_by_id: dict[str, str] = {}
-    for t in ctx.yaml_data.get("threats") or []:
-        if not isinstance(t, dict):
-            continue
-        tid = (t.get("id") or t.get("t_id") or "").strip()
-        if tid:
-            threats_by_id[tid] = (t.get("title") or "").strip()
-    return tpl.render(changelog=changelog, threats_by_id=threats_by_id).rstrip() + "\n"
-
-
 def _render_quick_mode_notice(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
     """Render the Quick-depth transparency banner.
 
@@ -2218,7 +2121,7 @@ def _compute_toc_entries(ctx: RenderContext) -> list[dict[str, Any]]:
 
     for raw in ctx.contract["document"]["order"]:
         sid, cond = (raw, None) if isinstance(raw, str) else (raw["id"], raw.get("condition"))
-        if sid in ("infobox", "changelog", "quick_mode_notice", "toc", "skipped_sections_placeholder"):
+        if sid in ("infobox", "quick_mode_notice", "toc", "skipped_sections_placeholder"):
             continue
         if cond and not eval_condition(cond, ctx.eval_context):
             continue
@@ -12933,7 +12836,7 @@ _FINDING_DOT_REF_RE = re.compile(
     # already-dotted ref and never double-prefixes it.
     #
     # Matches the `[F-NNN](#f-nnn)` link form only. T-NNN links are intentionally
-    # NOT matched: the changelog and a few cross-refs cite `[T-NNN](#t-nnn)`
+    # NOT matched: a few cross-refs cite `[T-NNN](#t-nnn)`
     # without a dot by design, and main()'s T→F display rewrite converts the
     # walkthrough `**Source:**` refs to F afterwards anyway. §3 walkthrough Source
     # lines instead carry their dot from renderers/walkthrough_renderer.py (emitted before
@@ -12961,7 +12864,7 @@ def _normalize_visible_threat_ids(md: str) -> str:
       1. Link form ``[T-NNN](#t-nnn)`` → ``[F-NNN](#f-nnn)`` — rewrites BOTH
          the visible text and the anchor together (the §8 register emits a dual
          ``<a id="t-nnn"></a><a id="f-nnn"></a>`` anchor, so ``#f-nnn``
-         resolves). This is what the changelog / any markdown-link ref uses.
+         resolves). This is what any markdown-link ref uses.
       2. Any remaining bare or prefixed visible ``T-NNN`` (prose, alt/else
          labels inside a ```mermaid fence, ``[§8 T-NNN]`` link text) → ``F-NNN``.
 
@@ -12985,28 +12888,6 @@ def _normalize_visible_threat_ids(md: str) -> str:
     md = re.sub(r"\[[FT]-(\d+)\]\(#t-(\d+)\)", r"[F-\1](#f-\2)", md)
     md = re.sub(r"(?<![A-Za-z-])T-(\d{3,})\b", r"F-\1", md)
     return md
-
-
-def _apply_outside_changelog(md: str, fn) -> str:
-    """Apply ``fn`` to the document EXCEPT the ``## Changelog`` section.
-
-    The Changelog is an append-only historical delta log (added/changed/
-    resolved threats per run), not a severity-ranked findings list — so the
-    severity-dot / priority-circle retrofit must not annotate its F-/M-refs
-    (the annotation would be inconsistent: only threats still present in
-    ``threats[]`` resolve a severity, so resolved-threat refs would stay bare
-    while changed ones get a dot). Its ids are still normalised to F-NNN by
-    `_normalize_visible_threat_ids`; only the glyph passes skip it.
-    """
-    if not md:
-        return md
-    m = re.search(r"(?m)^## Changelog\b", md)
-    if not m:
-        return fn(md)
-    start = m.start()
-    nxt = re.search(r"(?m)^## ", md[m.end() :])
-    end = (m.end() + nxt.start()) if nxt else len(md)
-    return fn(md[:start]) + md[start:end] + fn(md[end:])
 
 
 # Structural-fix list of Critical Findings by Root Cause (critical-attack-tree.md.j2).
@@ -13461,7 +13342,7 @@ def _render_appendix_run_statistics(ctx: RenderContext, env: jinja2.Environment,
     # Exact invocation: meta first (survives runtime cleanup), skill-config
     # fallback (older runs / when meta lacks it). Shows the precise flags
     # (depth, reasoning tier, per-stage overrides, --stride-cap, …). What the
-    # Changelog and the title line state is not repeated here, and local paths
+    # report header states is not repeated here, and local paths
     # stay out of a report that travels.
     invocation_cell = (
         invocation if invocation != "(not recorded)" else (skill_cfg.get("invocation_args") or "(not recorded)")
@@ -19067,7 +18948,6 @@ def _render_assets(ctx: RenderContext, env: jinja2.Environment, section: dict) -
 def _render_by_id(ctx: RenderContext, env: jinja2.Environment, section_id: str, section: dict) -> str:
     dispatcher: dict[str, Any] = {
         "infobox": _render_infobox,
-        "changelog": _render_changelog,
         "quick_mode_notice": _render_quick_mode_notice,
         "toc": _render_toc,
         "management_summary": _render_management_summary,
@@ -19466,7 +19346,7 @@ def render(
             # non-empty string and stored it on ctx.security_arch_override).
             "render_security_architecture": True,
             # Quick-mode transparency. Drives the `quick_mode_notice`
-            # banner rendered between Changelog and TOC, plus inline
+            # banner rendered between the infobox and the TOC, plus inline
             # depth notes elsewhere in the document.
             "is_quick_depth": (
                 ((yaml_data.get("meta") or {}).get("assessment_depth") or "").strip().lower() == "quick"
@@ -19726,7 +19606,7 @@ def render(
     # `Socket.IO` auto-linked by GFM (user report 2026-06). Idempotent — an
     # already-escaped `Socket\.IO` is not re-matched; fenced code/links/comments
     # are skipped.
-    rendered = _apply_outside_changelog(rendered, _fold_code_strings_in_prose)
+    rendered = _fold_code_strings_in_prose(rendered)
     rendered = _escape_dot_tld_identifiers(rendered)
 
     # Final em-dash normalization — convert " — " (U+2014 surrounded by
@@ -19795,13 +19675,10 @@ def render(
     # Linkify finding refs that LLM prose left as plain text (bare `F-012`,
     # component-scoped `auth-001`) BEFORE the dot retrofit so the new links get
     # their severity glyph too.
-    rendered = _apply_outside_changelog(rendered, lambda s: _linkify_bare_finding_refs(ctx, s))
+    rendered = _linkify_bare_finding_refs(ctx, rendered)
     # Same treatment for requirement IDs, against the URL the catalog declares.
-    rendered = _apply_outside_changelog(rendered, lambda s: _linkify_bare_requirement_refs(ctx, s))
-    rendered = _apply_outside_changelog(
-        rendered,
-        lambda s: _prepend_mitigation_prio_circles(ctx, _prepend_finding_severity_dots(ctx, s)),
-    )
+    rendered = _linkify_bare_requirement_refs(ctx, rendered)
+    rendered = _prepend_mitigation_prio_circles(ctx, _prepend_finding_severity_dots(ctx, rendered))
     # Backtick inline code the LLM left un-marked across all prose (after the
     # ref/dot passes so it never wraps a freshly-built link's anchor).
     # Evidence-led vocabulary supplements syntax-shaped candidates with
@@ -19809,7 +19686,7 @@ def render(
     # reads are bounded and contained by the canonical formatter; invalid or
     # absent repository context simply contributes no names.
     code_tokens = _inline_code_vocabulary(ctx)
-    rendered = _apply_outside_changelog(rendered, lambda text: _codify_inline_code_in_prose(text, code_tokens))
+    rendered = _codify_inline_code_in_prose(rendered, code_tokens)
     # Final, authoritative locator normalisation — runs AFTER every section
     # render, fragment injection, and T→F bridge, so any reference-trailing
     # `(path/file:line)` (incl. §3/§9 and MS leaderboard cells produced past the
@@ -19818,9 +19695,9 @@ def render(
     # LLM fragment authors such as the §6 SecArch renderer) to the canonical
     # `[F-NNN](#f-nnn) — Title` FIRST, so the trailing-locator pass then sees a
     # normal `[ID](#id) — label` tail.
-    rendered = _apply_outside_changelog(rendered, _delink_id_in_link_text)
-    rendered = _apply_outside_changelog(rendered, _normalize_reference_locators)
-    rendered = _apply_outside_changelog(rendered, lambda text: _compact_inline_finding_citations(ctx, text))
+    rendered = _delink_id_in_link_text(rendered)
+    rendered = _normalize_reference_locators(rendered)
+    rendered = _compact_inline_finding_citations(ctx, rendered)
     rendered = restore_figures(rendered)
 
     # Report-integrity manifest: certify which sections rendered and which
@@ -20206,11 +20083,32 @@ def _render_title(ctx: RenderContext, *, title_template_override: str | None = N
         if ctx.eval_context.get("check_requirements")
         else "_Analysis of security architecture and threats_"
     )
+    labels = _run_labels(ctx.yaml_data)
+    labels_md = f"\n{labels}\n" if labels else ""
     if plugin_v:
         suffix = f" (analysis v{analysis_v})" if analysis_v else ""
         subtitle = f"_Generated by AppSec Analyzer v{plugin_v}{suffix}_\n"
-        return f"# {title}\n\n{focus}\n\n{subtitle}{logo_md}"
-    return f"# {title}\n\n{focus}\n{logo_md}"
+        return f"# {title}\n\n{focus}\n\n{subtitle}{labels_md}{logo_md}"
+    return f"# {title}\n\n{focus}\n{labels_md}{logo_md}"
+
+
+def _run_labels(yaml_data: dict) -> str:
+    """Labels under the title: when the assessment ran, at which depth, and that no
+    finding was tested in the running application.
+
+    The newest changelog entry is this run; its local time is what a reader
+    expects. A model without one falls back to the UTC time in `meta.generated`.
+    AppSec Verifier replaces the last label in its annotated copy (VER-038).
+    """
+    meta = yaml_data.get("meta") or {}
+    changelog = yaml_data.get("changelog") or []
+    latest = changelog[0] if changelog and isinstance(changelog[0], dict) else {}
+    when = " ".join(str(latest[key]) for key in ("date", "time_local") if latest.get(key))
+    if not when and meta.get("generated"):
+        when = str(meta["generated"])[:16].replace("T", " ") + " UTC"
+    depth = meta.get("assessment_depth") or latest.get("assessment_depth")
+    labels = [when, f"{depth} depth" if depth else "", "not tested at runtime"]
+    return " · ".join(f"`{' '.join(label.replace('`', '').split())}`" for label in labels if label)
 
 
 def _derive_project_name(ctx: RenderContext) -> str:
@@ -21134,8 +21032,8 @@ def main(argv: list[str] | None = None) -> int:
     # a later re-render doesn't accidentally consume it as actionable.
     _delete_pre_render_repair_plan(args.output_dir)
 
-    # Full, uncapped change-log audit export beside the report (threat-model.md's
-    # own §Changelog is a 5-per-bucket window). Pure render of the yaml changelog;
+    # Full change-log audit export beside the report (the report itself shows
+    # no run history). Pure render of the yaml changelog;
     # never aborts the composed report. Only for the full threat-model document.
     if not args.dry_run and args.document != "architecture" and not args.skip_changelog_audit:
         try:

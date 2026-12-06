@@ -629,19 +629,6 @@ class TestNormalizeVisibleThreatIds:
         assert "AC-T-001" in out
 
 
-class TestApplyOutsideChangelog:
-    def test_no_changelog_applies_all(self):
-        out = compose._apply_outside_changelog("hello", lambda s: s.upper())
-        assert out == "HELLO"
-
-    def test_changelog_section_skipped(self):
-        md = "intro\n## Changelog\nentry\n## Next\ntail\n"
-        out = compose._apply_outside_changelog(md, lambda s: s.replace("e", "E"))
-        # changelog body 'entry' keeps its 'e'
-        assert "## Changelog\nentry\n" in out
-        assert "intro".replace("e", "E") in out
-
-
 # ---------------------------------------------------------------------------
 # Mermaid / quick-mode helpers
 # ---------------------------------------------------------------------------

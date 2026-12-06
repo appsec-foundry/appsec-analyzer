@@ -24,7 +24,7 @@ These tests close that gap with two static invariants:
 
 Scope: keys named exactly ``condition`` — the section/sub-section presence gates,
 uniformly evaluated against ``eval_context``. Deliberately out of scope:
-  * ``conditional`` (e.g. changelog ``len(changelog) > 0``) — a separate,
+  * ``conditional`` (e.g. ``has_open_questions``) — a separate,
     richer evaluation mechanism, not the eval_context grammar.
   * ``per_critical_subsection_condition`` / ``intro_conditional`` — verified to be
     consumed by no script (dead keys); they cannot make a fragment go missing.

@@ -183,10 +183,10 @@ def test_every_link_target_resolves(tmp_path: Path, criticals: int) -> None:
 # ---------------------------------------------------------------------------
 
 # Unconditional sections handled by a special-case / structural renderer whose
-# presence depends on run-state (toc requires headings; changelog requires
-# changelog entries) rather than being a fixed content chapter. Excluded from
+# presence depends on run-state (toc requires headings) rather than being a
+# fixed content chapter. Excluded from
 # the must-always-render guard; everything else with a heading must appear.
-_STRUCTURAL_SECTIONS = {"infobox", "toc", "changelog", "quick_mode_notice", "skipped_sections_placeholder"}
+_STRUCTURAL_SECTIONS = {"infobox", "toc", "quick_mode_notice", "skipped_sections_placeholder"}
 
 
 def test_all_unconditional_chapters_render(tmp_path: Path) -> None:

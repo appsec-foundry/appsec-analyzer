@@ -256,17 +256,6 @@ def _condition_variables(expr: str) -> set[str]:
     return {t for t in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", no_lists) if t not in _COND_KEYWORDS}
 
 
-# Condition variables that are DOCUMENTARY only: their section is rendered by a
-# special-case path that never calls eval_condition against eval_context, so the
-# variable is intentionally not an eval_context key. `changelog` is one of the
-# `("infobox", "changelog", "quick_mode_notice", "toc", "skipped_sections_placeholder")`
-# document.order sections compose special-cases (renderers/compose_threat_model.py ~L1978);
-# `len(changelog) > 0` documents intent but the changelog renderer self-gates.
-# Keep this set MINIMAL and justified — every entry is a condition NOT enforced
-# by the safe evaluator, so adding one knowingly forfeits that guard.
-_DOCUMENTARY_CONDITION_VARS = {"changelog"}
-
-
 def test_all_condition_variables_are_populated_in_eval_context(contract):
     """Every variable a `condition:`/`conditional:` references MUST be a key compose
     actually puts into `eval_context`. A condition on an unpopulated variable
@@ -283,7 +272,7 @@ def test_all_condition_variables_are_populated_in_eval_context(contract):
         if not isinstance(expr, str):
             return
         for var in _condition_variables(expr):
-            if var not in provided and var not in _DOCUMENTARY_CONDITION_VARS:
+            if var not in provided:
                 missing.append(f"{where}: '{var}' (in {expr!r}) not populated in eval_context")
 
     for raw in contract["document"]["order"]:

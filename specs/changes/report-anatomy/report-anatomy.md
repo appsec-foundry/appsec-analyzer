@@ -8,7 +8,7 @@ It does not describe wording, ranking, limits, diagram geometry, or how content 
 
 A report has these chapters, in this order. Chapters in *italics* appear only under a condition.
 
-1. Front matter: info box, *Changelog*, *quick-mode notice*, Table of Contents
+1. Front matter: info box, *quick-mode notice*, Table of Contents
 2. Management Summary
 3. *Critical Findings by Root Cause*
 4. §1 System Overview
@@ -38,9 +38,8 @@ Section numbers are fixed, so links such as `#8-findings-register` stay the same
 
 Covers the identity of the assessed project and how to navigate the report.
 
+- Labels under the title with the date of the assessment, its depth, and `not tested at runtime` — always.
 - Info box with project name, version, repository, and license — always.
-- `## Changelog` — only when the model records assessment runs.
-  - Table: `| Version | Date | Scan | Model | Δ Threats | Note |`
 - Quick-mode notice — only when the run used quick depth.
 - `## Table of Contents` — always.
 

@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Full, uncapped change-log audit export for a threat model.
 
-The report's own `## Changelog` section (rendered by
-`renderers/compose_threat_model.py:_render_changelog`) is a *windowed* summary — it caps
-each delta bucket at five IDs for readability. This module emits the COMPLETE
-audit trail beside the report, outside `threat-model.md`:
+The report itself shows no run history. This module emits the complete audit
+trail beside the report, outside `threat-model.md`:
 
   * `threat-model-changelog.md`    — human-readable, every entry, every ID, no cap
   * `threat-model-changelog.jsonl` — one JSON object per run, machine-readable

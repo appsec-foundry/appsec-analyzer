@@ -5459,7 +5459,6 @@ def check_toc_contract(
         sid = item if isinstance(item, str) else item.get("id")
         if sid in {
             "infobox",
-            "changelog",
             "quick_mode_notice",
             "toc",
             "skipped_sections_placeholder",
