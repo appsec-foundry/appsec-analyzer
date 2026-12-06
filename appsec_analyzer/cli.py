@@ -333,7 +333,13 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
     _add_git_token_argument(sources)
     sources.add_argument("--output", metavar="DIR", help="Existing directory outside every selected checkout")
     sources.add_argument("--assessment-depth", choices=("quick", "standard", "thorough"), default="standard")
-    sources.add_argument("--trust-mode", choices=("untrusted", "trusted"), default="untrusted")
+    sources.add_argument(
+        "--trust-mode",
+        choices=("untrusted", "trusted"),
+        default="untrusted",
+        help="untrusted (default) stops on links that point outside the repository and on unsafe URLs in "
+        "docs/related-repos.yaml; trusted skips that check. Use trusted only after reviewing the repository",
+    )
     sources.add_argument("--json", action="store_true", help="Print the complete machine-readable result")
     score = commands.add_parser(
         "score",
@@ -790,7 +796,13 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
         metavar="N",
         default=argparse.SUPPRESS,
     )
-    scope_group.add_argument("--trust-mode", choices=("untrusted", "trusted"), default="untrusted")
+    scope_group.add_argument(
+        "--trust-mode",
+        choices=("untrusted", "trusted"),
+        default="untrusted",
+        help="untrusted (default) stops on links that point outside the repository and on unsafe URLs in "
+        "docs/related-repos.yaml; trusted skips that check. Use trusted only after reviewing the repository",
+    )
     control_group.add_argument("--resume", action="store_true", help="Continue the unfinished assessment in --output")
     control_group.add_argument(
         "--rebuild", action="store_true", help="Start over, discarding earlier accepted steps and history in --output"
@@ -1180,7 +1192,7 @@ def _scan_local(ns: argparse.Namespace) -> int:
     from runtime.source_preflight import check_repositories as _assessment_preflight
 
     if ns.trust_mode == "untrusted":
-        _assessment_preflight(ns.repo)
+        _assessment_preflight(ns.repo, trust_option=True)
     with tempfile.TemporaryDirectory(prefix="appsec-scan-output-") as temporary:
         requested_output = ns.output or temporary
         # The scan never writes into a checkout. This avoids changing the

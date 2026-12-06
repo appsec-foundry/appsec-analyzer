@@ -3446,7 +3446,11 @@ def _assessment_preflight(roots: list[str]) -> None:
     from runtime.source_preflight import SourcePreflightError, check_repositories
 
     try:
-        check_repositories(roots, runner=_script_failure)
+        check_repositories(
+            roots,
+            trust_option=True,
+            runner=lambda name, args: _run_step([sys.executable, str(SCRIPT_DIR / name), *args]),
+        )
     except SourcePreflightError as exc:
         raise CallError(str(exc)) from exc
 

@@ -120,6 +120,8 @@ def test_the_delivery_gate_is_reachable_as_a_command(tmp_path, capsys):
     [
         (3, "does not exist or cannot be read", "trust-mode"),
         (1, "could not run", "trust-mode"),
+        # A rejection without readable findings gives no verdict either.
+        (2, "could not run", "trust-mode"),
     ],
 )
 def test_a_preflight_that_gives_no_verdict_does_not_advise_trusting_the_repository(
@@ -135,14 +137,47 @@ def test_a_preflight_that_gives_no_verdict_does_not_advise_trusting_the_reposito
     assert expected in str(raised.value) and forbidden not in str(raised.value)
 
 
-def test_a_preflight_verdict_about_the_repository_still_names_the_trust_mode(monkeypatch):
-    monkeypatch.setattr(
-        source_preflight.subprocess,
-        "run",
-        lambda *a, **k: subprocess.CompletedProcess(a, 2, stdout="", stderr="url found"),
-    )
-    with pytest.raises(source_preflight.SourcePreflightError, match="--trust-mode trusted"):
+def _rejection(*findings):
+    report = json.dumps({"finding_count": len(findings), "findings": list(findings)})
+    return lambda *a, **k: subprocess.CompletedProcess(a, 2, stdout=report, stderr="")
+
+
+URL_FINDING = {
+    "kind": "related-repos-url-rejected",
+    "path": "docs/related-repos.yaml",
+    "entry_index": 1,
+    "severity": "High",
+    "note": "destination rejected by URL policy",
+}
+
+
+def test_a_preflight_verdict_lists_each_path_and_names_the_trust_mode_where_offered(monkeypatch):
+    monkeypatch.setattr(source_preflight.subprocess, "run", _rejection(URL_FINDING))
+    with pytest.raises(source_preflight.SourcePreflightError) as raised:
+        source_preflight.check_repositories(["/tmp/clones/repo"], trust_option=True)
+    message = str(raised.value)
+    assert message.startswith("Repository preflight rejected repo:\n")
+    assert "  - docs/related-repos.yaml, entry 2: destination rejected by URL policy" in message
+    assert "--trust-mode trusted" in message
+    assert "/tmp/clones" not in message and "exit" not in message and ".py" not in message
+
+
+def test_a_preflight_verdict_omits_the_trust_mode_where_the_command_has_none(monkeypatch):
+    monkeypatch.setattr(source_preflight.subprocess, "run", _rejection(URL_FINDING))
+    with pytest.raises(source_preflight.SourcePreflightError) as raised:
         source_preflight.check_repositories(["/repo"])
+    assert "docs/related-repos.yaml" in str(raised.value)
+    assert "trust-mode" not in str(raised.value)
+
+
+def test_a_preflight_verdict_with_many_findings_stays_short(monkeypatch):
+    links = [{"kind": "escaping-symlink", "path": f"l{i}", "note": "outside"} for i in range(25)]
+    monkeypatch.setattr(source_preflight.subprocess, "run", _rejection(*links))
+    with pytest.raises(source_preflight.SourcePreflightError) as raised:
+        source_preflight.check_repositories(["/repo"])
+    lines = str(raised.value).splitlines()
+    assert sum(line.startswith("  - l") for line in lines) == source_preflight.SHOWN_FINDINGS
+    assert "  - and 15 more" in lines
 
 
 def test_a_controller_prompt_reaches_copilot(monkeypatch, tmp_path):
