@@ -1027,7 +1027,7 @@ requirements:
     coverage: partial
     guards:
       - tests/test_compose_threat_model.py::test_verdict_bullet_names_a_cited_finding_the_evidence_review_left_open
-      - tests/test_compose_threat_model.py::test_verdict_names_the_register_tally_when_folding_changes_it
+      - tests/test_compose_threat_model.py::test_verdict_names_findings_and_risks_when_folding_changes_the_tally
       - tests/test_evidence_exploit_conditions.py::test_lighter_depths_keep_the_existing_review_contract
       - tests/test_evidence_exploit_conditions.py::test_unknown_review_depth_fails_closed
       - tests/test_profiles.py::test_builtins_have_complete_roles_without_output_caps
@@ -1541,7 +1541,7 @@ requirements:
       - tests/test_compact_tables.py::test_a_collapsed_block_names_what_it_holds_and_keeps_every_entry
       - tests/test_compact_tables.py::test_an_id_list_shows_one_badge_per_severity_worst_first
       - tests/test_compact_tables.py::test_code_offers_break_points_so_a_narrow_column_cuts_no_word
-      - tests/test_compose_threat_model.py::test_medium_findings_collapse_but_critical_and_high_never_do
+      - tests/test_compose_threat_model.py::test_threat_findings_count_lighter_findings_but_never_hide_critical_or_high
       - tests/test_report_markup.py::test_the_report_own_markup_passes_unchanged
       - tests/test_report_markup.py::test_nothing_runs_in_the_rendered_page
       - tests/test_figure1_dfd.py::test_gaps_without_boundary_chips_are_sized_by_their_routes_and_labels
