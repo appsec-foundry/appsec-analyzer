@@ -1,6 +1,8 @@
 """Full assessments retain correlated diagnostics without retaining model inputs."""
 
 import json
+import stat
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -341,3 +343,31 @@ def test_a_model_refusal_names_its_category_and_the_remedy_without_provider_text
 def test_only_a_model_refusal_carries_a_refusal_category():
     error = TransportError("x", reason="rate_limit", refusal_category="cyber")
     assert error.refusal_category is None and "refusal_category" not in diagnostics.failure_fields(error)
+
+
+def test_a_stalled_step_leaves_every_thread_stack_beside_the_event_log(tmp_path, monkeypatch):
+    monkeypatch.setattr(diagnostics, "STALL_SECONDS", 0.2)
+    log = diagnostics.DiagnosticLog(tmp_path / "diagnostics", "assessment-test")
+    try:
+        time.sleep(1.5)  # no event: the step looks stuck
+    finally:
+        log.close()
+    stacks = log.directory / diagnostics.STALL_STACKS
+    assert "test_a_stalled_step_leaves_every_thread_stack_beside_the_event_log" in stacks.read_text()
+    assert stat.S_IMODE(stacks.stat().st_mode) == 0o600
+    last = records(log)[-1]
+    assert (last["event"], last["file"]) == ("stall_stacks_recorded", diagnostics.STALL_STACKS)
+
+
+def test_a_run_that_keeps_recording_events_leaves_no_stack_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(diagnostics, "STALL_SECONDS", 1.0)
+    log = diagnostics.DiagnosticLog(tmp_path / "diagnostics", "assessment-test")
+    try:
+        for _ in range(6):
+            time.sleep(0.25)
+            log.emit("job_start", role="recon_scanner", selector="discovery:repo")
+    finally:
+        log.close()
+    assert not (log.directory / diagnostics.STALL_STACKS).exists()
+    assert "stall_stacks_recorded" not in {row["event"] for row in records(log)}
+    log.close()  # a second close changes nothing

@@ -8,6 +8,7 @@ jobs (``failure_debug``), which lives beside this log.
 
 from __future__ import annotations
 
+import faulthandler
 import hashlib
 import io
 import json
@@ -26,6 +27,13 @@ from runtime.analyst_host import HostCancelled, HostTimeout, TransportError
 
 MAX_REASON = 4000
 MAX_LOG_BYTES = 8 * 1024 * 1024
+# A run that records no event for this long may be stuck in one step. The Python
+# stack of every thread then goes to STALL_STACKS beside the event log, written
+# by faulthandler's own thread, so it lands even while a step blocks the
+# interpreter (a runaway regular expression, a hung read). Stacks name only
+# code locations, never prompts, answers or source text.
+STALL_SECONDS = 15 * 60
+STALL_STACKS = "stall-stacks.txt"
 FAILURE_CODES = frozenset(
     {
         "transport",
@@ -310,10 +318,15 @@ class DiagnosticLog:
         self.lock = threading.RLock()
         self.calls = 0
         self.disabled = False
+        stacks = self.directory / STALL_STACKS
+        self._stacks = os.fdopen(os.open(stacks, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "w")
         self.emit("attempt_start")
 
     def emit(self, event: str, **fields) -> None:
         with self.lock:
+            # Each event restarts the wait; a stalled step gets one dump, so the file stays small.
+            if not self._stacks.closed:
+                faulthandler.dump_traceback_later(STALL_SECONDS, repeat=False, file=self._stacks)
             if self.disabled:
                 return
             row = {
@@ -342,6 +355,19 @@ class DiagnosticLog:
                 print(
                     "⚠ assessment diagnostics disabled: private log unavailable or size limit reached", file=sys.stderr
                 )
+
+    def close(self) -> None:
+        """Stop the stall watch; name a recorded stack in the event log, or drop the empty file."""
+        with self.lock:
+            if self._stacks.closed:
+                return
+            faulthandler.cancel_dump_traceback_later()
+            self._stacks.close()
+            stacks = self.directory / STALL_STACKS
+            if stacks.stat().st_size:
+                self.emit("stall_stacks_recorded", file=STALL_STACKS, after_seconds=STALL_SECONDS)
+            else:
+                stacks.unlink()
 
     def job(self, role: str, selector: str):
         return JobTrace(self, role, selector)
