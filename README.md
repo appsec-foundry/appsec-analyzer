@@ -368,7 +368,7 @@ appsec-analyzer check-https --base-url https://intranet.example/ --expected-expo
 
 `--expected-exposure` states who should reach the address: `public`, `internal`, or `unknown` (default). The output shows your statement next to the observation. Private addresses work, and so does a company CA in the certificates your system trusts. Loopback, link-local, and cloud metadata addresses are refused, also when DNS returns them. `APPSEC_URL_ALLOWLIST` limits the hosts, and `HTTPS_PROXY`, `HTTP_PROXY` for `http://` addresses, and `NO_PROXY` apply as for Git retrieval; only `http://` proxies work. The exit code is 0 when a response arrived, 1 when the address could not be checked, and 2 for an input error.
 
-`assess --base-url URL --check-https` runs the same check once before the first model call and shows the result in the report. See [deployment HTTPS check](docs/security-assessment.md#check-the-deployments-https-settings).
+`assess --base-url URL` runs the same check once before the first model call and shows the result in the report. See [deployment HTTPS check](docs/security-assessment.md#check-the-deployments-https-settings).
 
 ### `analyze-threats`: answer a security question
 

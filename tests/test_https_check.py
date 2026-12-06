@@ -1,4 +1,4 @@
-"""REQ-053: the optional HTTPS check of a deployment (check-https and assess --check-https).
+"""REQ-053: the optional HTTPS check of a deployment (check-https and assess --base-url).
 
 The TLS tests run real handshakes against local servers with certificates from a test CA that
 openssl creates per module. Name resolution and connections go through the transport's two
@@ -328,17 +328,18 @@ def test_allow_list_and_assess_options_fail_before_the_run(net, monkeypatch):
     monkeypatch.delenv("APPSEC_URL_ALLOWLIST")
 
     def ns(**options):
-        return argparse.Namespace(**{"base_url": None, "check_https": False, "expected_exposure": None, **options})
+        return argparse.Namespace(**{"base_url": None, "expected_exposure": None, **options})
 
+    # --base-url alone starts the check in assess, so it meets the check's rules before the run.
     for options, message in (
-        ({"check_https": True}, "--check-https needs --base-url"),
         ({"expected_exposure": "internal"}, "--expected-exposure needs --base-url"),
-        ({"base_url": "http://app.test/?a=1", "check_https": True}, "query"),
+        ({"base_url": "http://app.test/?a=1"}, "query"),
+        ({"base_url": "https://127.0.0.1/"}, "loopback"),
+        ({"base_url": "http://169.254.169.254/"}, "metadata"),
     ):
         with pytest.raises(ValueError, match=message):
             cli._validate_deployment(ns(**options))
-    cli._validate_deployment(ns(base_url="http://app.test/"))  # metadata only: no check, no error
-    cli._validate_deployment(ns(base_url="http://app.test/", check_https=True))  # checks whether it leads to HTTPS
+    cli._validate_deployment(ns(base_url="http://app.test/"))  # checks whether it leads to HTTPS
     assert net["resolved"] == [] and net["connected"] == []
 
 

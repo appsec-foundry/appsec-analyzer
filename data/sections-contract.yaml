@@ -681,7 +681,7 @@ sections:
     heading: "### HTTPS Check of the Deployment"
     heading_numbered: false
     fragment_type: computed
-    # REQ-053: one anonymous HTTPS request to the --base-url of an assessment run with --check-https.
+    # REQ-053: one anonymous HTTPS request to the --base-url of an assessment run.
     # Present only when the model carries `meta.deployment.https_check`; older models and runs without
     # the option render no such section. It describes the deployment, not a commit or one repository.
 

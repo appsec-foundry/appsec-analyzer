@@ -47,7 +47,7 @@ def test_the_observation_reaches_the_report_but_no_model_role(tmp_path, monkeypa
         "appsec_analyzer.https_check.phase.check", lambda url, exposure: calls.append((url, exposure)) or DOCUMENT
     )
     host = Recording()
-    options = ("--no-pdf", "--base-url", "https://app.test/login", "--check-https", "--expected-exposure", "internal")
+    options = ("--no-pdf", "--base-url", "https://app.test/login", "--expected-exposure", "internal")
     outcome, _, out = _assess(tmp_path, monkeypatch, ("shop",), options, seed=_seed, host=host)
     assert outcome["status"] == "complete"
     assert calls == [("https://app.test/login", "internal")]

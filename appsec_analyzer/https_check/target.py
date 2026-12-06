@@ -103,17 +103,16 @@ def base_url_display(url: str) -> str:
     return _display(parts.scheme.lower(), host, port, parts.path)
 
 
-def validate_options(base_url: str | None, check_https: bool, expected_exposure: str | None) -> None:
-    """The deployment options of assess, checked before the run: a check needs a URL it may contact."""
+def validate_options(base_url: str | None, expected_exposure: str | None) -> None:
+    """The deployment options of assess, checked before the run: --base-url names a URL the check may contact."""
     if not base_url:
-        for flag, given in (("--check-https", check_https), ("--expected-exposure", expected_exposure)):
-            if given:
-                raise TargetError(f"{flag} needs --base-url URL")
+        if expected_exposure:
+            raise TargetError("--expected-exposure needs --base-url URL")
         return
     if expected_exposure not in (None, *EXPOSURES):
         raise TargetError(f"--expected-exposure must be one of {', '.join(EXPOSURES)}")
     try:
-        parse_target(base_url) if check_https else base_url_display(base_url)
+        parse_target(base_url)
     except TargetError as exc:
         raise TargetError(f"--base-url: {exc}") from None
 

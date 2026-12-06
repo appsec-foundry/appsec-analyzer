@@ -21,5 +21,5 @@ def pentest_target(value: str) -> str:
 
 
 def base_url(value: str) -> str:
-    """The deployment address of --base-url: the same rules, and never contacted without --check-https."""
+    """The deployment address of --base-url: the same rules; the HTTPS check adds its own before any contact."""
     return pentest_target(value)

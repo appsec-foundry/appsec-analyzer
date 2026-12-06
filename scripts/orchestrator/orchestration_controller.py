@@ -3315,9 +3315,8 @@ def _assessment_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-duration", type=int, metavar="SECONDS")
     parser.add_argument("--max-parallel", type=int, choices=range(1, MAX_PARALLEL + 1), metavar="N")
     parser.add_argument("--test-cases", action="store_true", help="Set by the scan profile; not a public option.")
-    # REQ-053: the deployment address, contacted only with --check-https.
+    # REQ-053: the deployment address, checked once before the first model call.
     parser.add_argument("--base-url", metavar="URL")
-    parser.add_argument("--check-https", action="store_true")
     parser.add_argument("--expected-exposure", choices=("public", "internal", "unknown"))
     parser.add_argument(
         "--test-case-aspects",
@@ -5166,9 +5165,7 @@ def assess_repositories(
     from appsec_analyzer.https_check.target import TargetError, validate_options
 
     try:
-        validate_options(
-            getattr(ns, "base_url", None), getattr(ns, "check_https", False), getattr(ns, "expected_exposure", None)
-        )
+        validate_options(getattr(ns, "base_url", None), getattr(ns, "expected_exposure", None))
     except TargetError as exc:
         raise CallError(str(exc)) from None
     ns.output = _assessment_destination(ns)
@@ -5534,7 +5531,7 @@ def assess_repositories(
                     else (lambda symbol, text: say(f"Platform settings: {text}")),
                 )
                 https_check = None
-                if getattr(ns, "check_https", False) and getattr(ns, "base_url", None):
+                if getattr(ns, "base_url", None):
                     from appsec_analyzer.https_check.phase import run_phase as run_https_check
 
                     https_check = run_https_check(

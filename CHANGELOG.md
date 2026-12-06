@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
-- `check-https --base-url URL` checks a deployed HTTPS address with one anonymous request and without model calls: TLS version, certificate, security headers, CORS, and disclosed server versions. `assess --base-url URL --check-https` adds the result to the report without sending it to a model. See [`check-https`](README.md#check-https-https-settings-of-a-deployment).
+- `check-https --base-url URL` checks a deployed HTTPS address with one anonymous request and without model calls: TLS version, certificate, security headers, CORS, and disclosed server versions. `assess --base-url URL` adds the result to the report without sending it to a model. See [`check-https`](README.md#check-https-https-settings-of-a-deployment).
 - `assess` and `audit-requirements` check up to eight requirement catalogs as one set when you repeat `--requirements`, for example guidelines, blueprints, and OSCAL catalogs. See [several catalogs](docs/security-requirements-audit-skill.md#several-catalogs).
 - `--claude-token-env NAME` reads the Claude API key or OAuth token from a variable you name. `APPSEC_CLAUDE_EXECUTABLE` can name a launcher with arguments, such as `my-launcher claude`, and now applies to every command that starts Claude, not only `assess`. See [provider access](docs/configuration.md#provider-access).
 

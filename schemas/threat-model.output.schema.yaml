@@ -99,7 +99,7 @@ properties:
       deployment:
         type: object
         description: >-
-          The deployment address given with --base-url and, with --check-https, one HTTPS observation of it
+          The deployment address given with --base-url and, after its check, one HTTPS observation of it
           (REQ-053). Fixed values only. It describes the deployment at check time, not a commit or one of the
           assessed repositories, and no model role, finding, severity, or score uses it.
         additionalProperties: false

@@ -1,6 +1,6 @@
 """The HTTPS check in an assessment and the report block it publishes (REQ-053).
 
-The check runs only for a --base-url the user selected together with --check-https. Its result
+The check runs only for a --base-url the user gave on the command line. Its result
 never reaches a model role: the block is added to the model after all model work is done.
 """
 

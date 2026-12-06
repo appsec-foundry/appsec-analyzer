@@ -701,12 +701,10 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
         "--base-url",
         type=_base_url,
         metavar="URL",
-        help="Address of the deployed application; recorded in the result and contacted only with --check-https",
-    )
-    scope_group.add_argument(
-        "--check-https",
-        action="store_true",
-        help="Send one anonymous GET to --base-url and report TLS, certificate, and security headers; no model use",
+        help=(
+            "Address of the deployed application: one anonymous GET reports its TLS, certificate, and security "
+            "headers; no model use"
+        ),
     )
     scope_group.add_argument(
         "--expected-exposure",
@@ -1113,12 +1111,10 @@ def _distribution(ns: argparse.Namespace) -> int:
 
 
 def _validate_deployment(ns: argparse.Namespace) -> None:
-    """REQ-053: --check-https and --expected-exposure need --base-url; a check needs a URL it may contact."""
+    """REQ-053: --expected-exposure needs --base-url, and --base-url names a URL the check may contact."""
     from appsec_analyzer.https_check.target import validate_options
 
-    validate_options(
-        getattr(ns, "base_url", None), getattr(ns, "check_https", False), getattr(ns, "expected_exposure", None)
-    )
+    validate_options(getattr(ns, "base_url", None), getattr(ns, "expected_exposure", None))
 
 
 def _check_https(ns: argparse.Namespace) -> int:

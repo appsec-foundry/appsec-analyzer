@@ -438,7 +438,7 @@ The report shows confirmed and partially blocked attack scenarios in detail. Cas
 
 ## Check the deployment's HTTPS settings
 
-With `--base-url URL --check-https`, `assess` also checks the TLS settings, certificate, and security headers of the deployed application at that address. With an `http://` address, it shows whether the deployment leads to HTTPS. The check follows the rules of the [`check-https` command](../README.md#check-https-https-settings-of-a-deployment).
+With `--base-url URL`, `assess` also checks the TLS settings, certificate, and security headers of the deployed application at that address, and `--expected-exposure` states who should reach it. With an `http://` address, it shows whether the deployment leads to HTTPS. The check follows the rules of the [`check-https` command](../README.md#check-https-https-settings-of-a-deployment).
 
 - It runs once per run, after the sources are admitted and before the first model call. The start checks show the response, TLS version, remaining certificate days, and how many headers are weak or missing.
 - It sends one anonymous GET to the given path and follows no redirect.
@@ -447,7 +447,7 @@ With `--base-url URL --check-https`, `assess` also checks the TLS settings, cert
 - A failed check appears in the report and does not stop the assessment.
 - `--resume` reuses a completed check with the same address and expected exposure and otherwise checks once more. Re-rendering and exports use the saved result.
 
-`--base-url URL` without `--check-https` only records the address and `--expected-exposure` in the result and contacts nothing. `--pentest-target` stays a separate option for pentest exports; neither option takes the other's value.
+`--pentest-target` stays a separate option for pentest exports; neither option takes the other's value.
 
 ## Review an assessment with AI
 
