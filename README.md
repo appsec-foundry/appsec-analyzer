@@ -58,7 +58,7 @@ Each assessment writes the report `appsec-assessment.html` for reading in the br
 
 The run-statistics appendix compares the recorded contributions of survey, verification, evidence review, and abuse cases with their attributable model costs. Additional source locations are not necessarily new weaknesses; semantic novelty or missing comparison data is shown as unknown. This overview makes no additional model calls.
 
-**Example:** [Thorough assessment of OWASP Juice Shop](https://github.com/appsec-foundry/appsec-analyzer-examples/blob/main/security-assessment-juice-shop-thorough-v0.1.0.md). The [examples repository](https://github.com/appsec-foundry/appsec-analyzer-examples) also has the quick and standard assessments of the same commit, their data files, and all diagrams.
+**Examples:** [Standard assessment of OWASP Juice Shop](https://github.com/appsec-foundry/appsec-analyzer-examples/blob/main/juice-shop/appsec-assessment-juice-shop-standard.html) and the [same report with runtime verification](https://github.com/appsec-foundry/appsec-analyzer-examples/blob/main/juice-shop/appsec-assessment-juice-shop-standard.annotated.html). For the second report, [AppSec Verifier](https://github.com/appsec-foundry/appsec-verifier) tested the findings in the running application and added its result to each tested finding. The [examples repository](https://github.com/appsec-foundry/appsec-analyzer-examples) has both reports for DVWA as well.
 
 The runtime architecture with its data flows and attack paths:
 
