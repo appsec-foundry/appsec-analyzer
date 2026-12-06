@@ -4103,6 +4103,7 @@ def _assessment_start_lines(ns, budget, depth: str, cfg: dict[str, Any], state, 
         "Time limit",
         "Models",
         "Focus",
+        "HTTPS check",
         "Abuse cases",
         "Coverage",
         "Excludes",
@@ -5419,7 +5420,7 @@ def assess_repositories(
                 from orchestrator.assessment_review import AssessmentReviewError
 
                 try:
-                    planned_scope = scope_facts(scope, cfg)
+                    planned_scope = scope_facts(scope, cfg, getattr(ns, "base_url", None))
                 except AssessmentReviewError as exc:
                     raise CallError(str(exc)) from exc
                 jobs.on_gap = lambda gap: say(_assessment_gap_message(gap))

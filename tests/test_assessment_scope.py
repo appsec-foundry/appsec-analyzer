@@ -254,6 +254,75 @@ def test_startup_reports_scope_before_model_work_and_quiet_preserves_the_start_e
         assert "required analysis and report take priority" not in captured.err
 
 
+@pytest.mark.parametrize(
+    ("base_url", "row"),
+    [
+        ("http://app:3000", "http://app:3000/ (--base-url) · redirect to HTTPS and security headers"),
+        (
+            "https://app.test/login?token=MARKQUERY#MARKFRAGMENT",
+            "https://app.test/login (--base-url) · TLS version, certificate and security headers",
+        ),
+    ],
+)
+def test_a_base_url_names_the_https_check_in_the_scope_without_query_or_fragment(base_url, row):
+    cfg = {"skip_abuse_case_verification": True}
+    rows = scope_facts(None, cfg, base_url)
+    assert [key for key, _ in rows] == ["Focus", "HTTPS check", "Abuse cases", "Coverage", "Excludes"]
+    facts = dict(rows)
+    assert facts["HTTPS check"] == f"{row} from one anonymous GET; shown in the report, not as findings"
+    assert "MARKQUERY" not in str(rows) and "MARKFRAGMENT" not in str(rows)
+    assert (
+        facts["Excludes"]
+        == "SCA/CVE scanning, comprehensive secret scanning, and runtime testing beyond the HTTPS check"
+    )
+    # Without --base-url the scope names no check and excludes runtime testing as before.
+    plain = dict(scope_facts(None, cfg))
+    assert "HTTPS check" not in plain
+    assert plain["Excludes"] == "SCA/CVE scanning, comprehensive secret scanning, and runtime testing"
+
+
+def test_assess_names_the_https_check_in_the_scope_before_the_check_runs(tmp_path, monkeypatch, capsys):
+    _scope(tmp_path)
+    feed = tmp_path / "progress.jsonl"
+
+    class CheckReached(Exception):
+        pass
+
+    def stop_at_check(*args, **kwargs):
+        raise CheckReached
+
+    def no_model(*args):
+        pytest.fail("startup must report scope before any model call")
+
+    monkeypatch.setattr("appsec_analyzer.https_check.phase.run_phase", stop_at_check)
+    args = [
+        "--repo",
+        str(tmp_path / "app"),
+        "--output",
+        str(tmp_path / "results"),
+        "--hard-budget",
+        "5",
+        "--progress-file",
+        str(feed),
+        "--base-url",
+        "https://app.test/login?token=MARKQUERY",
+    ]
+    try:
+        with pytest.raises(CheckReached):
+            controller.assess_repositories(args, host_factory=no_model)
+    finally:
+        controller._AssessmentConsole.stop()
+        controller._AssessmentProgress.end(1)
+    err = capsys.readouterr().err
+    shown = "https://app.test/login (--base-url)"
+    # The header lists the check in its Scope group, after Focus and before the abuse cases.
+    assert err.index("  Scope\n") < err.index(f"HTTPS check: {shown}") < err.index("Abuse cases:")
+    assert "runtime testing beyond the HTTPS check" in " ".join(err.split())
+    start = next(row for line in feed.read_text().splitlines() if (row := json.loads(line))["event"] == "run_start")
+    assert any(line.startswith(f"HTTPS check {shown}") for line in start["lines"])
+    assert "MARKQUERY" not in err and "MARKQUERY" not in feed.read_text()
+
+
 def _org_profile(tmp_path, required):
     profile = tmp_path / "org-profile.yaml"
     profile.write_text(

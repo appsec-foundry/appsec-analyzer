@@ -1812,7 +1812,7 @@ class _AssessmentConsole:
             for key, value in rows:
                 section = (
                     "Scope"
-                    if key in ("Focus", "Abuse cases", "Coverage", "Excludes", "Trust mode")
+                    if key in ("Focus", "HTTPS check", "Abuse cases", "Coverage", "Excludes", "Trust mode")
                     else "Workflow & results"
                     if key in ("Pipeline", "Artifacts", "Estimates")
                     else "Threat analysis methods"

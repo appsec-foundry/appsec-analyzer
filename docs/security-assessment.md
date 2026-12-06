@@ -97,7 +97,7 @@ The depths change work limits and select the matching model configuration within
 
 Before analysis, the startup header shows the effective settings in three groups: Run, Scope, and Workflow & results. It covers billing, budget or call limit, depth, time, parallelism, models, and output formats. `--verbose` adds the role models and budget details. Skipped trust checks are always shown. `--quiet` hides the header, but the structured progress feed keeps the scope information.
 
-The Scope group has four rows, followed by the trust-check result. For a run with three enabled cases from one selected file, it shows:
+The Scope group has four rows, followed by the trust-check result. With `--base-url`, a fifth row after Focus names the [HTTPS check](#check-the-deployments-https-settings). For a run with three enabled cases from one selected file, it shows:
 
 ```text
 Focus: Security design, code, and configuration
@@ -108,7 +108,7 @@ Excludes: SCA/CVE scanning, comprehensive secret scanning, and runtime testing
 
 The abuse-case row counts the enabled definitions loaded at startup, before Analyzer checks whether they apply. It separates built-in, organization, and user-supplied cases and counts each file once. It says `skipped` with the reason when the run checks no abuse cases and `None loaded` when no definitions are active. Cases that a model derives later at thorough depth are not counted. Loaded definitions do not prove that business logic was checked. The result lists completed checks, unresolved cases, and omitted work separately.
 
-Weaknesses in supply chain and secret handling can still be found in source and configuration, and secret masking and result checks stay active. These checks do not replace a dependency vulnerability scan or a full secret scan of the repository and its Git history. No tests run against the application itself.
+Weaknesses in supply chain and secret handling can still be found in source and configuration, and secret masking and result checks stay active. These checks do not replace a dependency vulnerability scan or a full secret scan of the repository and its Git history. Apart from the one request of the HTTPS check with `--base-url`, no tests run against the application itself.
 
 Use `standard` as a starting point, also for business logic analysis. `thorough` can find additional problems, but more expensive early analysis can leave less budget for verification and for combining related findings. More findings or abuse cases do not by themselves mean better coverage. See [the measured depth comparison](model-selection.md#choosing-a-depth) for costs and limits, and check the run summary for skipped model work.
 
@@ -440,7 +440,7 @@ The report shows confirmed and partially blocked attack scenarios in detail. Cas
 
 With `--base-url URL`, `assess` also checks the TLS settings, certificate, and security headers of the deployed application at that address, and `--expected-exposure` states who should reach it. With an `http://` address, it shows whether the deployment leads to HTTPS. The check follows the rules of the [`check-https` command](../README.md#check-https-https-settings-of-a-deployment).
 
-- It runs once per run, after the sources are admitted and before the first model call. The start checks show the response, TLS version, remaining certificate days, and how many headers are weak or missing.
+- It runs once per run, after the sources are admitted and before the first model call. The Scope group of the startup header names the address without its query and what the check covers. The start checks show the response, TLS version, remaining certificate days, and how many headers are weak or missing.
 - It sends one anonymous GET to the given path and follows no redirect.
 - The report shows the result in the section HTTPS Check of the Deployment under System Overview, in Markdown, HTML, and YAML (`meta.deployment`). The result describes the deployment, not a commit or one repository of a combined assessment.
 - No model sees the result. It changes no finding, severity, ranking, or score.
