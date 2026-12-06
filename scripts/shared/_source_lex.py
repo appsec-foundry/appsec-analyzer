@@ -49,9 +49,16 @@ def without_comments(text: str, *, python: bool = False) -> str:
     return "".join(out)
 
 
+# A backslash always starts an escape and never a plain character, so each
+# input has one way to match. Two ways (`\\.` or any non-quote character)
+# backtrack exponentially on an unclosed quote after many backslashes, as in
+# a minified library, and stall the whole assessment.
+_QUOTED_LITERAL = re.compile(r"""(["'`])(?:\\[\s\S]|(?!\1)[^\\])*?\1""")
+
+
 def code_only(text: str) -> str:
     """Blank quoted literals for brace counting, not for security matching."""
-    return re.sub(r"""(["'`])(?:\\.|(?!\1)[\s\S])*?\1""", lambda m: re.sub(r"[^\n]", " ", m[0]), text)
+    return _QUOTED_LITERAL.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), text)
 
 
 def call_end(text: str, opening: int) -> int:

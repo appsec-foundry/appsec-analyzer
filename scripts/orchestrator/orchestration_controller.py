@@ -1142,6 +1142,8 @@ def _assessment_session(
                 diagnostics.emit("attempt_complete")
         finally:
             use_scanner_cache(None)
+            if diagnostics:
+                diagnostics.close()
 
 
 def _write_run_issues(output: Path, cfg: dict[str, Any], issues: list[tuple[str, str, str]]) -> bool:

@@ -77,7 +77,7 @@ LOG_NAMES = (".agent-run.log", ".hook-events.log")
 # ── anonymisation ──────────────────────────────────────────────────────────
 
 _ABS_PATH = re.compile(r"(?:/[\w.\-+@]+){2,}/?")  # /a/b... (≥2 segments)
-_QUOTED = re.compile(r"""(['"])(?:\\.|(?!\1).)*\1""")  # '...' or "..."
+_QUOTED = re.compile(r"""(['"])(?:\\.|(?!\1)[^\\\n])*\1""")  # '...' or "..."; a backslash only escapes
 _EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
 _TOKEN = re.compile(r"\b[A-Za-z0-9+/_-]{32,}\b")  # long opaque blobs (secrets)
 

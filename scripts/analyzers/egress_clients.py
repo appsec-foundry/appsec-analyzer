@@ -53,7 +53,8 @@ _MAX_BINDINGS = 1024
 _MAX_RESOLUTION_DEPTH = 4
 _NAME = r"(?:(?:self|this)\.)?[A-Za-z_$][\w$]*"
 _ASSIGN = re.compile(rf"(?<![\w$.])(?P<name>{_NAME})\s*(?::\s*[\w<>\[\]|.? ]{{1,80}})?\s*(?::=|=(?!=|>))")
-_LITERAL = re.compile(r"""(?:[frbuFRBU]{0,2})(["'`])((?:\\.|(?!\1)[\s\S])*?)\1""")
+# A backslash only starts an escape: a second way to match it backtracks exponentially (see _source_lex).
+_LITERAL = re.compile(r"""(?:[frbuFRBU]{0,2})(["'`])((?:\\[\s\S]|(?!\1)[^\\])*?)\1""")
 _CONFIG = re.compile(
     r"\bprocess\.env(?:\[|\.(?!(?:REACT_APP|VUE_APP|NEXT_PUBLIC|NUXT_PUBLIC|VITE|GATSBY|EXPO_PUBLIC)_))"
     r"|\bos\.(?:environ|getenv|Getenv)\b|\bENV(?:\[|\.fetch\b)|\bgetenv\s*\("
