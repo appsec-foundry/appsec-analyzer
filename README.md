@@ -78,7 +78,11 @@ The build pipeline and the most severe supply-chain attacks on it:
 </picture>
 </a>
 
-The HTML report is one file. It shows code lines in colour, folds Medium findings, keeps a contents list beside the page in wide windows, and loads nothing from other hosts. It needs Pandoc. Figures 1 and 2 are always included. Mermaid diagrams are drawn by the Mermaid CLI when it and Chrome are installed, and otherwise by a built-in renderer that needs no browser; a diagram that neither can draw appears as text, and the run says so. Without Pandoc, the assessment still completes with Markdown and YAML and names the command that creates the HTML report later.
+The HTML report is a single file and loads nothing from other hosts. It highlights code, folds Medium findings, and shows a table of contents beside the page in wide windows.
+
+The HTML report needs Pandoc. Without it, you still get the Markdown and YAML files, and the run tells you how to create the HTML report later.
+
+The report's main figures are always included. Mermaid diagrams are drawn with the Mermaid CLI if it and Chrome are installed, and with a built-in renderer otherwise. If neither works, the diagram appears as text and the run tells you.
 
 Request more formats when you start the assessment, for example `assess --repo /path/to/project --sarif`:
 
@@ -93,7 +97,7 @@ Request more formats when you start the assessment, for example `assess --repo /
 
 To convert a finished assessment later, use [`export`](#export-other-report-formats).
 
-For findings that a request or other input reaches, the analysis records `verification_context` in `appsec-assessment.yaml` where the source supports it, with source-cited query construction, input processing and filter order, existing controls, prerequisites, and expected observations with control experiments. Missing facts stay explicit. If a survey, investigation or open-review response omits the context, its finding receives an empty variant list and an unresolved reason; this does not mean the finding is untestable. Each route or input variant keeps its own context, including in pentest-task exports. This helps a separate authorized runtime test; Analyzer does not contact the target, and these hypotheses do not establish exploitation or grant permission. Older assessments remain readable without it.
+For findings that a request reaches, `appsec-assessment.yaml` also records what a separate, authorized runtime test needs: the input path, existing controls, prerequisites, and what to look for. Analyzer does not contact the target, and these notes do not prove that a finding can be exploited. See [Run an assessment](docs/security-assessment.md#run-an-assessment) for details.
 
 ## Security and data use
 
@@ -102,7 +106,7 @@ For findings that a request or other input reaches, the analysis records `verifi
 
 `score` and `scan-sources` send no source to a model. They still need network access when you pass a Git URL.
 
-Before each managed model call, Analyzer masks known credential values and recognized secret patterns in the selected material. It checks follow-up answers, correction requests, and files provided for model exploration. If it cannot check the input safely, it withholds the call. An unfamiliar credential in free text can go unrecognized. Use `scan-sources` or `score` when no data may go to a model.
+Before each model call, Analyzer masks known credentials and common secret patterns. This also covers follow-up answers, correction requests, and files the model may read. If Analyzer cannot check the input, it skips the call. A credential in an unusual format can slip through. Use `scan-sources` or `score` if no data may go to a model.
 
 Analyzed repositories are untrusted input: their content cannot authorize tools or select provider credentials. Reports show HTML from a repository or a model as text, and opening a report requests nothing from other hosts. Keep credentials out of repository files and Git URLs, and treat reports and intermediate files as sensitive. See the [security policy](SECURITY.md).
 
@@ -247,7 +251,11 @@ After an interruption at Management Summary, repeat the command with `--resume`.
 
 Provider connection failures, server errors and rate limits pause new model calls together. If bounded recovery attempts fail, the run pauses with exit code 3 and retains accepted results, including when an optional check was affected. Check the connection or wait for the provider to recover, then repeat the command with `--resume`. See [connection failures and recovery](docs/security-assessment.md#rate-limits-and-connection-failures).
 
-A published report can still have incomplete optional checks. The closing status says so and groups failures by cause, with the affected job and component counts. Use `--verbose` or the private `.run-issues.json` file for individual jobs. When an analysis job failed, the stop message or closing summary also names a private debug file with the requests and model answers needed to find the cause; see [progress and diagnostics](docs/security-assessment.md#progress-and-diagnostics). Before repeating a completed assessment, review its diagnostics and allow for additional model calls; a new output directory keeps the previous report intact.
+A finished report can still lack some optional checks. The closing status then lists the failures by cause. Use `--verbose` or the private `.run-issues.json` file to see individual jobs.
+
+If an analysis job fails, the run names a private debug file with the model requests and answers. See [progress and diagnostics](docs/security-assessment.md#progress-and-diagnostics).
+
+Before you run a finished assessment again, read its diagnostics, because a new run costs more model calls. Use a new output directory to keep the previous report.
 
 ```sh
 # Assess a local checkout
@@ -294,7 +302,7 @@ app.get('/api/orders/:id', requireLogin, async (req, res) => {
 3. **Verification:** a model answers a fixed list of questions at every place they apply. For this route it answers `TC-AUTHZ-01`: does object access check the owner? A control it finds there contradicts a survey finding. In Juice Shop, the survey reported the problem for `PUT /api/BasketItems/:id`, and verification also found it for `GET` and `DELETE`.
 4. **[Abuse cases](#abuse-cases):** a model checks one attacker goal step by step. Case `AC-T-002` asks whether a normal user can read other users' records and then gain rights through mass assignment. This route is step 1, and the model looks for step 2 in the code. If all steps hold, the case can add a finding or raise the severity of the findings involved.
 
-The evidence review is a separate model job. It checks scanner and survey findings against the source code, and verification findings that no scripted check has confirmed. A script merges findings when its rules decide, such as the same line and the same or a related CWE. A model decides the groups no rule settles. See [Survey and verification](docs/security-assessment.md#survey-and-verification) for details and [Assessment options](#assessment-options) for what runs at each depth.
+The evidence review is a separate model step. It checks scanner and survey findings, and verification findings that no script has confirmed, against the source code. Findings about the same problem are merged: by a script when a rule decides it, for example the same line and a related CWE, and by a model otherwise. See [Survey and verification](docs/security-assessment.md#survey-and-verification) for details and [Assessment options](#assessment-options) for what runs at each depth.
 
 ### `review`: discuss an assessment with your coding agent
 
@@ -348,7 +356,7 @@ appsec-analyzer repo-profile /path/to/project --json
 
 ### `check-https`: HTTPS settings of a deployment
 
-`check-https` checks one HTTPS address of a deployed application, for example after a certificate renewal or a change at the reverse proxy. An `http://` address shows whether the deployment redirects to HTTPS or answers without encryption. It shows the negotiated TLS version and cipher suite, the certificate check against the local trust store with the expiry date, and selected headers: `Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, the Content Security Policy, framing protection, CORS, and headers that name server or framework versions.
+`check-https` checks one HTTPS address of a deployed application, for example after a certificate renewal or a proxy change. With an `http://` address, it shows whether the server redirects to HTTPS or answers unencrypted. It reports the TLS version, the certificate and its expiry date, security headers such as `Strict-Transport-Security` and the Content Security Policy, and headers that reveal server versions.
 
 - Sends one anonymous GET to the given path. Follows no redirect and reads no response body. Makes no model calls and needs no repository.
 - Reports each header as observed, weak, missing, unusable, not checkable, or not applicable. `weak` means the header is present but leaves the protection open, such as a CSP that allows inline scripts or a `Server` header with a version number. Rules for HTML pages do not apply to a JSON response or a redirect.
@@ -366,7 +374,10 @@ appsec-analyzer check-https --base-url http://app.example.com/
 appsec-analyzer check-https --base-url https://intranet.example/ --expected-exposure internal --json
 ```
 
-`--expected-exposure` states who should reach the address: `public`, `internal`, or `unknown` (default). The output shows your statement next to the observation. Private addresses work, and so does a company CA in the certificates your system trusts. Loopback, link-local, and cloud metadata addresses are refused, also when DNS returns them. `APPSEC_URL_ALLOWLIST` limits the hosts, and `HTTPS_PROXY`, `HTTP_PROXY` for `http://` addresses, and `NO_PROXY` apply as for Git retrieval; only `http://` proxies work. The exit code is 0 when a response arrived, 1 when the address could not be checked, and 2 for an input error.
+- `--expected-exposure` says who should reach the address: `public`, `internal`, or `unknown` (default). The output shows it next to what was observed.
+- Private addresses work, and so does a company CA that your system trusts. Loopback, link-local, and cloud metadata addresses are refused, also when DNS returns them.
+- `APPSEC_URL_ALLOWLIST` limits the allowed hosts. Proxy variables work as for Git retrieval; only `http://` proxies are supported.
+- Exit code 0 means a response arrived, 1 that the address could not be checked, and 2 an input error.
 
 `assess --base-url URL` runs the same check once before the first model call and shows the result in the report. See [deployment HTTPS check](docs/security-assessment.md#check-the-deployments-https-settings).
 
