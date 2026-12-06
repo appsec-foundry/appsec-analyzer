@@ -50,6 +50,7 @@ FAILURE_CODES = frozenset(
         "incomplete_response",
         "no_result",
         "no_structured_output",
+        "model_refusal",
         "response_too_large",
         "request_too_large",
         "output_token_limit",
@@ -137,6 +138,11 @@ def failure_fields(error: BaseException) -> dict:
         return fields
     if isinstance(error, TransportError):
         result = {"reason": error.reason if error.reason in FAILURE_CODES else "unclassified"}
+        category = getattr(error, "refusal_category", None)
+        if result["reason"] == "model_refusal" and type(category) is str:
+            from runtime.analyst_host import refusal_category
+
+            result["refusal_category"] = refusal_category(category)
         for key in ("exit_code", "http_status"):
             value = getattr(error, key, None)
             if type(value) is int and -255 <= value <= 599:
@@ -236,7 +242,11 @@ FAILURE_HINTS = {
     "stream_disconnected": "the selected CLI provider ended before completion; no answer was accepted",
     "tls_error": "the selected CLI provider could not verify its secure connection; check certificates",
     "model_unavailable": "check that the selected model is supported for this account and host",
-    "authentication_failed": "check external credentials or sign in again (Claude, Codex CLI, or Copilot CLI)",
+    "model_not_available": "the endpoint did not find the selected model; check the model name and the endpoint",
+    "authentication_failed": (
+        "the API rejected the credential; renew an external token such as ANTHROPIC_AUTH_TOKEN "
+        "or sign in again (Claude, Codex CLI, or Copilot CLI)"
+    ),
     "billing_error": "the account has no usage left; check provider billing",
     "quota_exhausted": "wait for the subscription allowance to reset",
     "host_arguments": "check that the installed host CLI supports Analyzer's required options",
@@ -254,6 +264,10 @@ FAILURE_HINTS = {
     "error_max_turns": "a model call reached its turn limit before it returned a valid answer",
     "error_during_execution": "the host stopped during the call; check the host installation",
     "output_token_limit": "the model's answer exceeded its output token limit",
+    "model_refusal": (
+        "the model declined the request under its usage policy; "
+        "choose another model for this step or narrow the analyzed scope"
+    ),
     "error": "the host ended the call with an unnamed error; check the host login and the private diagnostic feed",
     "unclassified": "the failure has no known cause; check the private diagnostic feed",
     "timeout": "a model call exceeded its time limit",
@@ -263,9 +277,14 @@ FAILURE_HINTS = {
 
 def transport_summary(error: TransportError) -> str:
     """Operator recovery advice from fixed codes, never from provider prose."""
-    reason = failure_fields(error)["reason"]
+    fields = failure_fields(error)
+    reason = fields["reason"]
     if reason in ("request_too_large", "invalid_request"):
         return f"{reason}; {FAILURE_HINTS[reason]}; --resume alone does not fix it"
+    if reason == "model_refusal":
+        from runtime.analyst_host import refusal_hint
+
+        return f"{reason}; {refusal_hint(fields.get('refusal_category'))}; --resume repeats the same request"
     issue = failure_fields(error).get("response_issue")
     detail = f"; {issue['kind']} ({issue.get('rule', 'decode')}) at {issue['path']}" if issue else ""
     return (

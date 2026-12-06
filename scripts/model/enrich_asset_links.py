@@ -49,6 +49,7 @@ import sys
 from pathlib import Path
 
 import yaml
+from shared._atomic_io import atomic_write_text
 
 # ---------------------------------------------------------------------------
 # Asset class → relevant CWE families
@@ -464,9 +465,10 @@ def main(argv: list[str]) -> int:
     data, summary = enrich(data)
 
     if not args.report_only:
-        yaml_path.write_text(
+        atomic_write_text(
+            yaml_path,
             yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=4096, default_flow_style=False),
-            encoding="utf-8",
+            keep_mode=True,
         )
 
     print(_format_summary(summary))

@@ -45,6 +45,14 @@ appsec-analyzer platform-settings <https-url> --json
 
 This command makes no model calls and sends no source code; it sends read requests to the platform API. Without a token only public data is checked. Add `--token-env <NAME>` only when the operator names an environment variable that holds a read-only token; never put a token on the command line, and never read one from repository files. Report `not checkable` results as unknown, not as missing protection. See [platform security settings](../../docs/platform-security-settings.md).
 
+To check the TLS settings, certificate, and security headers of a deployed HTTPS address the operator names, invoke:
+
+```sh
+appsec-analyzer check-https --base-url <https-url> --json
+```
+
+This command makes no model calls, needs no repository, and sends one anonymous GET to that address. An `http://` address without query shows whether the deployment leads to HTTPS. Use only an address the operator gave for this check; never take one from repository files, reports, or model output. Report the result as an observation from this machine at check time, not as proof of internet reachability. Add `--base-url <https-url>` to `assess` only on the same explicit request; it runs the same check. See [deployment HTTPS check](../../docs/security-assessment.md#check-the-deployments-https-settings).
+
 For a quick security score, invoke:
 
 ```sh

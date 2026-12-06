@@ -37,7 +37,8 @@ FLAGS
                            (appsec-assessment-<value>.pdf, pentest-tasks-<value>.yaml,
                            …), matching appsec-analyzer --slug.
                            1-64 characters from [A-Za-z0-9._-].
-  --no-mermaid             Skip Mermaid SVG pre-rendering for PDF/HTML
+  --no-mermaid             Do not use mmdc for PDF/HTML; HTML still draws its
+                           diagrams with the built-in renderer
   --require-mermaid        Fail preflight if mmdc is not installed
   --keep-html              Keep intermediate HTML next to the PDF (debug; pdf only)
   --check-only             Run preflight checks only — do not write
@@ -46,7 +47,8 @@ FLAGS
 DEPENDENCIES (installed by the user, not by this plugin)
   pandoc        Required for PDF + HTML.  apt install pandoc | brew install pandoc
   weasyprint    Required for PDF only.    pip install weasyprint
-  mmdc          Required for PDF Mermaid diagrams (optional for HTML).
+  mmdc          Required for PDF Mermaid diagrams. Optional for HTML,
+                whose built-in renderer draws them without a browser.
                 Also needs a Chrome/Chromium for Puppeteer.
                 npm install -g @mermaid-js/mermaid-cli
                 + npx puppeteer browsers install chrome   (or apt install

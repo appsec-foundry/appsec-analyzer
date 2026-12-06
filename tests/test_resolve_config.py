@@ -823,7 +823,7 @@ class TestCLI:
         profile.write_text(
             "api_version: appsec-advisor.org-profile/v2\n"
             'organization: { id: myorg, name: My Org, profile_version: "1" }\n'
-            'compatibility: { core: ">=0.4 <0.7" }\n'
+            'compatibility: { core: ">=0.0 <999.0" }\n'
             "default_preset: local-default\n"
             "presets:\n"
             "  local-default:\n"

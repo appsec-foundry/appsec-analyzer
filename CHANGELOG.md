@@ -8,6 +8,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+## 0.2.0 (2026-12-06)
+
+### Added
+
+- `check-https --base-url URL` checks a deployed HTTPS address with one anonymous request and without model calls: TLS version, certificate, security headers, CORS, and disclosed server versions. `assess --base-url URL` adds the result to the report without sending it to a model. See [`check-https`](README.md#check-https-https-settings-of-a-deployment).
+- `assess` and `audit-requirements` check up to eight requirement catalogs as one set when you repeat `--requirements`, for example guidelines, blueprints, and OSCAL catalogs. See [several catalogs](docs/security-requirements-audit-skill.md#several-catalogs).
+- `--claude-token-env NAME` reads the Claude API key or OAuth token from a variable you name. `APPSEC_CLAUDE_EXECUTABLE` can name a launcher with arguments, such as `my-launcher claude`, and now applies to every command that starts Claude, not only `assess`. See [provider access](docs/configuration.md#provider-access).
+
+### Changed
+
+- Each finding in the report shows its affected code and its fix on one card, with a proposed code change where it matches the examined source. Proposing changes adds model cost that has not been measured yet.
+- `assess` also writes an HTML report, `appsec-assessment.html`, that loads nothing from other hosts and draws its diagrams without the Mermaid CLI, also in the container image; `export --formats html` now draws them too. `--no-html` skips it and `--no-markdown` leaves out the Markdown report instead; without Pandoc, the run names the command that creates the HTML report later.
+- The report no longer shows the table of earlier runs. Labels under its title show when the assessment ran, at which depth, and that no finding was tested in the running application; the run history stays in `appsec-assessment.yaml`.
+
+### Fixed
+
+- `assess`, `score`, and `scan-sources` no longer stop on secret masking, for example with "Model input could not be checked for secrets", when the repository contains a very short or blank password, such as in a test, or quotes Analyzer's own redaction markers. The model can now also read and cite files whose name is partly masked.
+- When a model declines a request under its usage policy, such as a cyber safeguard, the run names the refusal and its category and suggests another model or a narrower scope, instead of an unnamed error. Analyzer no longer repeats a declined call; refusals from Codex CLI and Copilot CLI are not yet recognized.
+- A run with the Claude CLI stops within seconds when the API rejects the credential (HTTP 401 or 403), instead of after about three minutes. The message names an expired `ANTHROPIC_AUTH_TOKEN` as a possible cause.
+- `stop`, Ctrl-C, and `docker stop` pause an assessment within seconds also during steps without model calls, such as a scanner, and no longer leave a partly written threat model behind.
+- `progress` no longer fails while a run writes an event.
+
 ## 0.1.0 (2026-11-28)
 
 First release of AppSec Analyzer as a standalone command. The notes compare it with AppSec Advisor 0.6.0-beta.4, the last release in the history below.

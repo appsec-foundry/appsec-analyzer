@@ -58,6 +58,16 @@ def test_preview_uses_recorded_assistant_and_bundled_skill(tmp_path, monkeypatch
     assert {p.name: p.read_bytes() for p in source.iterdir()} == before
 
 
+def test_preview_of_a_result_without_markdown_names_only_the_yaml_model(tmp_path, monkeypatch, capsys):
+    """REQ-014: a result saved with --no-markdown opens for review with its YAML model."""
+    source = _assessment(tmp_path, markdown=None)
+    monkeypatch.setattr(review.subprocess, "run", lambda *a, **kw: pytest.fail("preview must not launch"))
+    assert cli.main(["review", str(source), "--preview"]) == 0
+    output = capsys.readouterr().out
+    assert str(source / "appsec-assessment.yaml") in output
+    assert str(source / "appsec-assessment.md") not in output
+
+
 @pytest.mark.parametrize("adapter", [None, "openai", "lite", "bedrock", "codex", ["claude-cli"]])
 def test_api_and_unknown_adapters_require_selection(tmp_path, adapter, capsys):
     source = _assessment(tmp_path, adapter)
@@ -109,7 +119,8 @@ def test_launch_passes_context_without_export_or_shell(tmp_path, assistant):
         process = subprocess.run(
             [sys.executable, "-m", "appsec_analyzer.cli", "review", str(source)],
             cwd=ROOT,
-            env={**os.environ, "PATH": str(binary), "PYTHONPATH": str(ROOT)},
+            # An empty APPSEC_CLAUDE_EXECUTABLE counts as unset: claude comes from PATH.
+            env={**os.environ, "PATH": str(binary), "PYTHONPATH": str(ROOT), "APPSEC_CLAUDE_EXECUTABLE": ""},
             stdin=slave,
             stdout=slave,
             stderr=slave,
@@ -375,11 +386,75 @@ def test_noninteractive_review_never_starts_assistant(tmp_path, monkeypatch, cap
 
 def test_missing_assistant_is_actionable(tmp_path, monkeypatch):
     source = _assessment(tmp_path)
+    monkeypatch.delenv("APPSEC_CLAUDE_EXECUTABLE")
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     monkeypatch.setattr(review.shutil, "which", lambda *a, **kw: None)
     with pytest.raises(review.ReviewError, match="install and sign in"):
         review.review_assessment(str(source))
+
+
+def _launch(source, monkeypatch, *extra):
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    launched = []
+
+    def run(args, **kwargs):
+        launched.append(args)
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(review.subprocess, "run", run)
+    assert cli.main(["review", str(source), *extra]) == (0 if launched else 2)
+    return launched
+
+
+def _program(directory, name):
+    directory.mkdir(exist_ok=True)
+    program = directory / name
+    program.write_text("#!/bin/sh\n")
+    program.chmod(0o700)
+    return program
+
+
+@pytest.mark.parametrize("by_name", [False, True])
+def test_review_starts_the_configured_claude_program(tmp_path, monkeypatch, by_name):
+    source = _assessment(tmp_path)
+    program = _program(tmp_path / "gateway", "claude-gateway")
+    _program(tmp_path / "bin", "claude")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(program.parent) if by_name else "", str(tmp_path / "bin")]))
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", (program.name if by_name else str(program)) + " claude")
+    launched = _launch(source, monkeypatch)
+    assert [args[:2] for args in launched] == [[str(program), "claude"]]
+    assert launched[0][launched[0].index("--permission-mode") + 1] == "plan"
+
+
+def test_codex_ignores_the_claude_program_setting(tmp_path, monkeypatch):
+    source = _assessment(tmp_path, "codex-cli")
+    codex = _program(tmp_path / "bin", "codex")
+    monkeypatch.setenv("PATH", str(codex.parent))
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", str(_program(tmp_path / "gateway", "claude-gateway")))
+    assert [args[0] for args in _launch(source, monkeypatch)] == [str(codex)]
+
+
+@pytest.mark.parametrize("setting", ["relative", "inside-assessment", "missing", "option", "open-quote"])
+def test_unusable_claude_program_setting_never_launches(tmp_path, monkeypatch, capsys, setting):
+    source = _assessment(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    _program(tmp_path / "bin", "claude")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    value = {
+        "relative": "bin/claude",
+        "inside-assessment": str(_program(source / "tools", "claude")) if setting == "inside-assessment" else "",
+        "missing": str(tmp_path / "absent" / "claude"),
+        "option": "claude --dangerously-skip-permissions",
+        "open-quote": "'claude",
+    }[setting]
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", value)
+    assert _launch(source, monkeypatch) == []
+    error = capsys.readouterr().err
+    assert (
+        "outside the assessment directory" if setting == "inside-assessment" else "APPSEC_CLAUDE_EXECUTABLE"
+    ) in error
 
 
 @pytest.mark.parametrize("marker", [".git", ".codex", ".claude", "AGENTS.md", "CLAUDE.md"])
@@ -531,3 +606,14 @@ def test_assistant_handoff_checks_paths_and_reports_before_launch(tmp_path, monk
     assert cli.main(["review", str(source), "--preview"]) == 2
     output = capsys.readouterr()
     assert secret not in output.out + output.err and "withheld" in output.err
+
+
+def test_review_names_why_a_result_directory_is_refused(tmp_path):
+    shared = _assessment(tmp_path)
+    shared.chmod(0o755)
+    with pytest.raises(review.ReviewError, match=r"private, completed.*mode 0700"):
+        review.review_assessment(str(shared))
+    empty = tmp_path / "empty"
+    empty.mkdir(mode=0o700)
+    with pytest.raises(review.ReviewError, match=r"private, completed.*no assessment was found"):
+        review.review_assessment(str(empty))

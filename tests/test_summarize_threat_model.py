@@ -541,7 +541,7 @@ def test_render_text_names_the_ask_and_review_lanes(tmp_path):
     out = stm.render_text(summary, None, show_all=False)
 
     assert "/appsec-advisor:ask-security-assessment" in out, "overview must point at the Q&A lane"
-    assert "/appsec-advisor:triage-security-assessment" in out, "overview must point at the triage lane"
+    assert "Act        on the findings" in out, "overview must point at the review lane"
     # Near the top, not at the foot: a reader whose question this block cannot
     # answer must see the other lane before scrolling 40 lines of numbers — and
     # a trailing pointer is the line the invoking agent trims first.
@@ -588,8 +588,8 @@ def test_completion_rows_share_the_overview_numbers(tmp_path):
     assert stm.completion_rows(tmp_path) == []
 
 
-def test_completion_rows_name_the_register_when_practice_sites_fold(tmp_path):
-    """The headline counts practice sites under their weakness, so the console also names what the register holds."""
+def test_completion_rows_name_findings_and_risks_when_practice_sites_fold(tmp_path):
+    """The risk tally counts practice sites under their weakness, so the console names both tallies as the report does."""
     body = """\
         meta: {project: {name: Demo}}
         threats:
@@ -603,11 +603,33 @@ def test_completion_rows_name_the_register_when_practice_sites_fold(tmp_path):
     """
     _write_model(tmp_path, body)
     rows = stm.completion_rows(tmp_path)
-    assert rows[:2] == [
-        ("Findings", "1 · High 1 · management-summary basis"),
-        ("Register", "2 · High 2"),
+    assert rows[:3] == [
+        ("Findings", "2 · High 2"),
+        ("Risks", "1 · High 1"),
+        ("", "A practice found in several places counts once; design risks without a finding count too."),
     ]
     assert all("§8" not in text for _, text in rows)
+
+
+def test_overview_names_risks_and_findings_when_practice_sites_fold(tmp_path):
+    """The overview heads its histogram with the risk tally and names the findings beside it."""
+    body = """\
+        meta: {project: {name: Demo}}
+        components: [{id: api}]
+        threats:
+          - {t_id: T-001, risk: High}
+          - {t_id: T-002, risk: High, evidence_tier: insecure-practice}
+        weaknesses:
+          - kind: implementation
+            severity: Medium
+            severity_basis: observed-practice
+            observable_backing: {practice_evidence: [{file: a.ts, line: 1, id: T-002}]}
+    """
+    _write_model(tmp_path, body)
+    res = _run(["--output-dir", str(tmp_path)])
+    assert res.returncode == 0, res.stderr
+    assert "Risks      1 risk across 1 components · 2 findings in the report" in res.stdout
+    assert "§8 register" not in res.stdout
 
 
 def test_cli_reads_a_published_set_and_refuses_a_mixed_one(tmp_path):

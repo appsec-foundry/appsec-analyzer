@@ -38,10 +38,13 @@ Deliberately not routed here:
   evidence;
 * checks that require a fresh verifier receipt for this run
   (``evidence_check == "verified"`` without ``verified-prior``:
-  ``flow_route_auth``, ``qa_checks._is_verified_disabled_code_comment``) —
-  they need ``llm-verified`` once the finalize pass writes it;
+  ``flow_route_auth``, ``qa_checks._is_verified_disabled_code_comment``,
+  the exact-sink join in ``merge_threats``) — they need ``llm-verified`` once
+  the finalize pass writes it;
 * checks on one specific state (``carried-unverified-shallower-depth``,
-  ``ambiguous`` review mitigations, the verifier guard, sampling, ordering).
+  ``ambiguous`` review mitigations, the verifier guard, sampling, ordering,
+  and the partner choice and ``ambiguous`` partner of ``merge_threats`` joining
+  verification findings).
 """
 
 from __future__ import annotations

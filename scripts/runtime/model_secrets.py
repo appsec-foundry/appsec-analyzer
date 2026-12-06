@@ -16,6 +16,15 @@ REDACTED = "[REDACTED]"
 # Bound matching work for source-controlled collections of distinct credentials.
 MAX_VALUES = 2048
 MAX_VALUE_BYTES = 256 * 1024
+# A value learned from data that is shorter than this is masked only where it
+# stands as a whole token, not inside a longer word: a password such as
+# ``admin`` or ``object`` must not mask ``administrator`` or block an
+# instruction or schema that uses the word. Longer values, configured
+# credentials and values whose context needs it match anywhere.
+WHOLE_TOKEN_BELOW = 16
+# Text that already stands for a removed value; a known value inside it is no copy.
+_MARKERS = r"\[REDACTED(?: secret value)?\]|\[PEM PRIVATE KEY — REDACTED\]|\*+ \(\d+ chars\)"
+_MARKER = re.compile(_MARKERS)
 # A credential name ends in a keyword that starts the name, follows "_" or "-",
 # or starts a camelCase part such as ``dbPassword`` or ``adminApiKey``.
 _CAMEL_CASE_PART = r"(?-i:(?<=[a-z0-9])(?=[A-Z]))"
@@ -61,13 +70,33 @@ _PROVIDER_TOKENS = (
 
 def _marker(value: str) -> bool:
     return value in (REDACTED, "[REDACTED secret value]", "[PEM PRIVATE KEY — REDACTED]") or bool(
-        re.fullmatch(r"\*{4}(?: \(\d+ chars\))?", value)
+        re.fullmatch(r"\*+(?: \(\d+ chars\))?", value)
     )
 
 
 class ModelSecretError(ValueError):
     def __init__(self):
-        super().__init__("Model input could not be checked for secrets; the request was withheld")
+        super().__init__(
+            "Model input still contained a known or detected secret value, or could not be checked for secrets; "
+            "the request was withheld"
+        )
+
+
+class FramedPrompt(str):
+    """A prompt whose framing, its text without data values, `ModelSecrets.frame` recorded."""
+
+    framing: str
+
+
+def _blank(data):
+    """`data` with every string value emptied; keys and other values stay."""
+    if isinstance(data, str):
+        return ""
+    if isinstance(data, dict):
+        return {key: _blank(item) for key, item in data.items()}
+    if isinstance(data, (list, tuple)):
+        return [_blank(item) for item in data]
+    return data
 
 
 def _strings(data):
@@ -99,6 +128,11 @@ def _fields(data):
 
 
 def detected_values(text: str):
+    """The secret values the detectors find in `text`; a blank match, such as a test's password ' ', is none."""
+    return (value for value in _detections(text) if value.strip())
+
+
+def _detections(text: str):
     yield from (match[1] for match in _HTTP_AUTH.finditer(text))
     for match in _URL_PASSWORD.finditer(text):
         if not _marker(match[1]):
@@ -153,37 +187,117 @@ class ModelSecrets:
     def __init__(self, values: Iterable[str] = ()):
         self._lock = RLock()
         self.values: set[str] = set()
+        # Credentials given at construction, such as provider tokens from the
+        # environment, and values that must match anywhere, not only as a token.
+        self.credentials: set[str] = set()
+        self._anywhere: set[str] = set()
         self._bytes = 0
         self._uncheckable = False
-        self.add(values)
+        self.add(values, credentials=True)
 
     @classmethod
     def configured(cls, extra_env: str | None = None):
         names = (*_PROVIDER_TOKENS, os.environ.get("APPSEC_GIT_TOKEN_ENV"), extra_env)
         return cls(os.environ[name] for name in names if name and os.environ.get(name))
 
-    def add(self, values):
+    def add(self, values, *, credentials=False):
         with self._lock:
-            self._add(values)
+            self._add(values, credentials)
 
-    def _add(self, values):
+    def merge(self, other: ModelSecrets):
+        """Add another set's values and keep which of them are credentials."""
+        with other._lock:
+            credentials, learned = set(other.credentials), other.values - other.credentials
+            anywhere = set(other._anywhere)
+        with self._lock:
+            self._add(sorted(credentials), True)
+            self._add(sorted(learned), False)
+            if anywhere - self._anywhere:
+                self._anywhere |= anywhere & self.values
+                self._invalidate()
+
+    def _add(self, values, credentials=False):
         if self._uncheckable:
             raise ModelSecretError()
         for value in values:
-            if not value or value in self.values:
+            # A blank value, such as a test's password ' ', is no secret. Masked, it
+            # would replace every space or tab of every model input.
+            if not value or not value.strip():
+                continue
+            if value in self.values:
+                if credentials and value not in self.credentials:
+                    self.credentials.add(value)
+                    self._anywhere.add(value)
+                    self._invalidate()
                 continue
             self._bytes += len(value.encode())
             if len(self.values) >= MAX_VALUES or self._bytes > MAX_VALUE_BYTES:
                 self._uncheckable = True
                 raise ModelSecretError()
             self.values.add(value)
-            self.__dict__.pop("pattern", None)
+            if credentials:
+                self.credentials.add(value)
+                self._anywhere.add(value)
+            self._invalidate()
+
+    def _invalidate(self):
+        self.__dict__.pop("pattern", None)
+        self.__dict__.pop("_strong", None)
+
+    def _piece(self, value: str) -> str:
+        piece = re.escape(value)
+        if value in self._anywhere or len(value) >= WHOLE_TOKEN_BELOW:
+            return piece
+        if re.match(r"\w", value):
+            piece = r"(?<!\w)" + piece
+        if re.search(r"\w$", value):
+            piece += r"(?!\w)"
+        return piece
 
     @cached_property
     def pattern(self):
+        """Known values, after the redaction markers so that a value inside a marker is left alone.
+
+        A known value that begins with a marker and continues past it comes first: behind
+        the marker it could never be replaced, so the check could never finish.
+        """
         if self.values:
-            return re.compile("|".join(re.escape(value) for value in sorted(self.values, key=len, reverse=True)))
+            ordered = sorted(self.values, key=lambda value: (-len(value), value))
+            leading = [value for value in ordered if (start := _MARKER.match(value)) and start.end() < len(value)]
+            lead = "(?P<lead>" + "|".join(map(self._piece, leading)) + ")|" if leading else ""
+            return re.compile(lead + f"(?P<marker>{_MARKERS})|(?P<value>" + "|".join(map(self._piece, ordered)) + ")")
         return None
+
+    @staticmethod
+    def _value(match: re.Match) -> str | None:
+        """The known value a match of `pattern` found; None for a redaction marker."""
+        lead = match.groupdict().get("lead")
+        return lead if lead is not None else match["value"]
+
+    def _found(self, text: str) -> bool:
+        return self.pattern is not None and any(self._value(m) is not None for m in self.pattern.finditer(text))
+
+    def _counts(self, text: str) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        if self.pattern is not None:
+            for m in self.pattern.finditer(text):
+                if (value := self._value(m)) is not None:
+                    counts[value] = counts.get(value, 0) + 1
+        return counts
+
+    def trusted(self) -> ModelSecrets:
+        """The check for Analyzer's own text: instructions, schemas and prompt framing.
+
+        That text comes from the installed package, not from analyzed data, so a
+        short value learned from data that it happens to contain, such as a
+        password ``object`` next to a schema's ``"type": "object"``, discloses
+        nothing. Credentials, long learned values and every value the detectors
+        recognize in the text itself still stop the call.
+        """
+        with self._lock:
+            guard = ModelSecrets(self.credentials)
+            guard._add(sorted(v for v in self.values if len(v) >= WHOLE_TOKEN_BELOW))
+        return guard
 
     def learn(self, data):
         try:
@@ -200,22 +314,41 @@ class ModelSecrets:
             return value
 
         def replacement(match):
-            raw = match[0]
+            raw = self._value(match)
+            if raw is None:
+                return match[0]
             marker = REDACTED
             if source:
                 marker = "[PEM PRIVATE KEY — REDACTED]" if raw.startswith("-----BEGIN ") else f"**** ({len(raw)} chars)"
             return marker + "\n" * raw.count("\n")
 
         result = self.pattern.sub(replacement, value)
-        if self.pattern.search(result):
+        if self._found(result):
             raise ModelSecretError()
         return result
+
+    @cached_property
+    def _strong(self):
+        strong = [v for v in self.values if v in self._anywhere or len(v) >= WHOLE_TOKEN_BELOW]
+        return re.compile("|".join(map(re.escape, sorted(strong, key=len, reverse=True)))) if strong else None
+
+    def _unsafe_key(self, key: str) -> bool:
+        """Whether a key cannot be sent: masking cannot change a key without breaking the structure.
+
+        Keys name the structure, mostly in Analyzer's own vocabulary such as
+        ``context`` or ``path``. A short learned value that equals such a word
+        is no copy of a secret; a key holding a credential, a long known value or
+        a value the detectors find in the key itself is.
+        """
+        if self._strong is not None and self._strong.search(key):
+            return True
+        return any(not _marker(value) for value in detected_values(key))
 
     def clean(self, data):
         if isinstance(data, str):
             return self.text(data)
         if isinstance(data, dict):
-            if any(self.text(str(key)) != str(key) for key in data):
+            if any(self._unsafe_key(str(key)) for key in data):
                 raise ModelSecretError()
             return {key: self.clean(item) for key, item in data.items()}
         if isinstance(data, (list, tuple)):
@@ -230,24 +363,55 @@ class ModelSecrets:
         self.learn(data)
         if not self.values:
             return data
-        clean = self.clean(data)
-        # Keep the trust boundary closed even when escaping/decoding a structured
-        # literal made an exact replacement impossible.
-        for value in _strings(clean):
-            if any(v != REDACTED for v in detected_values(value)):
+        for attempt in range(2):
+            clean = self.clean(data)
+            # Keep the trust boundary closed even when escaping/decoding a structured
+            # literal made an exact replacement impossible.
+            left = set()
+            for value in _strings(clean):
+                left.update(v for v in detected_values(value) if v != REDACTED)
+                if "\\" in value and value.lstrip().startswith(("{", "[")):
+                    try:
+                        document = json.loads(value)
+                    except ValueError:
+                        continue
+                    if any(self._found(item) for item in _strings(document)):
+                        raise ModelSecretError()
+            if not left:
+                return clean
+            # A value found in its context but kept as part of a longer token,
+            # such as ``abc`` in ``Bearer abc_def``, is masked wherever it occurs.
+            if attempt or not left <= self.values or left <= self._anywhere:
                 raise ModelSecretError()
-            if "\\" in value and value.lstrip().startswith(("{", "[")):
-                try:
-                    document = json.loads(value)
-                except ValueError:
-                    continue
-                if any(self.pattern.search(item) for item in _strings(document)):
-                    raise ModelSecretError()
-        return clean
+            self._anywhere |= left
+            self._invalidate()
+        raise ModelSecretError()
 
     def require_clean(self, data):
         if self.protect(data) != data:
             raise ModelSecretError()
+
+    def require_trusted(self, data):
+        """Check Analyzer's own text after learning from the data sent with it; see `trusted`."""
+        self.trusted().require_clean(data)
+
+    def frame(self, data, render, *, project=None):
+        """Protect `data`, render the prompt from it, and record the prompt's framing.
+
+        `render` turns the cleaned data into the prompt text. Rendering the same
+        data with every string value emptied gives the framing alone. The request
+        check then treats a known value as copied from data only when the prompt
+        holds it more often than its framing does.
+        """
+        clean = self.protect(data)
+        if project is not None:
+            clean = project(data, clean)
+        prompt = render(clean)
+        skeleton = str(render(_blank(clean)))
+        if type(prompt) is str:
+            prompt = FramedPrompt(prompt)
+        prompt.framing = skeleton
+        return prompt
 
     def check_request(self, system, prompt, schema):
         # Instructions and schemas define the contract. Withhold the call if masking
@@ -255,7 +419,22 @@ class ModelSecrets:
         blocks = getattr(prompt, "blocks", None)
         if blocks is not None and "".join(blocks) != str(prompt):
             raise ModelSecretError()
-        self.require_clean([system, schema, str(prompt)])
+        framing = getattr(prompt, "framing", None)
+        if not isinstance(framing, str):
+            # Without a record of its framing, all of the prompt counts as data.
+            self.require_clean(str(prompt))
+            self.require_trusted([system, schema])
+            return
+        text = str(prompt)
+        # Detections run on Analyzer's own text, including the framing, as a whole; the data
+        # strings were protected one by one in frame. In the joined prompt a quote left open on
+        # one source line would otherwise pair with a quote lines later. Known values in the
+        # data are counted below.
+        self.require_trusted([system, schema, framing])
+        with self._lock:
+            sent, own = self._counts(text), self._counts(framing)
+        if any(count > own.get(value, 0) for value, count in sent.items()):
+            raise ModelSecretError()
 
     def invoke(self, transport, system, prompt, schema, timeout_s, should_stop):
         self.check_request(system, prompt, schema)

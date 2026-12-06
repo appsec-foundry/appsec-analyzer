@@ -21,6 +21,7 @@ import yaml
 from appsec_analyzer import ENGINE_VERSION, INTERFACE_VERSION, resource_root
 from appsec_analyzer.artifacts import read_bounded as _bounded_file
 from appsec_analyzer.execution_limits import DEFAULT_MAX_PARALLEL, MAX_PARALLEL
+from appsec_analyzer.targets import base_url as _base_url
 from appsec_analyzer.targets import pentest_target as _pentest_target
 from appsec_analyzer.terminal import field as _terminal_field
 
@@ -80,6 +81,7 @@ _COMMAND_GROUPS = (
             ("score", "Security score from 0 to 100"),
             ("scan-sources", "Raw scanner observations without a score"),
             ("repo-profile", "Size, languages, and build manifests of a repository"),
+            ("check-https", "TLS, certificate, and security headers of a deployed HTTPS URL"),
         ),
     ),
     (
@@ -277,8 +279,8 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
             "  # Quicker and cheaper: quick depth with a USD 5 limit\n"
             "  %(prog)s --repo . --assessment-depth quick --budget 5\n"
             "\n"
-            "  # Also write SARIF and HTML\n"
-            "  %(prog)s --repo . --sarif --html\n"
+            "  # Also write SARIF; skip the HTML report that is written by default\n"
+            "  %(prog)s --repo . --sarif --no-html\n"
             "\n"
             "  # Continue an interrupted run in its --output directory, or start over\n"
             "  %(prog)s --repo . --output ~/assessments/project --resume\n"
@@ -305,6 +307,7 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
     _add_git_token_argument(preflight)
     preflight.add_argument("--profile", metavar="NAME_OR_FILE")
     preflight.add_argument("--host", choices=("claude-cli", "codex-cli", "copilot-cli", "openai", "lite", "bedrock"))
+    _add_claude_token_argument(preflight)
     preflight.add_argument("--model", metavar="MODEL")
     preflight.add_argument("--assessment-depth", choices=("quick", "standard", "thorough"), action=_Explicit)
     preflight.add_argument(
@@ -403,6 +406,40 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
     platform_formats = platform.add_mutually_exclusive_group()
     platform_formats.add_argument("--json", action="store_true", help="Print the result as JSON")
     platform_formats.add_argument("--yaml", action="store_true", help="Print the result as YAML")
+    https = commands.add_parser(
+        "check-https",
+        help="Check TLS, certificate, and security headers of one deployed HTTPS URL without model calls",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=(
+            "Check one HTTPS address of a deployment: the negotiated TLS version and cipher suite,\n"
+            "the certificate validation against the local trust store, and selected security headers.\n"
+            "Sends one anonymous GET to the given path; follows no redirect and reads no response body.\n"
+            "An http:// address without query shows whether it leads to HTTPS.\n"
+            "No repository, model account, or assessment budget is needed."
+        ),
+        epilog=(
+            "The result describes this one request from this machine at check time. It does not show\n"
+            "whether the address is reachable from other networks or which TLS versions the server\n"
+            "also accepts. HTTPS_PROXY is used like for Git retrieval; only http:// proxies work.\n"
+            "Exit codes: 0 response received, 1 target not checkable, 2 input error.\n"
+            "Examples:\n"
+            "  appsec-analyzer check-https --base-url https://app.example.com/login\n"
+            "  appsec-analyzer check-https --base-url https://intranet.example/ --expected-exposure internal --json"
+        ),
+    )
+    https.add_argument(
+        "--base-url",
+        required=True,
+        metavar="URL",
+        help="HTTPS address of the deployment, for example its login page; an http:// address shows whether it leads to HTTPS",
+    )
+    https.add_argument(
+        "--expected-exposure",
+        choices=("public", "internal", "unknown"),
+        default="unknown",
+        help="Who should reach the address, by your statement (default: unknown); shown next to the observation",
+    )
+    https.add_argument("--json", action="store_true", help="Print the result as JSON")
     cases = commands.add_parser(
         "abuse-cases",
         help="List the defined abuse cases, or show one with its recorded result, without model calls",
@@ -476,14 +513,19 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
     )
     threat_arguments(focused)
     _add_git_token_argument(focused)
+    _add_claude_token_argument(focused)
     audit = commands.add_parser("audit-requirements", help="Run a separate, bounded requirements audit")
     audit.add_argument("--repo", required=True, metavar="PATH")
     _add_git_token_argument(audit)
     audit.add_argument("--output", required=True, metavar="DIR")
     audit.add_argument("--host", choices=("claude-cli",), required=True)
+    _add_claude_token_argument(audit)
     source = audit.add_mutually_exclusive_group(required=True)
     source.add_argument(
-        "--requirements", metavar="FILE", help="Catalog file: Analyzer YAML or OSCAL catalog (JSON or YAML)"
+        "--requirements",
+        action="append",
+        metavar="FILE",
+        help="Catalog file: Analyzer YAML or OSCAL catalog (JSON or YAML); repeat for up to 8 catalogs checked as one set",
     )
     source.add_argument("--demo", action="store_true")
     audit.add_argument(
@@ -511,6 +553,7 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
         "--repo", default=".", metavar="PATH", help="One local Git checkout (default: current directory)"
     )
     authnz.add_argument("--host", choices=("claude-cli",), default="claude-cli")
+    _add_claude_token_argument(authnz)
     authnz.add_argument("--model", default="sonnet", metavar="MODEL")
     authnz.add_argument(
         "--budget",
@@ -596,6 +639,42 @@ def _use_git_token_variable(ns: argparse.Namespace) -> None:
         os.environ[TOKEN_NAME_ENV] = name
 
 
+# Claude CLI reads its token from these names; a named variable replaces all of them for the run.
+CLAUDE_TOKEN_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
+_OAUTH_TOKEN_PREFIX = "sk-ant-oat"
+
+
+def _variable_name(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", value):
+        raise argparse.ArgumentTypeError("must be an environment variable name, not a token")
+    return value
+
+
+def _add_claude_token_argument(parser) -> None:
+    parser.add_argument(
+        "--claude-token-env",
+        metavar="NAME",
+        type=_variable_name,
+        help=(
+            "Environment variable holding the Claude API key or OAuth token for the Claude CLI host "
+            "(the name, never the token); replaces ANTHROPIC_API_KEY and CLAUDE_CODE_OAUTH_TOKEN for this run"
+        ),
+    )
+
+
+def _use_claude_token_variable(ns: argparse.Namespace) -> None:
+    name = getattr(ns, "claude_token_env", None)
+    if not name:
+        return
+    token = os.environ.get(name, "").strip()
+    if not token:
+        raise ValueError(f"--claude-token-env {name} names an unset or empty environment variable")
+    for variable in CLAUDE_TOKEN_VARIABLES:
+        os.environ.pop(variable, None)
+    # Claude CLI treats OAuth tokens and API keys differently, so each goes to its own variable.
+    os.environ["CLAUDE_CODE_OAUTH_TOKEN" if token.startswith(_OAUTH_TOKEN_PREFIX) else "ANTHROPIC_API_KEY"] = token
+
+
 def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: bool, organization=None) -> None:
     scope_group = parser.add_argument_group("Scope")
     output_group = parser.add_argument_group("Output and exports")
@@ -618,11 +697,26 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
             "phase; without it only public data is checked; the repositories must share one platform host"
         ),
     )
+    scope_group.add_argument(
+        "--base-url",
+        type=_base_url,
+        metavar="URL",
+        help=(
+            "Address of the deployed application: one anonymous GET reports its TLS, certificate, and security "
+            "headers; no model use"
+        ),
+    )
+    scope_group.add_argument(
+        "--expected-exposure",
+        choices=("public", "internal", "unknown"),
+        help="Who should reach --base-url, by your statement (default: unknown)",
+    )
     provider_group.add_argument(
         "--host",
         choices=("claude-cli", "openai", "gateway", "codex-cli", "copilot-cli", "lite", "bedrock"),
         help="Legacy provider selection; --profile selects the host automatically",
     )
+    _add_claude_token_argument(provider_group)
     provider_group.add_argument(
         "--profile",
         metavar="NAME_OR_FILE",
@@ -778,10 +872,12 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
     cost_group.add_argument("--evidence-verifier-cap", type=int, metavar="N")
     scope_group.add_argument(
         "--requirements",
+        action="append",
         nargs="?",
         const="",
         metavar="SOURCE",
-        help="Check against a catalog: file or HTTPS URL, Analyzer YAML or OSCAL catalog (JSON or YAML)",
+        help="Check against a catalog: file or HTTPS URL, Analyzer YAML or OSCAL catalog (JSON or YAML); "
+        "repeat for up to 8 catalogs, such as guidelines and blueprints, mapped as one set",
     )
     scope_group.add_argument("--context", metavar="SOURCE")
     scope_group.add_argument(
@@ -798,8 +894,19 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
     control_group.add_argument(
         "--keep-runtime-files", action="store_true", help="Retain private intermediate assessment files for debugging"
     )
-    for flag in ("sarif", "threatdragon", "pdf", "html", "pentest-tasks"):
+    for flag in ("sarif", "threatdragon", "pdf", "pentest-tasks"):
         output_group.add_argument("--" + flag, action="store_true")
+    # REQ-014: the HTML report is written by default; --html stays accepted for existing commands.
+    html_choice = output_group.add_mutually_exclusive_group()
+    html_choice.add_argument("--html", action="store_true", help="Write the HTML report (the default)")
+    html_choice.add_argument(
+        "--no-html", action="store_true", help="Skip the HTML report for this run; Markdown and YAML are still written"
+    )
+    output_group.add_argument(
+        "--no-markdown",
+        action="store_true",
+        help="Leave out the Markdown report and its figure files for this run; the HTML report contains them",
+    )
     for flag in ("no-requirements", "skip-context", "no-qa", "ignore-legacy", "migrate-legacy"):
         control_group.add_argument("--" + flag, action="store_true")
 
@@ -886,15 +993,23 @@ def _capabilities() -> dict:
 
 def _scan(ns: argparse.Namespace) -> int:
     _engine_imports()
+    from runtime.model_secrets import ModelSecretError
     from runtime.remote_repositories import checkout_arguments
 
     selected = [part for repo in ns.repo for part in ("--repo", repo)]
     if ns.output:
         selected += ["--output", ns.output]
-    with checkout_arguments(selected) as local_args:
-        local = argparse.Namespace(**vars(ns))
-        local.repo = [local_args[i + 1] for i, item in enumerate(local_args[:-1]) if item == "--repo"]
-        return _scan_local(local)
+    try:
+        with checkout_arguments(selected) as local_args:
+            local = argparse.Namespace(**vars(ns))
+            local.repo = [local_args[i + 1] for i, item in enumerate(local_args[:-1]) if item == "--repo"]
+            return _scan_local(local)
+    except ModelSecretError:
+        # The scan makes no model call; its scanners read only masked source.
+        raise ValueError(
+            "source scan stopped: a source file could not be checked for secrets, and Analyzer scans no source "
+            "it cannot mask. Update Analyzer and retry; if it persists, report it as a defect."
+        ) from None
 
 
 @contextmanager
@@ -995,6 +1110,35 @@ def _distribution(ns: argparse.Namespace) -> int:
     return 0
 
 
+def _validate_deployment(ns: argparse.Namespace) -> None:
+    """REQ-053: --expected-exposure needs --base-url, and --base-url names a URL the check may contact."""
+    from appsec_analyzer.https_check.target import validate_options
+
+    validate_options(getattr(ns, "base_url", None), getattr(ns, "expected_exposure", None))
+
+
+def _check_https(ns: argparse.Namespace) -> int:
+    from appsec_analyzer.https_check.service import check, render_text, route_text
+    from appsec_analyzer.https_check.target import TargetError, parse_target
+    from appsec_analyzer.https_check.transport import plan_route
+
+    try:
+        target = parse_target(ns.base_url)
+    except TargetError as exc:
+        raise ValueError(f"--base-url: {exc}") from None
+    print(
+        f"Sending one anonymous GET to {target.display} {route_text(plan_route(target).public())}. "
+        "No model is used, and no source code or credentials are sent.",
+        file=sys.stderr,
+    )
+    document = check(ns.base_url, ns.expected_exposure)
+    if ns.json:
+        print(json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True))
+    else:
+        print(render_text(document, width=shutil.get_terminal_size(fallback=(88, 24)).columns))
+    return 0 if document["outcome"] == "completed" else 1
+
+
 def _platform_settings(ns: argparse.Namespace) -> int:
     from appsec_analyzer.platform_settings.render import render_text
     from appsec_analyzer.platform_settings.service import PlatformSettingsError, check_platform_settings
@@ -1062,7 +1206,8 @@ def _scan_local(ns: argparse.Namespace) -> int:
             records = []
             for name, document in zip(SIDECARS, documents, strict=True):
                 if list(validator.iter_errors(document)) or "parse_error" in document:
-                    raise ValueError("a deterministic scanner produced an invalid sidecar")
+                    scanner = name.removeprefix(".").removesuffix("-findings.json")
+                    raise ValueError(f"the {scanner} scanner produced an invalid sidecar; no scan result was written")
                 for finding in document["findings"]:
                     path = finding["file"]
                     if path not in view.files or type(finding.get("line")) is not int or finding["line"] < 1:
@@ -1278,6 +1423,14 @@ def _prepare_profile(ns: argparse.Namespace, default: str = "claude") -> None:
         if getattr(ns, output.replace("-", "_"), False):
             selected.add(output)
             profile["origins"]["settings"]["outputs"] = "CLI export flags"
+    # REQ-014: the run writes the HTML report unless it is switched off for this run. Without html in
+    # the profile, --no-html leaves the settings as they were, so an earlier run still resumes with it.
+    if getattr(ns, "no_html", False):
+        if "html" in selected:
+            selected.discard("html")
+            profile["origins"]["settings"]["outputs"] = "CLI export flags"
+    else:
+        selected.add("html")
     profile["settings"]["outputs"] = [item for item in OUTPUTS if item in selected]
     ns.assessment_depth = profile["settings"]["assessment_depth"]
     ns.hard_budget = profile["settings"]["budget"]
@@ -1292,6 +1445,7 @@ def _prepare_profile(ns: argparse.Namespace, default: str = "claude") -> None:
 
 
 def _assess(ns: argparse.Namespace) -> int:
+    check_catalog_files(requirements_sources(ns.requirements), urls=True)
     _prepare_profile(ns)
     host = _assessment_host(ns)
     _engine_imports()
@@ -1369,6 +1523,7 @@ def _assess(ns: argparse.Namespace) -> int:
             )
     if getattr(ns, "platform_token_env", None) and not os.environ.get(ns.platform_token_env, "").strip():
         raise ValueError(f"--platform-token-env {ns.platform_token_env} names an unset or empty environment variable")
+    _validate_deployment(ns)
     # The host-specific preflight runs only after resolving the selected profile.
     from orchestrator.orchestration_controller import assess_main
     from runtime.remote_repositories import checkout_arguments
@@ -1436,10 +1591,10 @@ def _assess(ns: argparse.Namespace) -> int:
     ):
         if value := getattr(ns, flag):
             args += ["--" + flag.replace("_", "-"), str(value)]
-    if ns.requirements is not None:
+    for source in requirements_sources(ns.requirements):
         args.append("--requirements")
-        if ns.requirements:
-            args.append(ns.requirements)
+        if source:
+            args.append(source)
     if aspects := getattr(ns, "test_case_aspects", ()):
         args += ["--test-case-aspects", ",".join(aspects)]
     for path in ns.abuse_case_file:
@@ -1460,6 +1615,7 @@ def _assess(ns: argparse.Namespace) -> int:
         "threatdragon",
         "pdf",
         "html",
+        "no_markdown",
         "pentest_tasks",
         "keep_runtime_files",
         "no_requirements",
@@ -1498,12 +1654,16 @@ def _assess(ns: argparse.Namespace) -> int:
         print_result(result, as_json=ns.json)
         return 0
 
-    def report_clone(number, total, remote):
+    def report_clone(number, total, remote, commit):
         # Shown with the other start checks, after the repository rows.
         checks = tuple(getattr(ns, "preflight_checks", ()))
         at = sum(label.startswith(("Repo", "Checkout")) for _, label, _ in checks)
         label = "Checkout" if total == 1 else f"Checkout {number}/{total}"
-        row = ("✓", label, f"shallow {remote.scheme.upper()} clone into a temporary directory, removed after the run")
+        row = (
+            "✓",
+            label,
+            f"commit {commit[:9]}, latest on the default branch; temporary {remote.scheme.upper()} clone",
+        )
         ns.preflight_checks = (*checks[:at], row, *checks[at:])
 
     with checkout_arguments(args, on_clone=report_clone) as local_args:
@@ -1520,12 +1680,18 @@ def _assess(ns: argparse.Namespace) -> int:
         return assess_main(request, run_profile=ns.run_profile)
 
 
+# The most of the progress feed a `progress` call reads; the bound keeps the read finite.
+PROGRESS_FEED_BYTES = 16 * 1024 * 1024
+
+
 def _state(ns: argparse.Namespace) -> tuple[Path, dict]:
     _engine_imports()
     from runtime.assessment_state import STATE_NAME, _read_state, _real_directory
 
     output = Path(ns.output).absolute()
     _real_directory(output)
+    if not os.path.lexists(output / STATE_NAME):
+        raise ValueError("no assessment was found in this directory; select the output directory of an assessment")
     state = _read_state(output / STATE_NAME)
     if state["status"] == "running":
         from runtime import acquire_lock
@@ -1553,12 +1719,17 @@ def _inspect(ns: argparse.Namespace) -> int:
         from runtime.assessment_state import PROGRESS_NAME
 
         feed = output / PROGRESS_NAME
-        data = _bounded_file(feed, 1_048_576) if os.path.lexists(feed) else b""
+        data = _bounded_file(feed, PROGRESS_FEED_BYTES) if os.path.lexists(feed) else b""
         if ns.after < 0:
             raise ValueError("progress cursor must be nonnegative")
-        lines = data.splitlines()
+        # Only complete lines count: the run may be writing the last one, or it ended while
+        # writing it. The cursor then still points at that event for the next read.
+        lines = data[: data.rfind(b"\n") + 1].splitlines()
         start = max(min(ns.after, len(lines)), len(lines) - 100)
-        entries = [json.loads(line) for line in lines[start:]]
+        try:
+            entries = [json.loads(line) for line in lines[start:]]
+        except ValueError:
+            raise ValueError("assessment progress contains an unreadable event") from None
         if any(not isinstance(row, dict) for row in entries):
             raise ValueError("assessment progress contains a non-object event")
         document = {
@@ -1609,6 +1780,38 @@ def _claude_budget_line(usd: float) -> str:
     return f"Model budget limit: USD {usd:g}{unit}"
 
 
+MAX_REQUIREMENTS_SOURCES = 8
+
+
+def requirements_sources(values: list[str] | None) -> list[str]:
+    """The ``--requirements`` sources in the order given; refuse a combination the engine cannot read.
+
+    A bare ``--requirements`` selects the configured source and stands alone.
+    """
+    sources = list(values or [])
+    if len(sources) > 1 and "" in sources:
+        raise ValueError("--requirements without a source selects the configured catalog and cannot be combined")
+    if len(sources) > MAX_REQUIREMENTS_SOURCES:
+        raise ValueError(f"--requirements accepts at most {MAX_REQUIREMENTS_SOURCES} catalogs, not {len(sources)}")
+    return sources
+
+
+def check_catalog_files(sources: list[str], *, urls: bool) -> None:
+    """Name a catalog file that cannot be read before the run starts; the loader checks it again."""
+    for source in sources:
+        if not source:
+            continue
+        if re.match(r"^https?://", source, re.IGNORECASE):
+            if urls:
+                continue
+            raise ValueError(f"--requirements {source}: this command reads local catalog files only")
+        local = source[7:] if source.lower().startswith("file://") else source
+        path = Path(local).expanduser()
+        if not path.is_file() or not os.access(path, os.R_OK):
+            reason = "is not a file" if path.exists() else "does not exist"
+            raise ValueError(f"--requirements {source}: the catalog {reason} or cannot be read")
+
+
 def _audit(ns: argparse.Namespace) -> int:
     _engine_imports()
     from runtime.analyst_host import HostCancelled, TransportError
@@ -1617,8 +1820,14 @@ def _audit(ns: argparse.Namespace) -> int:
     from appsec_analyzer.hosts import claude_preflight
     from appsec_analyzer.requirements_audit import audit_repository
 
+    if not ns.demo:
+        check_catalog_files(requirements_sources(ns.requirements), urls=False)
     claude_preflight()
-    catalog = (resource_root() / "examples/appsec-requirements-example.yaml") if ns.demo else Path(ns.requirements)
+    catalog = (
+        [resource_root() / "examples/appsec-requirements-example.yaml"]
+        if ns.demo
+        else [Path(source) for source in requirements_sources(ns.requirements)]
+    )
     print(
         "Requirements audit sends selected masked source excerpts, the file inventory and selected catalog "
         "requirements to Claude CLI. Git retrieval is separate. Provider retention is not verified.",
@@ -1715,13 +1924,12 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
         vars(ns).update(supplied)
     _use_git_token_variable(ns)
     try:
+        _use_claude_token_variable(ns)
         if ns.command is None:
-            command = organization.command if organization else "appsec-analyzer"
-            raise ValueError(
-                "name a command, for example:\n"
-                + "".join(f"  {command} {example}\n" for example in _EXAMPLES)
-                + f"All commands: {command} --help"
-            )
+            # Same layout as an unknown command: the overview first, the error last so it stays visible.
+            parser = _parser(organization=organization)
+            print(f"{parser.format_help()}\n{parser.prog}: error: no command given", file=sys.stderr)
+            return 2
         if ns.command == "assessment-entry":
             from appsec_analyzer.assessment_entry import run
 
@@ -1824,6 +2032,9 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
                     }
             print(json.dumps(document, indent=2, sort_keys=True))
             return 0
+        if ns.command == "assess" and ns.no_markdown and ns.no_html:
+            # REQ-014: every run keeps a readable report.
+            raise ValueError("--no-markdown needs the HTML report; drop --no-html or --no-markdown")
         if ns.command == "assess" and ns.non_interactive and not (ns.repo and (ns.profile or ns.host)):
             raise ValueError("assess --non-interactive requires --repo and an explicit --profile (or legacy --host)")
         if ns.command == "assess" and not ns.repo:
@@ -1876,6 +2087,8 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
             )
         if ns.command == "platform-settings":
             return _platform_settings(ns)
+        if ns.command == "check-https":
+            return _check_https(ns)
         if ns.command == "repo-profile":
             _engine_imports()
             from analyzers.repo_profile import main as repo_profile

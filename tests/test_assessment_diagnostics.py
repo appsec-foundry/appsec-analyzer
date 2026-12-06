@@ -323,3 +323,21 @@ def test_replaced_log_link_cannot_write_to_another_file(tmp_path, capsys):
     log.emit("call_start")
     assert external.read_text() == "unchanged"
     assert "diagnostics disabled" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("category, named", [("cyber", True), ("unspecified", False), ("PRIVATE text\n", False)])
+def test_a_model_refusal_names_its_category_and_the_remedy_without_provider_text(category, named):
+    error = TransportError("PRIVATE_PROVIDER_TEXT", reason="model_refusal", usd=0.01, refusal_category=category)
+    fields = diagnostics.failure_fields(error)
+    assert fields["reason"] == "model_refusal"
+    assert fields["refusal_category"] == ("cyber" if named else "unspecified")
+    message = diagnostics.transport_summary(error)
+    assert message.startswith("model_refusal; the model declined the request under its usage policy")
+    assert ("category: cyber" in message) is named
+    assert "choose another model" in message and "--resume repeats the same request" in message
+    assert "PRIVATE" not in message and "check the host login" not in message
+
+
+def test_only_a_model_refusal_carries_a_refusal_category():
+    error = TransportError("x", reason="rate_limit", refusal_category="cyber")
+    assert error.refusal_category is None and "refusal_category" not in diagnostics.failure_fields(error)

@@ -217,6 +217,9 @@ def _masked_source(text: str) -> str:
     """Mask before splitting into lines so a credential cannot be cut into unchecked fragments."""
     secrets = ModelSecrets()
     secrets.learn(text)
+    if not secrets.values:
+        # Nothing to mask: the text stays as it is, and checking it again would repeat the same scan.
+        return text
     masked = secrets.text(text, source=True)
     secrets.require_clean(masked)
     return masked
@@ -550,7 +553,7 @@ class AssessmentScope:
             for content in repo.files.values():
                 secrets.learn(content.decode("utf-8"))
         # Parallel roles and correction turns share discoveries only inside this admission.
-        self._exchange_secrets.add(secrets.values)
+        self._exchange_secrets.merge(secrets)
         return self._exchange_secrets
 
     def inventory(self) -> dict:

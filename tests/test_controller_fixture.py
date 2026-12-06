@@ -548,7 +548,8 @@ def test_the_authz_pilot_investigates_each_applicable_component_once_and_puts_it
     assert {row["test_case_id"] for row in candidates} <= authz and all(row["aspect"] == "AuthZ" for row in candidates)
 
     report = (tmp_path / "pilot" / "appsec-assessment.md").read_text()
-    assert "## Verification Findings" not in report and "**Found by:** " in report
+    assert "## Verification Findings" not in report
+    assert re.search(r"(?m)^\*\*Reliability:\*\* .* · found by .*verification", report)
     # The appendix lists the item among the results that need attention, with its component and the
     # register's finding it is part of.
     attention = report.split("## Appendix: Verification Items")[1].split("### Other items")[0]

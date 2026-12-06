@@ -40,7 +40,8 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-command -v "${APPSEC_CLAUDE_EXECUTABLE:-claude}" >/dev/null 2>&1 || {
+CLAUDE_PROGRAM="${APPSEC_CLAUDE_EXECUTABLE:-claude}"
+command -v "${CLAUDE_PROGRAM%% *}" >/dev/null 2>&1 || {
     echo "ERROR: 'claude' CLI not on PATH. Install Claude Code first." >&2; exit 3; }
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/appsec-controller-live.XXXXXX")"

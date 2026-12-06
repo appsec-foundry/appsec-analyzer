@@ -222,7 +222,7 @@ class TestRenderTitleMetaFallback:
             yaml_data={"meta": {}},
         )
         out = compose._render_title(ctx)
-        assert out == "# TM\n\n_Analysis of security architecture and threats_\n"
+        assert out == "# TM\n\n_Analysis of security architecture and threats_\n\n`not tested at runtime`\n"
 
     def test_live_meta_exception_swallowed(self, tmp_path, monkeypatch):
         def _boom():

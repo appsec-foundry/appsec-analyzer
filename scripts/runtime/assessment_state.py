@@ -16,6 +16,7 @@ import re
 import secrets
 import shutil
 import stat
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -262,11 +263,21 @@ class AssessmentState:
             beating = threading.Event()
 
             def heartbeat():
+                warned = False
                 while not beating.wait(self.HEARTBEAT_SECONDS):
                     try:
                         self.checkpoint()
-                    except Exception:  # noqa: BLE001 - the run's own checkpoints report a lost lock
+                    except ExchangeError:
+                        # The run's own checkpoints report a lost lock.
                         return
+                    except Exception as error:  # noqa: BLE001 - a passing failure must not end the heartbeat
+                        # Without a heartbeat another start would take the lock as stale.
+                        if not warned:
+                            warned = True
+                            print(
+                                f"⚠ assessment heartbeat could not save progress, retrying: {type(error).__name__}",
+                                file=sys.stderr,
+                            )
 
             beat = threading.Thread(target=heartbeat, daemon=True)
             beat.start()
@@ -274,19 +285,21 @@ class AssessmentState:
                 self.checkpoint()
                 yield self
             except BaseException as error:
-                self.state["status"] = (
-                    "interrupted"
-                    if isinstance(error, (HostCancelled, KeyboardInterrupt, AssessmentPaused, BudgetExhausted))
-                    or (isinstance(error, TransportError) and error.reason in SHARED_FAILURES)
-                    else "failed"
-                )
-                self.state["stop"] = _stop_record(error)
-                self.checkpoint()
+                with self._checkpoint_lock:
+                    self.state["status"] = (
+                        "interrupted"
+                        if isinstance(error, (HostCancelled, KeyboardInterrupt, AssessmentPaused, BudgetExhausted))
+                        or (isinstance(error, TransportError) and error.reason in SHARED_FAILURES)
+                        else "failed"
+                    )
+                    self.state["stop"] = _stop_record(error)
+                    self.checkpoint()
                 raise
             else:
-                if self.state["status"] != "complete":
-                    self.state["status"] = "interrupted"
-                    self.checkpoint()
+                with self._checkpoint_lock:
+                    if self.state["status"] != "complete":
+                        self.state["status"] = "interrupted"
+                        self.checkpoint()
             finally:
                 beating.set()
                 # A heartbeat still writing would recreate the released lock, or leave
@@ -820,25 +833,30 @@ class AssessmentState:
         A run that stops before `complete` then still owns them, so a fresh
         start or --rebuild removes them instead of treating them as a user's.
         """
-        self.state["publishing"] = dict(deliverables)
-        self.checkpoint()
+        with self._checkpoint_lock:
+            self.state["publishing"] = dict(deliverables)
+            self.checkpoint()
 
     def complete(self, deliverables):
         """Record exact deliverables after the controller's existing final gates."""
         if self.budget.failed or not deliverables:
             raise ExchangeError("Assessment cannot complete without accounted, gated deliverables")
+        # Outside the checkpoint lock: the budget's lock comes first.
         self.budget.remaining_seconds()
         self.scope.verify_unchanged()
-        self.state["deliverables"] = {name: _deliverable(self.output, name) for name in deliverables}
-        self.state.pop("publishing", None)
-        # Earlier results that publication did not overwrite end with this run.
-        superseded = self.state.pop("superseded", {})
-        for name in sorted(self._unchanged(superseded) - set(self.state["deliverables"])):
-            (self.output / name).unlink()
-        self.state.pop("partial_report", None)
-        (self.directory / PARTIAL_REPORT).unlink(missing_ok=True)
-        self.state["status"] = "complete"
-        self.checkpoint()
+        deliverable_records = {name: _deliverable(self.output, name) for name in deliverables}
+        # The heartbeat saves the state from its own thread; it must never save a half-changed one.
+        with self._checkpoint_lock:
+            self.state["deliverables"] = deliverable_records
+            self.state.pop("publishing", None)
+            # Earlier results that publication did not overwrite end with this run.
+            superseded = self.state.pop("superseded", {})
+            for name in sorted(self._unchanged(superseded) - set(self.state["deliverables"])):
+                (self.output / name).unlink()
+            self.state.pop("partial_report", None)
+            (self.directory / PARTIAL_REPORT).unlink(missing_ok=True)
+            self.state["status"] = "complete"
+            self.checkpoint()
 
     def budget_report(self, jobs):
         """Publish a separate incomplete snapshot, never a canonical threat model.
@@ -963,8 +981,9 @@ class AssessmentState:
         path = self.directory / PARTIAL_REPORT
         atomic_write_text(path, text)
         path.chmod(0o600)
-        self.state["partial_report"] = partial
-        self.checkpoint()
+        with self._checkpoint_lock:
+            self.state["partial_report"] = partial
+            self.checkpoint()
         return path
 
 

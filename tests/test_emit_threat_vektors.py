@@ -275,3 +275,9 @@ def test_a_handler_defined_in_its_own_module_links_the_finding_there_not_the_reg
 def test_a_nested_routes_directory_counts_as_a_route_file() -> None:
     threat = {"cwe": "CWE-613", "evidence": [{"file": "apps/api/src/routes/billing.ts", "line": 9}]}
     assert etv._derive_vektor(threat, []) == "internet-user"
+
+
+def test_a_hidden_directory_handler_does_not_match_the_plain_directory():
+    surface = [{"auth_required": False, "notes": "handler: .github/scripts/hook.ts:4"}]
+    assert etv._handler_auth_required("github/scripts/hook.ts", 10, surface) is None
+    assert etv._handler_auth_required("./.github/scripts/hook.ts", 10, surface) is False

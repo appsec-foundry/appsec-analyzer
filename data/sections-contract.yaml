@@ -38,7 +38,7 @@
 # required column) are breaking changes. Bump `contract_version` and
 # record in CHANGELOG.
 
-contract_version: 5   # v5 adds the unnumbered Systemic Weaknesses chapter
+contract_version: 6   # v6 drops the Changelog section
 
 # ---------------------------------------------------------------------------
 # Document-wide settings
@@ -55,7 +55,6 @@ document:
   # "condition false".
   order:
     - infobox
-    - changelog
     - { id: quick_mode_notice, condition: "is_quick_depth" }
     - toc
     - management_summary
@@ -69,6 +68,7 @@ document:
     - { id: identified_actors, condition: "has_resolved_actors" }
     - { id: trust_boundary_catalog, condition: "has_trust_boundaries" }
     - { id: platform_security_settings, condition: "has_platform_settings" }
+    - { id: deployment_https_check, condition: "has_https_check" }
     - architecture_diagrams
     # §3 Attack Walkthroughs — conditional on `not skip_attack_walkthroughs`.
     # `--quick` sets `skip_attack_walkthroughs=true` in `.skill-config.json`
@@ -123,7 +123,7 @@ document:
     - appendix_vektor_taxonomy
 
   # Inter-section separator. Rendered between every two consecutive
-  # sections. Infobox, changelog, toc share the same separator.
+  # sections. Infobox and toc share the same separator.
   section_separator: "\n\n---\n\n"
 
   # ---------------------------------------------------------------------------
@@ -141,7 +141,6 @@ document:
       output_file: "threat-model.md"
       order:
         - infobox
-        - changelog
         - { id: quick_mode_notice, condition: "is_quick_depth" }
         - toc
         - management_summary
@@ -151,6 +150,7 @@ document:
         - { id: identified_actors, condition: "has_resolved_actors" }
         - { id: trust_boundary_catalog, condition: "has_trust_boundaries" }
         - { id: platform_security_settings, condition: "has_platform_settings" }
+        - { id: deployment_https_check, condition: "has_https_check" }
         - architecture_diagrams
         # §3 conditional on `not skip_attack_walkthroughs` — see main `order:` block.
         - { id: attack_walkthroughs, condition: "not skip_attack_walkthroughs" }
@@ -300,22 +300,7 @@ sections:
     required_fields: [name, version, repository, license]
     optional_fields: [description, homepage, author, runtime, tags]
 
-  changelog:
-    heading: "## Changelog"
-    heading_numbered: false
-    fragment_type: template
-    # `render_style` selects the template:
-    #   * "table"   (default) → one row per version, compact
-    #   * "bullets"           → legacy per-version H3 with delta bullets
-    # The choice is centralised here so the renderer does not need to know
-    # about the template layout. The composer reads `render_style` and picks
-    # the matching file; unknown values fall back to the legacy bullets.
-    render_style: table
-    template: "changelog-table.md.j2"
-    data_source: "threat-model.yaml#changelog"
-    conditional: "len(changelog) > 0"
-
-  # Quick-mode transparency banner. Rendered between Changelog and TOC
+  # Quick-mode transparency banner. Rendered between the infobox and the TOC
   # when the assessment ran at `quick` depth. Lists what is materially
   # reduced (no code examples in mitigations, max 2 threats per STRIDE
   # category, max 3 components, no QA, no architect review, no per-finding
@@ -540,7 +525,7 @@ sections:
     #   D-SVG = Figure 2 PRIMARY form: a portable hand-built SVG image
     #           (`renderers/figure2_svg.py`) — file exists + glyph parity via `data-glyphs`;
     #           version 2 also validates scenario data, visible references and geometry
-    #   T     = Top Threats table below Figure 2 (glyph parity, links)
+    #   T     = Top Threats table, opening the section before the figures (glyph parity, links)
     #   D/E/C/F/G = Figure 2 FALLBACK form only (inline ELK Mermaid heatmap,
     #           used when the SVG builder yields nothing). 2026-07: Figure 2
     #           moved from inline ELK Mermaid to a portable SVG because common
@@ -583,8 +568,8 @@ sections:
       - { id: F3, rule: "IMPACT column has 1–5 cards: 1 column header (HDR_I) + 1–4 business-impact cards" }
       - { id: G1, rule: "each attack glyph appears at most once on attack-arrow labels" }
       - { id: G2, rule: "glyph order on attack arrows is ① ② … without gaps" }
-      # T — Top Threats table below the diagram (replaced the legacy bullet list).
-      - { id: T1, rule: "the Top Threats table header `| # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |` is present below the diagram" }
+      # T — Top Threats table, before the figures (replaced the legacy bullet list).
+      - { id: T1, rule: "the Top Threats table header `| # | Threat | Risk and impact | Findings | Primary measures |` is present in the section" }
       - { id: T2, rule: "diagram ↔ table glyph parity: every heatmap attack-arrow glyph appears exactly once as a Top Threats table-row `#` glyph, and vice-versa (emitted as `T2/G3`)" }
       - { id: T3, rule: "the Top Threats table links findings into §8 via `<a href=\"#f-nnn\">`" }
 
@@ -691,6 +676,14 @@ sections:
     # REQ-038: settings of the hosting platform per selected repository, read at check time. Present only
     # when the model carries `meta.platform_security_settings`; older models render no such section. A
     # local repository shows a skipped line instead of a result.
+
+  deployment_https_check:
+    heading: "### HTTPS Check of the Deployment"
+    heading_numbered: false
+    fragment_type: computed
+    # REQ-053: one anonymous HTTPS request to the --base-url of an assessment run.
+    # Present only when the model carries `meta.deployment.https_check`; older models and runs without
+    # the option render no such section. It describes the deployment, not a commit or one repository.
 
   architecture_diagrams:
     heading: "## 2. Architecture Diagrams"

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import sys
 import tempfile
 import textwrap
@@ -208,7 +207,7 @@ def run(ns, *, api_profile=None, runtime=None):
                 "CLI version checked only; authentication, model access, quota, and live assessment quality remain unverified."
             )
         else:
-            _say(ns, "Local CLI", "login or credential configuration checked", status="ok")
+            _say(ns, "Local CLI", "login or credentials configured", status="ok")
             result["limitations"].append(
                 "Local CLI login or credential configuration checked; server authentication, model access and quota remain unverified."
             )
@@ -227,7 +226,7 @@ def run(ns, *, api_profile=None, runtime=None):
                 limitation = (
                     "not tested; no model call before the assessment"
                     if getattr(ns, "command", "preflight") == "preflight"
-                    else "not tested yet; the first model call in Reconnaissance checks it"
+                    else "not tested yet; checked by the first model call"
                 )
             else:
                 limitation += " No model call made."
@@ -237,7 +236,7 @@ def run(ns, *, api_profile=None, runtime=None):
 
 
 def _test_model(ns, *, api_profile, runtime):
-    from runtime.analyst_host import TransportError
+    from runtime.analyst_host import HostCancelled, HostTimeout, TransportError
 
     host = ns.run_profile["adapter"]
     settings = ns.run_profile["models"]["stride_analyzer"]
@@ -261,6 +260,13 @@ def _test_model(ns, *, api_profile, runtime):
         raise ValueError(
             f"Preflight generation test failed ({_reason(exc)}); check credentials, model access and limits"
         ) from None
+    except HostTimeout:
+        raise ValueError(
+            "Preflight generation test reached its time limit without an answer; "
+            "check the connection and provider status, then retry"
+        ) from None
+    except HostCancelled:
+        raise ValueError("Preflight generation test was cancelled before an answer arrived") from None
     if not _valid(reply):
         raise ValueError("Preflight generation test returned an invalid response")
     _say(ns, "Model test", "primary model generation passed", status="ok")
@@ -268,7 +274,7 @@ def _test_model(ns, *, api_profile, runtime):
 
 def _exchange(ns, settings, model, ceiling, runtime, *, api):
     """One synthetic exchange from a private temporary directory outside every source."""
-    from runtime.analyst_host import ClaudeCliTransport
+    from runtime.analyst_host import ClaudeCliTransport, claude_command
     from runtime.model_secrets import ModelSecrets
 
     from appsec_analyzer.profiles import reject_source_paths
@@ -297,7 +303,7 @@ def _exchange(ns, settings, model, ceiling, runtime, *, api):
                 Path(work) / "work",
                 model=model,
                 max_budget_usd=math.floor(ceiling) + math.floor((ceiling % 1) * 100) / 100,
-                executable=os.environ.get("APPSEC_CLAUDE_EXECUTABLE") or "claude",
+                executable=claude_command(),
                 effort=settings.get("reasoning_effort"),
             )
         return ModelSecrets.configured(getattr(ns, "platform_token_env", None)).invoke(

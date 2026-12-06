@@ -13,6 +13,7 @@ All tests pin CURRENT behavior. No producer edits.
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 import re
@@ -794,6 +795,12 @@ class TestRenderAppendixRunStatistics:
     def test_the_code_row_describes_each_selected_checkout(self, sources, expected):
         assert compose._examined_code({"source_repositories": sources}) == expected
 
+    @pytest.mark.parametrize("branch", ["unknown", "HEAD"])
+    def test_a_checkout_without_a_branch_shows_only_its_commit(self, branch):
+        # A Git URL is cloned without a branch; the commit alone names the examined code.
+        meta = {"source_repositories": [{"label": "api", "head": "1234567890ab"}], "git": {"branch": branch}}
+        assert compose._examined_code(meta) == "`123456789`"
+
     def test_a_run_without_recorded_code_has_no_code_row(self, tmp_path):
         assert "| Code |" not in compose._render_appendix_run_statistics(_bare_ctx(tmp_path, {"meta": {}}), None, {})
 
@@ -1049,8 +1056,9 @@ class TestRenderMitigationRegisterBranches:
         data["threats"][0]["evidence"] = [{"file": "routes/login.ts", "line": 34}]
         _write_yaml(out, data)
         rendered, _ = compose.render(CONTRACT, out)
-        assert "**How:**" in rendered
-        assert "**Verification:**" in rendered
+        # Since REQ-012 the guidance stands on the finding cards.
+        assert "1. Generate a parameterised query" in rendered
+        assert "**Check:** Run sqlmap and confirm no injectable params" in rendered
         assert "Example implementation in `" in rendered
 
     def test_multiple_cwes_keep_authored_checks_without_inventing_code(self, tmp_path):
@@ -1075,12 +1083,12 @@ class TestRenderMitigationRegisterBranches:
                 threat["remediation"].pop("code_example", None)
         _write_yaml(out, data)
         rendered, _ = compose.render(CONTRACT, out)
-        assert "Prevents CWEs" in rendered
-        card = rendered.split("#### M-001", 1)[1].split("\n#### ", 1)[0]
-        assert "CWE-89" in card and "CWE-79" in card
-        assert "Run sqlmap and a stored-XSS probe; both must fail." in card
-        assert "Additional example implementation" not in card and "_Generic CWE-" not in card
-        assert "```" not in card
+        # Since REQ-012 the fix stands once, on the first card it applies to.
+        fix = rendered.split('<a id="m-001"></a>', 1)[1].split("**Classification:**", 1)[0]
+        assert "Run sqlmap and a stored-XSS probe; both must fail." in fix
+        assert rendered.count("Run sqlmap and a stored-XSS probe; both must fail.") == 1
+        assert "Additional example implementation" not in fix and "_Generic CWE-" not in fix
+        assert "```" not in fix
 
     def test_operational_strengths_all_demoted_empty_banner(self, tmp_path):
         out = _prepare_output_dir(tmp_path)
@@ -1169,6 +1177,68 @@ class TestRenderThreatCardEvidenceSnippet:
         # Plain caption: `//` is not a comment in Python, YAML or shell.
         assert lines[0] == "src/api/orders.py"
         assert "→ 3 │ user = find(req.body.UserId)" in lines
+
+    @pytest.mark.parametrize(
+        ("risk", "cwe"),
+        [("Medium", "CWE-89"), ("Low", "CWE-89"), ("High", "CWE-352"), ("High", "CWE-200")],
+    )
+    def test_every_severity_and_weakness_class_shows_its_lines(self, tmp_path, risk, cwe):
+        # REQ-012: affected lines at every severity, including weakness classes
+        # that used to be skipped as configuration or absence findings.
+        block = self._render_snippet_block(
+            tmp_path, "a\nb\napp.post('/x', handler)\nd\n", "server.js", 3, risk=risk, cwe=cwe
+        )
+        assert "→ 3 │ app.post('/x', handler)" in block.splitlines()
+
+    def test_a_finding_at_many_locations_shows_three_excerpts_and_lists_all(self, tmp_path):
+        out = _prepare_output_dir(tmp_path)
+        repo = tmp_path / "repo"
+        (repo / "routes").mkdir(parents=True)
+        for i in range(1, 6):
+            (repo / "routes" / f"r{i}.ts").write_text(f"one\nsink{i}(req.query.q)\nthree\n")
+        (out / ".skill-config.json").write_text(json.dumps({"repo_root": str(repo)}))
+        data = _load_fixture_yaml(out)
+        data["threats"][0].update(
+            {
+                "cwe": "CWE-89",
+                "evidence": {"file": "routes/r1.ts", "line": 2},
+                "instances": [{"file": f"routes/r{i}.ts", "line": 2, "severity": "Critical"} for i in range(1, 6)],
+            }
+        )
+        _write_yaml(out, data)
+        rendered, _ = compose.render(CONTRACT, out)
+        excerpts = [b for b in re.findall(r"```[a-z]*\n(.*?)\n```", rendered, re.S) if "│" in b and "sink" in b]
+        assert [b.splitlines()[0] for b in excerpts] == ["routes/r1.ts", "routes/r2.ts", "routes/r3.ts"]
+        assert "Instances (5):" in rendered and "`routes/r5.ts`: 2" in rendered
+
+    @pytest.mark.parametrize("risk", ["Low", "High"])
+    def test_a_hard_coded_key_in_the_shown_lines_is_masked(self, tmp_path, risk):
+        # CWE-321 used to show no lines; now its lines rely on report-wide masking.
+        key_body = base64.b64encode(bytes(range(256)) * 2).decode()
+        source = f"a\nconst privateKey = '-----BEGIN RSA PRIVATE KEY-----\\r\\n{key_body}\\r\\n-----END RSA PRIVATE KEY-----'\nc\n"
+        out = _prepare_output_dir(tmp_path)
+        repo = tmp_path / "repo"
+        (repo / "lib").mkdir(parents=True)
+        (repo / "lib" / "keys.ts").write_text(source)
+        (out / ".skill-config.json").write_text(json.dumps({"repo_root": str(repo)}))
+        data = _load_fixture_yaml(out)
+        data["threats"][0].update({"cwe": "CWE-321", "risk": risk, "evidence": {"file": "lib/keys.ts", "line": 2}})
+        _write_yaml(out, data)
+        rendered, _ = compose.render(CONTRACT, out)
+        assert "const privateKey" in rendered
+        assert key_body[:40] not in rendered
+
+    def test_a_location_outside_the_repository_shows_no_lines(self, tmp_path):
+        (tmp_path / "secret.txt").write_text("one\ntop secret\nthree\n")
+        out = _prepare_output_dir(tmp_path)
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (out / ".skill-config.json").write_text(json.dumps({"repo_root": str(repo)}))
+        data = _load_fixture_yaml(out)
+        data["threats"][0].update({"cwe": "CWE-89", "evidence": {"file": "../secret.txt", "line": 2}, "risk": "Medium"})
+        _write_yaml(out, data)
+        rendered, _ = compose.render(CONTRACT, out)
+        assert "top secret" not in rendered
 
     def test_evidence_as_list_shape(self, tmp_path):
         out = _prepare_output_dir(tmp_path)

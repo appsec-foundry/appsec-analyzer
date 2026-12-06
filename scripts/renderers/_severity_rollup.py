@@ -232,15 +232,47 @@ def _tallied_threats(yaml_data: dict) -> list[tuple[dict, str]]:
     return rows
 
 
-def finding_confirmation(yaml_data: dict) -> tuple[int, int]:
-    """``(confirmed, findings)`` over exactly the findings the Risk distribution counts.
+_PLACEHOLDER_SOURCES = frozenset({"coverage-gap", "architectural-anti-pattern"})
 
-    The Management-Summary evidence line reads "X of N findings confirmed", so
-    both numbers must range over one set: design-risk weaknesses are not
-    findings and stay out of N, and confirmation is the shared finding-state
-    authority (decision FE-21), never the stored ``evidence_tier``.
+
+def _register_tallied(yaml_data: dict) -> list[tuple[dict, str]]:
+    """The §8 register findings with their tally key, in yaml order."""
+    rows = []
+    for t in register_threats(yaml_data):
+        # Coverage-gap and anti-pattern placeholders get no card in §8.
+        if (t.get("source") or "").strip() in _PLACEHOLDER_SOURCES:
+            continue
+        sev = (t.get("risk") or t.get("severity") or "").strip().lower()
+        if sev in ("informational", "information"):
+            sev = "info"
+        if sev in DISTRIBUTION_KEYS:
+            rows.append((t, sev))
+    return rows
+
+
+def register_counts(yaml_data: dict) -> dict[str, int]:
+    """Severity tally of the findings the §8 register lists, one per card.
+
+    The verdict's Findings line counts these. The Risks line beside it is
+    :func:`risk_distribution_counts`.
     """
-    rows = [t for t, _ in _tallied_threats(yaml_data)]
+    counts = {k: 0 for k in DISTRIBUTION_KEYS}
+    for _threat, key in _register_tallied(yaml_data):
+        counts[key] += 1
+    return counts
+
+
+def finding_confirmation(yaml_data: dict) -> tuple[int, int]:
+    """``(confirmed, findings)`` over the findings the verdict's Findings line counts.
+
+    The verdict reads "Confirmed in code: X of N findings" beside that tally,
+    so N is its total (:func:`register_counts`). Practice sites folded under
+    their weakness count as findings the evidence review did not confirm on
+    their own; design-level sources are never confirmed in code. Confirmation
+    is the shared finding-state authority (decision FE-21), never the stored
+    ``evidence_tier``.
+    """
+    rows = [t for t, _ in _register_tallied(yaml_data)]
     confirmed = sum(
         1
         for t in rows

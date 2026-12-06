@@ -579,20 +579,20 @@ def _state(result, check_id):
 @pytest.mark.parametrize(
     ("states", "access", "symbol", "text"),
     [
-        (["set", "set"], "token", "✓", "o/r: 2 set, 0 not set, 0 not checkable"),
+        (["set", "set"], "token", "✓", "o/r: 2 set"),
         (
             ["set", "not set"],
             "token",
             "⚠",
-            "o/r: 1 set, 1 not set (Force pushes blocked on the default branch), 0 not checkable",
+            "o/r: 1 set, 1 not set (Force pushes blocked on the default branch)",
         ),
         (
             ["set", "not checkable"],
             "anonymous",
             "·",
-            "o/r: 1 set, 0 not set, 1 not checkable (1 needs a read-only token)",
+            "o/r: 1 set, 1 not checkable without a read-only token",
         ),
-        (["set", "not checkable"], "token", "·", "o/r: 1 set, 0 not set, 1 not checkable"),
+        (["set", "not checkable"], "token", "·", "o/r: 1 set, 1 not checkable"),
     ],
 )
 def test_a_checked_repository_is_one_start_check_with_its_counts(states, access, symbol, text):

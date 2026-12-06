@@ -575,7 +575,7 @@ def _colw_cell_text(cell_html: str) -> int:
 
 # Tables that stay Markdown, because QA reads their rows, but need set column shares: by content alone,
 # Risk & Impact and Fix got so narrow in the threat overview that words broke apart at 800 px.
-_SET_COLUMN_SHARES = {("#", "Threat Description"): (5, 31, 24, 17, 23)}
+_SET_COLUMN_SHARES = {("#", "Threat"): (5, 19, 20, 26, 30)}
 
 
 def _inject_table_colgroups(html: str) -> str:
@@ -638,7 +638,7 @@ _TITLE_BLOCK_RE = re.compile(
 
 # The cover region: from the first body <h1> up to (but not including) the
 # first <h2>. That span is the report's title + generator line + metadata
-# blockquote — everything before the first real section (Changelog / TOC).
+# blockquote — everything before the first real section (the TOC).
 # Group 1 becomes the cover; group 2 (the <h2>) is re-emitted after it.
 _COVER_REGION_RE = re.compile(
     r"(<h1\b.*?)(<h2\b)",

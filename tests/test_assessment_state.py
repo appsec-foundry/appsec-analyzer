@@ -1578,10 +1578,7 @@ def test_a_run_with_nothing_to_reuse_starts_without_a_question(scope):
     # The waiting "3" answers nothing, so it cannot start a rebuild.
     choice, shown = _restart_choice(scope, ["3\n"])
     assert choice is None
-    assert shown == (
-        f"The unfinished assessment in {scope.output} left nothing to reuse, so a new run starts. "
-        "Interrupted: wait for provider capacity.\n"
-    )
+    assert shown == ""
 
 
 def test_a_run_without_accepted_steps_but_with_history_asks_without_promising_reuse(scope):
@@ -1622,6 +1619,59 @@ def test_held_lock_heartbeats_on_its_own_clock(scope, monkeypatch):
         assert acquire_lock._parse_lock(state.lock)[1] > 1
         assert acquire_lock._read_stale_after(state.lock) == AssessmentState.STALE_AFTER_SECONDS
     assert not state.lock.exists()
+
+
+def test_a_passing_heartbeat_failure_is_reported_once_and_the_heartbeat_goes_on(scope, monkeypatch, capsys):
+    """A heartbeat that silently ended let another start take the live run's lock as stale."""
+    monkeypatch.setattr(AssessmentState, "HEARTBEAT_SECONDS", 0.05)
+    real = acquire_lock._write_lock
+    failures = {"left": 3}
+
+    def flaky(*args, **kwargs):
+        if threading.current_thread() is not threading.main_thread() and failures["left"]:
+            failures["left"] -= 1
+            raise OSError("disk briefly unavailable")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(acquire_lock, "_write_lock", flaky)
+    state = lifecycle(scope)
+    with state.hold():
+        acquire_lock._write_lock(state.lock, os.getpid(), 1, state.state["run_id"])
+        deadline = time.monotonic() + 5
+        while acquire_lock._parse_lock(state.lock)[1] == 1 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert failures["left"] == 0
+        assert acquire_lock._parse_lock(state.lock)[1] > 1
+    warnings = [line for line in capsys.readouterr().err.splitlines() if "heartbeat" in line]
+    assert warnings == ["⚠ assessment heartbeat could not save progress, retrying: OSError"]
+
+
+def test_a_heartbeat_never_saves_a_half_completed_state(scope, monkeypatch):
+    """Completion changes several fields; the heartbeat thread must see all of them or none."""
+    monkeypatch.setattr(AssessmentState, "HEARTBEAT_SECONDS", 0.01)
+    from runtime import assessment_state as module
+
+    seen = []
+    original = module.atomic_write_json
+
+    def record(path, value, *args, **kwargs):
+        if value.get("status") == "complete" or value.get("deliverables"):
+            seen.append((value.get("status"), bool(value.get("deliverables"))))
+        return original(path, value, *args, **kwargs)
+
+    monkeypatch.setattr(module, "atomic_write_json", record)
+    state = lifecycle(scope)
+    with state.hold():
+        (scope.output / "threat-model.md").write_text("report\n")
+        unchanged = state._unchanged
+
+        def slow_unchanged(*args, **kwargs):
+            time.sleep(0.1)  # heartbeats are due meanwhile
+            return unchanged(*args, **kwargs)
+
+        monkeypatch.setattr(state, "_unchanged", slow_unchanged)
+        state.complete(["threat-model.md"])
+    assert seen and all(entry == ("complete", True) for entry in seen)
 
 
 def test_a_heartbeat_still_writing_finishes_before_the_lock_is_released(scope, monkeypatch):

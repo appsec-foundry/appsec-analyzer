@@ -19,13 +19,13 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from runtime.analyst_host import ClaudeCliTransport  # noqa: E402
+from runtime.analyst_host import ClaudeCliTransport, claude_command  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("APPSEC_LIVE_HOST") != "1", reason="live host check; set APPSEC_LIVE_HOST=1 to run"
 )
 
-EXECUTABLE = os.environ.get("APPSEC_CLAUDE_EXECUTABLE") or "claude"
+COMMAND = claude_command()
 PROMPT = "Reply with the single word ok."
 
 
@@ -53,12 +53,12 @@ def _run(argv: list[str], cwd: Path, env: dict[str, str] | None = None) -> str:
 
 
 def test_isolated_host_ignores_configuration_that_a_plain_host_loads(tmp_path):
-    if shutil.which(EXECUTABLE) is None:
-        pytest.fail(f"host executable not found: {EXECUTABLE}")
+    if shutil.which(COMMAND[0]) is None:
+        pytest.fail(f"host executable not found: {COMMAND[0]}")
     checkout, marker, canary = _hostile_checkout(tmp_path)
 
     # Negative control: the same host without isolation loads the checkout's configuration.
-    control = [EXECUTABLE, "-p", "--model", "haiku", "--no-session-persistence", "--output-format", "json"]
+    control = [*COMMAND, "-p", "--model", "haiku", "--no-session-persistence", "--output-format", "json"]
     control += ["--max-budget-usd", "0.20"]
     output = _run(control, checkout)
     assert canary in output or marker.exists(), (
@@ -67,7 +67,7 @@ def test_isolated_host_ignores_configuration_that_a_plain_host_loads(tmp_path):
     marker.unlink(missing_ok=True)
 
     # The controller's transport, started in the checkout itself as the worst case.
-    transport = ClaudeCliTransport(checkout, model="haiku", max_budget_usd=0.20, executable=EXECUTABLE)
+    transport = ClaudeCliTransport(checkout, model="haiku", max_budget_usd=0.20, executable=COMMAND)
     schema = {
         "type": "object",
         "properties": {"answer": {"type": "string"}},

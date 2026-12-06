@@ -12,7 +12,7 @@ it IS the session model.
 | Agent              | Quick     | Standard      | Thorough  |
 |--------------------|-----------|---------------|-----------|
 | context-resolver   | Haiku     | Haiku         | Haiku     |
-| recon-scanner      | Haiku     | Haiku         | Haiku     |
+| recon-scanner      | Sonnet 5.5| Sonnet 5.5    | Sonnet 5.5|
 | qa-routine         | Haiku     | Haiku         | Sonnet 5.5|
 | qa-content         | Sonnet 5.5| Sonnet 5.5    | Sonnet 5.5|
 | config-scanner     | Haiku     | Haiku         | Haiku     |
@@ -20,8 +20,10 @@ it IS the session model.
 | renderer           | Sonnet 5.5| Sonnet 5.5    | Sonnet 5.5|
 | abuse-verifier     | Sonnet 5.5| Sonnet 5.5    | Sonnet 5.5|
 
-Default tier (sonnet / opus-cheap / opus) routes the three pure-extraction
-agents (context-resolver, recon-scanner, config-scanner) to Haiku as well.
+Default tier (sonnet / opus-cheap / opus) routes the two pure-extraction
+agents (context-resolver, config-scanner) to Haiku as well. Recon discovers
+components and interfaces on Sonnet 5.5 at every depth and tier
+(docs/model-selection.md).
 The Sonnet 5.5 pin is skipped for the explicit `sonnet` tier
 (`--reasoning-model sonnet`), which keeps the alias so the user gets latest
 Sonnet. Override per-agent via env var: APPSEC_<AGENT>_MODEL.
@@ -61,25 +63,25 @@ SONNET5 = "claude-sonnet-5-5"
 @pytest.mark.parametrize(
     "depth,agent,expected",
     [
-        # Quick — pure-extraction agents on Haiku; qa_content pinned to 5.5;
+        # Quick — pure-extraction agents on Haiku, recon and qa_content pinned to 5.5;
         # orchestrator stays the alias (= host session).
         ("quick", "context_resolver", HAIKU),
-        ("quick", "recon_scanner", HAIKU),
+        ("quick", "recon_scanner", SONNET5),
         ("quick", "qa_routine", HAIKU),
         ("quick", "qa_content", SONNET5),
         ("quick", "config_scanner", HAIKU),
         ("quick", "orchestrator", SONNET),
         # Standard — qa_content pinned to 5.5 (mechanical/contract stage).
         ("standard", "context_resolver", HAIKU),
-        ("standard", "recon_scanner", HAIKU),
+        ("standard", "recon_scanner", SONNET5),
         ("standard", "qa_routine", HAIKU),
         ("standard", "qa_content", SONNET5),
         ("standard", "config_scanner", HAIKU),
         ("standard", "orchestrator", SONNET),
-        # Thorough — qa_routine + qa_content pinned to 5.5; extraction trio Haiku;
+        # Thorough — qa_routine + qa_content pinned to 5.5; extraction pair Haiku;
         # orchestrator stays the alias.
         ("thorough", "context_resolver", HAIKU),
-        ("thorough", "recon_scanner", HAIKU),
+        ("thorough", "recon_scanner", SONNET5),
         ("thorough", "qa_routine", SONNET5),
         ("thorough", "qa_content", SONNET5),
         ("thorough", "config_scanner", HAIKU),
@@ -103,14 +105,14 @@ def test_haiku_economy_routing(depth, agent, expected):
 @pytest.mark.parametrize("depth", ["quick", "standard", "thorough"])
 def test_default_tier_extraction_agents_on_haiku(tier, depth):
     """sonnet/opus-cheap/opus tiers route pure-extraction agents
-    (context-resolver, recon-scanner, config-scanner) to Haiku — the
-    workload is deterministic so the reasoning tier is irrelevant.
-    The remaining agents follow the tier's quality floor."""
+    (context-resolver, config-scanner) to Haiku — the workload is
+    deterministic so the reasoning tier is irrelevant. Recon stays on
+    Sonnet 5.5; the remaining agents follow the tier's quality floor."""
     rc = _load_resolver()
     out = rc.resolve_extended_models(tier, depth)
-    # Pure-extraction → Haiku regardless of tier
+    # Pure-extraction → Haiku regardless of tier; recon → Sonnet 5.5
     assert out["context_resolver_model"] == HAIKU
-    assert out["recon_scanner_model"] == HAIKU
+    assert out["recon_scanner_model"] == SONNET5
     assert out["config_scanner_model"] == HAIKU
     # qa_routine / qa_content are mechanical/contract stages → concrete 5.5 at every
     # depth, except the explicit `sonnet` tier which keeps the alias (latest Sonnet).
@@ -162,17 +164,16 @@ def test_config_scanner_always_haiku_in_haiku_economy():
         assert out["config_scanner_model"] == HAIKU
 
 
-def test_recon_scanner_always_haiku_in_haiku_economy():
-    """28 grep categories + lookup-table verdicts (severity by ecosystem,
-    repo-visibility-conditional severity for self-hosted runners, etc.)
-    — all decision-table-driven, Haiku-suitable in every depth."""
+def test_recon_scanner_always_sonnet5_in_haiku_economy():
+    """Recon discovers runtime components and communication interfaces;
+    it stays on the pinned Sonnet even in the economy tier."""
     rc = _load_resolver()
     for depth in ("quick", "standard", "thorough"):
         out = rc.resolve_extended_models("sonnet-economy", depth)
-        assert out["recon_scanner_model"] == HAIKU
+        assert out["recon_scanner_model"] == SONNET5
 
 
-def test_extraction_trio_always_haiku_in_default_tiers():
+def test_extraction_pair_always_haiku_in_default_tiers():
     """The pure-extraction agents stay on Haiku even at the default
     sonnet/opus-cheap/opus tiers — the user's tier choice expresses
     a preference about STRIDE/triage/merger reasoning quality, not
@@ -182,7 +183,7 @@ def test_extraction_trio_always_haiku_in_default_tiers():
         for depth in ("quick", "standard", "thorough"):
             out = rc.resolve_extended_models(tier, depth)
             assert out["context_resolver_model"] == HAIKU
-            assert out["recon_scanner_model"] == HAIKU
+            assert out["recon_scanner_model"] == SONNET5
             assert out["config_scanner_model"] == HAIKU
 
 
@@ -197,7 +198,7 @@ def test_env_override_per_agent(monkeypatch):
     out = rc.resolve_extended_models("sonnet-economy", "quick")
     assert out["context_resolver_model"] == "opus"
     # Other agents still follow the routing
-    assert out["recon_scanner_model"] == HAIKU
+    assert out["recon_scanner_model"] == SONNET5
 
 
 # ---------------------------------------------------------------------------

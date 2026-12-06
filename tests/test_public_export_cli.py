@@ -23,7 +23,7 @@ def _bundle(tmp_path, *, markdown="# Saved assessment\n\nVerified findings.\n", 
     source = tmp_path / "assessment"
     files = {
         "appsec-assessment.yaml": (ROOT / "tests/fixtures/report-anatomy/quick-run/threat-model.yaml").read_bytes(),
-        "appsec-assessment.md": markdown.encode(),
+        **({"appsec-assessment.md": markdown.encode()} if markdown is not None else {}),
         **(extra or {}),
     }
     _state(source, deliverables={name: hashlib.sha256(body).hexdigest() for name, body in files.items()})
@@ -124,6 +124,18 @@ def test_yaml_export_verifies_a_large_optional_pdf(tmp_path):
         pdf.write(b"changed")
     with pytest.raises(ExportError, match="hashes"):
         export_assessment(str(source), str(tmp_path / "second"), ("yaml",))
+
+
+def test_export_of_a_result_without_markdown_keeps_yaml_formats(tmp_path):
+    """REQ-014: a result saved with --no-markdown still exports YAML formats and says why documents cannot."""
+    source = _bundle(tmp_path, markdown=None)
+    for format_ in ("markdown", "html", "pdf"):
+        with pytest.raises(ExportError, match="need the Markdown report"):
+            export_assessment(str(source), str(tmp_path / format_), (format_,))
+        assert not (tmp_path / format_).exists()
+    result = export_assessment(str(source), str(tmp_path / "sarif"), ("yaml", "sarif"))
+    assert result["export_status"] == "complete"
+    assert set(result["deliverables"]) == {"appsec-assessment.yaml", "appsec-assessment.sarif.json"}
 
 
 def test_export_preserves_existing_destination(tmp_path):
@@ -266,6 +278,24 @@ def test_current_composed_report_exports_to_html(tmp_path):
     assert (output / "appsec-assessment.html").stat().st_size > 1000
 
 
+def test_html_export_draws_diagrams_and_names_only_those_left_as_text(tmp_path):
+    """REQ-014: the HTML export draws Mermaid diagrams without the Mermaid CLI or a browser."""
+    if not shutil.which("pandoc"):
+        pytest.skip("Pandoc is not installed")
+    markdown = (
+        "# Saved assessment\n\n```mermaid\nsequenceDiagram\n    A->>B: hello\n```\n\n"
+        "```mermaid\ngantt\n    title Plan\n```\n"
+    )
+    source = _bundle(tmp_path, markdown=markdown)
+    output = tmp_path / "export"
+    public = export_assessment(str(source), str(output), ("html",))
+    html = (output / "appsec-assessment.html").read_text(encoding="utf-8")
+    assert html.count('<pre class="mermaid"') == 1 and "<script" not in html.lower()
+    assert [w for w in public["warnings"] if "Mermaid" in w] == [
+        "The HTML export shows 1 Mermaid diagram(s) as text; the built-in renderer cannot draw them."
+    ]
+
+
 def test_converter_timeout_terminates_process(tmp_path, monkeypatch):
     from appsec_analyzer import exports
 
@@ -308,3 +338,12 @@ def test_export_accepts_a_parent_writable_only_by_the_users_private_group(tmp_pa
     with pytest.raises(ExportError, match="writable by other users"):
         export_assessment(str(source), str(parent / "second"), ("yaml",))
     assert not (parent / "second").exists()
+
+
+def test_export_names_a_missing_or_empty_assessment_directory(tmp_path):
+    with pytest.raises(ExportError, match="does not exist"):
+        export_assessment(str(tmp_path / "missing"), str(tmp_path / "export-a"), ("sarif",))
+    empty = tmp_path / "empty"
+    empty.mkdir(mode=0o700)
+    with pytest.raises(ExportError, match="no assessment was found"):
+        export_assessment(str(empty), str(tmp_path / "export-b"), ("sarif",))

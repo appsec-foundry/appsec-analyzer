@@ -109,6 +109,22 @@ def test_review_runs_real_scanners_retains_signals_and_exports_both_formats(sour
     assert not (output / ".authnz-review.lock").exists()
 
 
+def test_review_starts_the_configured_claude_command(source, monkeypatch):
+    import runtime.analyst_host as analyst_host
+
+    repo, _ = source
+    host, started = SignalHost(), []
+
+    def transport(work_dir, **kwargs):
+        started.append(kwargs["executable"])
+        return host
+
+    monkeypatch.setattr(analyst_host, "ClaudeCliTransport", transport)
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", "litellm claude")
+    code, _ = review_repository(repo=str(repo), hard_budget=1)
+    assert code == 0 and started and all(command == ["litellm", "claude"] for command in started)
+
+
 def test_console_only_review_leaves_no_saved_artifacts(source):
     repo, output = source
     code, result = review_repository(repo=str(repo), host_factory=lambda ceiling: SignalHost(), hard_budget=1)

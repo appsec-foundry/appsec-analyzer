@@ -70,7 +70,9 @@ Keys that cannot read model metadata can still use this test to diagnose the pri
 
 The report covers components, data flows, trust boundaries, controls, weaknesses, abuse cases, prioritized findings, and fixes. It describes the captured source. Production behavior and business intent still need human review.
 
-The Mitigation Register lists changes by priority and links each one to its findings. Within each entry, matching instructions from the explanation and step list are combined, keeping the procedure's order and any intentional repetitions. Fix cards can inherit concrete steps, code examples and checks from their findings. Review tasks keep their own instructions and open questions. A weakness category alone does not add an example or a check. The register starts with the prioritized cards, without a separate list repeating every measure.
+Each finding card shows the affected code lines and the fix with its priority, effort, steps, and a check. A fix that several findings share stands in full on the first of their cards, and the Mitigation Register lists the fixes by priority with links to their cards. Review tasks keep their own instructions and open questions. A weakness category alone does not add an example or a check.
+
+After the findings are final, a further model step proposes a change to the vulnerable lines of each finding with a source location. The change builds on what the project already uses and, with a requirements catalog, on its requirements. The step uses the evidence-review model with one or more calls per component, reads only source of the assessed repositories with secrets masked, and adds model cost that has not been measured yet. A card shows the proposal only when its lines match the examined source and the helpers it names exist there; otherwise the card keeps the steps. Next to a proposed change, the steps without code fold away, and the card shows the check for the change. When an existing control may already prevent the finding, the card names the control and how to confirm it instead. Proposed changes are untested, so review them before you apply them.
 
 For findings that a request or other input reaches, the analysis records `verification_context` in `appsec-assessment.yaml` where the source supports it, with source-cited query construction, input processing and filter order, existing controls, prerequisites, and expected observations with control experiments. Missing facts stay explicit. If a survey, investigation or open-review response omits the context, its finding receives an empty variant list and an unresolved reason; this does not mean the finding is untestable. Each route or input variant keeps its own context, including in pentest-task exports. This helps a separate authorized runtime test; Analyzer does not contact the target, and these hypotheses do not establish exploitation or grant permission. Older assessments remain readable without it.
 
@@ -95,7 +97,7 @@ The depths change work limits and select the matching model configuration within
 
 Before analysis, the startup header shows the effective settings in three groups: Run, Scope, and Workflow & results. It covers billing, budget or call limit, depth, time, parallelism, models, and output formats. `--verbose` adds the role models and budget details. Skipped trust checks are always shown. `--quiet` hides the header, but the structured progress feed keeps the scope information.
 
-The Scope group has four rows, followed by the trust-check result. For a run with three enabled cases from one selected file, it shows:
+The Scope group has four rows, followed by the trust-check result. With `--base-url`, a fifth row after Focus names the [HTTPS check](#check-the-deployments-https-settings). For a run with three enabled cases from one selected file, it shows:
 
 ```text
 Focus: Security design, code, and configuration
@@ -106,7 +108,7 @@ Excludes: SCA/CVE scanning, comprehensive secret scanning, and runtime testing
 
 The abuse-case row counts the enabled definitions loaded at startup, before Analyzer checks whether they apply. It separates built-in, organization, and user-supplied cases and counts each file once. It says `skipped` with the reason when the run checks no abuse cases and `None loaded` when no definitions are active. Cases that a model derives later at thorough depth are not counted. Loaded definitions do not prove that business logic was checked. The result lists completed checks, unresolved cases, and omitted work separately.
 
-Weaknesses in supply chain and secret handling can still be found in source and configuration, and secret masking and result checks stay active. These checks do not replace a dependency vulnerability scan or a full secret scan of the repository and its Git history. No tests run against the application itself.
+Weaknesses in supply chain and secret handling can still be found in source and configuration, and secret masking and result checks stay active. These checks do not replace a dependency vulnerability scan or a full secret scan of the repository and its Git history. Apart from the one request of the HTTPS check with `--base-url`, no tests run against the application itself.
 
 Use `standard` as a starting point, also for business logic analysis. `thorough` can find additional problems, but more expensive early analysis can leave less budget for verification and for combining related findings. More findings or abuse cases do not by themselves mean better coverage. See [the measured depth comparison](model-selection.md#choosing-a-depth) for costs and limits, and check the run summary for skipped model work.
 
@@ -128,6 +130,16 @@ A directory counts as without Git when it lies in no Git repository and has no `
 - **State of the source:** The assessment covers the directory as it was at the start. Later edits do not reach the run. `--resume` continues only if the content is unchanged.
 - **Report:** The report names the source as a directory without Git and shows no commit.
 - **Limits:** The limits for checkouts apply: 20,000 files and 64 MiB of captured source.
+
+### Git URLs
+
+`assess` also accepts HTTPS and SSH Git URLs. Analyzer clones the repository and analyzes only that copy. For private repositories, see [Git repository access](configuration.md#git-repository-access).
+
+- **Result directory:** `--output` is required.
+- **What is cloned:** Only the latest commit of the default branch, without Git history. You cannot choose another branch, tag, or commit. To assess one, clone it yourself and pass the local checkout to `--repo`.
+- **Temporary copy:** The clone goes into a private temporary directory and is removed after the run. After a hard stop the clone stays. The next run with the same URL and output directory then stops and names the directory to remove.
+- **Which commit:** In the console, the `Checkout` row under `Pre-run checks` shows the cloned commit. The report names the commit and the URL.
+- **Continuing a run:** `--resume` clones the repository again. If the default branch has changed by then, the run starts over and repeats every model step. For a repository that changes often, clone it yourself and assess the local checkout, so that a paused run can continue.
 
 ### Rate limits and connection failures
 
@@ -185,11 +197,11 @@ Report writing completes the required Security Architecture section first. It th
 
 ### Output and continuation
 
-Git URLs and directories without Git require `--output`. For local Git checkouts without `--output`, results go to the private user-data directory under `appsec-analyzer/assessments`. An explicit output directory must be outside the selected checkouts and private (mode 0700). A missing directory is created that way, unless its path leads through a link or into a source checkout. The main files are `appsec-assessment.md` and `appsec-assessment.yaml`. Optional exports run after model and report validation. Missing tools are reported.
+Git URLs and directories without Git require `--output`. For local Git checkouts without `--output`, results go to the private user-data directory under `appsec-analyzer/assessments`. An explicit output directory must be outside the selected checkouts and private (mode 0700). A missing directory is created that way, unless its path leads through a link or into a source checkout. The main files are `appsec-assessment.html`, `appsec-assessment.md`, and `appsec-assessment.yaml`; the completion message names the HTML report first. The HTML report needs Pandoc. Without it, the run still completes and names the [`export`](#exports-and-compatibility) command that creates the HTML report later. `--no-html` skips the HTML report for one run. `--no-markdown` leaves out `appsec-assessment.md` and its figure files for one run; the HTML report embeds the figures. If the HTML report cannot be written, the run keeps the Markdown report and says so. `--no-markdown` cannot be combined with `--no-html`. Optional exports run after model and report validation. Missing tools are reported.
 
 Recognized tool metadata may already exist in the output directory: directories named `.git`, `.claude`, `.codex`, `.cursor`, `.vscode`, or `.idea`, and regular files named `.git`, `.gitignore`, `.gitattributes`, `.editorconfig`, `AGENTS.md`, or `CLAUDE.md`. Analyzer leaves these entries untouched and does not use their contents as analysis input. The `.git` file form supports Git worktrees. Links and entries of the wrong type do not qualify. This applies to a first run, a new scan, and `--rebuild`. Other unrelated files and edited reports still block a new scan; move the named conflicts or choose another `--output`.
 
-`--requirements` adds requirements checking to this assessment. It takes a file or an HTTPS URL with an Analyzer YAML catalog or an OSCAL catalog (see [catalog formats](security-requirements-audit-skill.md#catalog-formats)). A catalog that needs more than 32 context rows per component is refused before the first model call. It does not run the separate requirements audit. `assess` also accepts the export options `--pentest-tasks`, `--pentest-format strix`, `--pentest-target URL`, and `--slug NAME`. `--keep-runtime-files` keeps intermediate files for debugging.
+`--requirements` adds requirements checking to this assessment. It takes a file or an HTTPS URL with an Analyzer YAML catalog or an OSCAL catalog (see [catalog formats](security-requirements-audit-skill.md#catalog-formats)). A catalog that needs more than 32 context rows per component is refused before the first model call. Repeat `--requirements` to map up to eight catalogs as one set, such as guidelines and blueprints in separate files (see [several catalogs](security-requirements-audit-skill.md#several-catalogs)). It does not run the separate requirements audit. `assess` also accepts the export options `--pentest-tasks`, `--pentest-format strix`, `--pentest-target URL`, and `--slug NAME`. `--keep-runtime-files` keeps intermediate files for debugging.
 
 An interrupted run keeps its accepted steps:
 
@@ -260,9 +272,9 @@ The survey and verification work independently. Verification starts from routes 
 
 | Case | What the report shows |
 | --- | --- |
-| Verification found the weakness on the same line as a survey or scanner finding, with the same CWE or a CWE of the same weakness family, such as CWE-639 and CWE-862 for missing authorization. | One finding. Its card names the methods, such as "Found by: survey and verification", and the verification items. It keeps every location, item, and scanner rule, the severity of its most severe part, and the evidence review verdict of the survey or scanner finding. |
+| Verification found the weakness on the same line as a survey or scanner finding, with the same CWE or a CWE of the same weakness family, such as CWE-639 and CWE-862 for missing authorization. | One finding. Its card's reliability line names the methods, such as "found by survey and verification", and the verification items. It keeps every location, item, and scanner rule, the severity of its most severe part, and the evidence review verdict of the survey or scanner finding. |
 | Verification found a protecting control on the line where the survey reported a weakness with the same CWE. | The survey finding stays and is marked "Contradicted by verification". Check the code before you close it. |
-| Only verification found the weakness. | A finding of its own, with an ID, a priority, and a mitigation like any other. Its card says "Found by: verification". If no post-check confirmed it, it passes the same evidence review as a survey finding. Confirmed there, it is scored like a survey finding. Refuted there, it stays unscored and is marked "Contradicted by the evidence review" with the review's reason; check the code before you close it. If the review leaves it open, or the budget does not cover the review, it is labelled as unproven and left unscored. |
+| Only verification found the weakness. | A finding of its own, with an ID, a priority, and a mitigation like any other. Its card's reliability line says "found by verification". If no post-check confirmed it, it passes the same evidence review as a survey finding. Confirmed there, it is scored like a survey finding. Refuted there, it stays unscored and is marked "Contradicted by the evidence review" with the review's reason; check the code before you close it. If the review leaves it open, or the budget does not cover the review, it is labelled as unproven and left unscored. |
 | Only the survey found the weakness, or verification did not examine the location. | The survey finding stays unchanged. |
 
 Findings reported only by verification receive an evidence review during consolidation. It uses one or more calls per affected component, with the evidence-review model and the same source that verification used.
@@ -289,7 +301,7 @@ Verification adds model calls and sends more source to the model. Each component
 
 Before the survey, Analyzer names the components selected for verification. Before verification starts, it estimates the job costs and says whether the remaining budget covers them. Reused jobs need no new call and are left out of the estimate. Until a verification job finishes, the estimate uses the survey cost per job.
 
-Jobs that do not fit the remaining budget do not run. Their locations stay undecidable, and the summary and the report mark the aspect incomplete. Progress separates Scanners, Survey, and Verify. It shows each component once verification finishes, with its duration unless reused, and any jobs without a result.
+Jobs that do not fit the remaining budget do not run. Their locations stay undecidable, and the summary and the report mark the aspect incomplete. Progress separates Scanners, Survey, and Verify. When a method starts, a line marked with `›` says in plain words what it does, in colour on a terminal. The evidence review's line opens the same way. Progress shows each component once verification finishes, with its duration unless reused, and any jobs without a result.
 
 ### Configure verification
 
@@ -424,6 +436,19 @@ Existing files under `docs/security/abuse-cases/` and `.appsec/abuse-cases/` rem
 
 The report shows confirmed and partially blocked attack scenarios in detail. Cases that were checked but remain inconclusive appear in a compact table with their unresolved evidence. Cases whose verification did not run appear separately under “Not verified”; an empty verifier result does not count as a completed check. Mitigated and inapplicable cases remain in the coverage overview. Proposed fixes address confirmed steps, but their effectiveness still needs validation; a review task is not a fix.
 
+## Check the deployment's HTTPS settings
+
+With `--base-url URL`, `assess` also checks the TLS settings, certificate, and security headers of the deployed application at that address, and `--expected-exposure` states who should reach it. With an `http://` address, it shows whether the deployment leads to HTTPS. The check follows the rules of the [`check-https` command](../README.md#check-https-https-settings-of-a-deployment).
+
+- It runs once per run, after the sources are admitted and before the first model call. The Scope group of the startup header names the address without its query and what the check covers. The start checks show the response, TLS version, remaining certificate days, and how many headers are weak or missing.
+- It sends one anonymous GET to the given path and follows no redirect.
+- The report shows the result in the section HTTPS Check of the Deployment under System Overview, in Markdown, HTML, and YAML (`meta.deployment`). The result describes the deployment, not a commit or one repository of a combined assessment.
+- No model sees the result. It changes no finding, severity, ranking, or score.
+- A failed check appears in the report and does not stop the assessment.
+- `--resume` reuses a completed check with the same address and expected exposure and otherwise checks once more. Re-rendering and exports use the saved result.
+
+`--pentest-target` stays a separate option for pentest exports; neither option takes the other's value.
+
 ## Review an assessment with AI
 
 Analyzer checks the launch context and the Markdown and YAML reports before opening the assistant. A report that contains a recognized secret blocks the handoff. After launch, the assistant controls its own file reads and model calls.
@@ -436,7 +461,7 @@ appsec-analyzer review /path/to/assessment --with claude
 appsec-analyzer review /path/to/assessment --with codex --preview
 ```
 
-Install and sign in to the chosen assistant first. Analyzer uses `claude` or `codex` from an absolute directory on your PATH. A saved `claude-cli` adapter defaults to Claude Code; `codex-cli` defaults to Codex. API providers, including the `codex` API profile, and older results without adapter metadata require `--with` or an interactive selection. The assistant uses its own configured model and account, independently of the assessment's role models and budget. Further usage can incur charges or consume subscription allowance, and native session-history settings apply.
+Install and sign in to the chosen assistant first. Analyzer uses `claude` or `codex` from an absolute directory on your PATH. For Claude Code, `APPSEC_CLAUDE_EXECUTABLE` sets another command, as for `assess`; see [provider access](configuration.md#provider-access). Shell aliases do not apply, because Analyzer starts the command without a shell. To send Claude Code through a gateway such as LiteLLM, you can also set the gateway's variables under `env` in `~/.claude/settings.json`. A saved `claude-cli` adapter defaults to Claude Code; `codex-cli` defaults to Codex. API providers, including the `codex` API profile, and older results without adapter metadata require `--with` or an interactive selection. The assistant uses its own configured model and account, independently of the assessment's role models and budget. Further usage can incur charges or consume subscription allowance, and native session-history settings apply.
 
 The result must be a private completed assessment with unchanged recorded artifacts, just as for export. Modified, incomplete, incompatible, linked, or secret-containing results are refused. Preview validates the result and shows the skill and context without launching an assistant; use `--with` if no coding assistant was recorded. Launch requires an interactive terminal and has a four-hour limit. Ctrl+C uses the native assistant's cancellation behavior; exit the assistant to return to Analyzer. Analyzer propagates its exit status; preparation errors return 2.
 
@@ -461,7 +486,7 @@ appsec-analyzer export --assessment /path/to/assessment \
 
 A saved assessment can contain up to 64 MiB per published file and 128 MiB across all published files, including optional exports and stamped copies. Analyzer checks these limits before publishing and when opening the result for export or review.
 
-The default formats are `markdown yaml`. Markdown, HTML and PDF require the recorded Markdown report. HTML requires Pandoc; PDF also requires WeasyPrint. Document conversion embeds only recorded local images or validated embedded SVG and rejects active markup and external image resources. Mermaid source remains a code block, with a warning; it is not rendered by this command. SARIF and pentest tasks retain the existing evidence and CWE filters, and Threat Dragon is a lossy diagram projection. Keep YAML for the complete model. Missing tools, modified inputs or failed validation cause exit 2 without a success result; success returns JSON with artifact digests and `model_calls: 0`.
+The default formats are `markdown yaml`. Markdown, HTML and PDF require the recorded Markdown report, which a run with `--no-markdown` does not keep. HTML requires Pandoc; PDF also requires WeasyPrint. Document conversion embeds only recorded local images, validated embedded SVG, and diagrams that the built-in renderer draws from shapes and encoded text; it rejects active markup and external image resources. HTML draws Mermaid diagrams with that renderer, without a browser; a diagram it cannot draw stays a code block, with a warning. PDF keeps Mermaid source as a code block, with a warning. SARIF and pentest tasks retain the existing evidence and CWE filters, and Threat Dragon is a lossy diagram projection. Keep YAML for the complete model. Missing tools, modified inputs or failed validation cause exit 2 without a success result; success returns JSON with artifact digests and `model_calls: 0`.
 
 `results` checks the hashes of already published files. The published model is `appsec-assessment.yaml`.
 

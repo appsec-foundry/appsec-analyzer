@@ -47,7 +47,7 @@ def _audit(tmp_path: Path, *extra: str, catalog: Path = CATALOG):
     _git(repo, "add", ".")
     _git(repo, "commit", "-qm", "fixture")
     output.mkdir(mode=0o700)
-    # The audit starts `claude` from PATH whatever APPSEC_CLAUDE_EXECUTABLE says; never let that be the real CLI.
+    # The audit starts APPSEC_CLAUDE_EXECUTABLE; the PATH stub also keeps a plain `claude` from being the real CLI.
     stub_dir = tmp_path / "bin"
     stub_dir.mkdir()
     stub = stub_dir / "claude"

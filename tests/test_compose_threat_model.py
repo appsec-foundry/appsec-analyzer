@@ -283,14 +283,10 @@ def test_ai_exposure_renders_in_specialized_band(tmp_path: Path) -> None:
     ms_slice = rendered.split("## Management Summary", 1)[1].split("\n## ", 1)[0]
 
     assert "### AI / LLM Exposure" in ms_slice
-    assert "Prompt Injection" in ms_slice
-    assert "LLM01" in ms_slice
+    assert '<a href="https://genai.owasp.org/llmrisk/llm01/">LLM01 Prompt Injection</a>' in ms_slice
     assert "Excessive Agency" in ms_slice
-    # The Agentic-Top-10 (ASI) id renders as a linked badge on its own finding line.
-    asi_link = "[ASI02](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/)"
-    finding_line = next(line for line in ms_slice.splitlines() if "Unguarded agent tool use" in line)
-    assert asi_link in finding_line
-    assert all(asi_link not in line for line in ms_slice.splitlines() if "Unsanitized prompt assembly" in line)
+    # Agentic (ASI) categories of single findings stay out of the table.
+    assert "ASI02" not in ms_slice
     # Ordering (2026-07-14): Verdict → Security Posture & Top Threats → Top
     # Mitigations → AI Exposure. The LLM callout now sits in the specialized-
     # surface band after the headline threat/mitigation tables, not at MS #2.
@@ -298,36 +294,61 @@ def test_ai_exposure_renders_in_specialized_band(tmp_path: Path) -> None:
     s = ms_slice.find("### Security Posture & Top Threats")
     a = ms_slice.find("### AI / LLM Exposure")
     assert v < s < a, f"ai-exposure out of order: verdict={v} posture={s} ai={a}"
-    # A linkified finding reference (T-001 normalises to the F-001 anchor).
-    assert re.search(r"\[F-00[12]\]\(#f-00[12]\)", ms_slice), (
-        f"no linkified finding in ai-exposure callout: {ms_slice[a:s]!r}"
-    )
-    # An authored `summary` replaces the generic fallback sentence — it must
-    # not render both (juice-shop 2026-07-02: two near-identical "this system
-    # embeds an LLM surface" sentences appeared back to back).
+    # A linked finding reference (T-001 normalises to the F-001 anchor).
+    assert re.search(r'<a href="#f-00[12]">F-00[12]</a>', ms_slice), f"no linked finding: {ms_slice[a:]!r}"
+    # One sentence names the AI component; a summary from the generator follows it as a note.
+    assert "the language-model integration in [C-01](#c-01)" in ms_slice
     assert frag["summary"] in ms_slice
-    assert "This system embeds an LLM / AI-agent surface" not in ms_slice
 
 
-def test_ai_exposure_no_summary_uses_generic_fallback_sentence(tmp_path: Path) -> None:
-    """When the fragment omits the optional `summary`, the generic fallback
-    intro sentence renders exactly once (no authored summary to replace it)."""
-    out = _prepare_output_dir(tmp_path)
-    frag = {
-        "ai_risks": [
-            {
-                "name": "Prompt Injection",
-                "description": "User chat input reaches the system prompt unsanitized.",
-                "findings": [{"ref": "T-001", "label": "Unsanitized prompt assembly"}],
-            },
-        ],
+def _ai_context(tmp_path: Path, risks: list[dict]):
+    ctx = _measure_context(tmp_path, {"T-001": "Medium", "T-002": "High", "T-003": "Medium", "T-004": "Medium"}, [])
+    return ctx, {"ai_risks": risks}
+
+
+def _ai_risk(llm_id: str, refs: list[str], components=(), **extra) -> dict:
+    return {
+        "owasp_llm_id": llm_id,
+        "name": f"Risk {llm_id}",
+        "description": "A description of the risk that is long enough for the schema.",
+        "affected_components": [{"id": c, "name": f"Component {c}"} for c in components],
+        "findings": [{"ref": ref, "label": f"Finding {ref}"} for ref in refs],
+        **extra,
     }
-    (out / ".fragments" / "ms-ai-exposure.json").write_text(json.dumps(frag))
 
-    rendered, _ = compose.render(CONTRACT, out)
-    ms_slice = rendered.split("## Management Summary", 1)[1].split("\n## ", 1)[0]
 
-    assert ms_slice.count("This system embeds an LLM / AI-agent surface") == 1
+def test_ai_exposure_rows_run_by_worst_finding_then_by_count(tmp_path: Path) -> None:
+    risks = [
+        _ai_risk("LLM01", ["T-001"], ["C-01"]),
+        _ai_risk("LLM10", ["T-003", "T-004"], ["C-01"]),
+        _ai_risk("LLM06", ["T-002"], ["C-01"]),
+    ]
+    ctx, data = _ai_context(tmp_path, risks)
+    intro, table = compose._ai_exposure_parts(ctx, data)
+    order = re.findall(r"(LLM\d{2}) Risk", table)
+    assert order == ["LLM06", "LLM10", "LLM01"]
+    # The meaning comes from the data file, not from the fragment's description.
+    assert "The model can trigger actions that no separate permission check limits." in table
+    assert "A description of the risk" not in table
+    assert "<th>Component</th>" not in table and "[C-01](#c-01) Component C-01" in intro
+
+
+def test_ai_exposure_adds_a_component_column_only_for_several_components(tmp_path: Path) -> None:
+    ctx, data = _ai_context(tmp_path, [_ai_risk("LLM01", ["T-001"], ["C-01"]), _ai_risk("LLM02", ["T-002"], ["C-02"])])
+    intro, table = compose._ai_exposure_parts(ctx, data)
+    assert "<th>Component</th>" in table and '<a href="#c-02">C-02</a>' in table
+    assert "integration in several components" in intro
+
+
+def test_ai_exposure_text_from_the_fragment_stays_text(tmp_path: Path) -> None:
+    risk = _ai_risk("LLM01", ["T-001"])
+    risk["name"] = "<script>x</script>"
+    risk["findings"][0]["label"] = "</td><img src=x onerror=1> [y](#z) `c`"
+    ctx, data = _ai_context(tmp_path, [risk])
+    data["summary"] = "Showing 10 of 11 <b>groups</b>."
+    intro, table = compose._ai_exposure_parts(ctx, data)
+    assert "<script>" not in table and "<img" not in table and 'href="#z"' not in table
+    assert "<b>" not in intro and "integration in this system" in intro
 
 
 def test_render_is_deterministic(tmp_path: Path) -> None:
@@ -365,7 +386,7 @@ def test_top_threats_has_five_columns(tmp_path: Path) -> None:
     rendered, _ = compose.render(CONTRACT, out)
     # Locate the merged Top Threats header row (replaced Top Findings +
     # Architecture Assessment).
-    header = "| # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |"
+    header = "| # | Threat | Risk and impact | Findings | Primary measures |"
     assert header in rendered, "Top Threats must use exactly the 5 canonical columns"
 
 
@@ -737,27 +758,37 @@ def test_the_overview_shows_all_threats_without_critical_or_high_findings(tmp_pa
     assert compose._other_threats_line(ctx) == ""
 
 
-def test_threat_findings_stand_under_their_component_worst_first() -> None:
-    """The name stands once, and a component with the worst finding leads even with fewer findings."""
+def test_threat_findings_name_critical_and_high_by_id_worst_first() -> None:
+    """One badge per severity carries its IDs, worst first, whatever order the findings come in."""
     entries = [
-        ("🟠", compose._finding_chip("F-002", "two"), "C-01", "Api"),
-        ("🟠", compose._finding_chip("F-003", "three"), "C-01", "Api"),
-        ("🔴", compose._finding_chip("F-001", "one"), "C-02", "Auth"),
+        ("🟠", compose._finding_chip("F-002", "two")),
+        ("🟠", compose._finding_chip("F-003", "three")),
+        ("🔴", compose._finding_chip("F-001", "one")),
     ]
     parts = compose._threat_findings_cell(entries).split("<br/>")
-    assert parts[0] == "→ [C-02](#c-02) Auth" and parts[1].startswith("🔴") and "F-001" in parts[1]
-    assert parts[2] == "→ [C-01](#c-01) Api" and parts[3].count("🟠") == 1
-    assert "F-002" in parts[3] and "F-003" in parts[3]
+    assert len(parts) == 2
+    assert parts[0].startswith("🔴") and "F-001" in parts[0]
+    assert parts[1].count("🟠") == 1 and "F-002" in parts[1] and "F-003" in parts[1]
 
 
-def test_medium_findings_collapse_but_critical_and_high_never_do() -> None:
-    entries = [("🟠", compose._finding_chip(f"F-{n:03d}", "t"), "C-01", "Api") for n in range(1, 5)]
-    entries += [("🟡", compose._finding_chip(f"F-{n:03d}", "t"), "C-01", "Api") for n in range(5, 8)]
+def test_threat_findings_count_lighter_findings_but_never_hide_critical_or_high() -> None:
+    """REQ-013: every Critical and High ID stays visible; Medium and Low stand as counts."""
+    entries = [("🟠", compose._finding_chip(f"F-{n:03d}", "t")) for n in range(1, 9)]
+    entries += [("🟡", compose._finding_chip(f"F-{n:03d}", "t")) for n in range(9, 12)]
+    entries += [("🟢", compose._finding_chip("F-012", "t"))]
     cell = compose._threat_findings_cell(entries)
-    visible, collapsed = cell.split("<details>")
-    assert all(f"F-{n:03d}" in visible for n in range(1, 5))
-    assert all(f"F-{n:03d}" in collapsed for n in range(5, 8))
-    assert "<summary>3 Medium</summary>" in collapsed and "→ [C-01](#c-01) Api" in collapsed
+    assert all(f"F-{n:03d}" in cell for n in range(1, 9))
+    assert all(f"F-{n:03d}" not in cell for n in range(9, 13))
+    assert "<details>" not in cell
+    assert cell.endswith(
+        '<span style="white-space:nowrap">🟡&nbsp;3&nbsp;Medium</span> '
+        '<span style="white-space:nowrap">🟢&nbsp;1&nbsp;Low</span>'
+    )
+
+
+def test_threat_findings_of_lighter_severity_only_are_a_count() -> None:
+    cell = compose._threat_findings_cell([("🟡", compose._finding_chip("F-001", "t"))])
+    assert cell == '<span style="white-space:nowrap">🟡&nbsp;1&nbsp;Medium</span>'
 
 
 def test_a_finding_title_cannot_leave_its_tooltip() -> None:
@@ -782,11 +813,12 @@ def _measure_context(tmp_path: Path, risks: dict[str, str], measures: list[dict]
 
 def test_the_weakness_register_writes_a_severity_like_the_findings_register(tmp_path: Path) -> None:
     """The coloured dot marks a severity, so its word stays plain in the list and on the card."""
-    ctx = _measure_context(tmp_path, {"T-001": "Critical"}, [], [("W-001", ["T-001"])])
+    # Two findings: a weakness with one finding stands on its card instead.
+    ctx = _measure_context(tmp_path, {"T-001": "Critical", "T-002": "High"}, [], [("W-001", ["T-001", "T-002"])])
     ctx.yaml_data["weaknesses"][0].update(severity="Critical", title="Queries are concatenated")
     ctx.severity_taxonomy = {"critical": {"emoji": "🔴"}}
     out = compose._render_systemic_weaknesses(ctx)
-    assert out.count("🔴 Critical ·") == 2 and "**Critical**" not in out
+    assert out.count("🔴 Critical ·") == 1 and "**Critical**" not in out
 
 
 def test_primary_measures_name_one_measure_per_root_cause_worst_first(tmp_path: Path) -> None:
@@ -893,9 +925,81 @@ def test_the_primary_measures_column_shows_titles_without_finding_ids(tmp_path: 
     monkeypatch.setattr(compose, "_load_attack_paths_fragment_impl", lambda *args: {"attack_paths": paths})
     compose._load_attack_paths_fragment(ctx, compose._load_attack_class_taxonomy(), ctx.yaml_data["threats"])
     rows = compose._compute_top_threats_rows(ctx)
-    assert rows[0]["measures_cell"].endswith("[M-001](#m-001)</span> — Enforce ownership")
+    assert rows[0]["measures_cell"] == '● <a href="#m-001">Enforce ownership</a>'
     assert rows[1]["measures_cell"] == "—"
     assert rows[0]["risk_cell"].startswith("🔴 Critical")
+
+
+def _overview_context(tmp_path: Path, monkeypatch):
+    """Four findings: a Critical and a High on threat ①, two Medium ones, one in two places."""
+    risks = {"T-001": "High", "T-002": "Critical", "T-003": "Medium", "T-004": "Medium"}
+    measures = [
+        {"id": "M-001", "title": "Enforce ownership", "threat_ids": ["T-001", "T-002"], "priority": "P1"},
+        {"id": "M-002", "title": "Review the export", "threat_ids": ["T-003"], "kind": "review"},
+    ]
+    ctx = _measure_context(tmp_path, risks, measures)
+    threats = {t["id"]: t for t in ctx.yaml_data["threats"]}
+    threats["T-002"]["evidence"] = {"file": "routes/order.ts", "line": 12}
+    threats["T-004"]["instances"] = [{"file": "a.ts", "line": 1}, {"file": "b.ts", "line": 2}]
+    paths = [{"class": "auth-bypass", "findings": ["T-001", "T-002"]}]
+    monkeypatch.setattr(compose, "_load_attack_paths_fragment_impl", lambda *args: {"attack_paths": paths})
+    return ctx
+
+
+def test_the_findings_overview_lists_every_card_with_its_threat_fix_and_reliability(tmp_path, monkeypatch) -> None:
+    ctx = _overview_context(tmp_path, monkeypatch)
+    cards = compose._register_card_order(compose._register_threats(ctx))
+    out = "\n".join(compose._findings_overview(ctx, cards))
+    assert out.startswith('<a id="findings-overview"></a>')
+    rows = re.findall(r"<tr>(<td.*?)</tr>", out)
+    assert [re.search(r'href="#(f-\d+)"', row).group(1) for row in rows] == ["f-002", "f-001", "f-003", "f-004"]
+    critical = rows[0]
+    assert "<code>routes/order.ts:12</code>" in critical and 'href="#path-auth-bypass">①</a>' in critical
+    assert "● P1" in critical and critical.endswith(">Low</td>")
+    assert "Check first" in rows[2] and "Multiple locations (2)" in rows[3]
+
+
+def test_the_findings_overview_keeps_critical_and_high_open_and_folds_lighter_ones(tmp_path, monkeypatch) -> None:
+    """REQ-013: Critical and High rows stay visible; Medium rows fold under their count."""
+    ctx = _overview_context(tmp_path, monkeypatch)
+    out = "\n".join(compose._findings_overview(ctx, compose._register_card_order(compose._register_threats(ctx))))
+    shown, folded = out.split("<details>")
+    assert "**🔴 Critical**" in shown and "**🟠 High**" in shown
+    assert "f-001" in shown and "f-002" in shown and "f-003" not in shown
+    assert "<summary>🟡 2 Medium findings</summary>" in folded and "f-003" in folded and "f-004" in folded
+
+
+def test_the_findings_overview_names_the_threats_of_the_top_threats_table(tmp_path, monkeypatch) -> None:
+    ctx = _overview_context(tmp_path, monkeypatch)
+    rows = compose._compute_top_threats_rows(ctx)
+    numbers = compose._top_threat_numbers(ctx)
+    assert set(numbers) == {"F-001", "F-002"}
+    assert numbers["F-001"] == [("①", "path-auth-bypass")] and "path-auth-bypass" in rows[0]["num_cell"]
+
+
+def test_a_finding_title_and_location_stay_text_in_the_findings_overview(tmp_path, monkeypatch) -> None:
+    """Titles and locations come from model or scanner output and stand inside an HTML table."""
+    ctx = _overview_context(tmp_path, monkeypatch)
+    threat = ctx.yaml_data["threats"][0]
+    threat.update(title="</td><script>x</script> [y](#z) `c`", cwe="")
+    threat["evidence"] = {"file": "a`<img src=x onerror=1>`.ts", "line": "3</code>"}
+    monkeypatch.setattr(compose, "_canonical_finding_title", lambda t: t.get("title") or "")
+    cards = compose._register_card_order(compose._register_threats(ctx))
+    out = "\n".join(compose._findings_overview(ctx, cards))
+    assert "<script>" not in out and "<img" not in out and '</code>"' not in out
+    # Two findings have a location; the one from model output cannot close its code span early.
+    assert out.count("<code>") == out.count("</code>") == 2 and "3&lt;/code&gt;</code>" in out
+    assert 'href="#z"' not in out
+
+
+def test_a_measure_title_stays_text_in_the_primary_measures_column(tmp_path: Path) -> None:
+    """Measure titles come from model output and stand inside an HTML link of a Markdown table row."""
+    title = "</a><script>x</script> | [y](#z) `c` $where"
+    ctx = _measure_context(tmp_path, {"T-001": "High"}, [{"id": "M-001", "title": title, "threat_ids": ["T-001"]}])
+    line = compose._primary_measure_line(ctx, "M-001")
+    assert line.count("<a ") == 1 and line.endswith("</a>")
+    assert "<script>" not in line and "</a><" not in line
+    assert "|" not in line and "[y](#z)" not in line and "`" not in line and "$" not in line
 
 
 def test_a_gap_filled_class_no_longer_changes_the_order(tmp_path: Path) -> None:
@@ -1361,8 +1465,9 @@ def test_evidence_check_badge_omits_refuted_candidates_and_renders_ambiguous(tmp
 
     assert "#### F-001 ·" not in rendered
     assert "~~" not in rendered
-    assert "◌ ambiguous" in rendered, "ambiguous marker missing"
-    assert "✓ verified" in rendered
+    # The review's verdict reads in the Reliability line; a verdict without prose adds no Evidence field.
+    assert "◌ ambiguous" not in rendered and "✓ verified" not in rendered
+    assert "**Reliability:** Low · not confirmed" in rendered
     # The unchecked verdict stays silent.
     assert "(evidence unchecked)" not in rendered
 
@@ -2977,35 +3082,6 @@ def test_normalize_visible_threat_ids() -> None:
     assert f("TH-01 / CWE-321") == "TH-01 / CWE-321"
 
 
-def test_changelog_finding_refs_have_no_severity_dot(tmp_path: Path) -> None:
-    """The Changelog is a historical delta log, not a severity-ranked findings
-    list — its F-NNN refs are normalised (no visible T-NNN) but carry NO
-    severity dot / priority circle (those would be inconsistent across
-    resolved vs still-present threats)."""
-    out = _prepare_output_dir(tmp_path)
-    _rewrite_changelog(
-        out,
-        [
-            {
-                "version": 2,
-                "date": "2026-04-23",
-                "mode": "incremental",
-                "baseline_sha": "cb6fb8a83458fe3c63dd03c80f46ceda0438dc1f",
-                "current_sha": "a1b2c3d4e5f67890abcdef1234567890abcdef12",
-                "changed": {"threats": ["T-002"], "notes_by_id": {"T-002": "sev up"}},
-            },
-            {"version": 1, "date": "2026-04-19", "mode": "full", "note": "Initial"},
-        ],
-    )
-    ctr = _contract_with_changelog_style(tmp_path, "bullets")
-    rendered, _ = compose.render(ctr, out)
-    section = _extract_changelog_section(rendered)
-    assert "[F-002](#f-002)" in section  # normalised to visible F-NNN
-    assert "[T-002](#t-002)" not in section  # no stale T-NNN
-    # No severity dot immediately before the changelog finding link.
-    assert "🔴 [F-002]" not in section and "🟠 [F-002]" not in section
-
-
 def _remediation_slice(rendered: str) -> str:
     return rendered.split("### Remediation Priorities", 1)[1].split("\n### ", 1)[0]
 
@@ -3299,646 +3375,48 @@ def test_unnamed_business_context_marker_appears_only_when_it_distinguishes(tmp_
 
 
 # ---------------------------------------------------------------------------
-# Changelog — per-version Added/Changed/Resolved breakdown
+# Run history stays out of the report
 # ---------------------------------------------------------------------------
 
 
-def _extract_changelog_section(md: str) -> str:
-    i = md.find("## Changelog")
-    assert i >= 0, "rendered output must contain a Changelog section"
-    j = md.find("\n## ", i + 5)
-    return md[i:j] if j > 0 else md[i:]
-
-
-def _rewrite_changelog(out: Path, entries: list[dict]) -> None:
+def test_report_shows_no_run_history_even_after_earlier_runs(tmp_path: Path) -> None:
+    """The run history stays in the YAML; the report renders no Changelog section from it."""
+    out = _prepare_output_dir(tmp_path)
     ymp = out / "threat-model.yaml"
     data = yaml.safe_load(ymp.read_text(encoding="utf-8"))
-    data["changelog"] = entries
+    data["changelog"] = [
+        {
+            "version": 2,
+            "date": "2026-05-11",
+            "mode": "full",
+            "delta_basis": "fingerprint",
+            "resolved": {"threats": [], "fingerprints": ["C-01|CWE-89|Zz removed finding marker"]},
+        },
+        {"version": 1, "date": "2026-05-10", "mode": "full", "delta_basis": "initial"},
+    ]
     ymp.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-
-
-def _contract_with_changelog_style(tmp_path: Path, style: str) -> Path:
-    """Copy the canonical contract to tmp_path and force the changelog
-    `render_style` to the given value. Use to exercise the legacy bullets
-    renderer while the default remains ``table``.
-    """
-    dst = tmp_path / "sections-contract.yaml"
-    data = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
-    data["sections"]["changelog"]["render_style"] = style
-    # Strip the explicit template so render_style is the decisive signal.
-    data["sections"]["changelog"].pop("template", None)
-    dst.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-    return dst
-
-
-def _make_history(n: int) -> list[dict]:
-    """n synthetic changelog entries, newest-first (run n .. run 1)."""
-    out = []
-    for v in range(n, 0, -1):
-        out.append(
-            {
-                "version": 1,
-                "date": f"2026-06-{v:02d}",
-                "mode": "full",
-                "assessment_depth": "quick",
-                "reasoning_model": "sonnet-economy",
-                "current_sha": f"sha{v:04d}",
-                "threat_count": 30 + v,
-                "delta_basis": "initial" if v == 1 else "count-only",
-                "note": "first full scan" if v == 1 else f"run {v}",
-                "added": {"threats": []},
-            }
-        )
-    return out
-
-
-def _changelog_data_rows(section: str) -> list[str]:
-    return [ln for ln in section.splitlines() if ln.startswith("| v") or ln.startswith("| ⋯")]
-
-
-def test_changelog_table_renders_full_history_at_or_below_threshold(tmp_path: Path) -> None:
-    """≤10 runs render every row — no collapse, no marker."""
-    out = _prepare_output_dir(tmp_path)
-    _rewrite_changelog(out, _make_history(10))
     rendered, _ = compose.render(CONTRACT, out)
-    section = _extract_changelog_section(rendered)
-    rows = _changelog_data_rows(section)
-    assert len(rows) == 10
-    assert "collapsed" not in section
-    assert "| v10 |" in section and "| v1 |" in section
+    assert "## Changelog" not in rendered
+    assert "removed finding marker" not in rendered.lower()
 
 
-def test_changelog_table_windows_long_history_keeping_first_and_last_five(tmp_path: Path) -> None:
-    """>10 runs collapse to newest 5 + the original v1 + one marker row. The
-    full history stays in the yaml; only the rendered table is windowed. The
-    first-scan row (v1) is always retained (the user's original concern)."""
+def test_title_labels_name_when_and_at_which_depth_the_assessment_ran(tmp_path: Path) -> None:
+    """The top of the report says when and how deeply the code was assessed, and that nothing ran against the application."""
     out = _prepare_output_dir(tmp_path)
-    _rewrite_changelog(out, _make_history(12))
+    ymp = out / "threat-model.yaml"
+    data = yaml.safe_load(ymp.read_text(encoding="utf-8"))
+    data.setdefault("meta", {})["assessment_depth"] = "thorough"
+    data["changelog"] = [{"version": 1, "date": "2026-12-05", "time_local": "23:22 CET", "mode": "full"}]
+    ymp.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     rendered, _ = compose.render(CONTRACT, out)
-    section = _extract_changelog_section(rendered)
-    rows = _changelog_data_rows(section)
-    # newest 5 (v12..v8) + marker + v1 = 7 rows
-    assert len(rows) == 7
-    for v in (12, 11, 10, 9, 8):
-        assert f"| v{v} |" in section
-    assert "| v1 |" in section  # first-scan row retained
-    for v in (7, 6, 5, 4, 3, 2):
-        assert f"| v{v} |" not in section  # middle collapsed
-    assert "v2–v7 (6 older runs) collapsed" in section
-    assert "full history in `threat-model.yaml`" in section
-    # Every rendered row has the columns of the header, whichever of them this history fills.
-    header = next(line for line in section.splitlines() if line.startswith("| Version"))
-    assert all(r.count("|") == header.count("|") for r in rows)
+    header = rendered.split("\n## ", 1)[0]
+    assert "`2026-12-05 23:22 CET` · `thorough depth` · `not tested at runtime`" in header
 
 
-def test_changelog_v1_initial_assessment_has_no_delta_bullets(tmp_path: Path) -> None:
-    """First-run entry (no baseline) renders heading + zero delta bullets."""
-    out = _prepare_output_dir(tmp_path)
-    ctr = _contract_with_changelog_style(tmp_path, "bullets")
-    rendered, _ = compose.render(ctr, out)
-    section = _extract_changelog_section(rendered)
-    assert "### v1 — 2026-04-19 (full — initial assessment)" in section
-    for forbidden in ("**Added:**", "**Changed:**", "**Resolved:**"):
-        assert forbidden not in section, f"v1/no-baseline must not emit {forbidden}"
-
-
-def test_changelog_incremental_renders_added_changed_resolved(tmp_path: Path) -> None:
-    """Incremental entry with deltas renders Added/Changed/Resolved bullets
-    with linkified T-IDs and inline notes/reasons. This is the invariant
-    that the console Change Summary also pins — the md must not silently
-    degrade to counts-only."""
-    out = _prepare_output_dir(tmp_path)
-    _rewrite_changelog(
-        out,
-        [
-            {
-                "version": 2,
-                "date": "2026-04-23",
-                "mode": "incremental",
-                "baseline_sha": "cb6fb8a83458fe3c63dd03c80f46ceda0438dc1f",
-                "current_sha": "a1b2c3d4e5f67890abcdef1234567890abcdef12",
-                "changed_files": 7,
-                "reanalyzed_components": ["C-01"],
-                "carried_forward_components": ["C-02"],
-                "added": {
-                    "threats": ["T-020", "T-021"],
-                    "components": [],
-                    "attack_surface": ["E-03"],
-                },
-                "changed": {
-                    "threats": ["T-002"],
-                    "notes_by_id": {"T-002": "severity High → Critical"},
-                },
-                "resolved": {
-                    "threats": ["T-010"],
-                    "reason_by_id": {"T-010": "not reproduced on full re-analysis"},
-                },
-            },
-            {
-                "version": 1,
-                "date": "2026-04-19",
-                "mode": "full",
-                "current_sha": "cb6fb8a83458fe3c63dd03c80f46ceda0438dc1f",
-                "note": "Initial assessment",
-            },
-        ],
-    )
-    ctr = _contract_with_changelog_style(tmp_path, "bullets")
-    rendered, _ = compose.render(ctr, out)
-    section = _extract_changelog_section(rendered)
-
-    # Heading carries short baseline → current SHAs.
-    assert "### v2 — 2026-04-23 (incremental, baseline `cb6fb8a` → `a1b2c3d`)" in section
-
-    # Every delta bullet present with correct plural form + T-ID anchors.
-    # Added/Changed/Resolved enumerate threats only — components and entry
-    # points live in the dedicated **Architecture** bullet for readability.
-    assert "- **Added:** 2 threats ([F-020](#f-020), [F-021](#f-021))" in section
-    assert '- **Changed:** 1 threat ([F-002](#f-002): "severity High → Critical")' in section
-    assert '- **Resolved:** 1 threat ([F-010](#f-010): "not reproduced on full re-analysis")' in section
-    assert "- **Architecture:** +1 entry point (E-03)" in section
-    assert "- **Re-analyzed:** C-01" in section
-    assert "- **Carried forward:** C-02" in section
-    assert "- **Changed files:** 7" in section
-
-    # Older v1 entry still rendered below, untouched.
-    assert "### v1 — 2026-04-19 (full — initial assessment)" in section
-    # v2 must appear above v1 (newest first).
-    assert section.index("### v2 —") < section.index("### v1 —")
-
-
-def test_changelog_added_mitigations_follow_final_ids() -> None:
-    """Stored provisional M-IDs are re-derived by title fingerprint; known IDs stay."""
-    rebind = compose._rebind_latest_added_mitigations
-    mits = [{"id": "M-101", "title": "Fix A"}, {"id": "M-102", "title": "Fix B"}]
-    prior = {"mitigation_fingerprints": ["fix a"]}
-    stale = [{"added": {"mitigations": ["M-001", "M-002"], "threats": ["T-1"]}}, prior]
-    out = rebind(stale, mits)
-    assert out[0]["added"] == {"mitigations": ["M-102"], "threats": ["T-1"]}
-    assert stale[0]["added"]["mitigations"] == ["M-001", "M-002"]  # input untouched
-    # first run: all current mitigations are new
-    assert rebind([{"added": {"mitigations": ["M-009"]}}], mits)[0]["added"]["mitigations"] == ["M-101", "M-102"]
-    # IDs that exist, or a prior without fingerprints, are not rewritten unnecessarily
-    ok = [{"added": {"mitigations": ["M-101"]}}, prior]
-    assert rebind(ok, mits) is ok
-    assert rebind([{"added": {"mitigations": ["M-009"]}}, {}], mits)[0]["added"]["mitigations"] == []
-
-
-def test_changelog_full_rebuild_with_baseline_renders_only_nonempty_bullets(tmp_path: Path) -> None:
-    """A `mode: full` rerun with a baseline omits empty delta categories —
-    e.g. if nothing new was added and nothing changed, only **Resolved**
-    renders. Guards against the `- **Added:** 0 threats ()` regression."""
-    out = _prepare_output_dir(tmp_path)
-    _rewrite_changelog(
-        out,
-        [
-            {
-                "version": 3,
-                "date": "2026-05-01",
-                "mode": "full",
-                "baseline_sha": "a1b2c3d4e5f67890abcdef1234567890abcdef12",
-                "current_sha": "b2c3d4e5f67890abcdef1234567890abcdef1234",
-                "note": "full rebuild — all components re-analyzed",
-                "reanalyzed_components": ["C-01", "C-02"],
-                "carried_forward_components": [],
-                "added": {"threats": [], "components": [], "attack_surface": []},
-                "changed": {"threats": [], "notes_by_id": {}},
-                "resolved": {"threats": ["T-020"], "reason_by_id": {"T-020": "not reproduced on full re-analysis"}},
-            },
-        ],
-    )
-    ctr = _contract_with_changelog_style(tmp_path, "bullets")
-    rendered, _ = compose.render(ctr, out)
-    section = _extract_changelog_section(rendered)
-
-    assert '- **Resolved:** 1 threat ([F-020](#f-020): "not reproduced on full re-analysis")' in section
-    # Empty delta categories must NOT render — guards against "0 threats" noise.
-    assert "**Added:**" not in section
-    assert "**Changed:**" not in section
-    # Trailing `note` bullet still rendered for the full-rebuild message.
-    # Post-2026-05 — _normalize_emdashes converts em-dashes in plain prose
-    # bullets to ASCII hyphens (heading lines, anchor-link bullets and
-    # GFM table rows are preserved). The note is a plain prose bullet, so
-    # the em-dash in the YAML input is normalised on the way out.
-    assert "- full rebuild - all components re-analyzed" in section
-
-
-def test_changelog_caps_inline_ids_at_five_with_more_suffix(tmp_path: Path) -> None:
-    """Large full-rebuild deltas must not render an unreadable single-line
-    bullet with dozens of inline T-IDs. The fragment caps inline enumeration
-    at the first 5 T-IDs and appends `, +<n> more`. The yaml still persists
-    the full list — the cap is markdown-only."""
-    out = _prepare_output_dir(tmp_path)
-    many_added = [f"T-{i:03d}" for i in range(20, 32)]  # 12 items → 7 extra
-    many_changed = [f"T-{i:03d}" for i in range(40, 48)]  # 8 items  → 3 extra
-    many_resolved = [f"T-{i:03d}" for i in range(60, 66)]  # 6 items  → 1 extra
-    _rewrite_changelog(
-        out,
-        [
-            {
-                "version": 4,
-                "date": "2026-05-02",
-                "mode": "full",
-                "baseline_sha": "a1b2c3d4e5f67890abcdef1234567890abcdef12",
-                "current_sha": "b2c3d4e5f67890abcdef1234567890abcdef1234",
-                "note": "full rebuild — all components re-analyzed",
-                "reanalyzed_components": ["C-01", "C-02"],
-                "carried_forward_components": [],
-                "added": {"threats": many_added, "components": [], "attack_surface": []},
-                "changed": {
-                    "threats": many_changed,
-                    "notes_by_id": {t: "severity High → Critical" for t in many_changed},
-                },
-                "resolved": {
-                    "threats": many_resolved,
-                    "reason_by_id": {t: "not reproduced on full re-analysis" for t in many_resolved},
-                },
-            },
-        ],
-    )
-    ctr = _contract_with_changelog_style(tmp_path, "bullets")
-    rendered, _ = compose.render(ctr, out)
-    section = _extract_changelog_section(rendered)
-
-    # Added: count reflects full list; inline enumeration shows 5 IDs + "+7 more".
-    assert "- **Added:** 12 threats (" in section
-    assert "[F-020](#f-020)" in section
-    assert "[F-024](#f-024)" in section  # 5th shown ID
-    assert "[F-025](#f-025)" not in section  # 6th ID capped out of md
-    assert "+7 more" in section
-
-    # Changed: 5 shown + "+3 more"; per-ID notes only on shown IDs.
-    assert "- **Changed:** 8 threats (" in section
-    assert '[F-040](#f-040): "severity High → Critical"' in section
-    assert '[F-044](#f-044): "severity High → Critical"' in section  # 5th
-    assert "[F-045](#f-045)" not in section
-    assert "+3 more" in section
-
-    # Resolved: 5 shown + "+1 more".
-    assert "- **Resolved:** 6 threats (" in section
-    assert "[F-064](#f-064)" in section  # 5th shown ID
-    assert "[F-065](#f-065)" not in section
-    assert "+1 more" in section
-
-
-def test_changelog_no_more_suffix_when_under_cap(tmp_path: Path) -> None:
-    """When counts are below the cap, no `+N more` suffix leaks into the md."""
-    out = _prepare_output_dir(tmp_path)
-    _rewrite_changelog(
-        out,
-        [
-            {
-                "version": 2,
-                "date": "2026-04-23",
-                "mode": "incremental",
-                "baseline_sha": "cb6fb8a83458fe3c63dd03c80f46ceda0438dc1f",
-                "current_sha": "a1b2c3d4e5f67890abcdef1234567890abcdef12",
-                "changed_files": 3,
-                "reanalyzed_components": ["C-01"],
-                "carried_forward_components": ["C-02"],
-                "added": {"threats": ["T-020", "T-021"], "components": [], "attack_surface": []},
-                "changed": {"threats": [], "notes_by_id": {}},
-                "resolved": {"threats": [], "reason_by_id": {}},
-            },
-        ],
-    )
-    ctr = _contract_with_changelog_style(tmp_path, "bullets")
-    rendered, _ = compose.render(ctr, out)
-    section = _extract_changelog_section(rendered)
-    assert "more" not in section
-
-
-def test_changelog_renders_line_stats_when_present(tmp_path: Path) -> None:
-    """When `changed_lines.insertions` + `.deletions` are populated, the
-    Changed-files bullet appends a `(+N/-M lines)` tail so reviewers see
-    code-churn magnitude at a glance. Absent → bullet reduces to file count
-    only."""
-    out = _prepare_output_dir(tmp_path)
-    _rewrite_changelog(
-        out,
-        [
-            {
-                "version": 2,
-                "date": "2026-04-23",
-                "mode": "incremental",
-                "baseline_sha": "cb6fb8a83458fe3c63dd03c80f46ceda0438dc1f",
-                "current_sha": "a1b2c3d4e5f67890abcdef1234567890abcdef12",
-                "changed_files": 12,
-                "changed_lines": {"insertions": 340, "deletions": 45},
-                "reanalyzed_components": ["C-01"],
-                "added": {"threats": ["T-020"], "components": [], "attack_surface": []},
-                "changed": {"threats": [], "notes_by_id": {}},
-                "resolved": {"threats": [], "reason_by_id": {}},
-            },
-        ],
-    )
-    ctr = _contract_with_changelog_style(tmp_path, "bullets")
-    rendered, _ = compose.render(ctr, out)
-    section = _extract_changelog_section(rendered)
-    assert "- **Changed files:** 12 (+340/-45 lines)" in section
-
-
-def test_changelog_architecture_bullet_lists_components_and_entry_points(tmp_path: Path) -> None:
-    """Added components and entry points live in a dedicated Architecture
-    bullet, separate from the Added-threats bullet. Keeps the threat view
-    uncluttered and surfaces security-relevant architecture changes."""
-    out = _prepare_output_dir(tmp_path)
-    _rewrite_changelog(
-        out,
-        [
-            {
-                "version": 3,
-                "date": "2026-05-01",
-                "mode": "full",
-                "baseline_sha": "a1b2c3d4e5f67890abcdef1234567890abcdef12",
-                "current_sha": "b2c3d4e5f67890abcdef1234567890abcdef1234",
-                "added": {
-                    "threats": ["T-030"],
-                    "components": ["C-06", "C-07"],
-                    "attack_surface": ["E-04", "E-05"],
-                },
-                "changed": {"threats": [], "notes_by_id": {}},
-                "resolved": {"threats": [], "reason_by_id": {}},
-            },
-        ],
-    )
-    ctr = _contract_with_changelog_style(tmp_path, "bullets")
-    rendered, _ = compose.render(ctr, out)
-    section = _extract_changelog_section(rendered)
-    assert "- **Added:** 1 threat ([F-030](#f-030))" in section
-    assert "- **Architecture:** +2 components (C-06, C-07), +2 entry points (E-04, E-05)" in section
-
-
-def test_changelog_truncates_overly_long_note_prose(tmp_path: Path) -> None:
-    """Guards against AI-generated run summaries leaking into the changelog.
-    The template hard-truncates any `note` > 100 chars to 98 chars + `…`.
-    The active renderer guidance forbids such prose in
-    the first place — this is the defensive backstop."""
-    out = _prepare_output_dir(tmp_path)
-    prose = (
-        "Full scan re-assessment with enhanced frontend analysis, SSRF "
-        "identified, WebSocket trust boundary TB-6 added, fragment pipeline "
-        "written for renderers/compose_threat_model.py renderer. All 28 threats and "
-        "21 mitigations carried forward."
-    )
-    _rewrite_changelog(
-        out,
-        [
-            {
-                "version": 4,
-                "date": "2026-05-02",
-                "mode": "full",
-                "baseline_sha": "a1b2c3d4e5f67890abcdef1234567890abcdef12",
-                "current_sha": "b2c3d4e5f67890abcdef1234567890abcdef1234",
-                "note": prose,
-                "added": {"threats": [], "components": [], "attack_surface": []},
-                "changed": {"threats": [], "notes_by_id": {}},
-                "resolved": {"threats": [], "reason_by_id": {}},
-            },
-        ],
-    )
-    ctr = _contract_with_changelog_style(tmp_path, "bullets")
-    rendered, _ = compose.render(ctr, out)
-    section = _extract_changelog_section(rendered)
-    assert "…" in section
-    assert prose not in section
-
-
-# ---------------------------------------------------------------------------
-# Changelog — tabular rendering (default render_style)
-# ---------------------------------------------------------------------------
-
-
-def test_a_first_run_changelog_has_no_empty_columns(tmp_path: Path) -> None:
-    """A column without a value in any run says nothing, so the form stays one table for every run count."""
-    import jinja2
-
-    template = jinja2.Environment(loader=jinja2.FileSystemLoader(compose.TEMPLATES_DIR))
-    entry = {"date": "2026-10-31", "mode": "full", "assessment_depth": "standard", "reasoning_model": "sonnet"}
-    table = template.get_template("changelog-table.md.j2").render(changelog=[{**entry, "threat_count": 119}])
-    assert "| Version | Date | Scan | Model | Δ Threats | Note |" in table
-    assert "| v1 | 2026-10-31 | full · standard | sonnet | 119 total | — |" in table
-
-
-def test_changelog_table_is_default(tmp_path: Path) -> None:
-    """Without explicit `render_style`, the changelog renders as a table."""
-    out = _prepare_output_dir(tmp_path)
-    rendered, _ = compose.render(CONTRACT, out)
-    section = _extract_changelog_section(rendered)
-    # Header row of the table: mode and depth share a column.
-    assert "| Version | Date | Scan | Model | Δ Threats | Note |" in section
-    # No per-version H3 (that is the legacy bullets style).
-    assert "### v1" not in section
-
-
-def test_changelog_table_separator_and_first_row_on_separate_lines(tmp_path: Path) -> None:
-    """The markdown separator `|---|---|…|` and the first data row must live
-    on separate lines; otherwise the row gets concatenated into the
-    separator (`|------|| v1 | …`) and the table collapses to a single
-    visual line in rendered markdown. Regression guard for the
-    `{%- for %}` whitespace-control bug that ate the trailing newline of
-    the separator."""
-    out = _prepare_output_dir(tmp_path)
-    rendered, _ = compose.render(CONTRACT, out)
-    section = _extract_changelog_section(rendered)
-    # Locate the separator line and confirm the next non-empty line is a
-    # data row starting with `| v` — not a continuation of the separator.
-    lines = section.splitlines()
-    sep_idx = next((i for i, l in enumerate(lines) if l.startswith("|---")), None)
-    assert sep_idx is not None, "separator line not found"
-    # The separator itself must not carry appended row content.
-    assert "| v" not in lines[sep_idx], f"separator line has a row concatenated to it: {lines[sep_idx]!r}"
-    # Next non-empty line after the separator must be a `| v<N> |` row.
-    nxt = next((l for l in lines[sep_idx + 1 :] if l.strip()), None)
-    assert nxt is not None and nxt.lstrip().startswith("| v"), (
-        f"expected a `| v<N> |` row after the separator, got {nxt!r}"
-    )
-
-
-def test_changelog_table_renders_one_row_per_version(tmp_path: Path) -> None:
-    out = _prepare_output_dir(tmp_path)
-    _rewrite_changelog(
-        out,
-        [
-            {
-                "version": 2,
-                "date": "2026-04-23",
-                "mode": "incremental",
-                "baseline_sha": "cb6fb8a83458fe3c63dd03c80f46ceda0438dc1f",
-                "current_sha": "a1b2c3d4e5f67890abcdef1234567890abcdef12",
-                "changed_files": 7,
-                "reanalyzed_components": ["C-01"],
-                "carried_forward_components": ["C-02"],
-                "added": {"threats": ["T-020", "T-021"], "components": [], "attack_surface": []},
-                "changed": {"threats": ["T-002"], "notes_by_id": {"T-002": "sev"}},
-                "resolved": {"threats": ["T-010"], "reason_by_id": {"T-010": "not repro"}},
-            },
-            {
-                "version": 1,
-                "date": "2026-04-19",
-                "mode": "full",
-                "current_sha": "cb6fb8a83458fe3c63dd03c80f46ceda0438dc1f",
-                "note": "Initial assessment",
-            },
-        ],
-    )
-    rendered, _ = compose.render(CONTRACT, out)
-    section = _extract_changelog_section(rendered)
-    # v2 row: delta shorthand, short SHAs, component counts.
-    # Empty cells render as ASCII hyphen — `_normalize_emdashes` applies to
-    # changelog table rows because the row carries no anchor links (anchor-
-    # link rows are excluded from normalisation; this one is not).
-    # Run numbers are POSITIONAL (newest = highest), not the entry's schema
-    # version field. The incremental row has a git baseline so it shows the
-    # +A/~C/-R delta.
-    assert "| v2 | 2026-04-23 | incremental · - | - | `cb6fb8a` → `a1b2c3d` | +2 / ~1 / -1 | 7 files | - |" in section
-    # v1 row: from-scratch full snapshot (no baseline) → honest count, not a
-    # fake "+N added"; initial marker; mode=full.
-    assert "| v1 | 2026-04-19 | full · - | - | _(initial)_ | 0 total | - | Initial assessment |" in section
-    # Newest first.
-    assert section.index("| v2 |") < section.index("| v1 |")
-
-
-def test_changelog_table_latest_run_detail_block(tmp_path: Path) -> None:
-    """Contract (F6.1): the table-style changelog renders the table AND a
-    `**Latest run (vN) — threat-level detail:**` block enumerating the
-    T-IDs of the most recent entry. Previous versions are not duplicated;
-    the reader sees only the latest run's IDs to avoid the table-only
-    `+N / ~M / -K` summary hiding the actual finding IDs.
-    """
-    out = _prepare_output_dir(tmp_path)
-    _rewrite_changelog(
-        out,
-        [
-            {
-                "version": 3,
-                "date": "2026-05-01",
-                "mode": "full",
-                "baseline_sha": "a1b2c3d4e5f67890abcdef1234567890abcdef12",
-                "current_sha": "b2c3d4e5f67890abcdef1234567890abcdef1234",
-                "reanalyzed_components": ["C-01"],
-                "added": {"threats": ["T-030"], "components": [], "attack_surface": []},
-                "changed": {"threats": [], "notes_by_id": {}},
-                "resolved": {"threats": [], "reason_by_id": {}},
-            },
-        ],
-    )
-    rendered, _ = compose.render(CONTRACT, out)
-    section = _extract_changelog_section(rendered)
-    # The single-table format is preserved (table row exists). Run number is
-    # POSITIONAL — a lone entry is v1 regardless of its schema-version field.
-    assert "| v1 |" in section
-    # The latest-run detail block enumerates the finding ids (visible F-NNN
-    # form). It renders because the entry carries a git baseline_sha.
-    assert "**Latest run (v1)" in section
-    assert "- **Added (1):**" in section
-    assert "F-030" in section
-    # Architecture / changed / resolved bullets are NOT emitted because
-    # those buckets are empty for this entry.
-    assert "- **Changed" not in section
-    assert "- **Resolved" not in section
-    assert "- **Architecture:**" not in section
-
-
-def test_changelog_detail_block_links_new_ids_without_titles_and_lists_resolved(tmp_path: Path) -> None:
-    """Iterative-scan contract: the detail block links NEW finding IDs (no
-    titles), lists RESOLVED IDs as plain text (removed → no dangling anchor)."""
-    out = _prepare_output_dir(tmp_path)
-    _rewrite_changelog(
-        out,
-        [
-            {
-                "date": "2026-05-10",
-                "mode": "incremental",
-                "delta_basis": "incremental",
-                "baseline_sha": "a1b2c3d4e5f67890abcdef1234567890abcdef12",
-                "current_sha": "b2c3d4e5f67890abcdef1234567890abcdef1234",
-                "added": {"threats": ["T-020", "T-021"], "components": [], "attack_surface": []},
-                "changed": {"threats": [], "notes_by_id": {}},
-                "resolved": {"threats": ["T-010"], "reason_by_id": {"T-010": "fixed"}},
-            },
-            {"date": "2026-05-01", "mode": "full", "added": {"threats": ["T-001"]}},
-        ],
-    )
-    rendered, _ = compose.render(CONTRACT, out)
-    section = _extract_changelog_section(rendered)
-    # New IDs are linked and inline (no " - <title>" suffix).
-    assert "**Added (2):**" in section
-    assert "(#f-020)" in section and "(#f-021)" in section
-    # Resolved IDs are present but NOT linked (the finding is gone).
-    assert "**Resolved (1):**" in section
-    assert "(#f-010)" not in section and "(#t-010)" not in section
-
-
-def test_changelog_detail_block_reports_no_change_on_empty_iterative(tmp_path: Path) -> None:
-    """An unchanged iterative run renders an explicit "no threat-level changes"
-    line rather than silently omitting the detail block."""
-    out = _prepare_output_dir(tmp_path)
-    _rewrite_changelog(
-        out,
-        [
-            {
-                "date": "2026-05-11",
-                "mode": "incremental",
-                "delta_basis": "incremental",
-                "baseline_sha": "b2c3d4e5f67890abcdef1234567890abcdef1234",
-                "added": {"threats": [], "components": [], "attack_surface": []},
-                "changed": {"threats": [], "notes_by_id": {}},
-                "resolved": {"threats": [], "reason_by_id": {}},
-            },
-            {"date": "2026-05-10", "mode": "incremental"},
-        ],
-    )
-    rendered, _ = compose.render(CONTRACT, out)
-    section = _extract_changelog_section(rendered)
-    assert "No threat-, mitigation-, or abuse-case-level changes since the previous run" in section
-
-
-def test_changelog_table_code_column_combines_files_and_lines(tmp_path: Path) -> None:
-    """The `Code` column replaces the old `Components` column. Files + line
-    stats are joined so a reviewer sees churn magnitude in one glance."""
-    out = _prepare_output_dir(tmp_path)
-    _rewrite_changelog(
-        out,
-        [
-            {
-                "version": 6,
-                "date": "2026-05-04",
-                "mode": "incremental",
-                "baseline_sha": "cb6fb8a83458fe3c63dd03c80f46ceda0438dc1f",
-                "current_sha": "a1b2c3d4e5f67890abcdef1234567890abcdef12",
-                "changed_files": 12,
-                "changed_lines": {"insertions": 340, "deletions": 45},
-                "added": {"threats": ["T-050"], "components": [], "attack_surface": []},
-                "changed": {"threats": [], "notes_by_id": {}},
-                "resolved": {"threats": [], "reason_by_id": {}},
-            },
-        ],
-    )
-    rendered, _ = compose.render(CONTRACT, out)
-    section = _extract_changelog_section(rendered)
-    assert "| 12 files, +340/-45 |" in section
-
-
-def test_changelog_table_truncates_long_notes(tmp_path: Path) -> None:
-    out = _prepare_output_dir(tmp_path)
-    long = "x" * 200
-    _rewrite_changelog(
-        out,
-        [
-            {
-                "version": 5,
-                "date": "2026-05-03",
-                "mode": "full",
-                "note": long,
-            },
-        ],
-    )
-    rendered, _ = compose.render(CONTRACT, out)
-    section = _extract_changelog_section(rendered)
-    # Truncated to ≤ 90 chars with an ellipsis marker (…).
-    assert "…" in section
-    assert long not in section
+def test_title_labels_fall_back_to_the_generation_time_and_skip_unknown_depth() -> None:
+    meta = {"generated": "2026-12-05T22:22:58Z"}
+    assert compose._run_labels({"meta": meta}) == "`2026-12-05 22:22 UTC` · `not tested at runtime`"
+    assert compose._run_labels({"meta": {}, "changelog": []}) == "`not tested at runtime`"
 
 
 # ---------------------------------------------------------------------------
@@ -4473,7 +3951,7 @@ class TestSecurityPostureV2:
         ctx, env = self._build_ctx(tmp_path, self._yaml_seven_classes(), self._fragment_seven_classes())
         out = compose._render_security_posture_at_a_glance(ctx, env, self._section_cfg())
         assert "### Security Posture & Top Threats" in out
-        assert "| # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |" in out
+        assert "| # | Threat | Risk and impact | Findings | Primary measures |" in out
         # One self-anchored table row per glyph.
         for glyph in ("①", "②", "③", "④", "⑤", "⑥", "⑦"):
             assert glyph in out
@@ -4520,7 +3998,7 @@ class TestSecurityPostureV2:
         # Must still produce a Figure 2 (portable SVG, or the Mermaid fallback
         # when the SVG builder yields nothing) + the Top Threats table.
         assert re.search(r"!\[Figure 2[^\]]*\]\([^)]*\.svg\)", light_images(out)) or "```mermaid" in out
-        assert "| # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |" in out
+        assert "| # | Threat | Risk and impact | Findings | Primary measures |" in out
 
     def test_v2_classify_finding_class(self):
         taxonomy = compose._load_attack_class_taxonomy()
@@ -5000,25 +4478,6 @@ def test_table_col_weight_roles() -> None:
     assert w("Route") > compose._TBL_W_DEFAULT  # and wider than plain default
 
 
-def test_register_index_chip_carries_circle_and_title() -> None:
-    """§8/§9 jump-list chips must show a criticality circle + ID + title, not a
-    bare `[F-NNN](#f-nnn)` link (2026-05-31 user report: bare list unreadable)."""
-    sev = {1: "critical", 2: "high", 3: "medium", 4: "low"}
-    titles = {
-        1: "Hardcoded RSA private key — lib/insecurity.ts:23",  # path tail stripped
-        2: "Stored XSS in feedback",
-        3: "",  # missing title → chip is circle + link only
-        4: "x" * 200,  # long title → truncated
-    }
-    out = compose._build_register_index("Findings index", "F", [1, 2, 3, 4], titles, sev)
-    assert out.startswith("**Findings index:**<br/>")
-    chips = out.split("<br/>")[1:]
-    assert chips[0] == "🔴 [F-001](#f-001) — Hardcoded RSA private key"
-    assert chips[1] == "🟠 [F-002](#f-002) — Stored XSS in feedback"
-    assert chips[2] == "🟡 [F-003](#f-003)"  # no title appended
-    assert chips[3].startswith("🟢 [F-004](#f-004) — ") and chips[3].endswith("…")
-
-
 def test_severity_by_finding_num_reads_risk_then_severity() -> None:
     threats = [
         {"id": "T-001", "risk": "Critical"},
@@ -5027,37 +4486,6 @@ def test_severity_by_finding_num_reads_risk_then_severity() -> None:
     ]
     sev = compose._severity_by_finding_num(threats)
     assert sev == {1: "critical", 2: "high", 3: "low"}
-
-
-def test_findings_index_orders_criticality_before_stable_id() -> None:
-    severities = {
-        1: "high",
-        2: "critical",
-        3: "medium",
-        4: "critical",
-        5: "low",
-        6: "informational",
-    }
-
-    ordered = compose._severity_ordered_finding_nums([6, 5, 4, 3, 2, 1], severities)
-    rendered = compose._build_register_index(
-        "Findings index",
-        "F",
-        ordered,
-        {number: f"Finding {number}" for number in severities},
-        severities,
-    )
-
-    assert ordered == [2, 4, 1, 3, 5, 6]
-    chips = rendered.split("<br/>")[1:]
-    assert [re.match(r"^(.+?) \[F-(\d{3})\]", chip).groups() for chip in chips] == [
-        ("🔴", "002"),
-        ("🔴", "004"),
-        ("🟠", "001"),
-        ("🟡", "003"),
-        ("🟢", "005"),
-        ("⚪", "006"),
-    ]
 
 
 def test_normalize_emdashes_preserves_mermaid_alt_else_labels() -> None:
@@ -6064,8 +5492,8 @@ def _two_bullets() -> list[dict]:
     ]
 
 
-def test_verdict_names_the_register_tally_when_folding_changes_it(tmp_path: Path) -> None:
-    """A Critical folded under its weakness leaves the distribution, so the summary says what §8 lists."""
+def test_verdict_names_findings_and_risks_when_folding_changes_the_tally(tmp_path: Path) -> None:
+    """A Critical folded under its weakness leaves the risk tally, so the verdict names both tallies."""
     ctx, env, section = _verdict_ctx_with_abuse(tmp_path, bullets=_two_bullets(), abuse_cases=None)
     ctx.yaml_data = {
         "threats": [
@@ -6082,16 +5510,20 @@ def test_verdict_names_the_register_tally_when_folding_changes_it(tmp_path: Path
         ],
     }
     out = compose._render_verdict(ctx, env, section)
-    assert "🔴 Critical: 1 ·" in out.split("**Findings register:**", 1)[0]
-    line = out.split("**Findings register:** ", 1)[1].split("\n", 1)[0]
-    assert line.startswith("3 · 🔴 Critical: 2 · 🟠 High: 1")
-    assert "[§8 Findings Register](#8-findings-register)" in line
+    findings = out.split("**Findings:** ", 1)[1].split("<br/>", 1)[0]
+    assert findings.startswith("3 · 🔴 Critical: 2 · 🟠 High: 1 · 🟡 Medium: 0")
+    risks = out.split("**Risks:** ", 1)[1].split("<br/>", 1)[0]
+    assert risks.startswith("1 · 🔴 Critical: 1 · 🟠 High: 0 · 🟡 Medium: 0")
+    assert "a practice found in several places counts once" in risks
+    assert "Risk distribution" not in out and "Findings register" not in out
 
 
-def test_verdict_leaves_out_the_register_tally_when_it_matches(tmp_path: Path) -> None:
+def test_verdict_leaves_out_the_risk_tally_when_it_matches(tmp_path: Path) -> None:
     ctx, env, section = _verdict_ctx_with_abuse(tmp_path, bullets=_two_bullets(), abuse_cases=None)
     ctx.yaml_data = {"threats": [{"id": "T-001", "risk": "High", "evidence_tier": "confirmed-exploitable"}]}
-    assert "Findings register" not in compose._render_verdict(ctx, env, section)
+    out = compose._render_verdict(ctx, env, section)
+    assert "**Findings:** 1 · 🔴 Critical: 0 · 🟠 High: 1" in out
+    assert "**Risks:**" not in out
 
 
 @pytest.mark.parametrize(
@@ -6113,10 +5545,10 @@ def test_verdict_bullet_names_a_cited_finding_the_evidence_review_left_open(tmp_
     assert "left open by the evidence review: [F-002]" not in out
 
 
-def test_verdict_evidence_line_counts_findings_apart_from_weakness_classes(tmp_path: Path) -> None:
-    """The evidence line states confirmation over the tallied findings only; a
-    stored `confirmed-exploitable` tier without established evidence is not
-    confirmed, and weakness classes sit on their own line."""
+def test_verdict_confirmation_line_counts_the_findings_of_the_findings_line(tmp_path: Path) -> None:
+    """Confirmation ranges over the findings the line above counts; a stored
+    `confirmed-exploitable` tier without established evidence is not confirmed,
+    and weaknesses without shared findings add no root-cause line."""
     ctx, env, section = _verdict_ctx_with_abuse(
         tmp_path,
         bullets=[
@@ -6138,10 +5570,37 @@ def test_verdict_evidence_line_counts_findings_apart_from_weakness_classes(tmp_p
     }
     out = compose._render_verdict(ctx, env, section)
     confirmed, findings = compose._severity_rollup.finding_confirmation(ctx.yaml_data)
-    assert f"**Assessment evidence:** {confirmed} of {findings} finding(s) confirmed in code" in out
     assert (confirmed, findings) == (1, 2)
-    assert "**Weakness classes:** 2 (1 implementation, 1 design)" in out
+    assert "**Findings:** 2 ·" in out
+    assert "**Confirmed in code:** 1 of 2 findings" in out
+    assert "**Root causes:**" not in out and "Weakness classes" not in out
     assert "confirmed-exploitable" not in out
+
+
+def test_verdict_counts_root_causes_that_several_carded_findings_share(tmp_path: Path) -> None:
+    """A root cause needs two findings with a card; a weakness whose second finding
+    has no card in §8 stays out of the count."""
+    ctx, env, section = _verdict_ctx_with_abuse(tmp_path, bullets=_two_bullets(), abuse_cases=None)
+    ctx.yaml_data = {
+        "threats": [
+            {"id": "T-001", "risk": "High", "evidence_check": "verified"},
+            {"id": "T-002", "risk": "High", "evidence_tier": "insecure-practice"},
+            {"id": "T-003", "risk": "Medium"},
+            {"id": "T-004", "risk": "Medium", "evidence_check": "refuted"},
+        ],
+        "weaknesses": [
+            {
+                "id": "W-001",
+                "kind": "implementation",
+                "instances": [{"id": "T-001"}],
+                "observable_backing": {"practice_evidence": [{"id": "T-002"}]},
+            },
+            {"id": "W-002", "kind": "implementation", "instances": [{"id": "T-003"}, {"id": "T-004"}]},
+            {"id": "W-003", "kind": "implementation", "instances": [{"id": "T-009"}, {"id": "T-003"}]},
+        ],
+    }
+    out = compose._render_verdict(ctx, env, section)
+    assert "**Root causes:** 1 shared by several findings — see [§7 Weakness Register](#7-weakness-register)" in out
 
 
 def test_verdict_badges_bullet_anchoring_fully_viable_chain(tmp_path: Path) -> None:
@@ -6368,30 +5827,6 @@ def test_lookup_label_is_locator_free(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_index_short_title_keeps_backticks_balanced():
-    """The §10 Mitigations-index truncation must never leave an unclosed code
-    span — an odd backtick bled M-017's title into M-018..M-025 as one giant
-    code span (the catastrophic 2026-06-12 break)."""
-    f = compose._index_short_title
-    t = (
-        "Replace `.decode(token)` with `.verify(token, key, { algorithms: [...] })` "
-        "and gate authorization on the verified payload only."
-    )
-    out = f(t)
-    assert out.count("`") % 2 == 0, out
-    assert out.endswith("…")
-    # A short title with balanced backticks is returned intact (still balanced).
-    short = f("Add `permissions: { contents: read }` at workflow root")
-    assert short.count("`") % 2 == 0
-
-
-def test_index_short_title_backticks_angle_placeholder():
-    """`<digest>`-style placeholders must be code-spanned in the index chip so
-    they are not parsed as an HTML tag and dropped (M-007 lost `<digest>`)."""
-    out = compose._index_short_title("Pin base image to @sha256:<digest>")
-    assert "`<digest>`" in out
-
-
 def test_escape_heading_placeholders():
     """Headings stay backtick-free, so a `<placeholder>` is HTML-entity escaped
     (not code-spanned) to render literally instead of vanishing."""
@@ -6403,16 +5838,16 @@ def test_escape_heading_placeholders():
 
 
 def test_softwrap_exempts_structural_threats_table():
-    """The `# | Threat Description | …` posture table must NOT get the 44-char
+    """The `# | Threat | …` posture table must NOT get the 44-char
     `<br/>` soft-wrap (it chopped the description into random stub lines)."""
     md = (
-        "| # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |\n"
-        "|---|--------------------|------------------------|---------------|-----|\n"
+        "| # | Threat | Risk and impact | Findings | Primary measures |\n"
+        "|---|--------|-----------------|----------|------------------|\n"
         "| ① | **Insecure Query** _(T·I)_ user input flows into a server-side "
         "interpreter without parameterization or schema validation here. | x | y | z |\n"
     )
     out = compose._softwrap_prose_table_cells(md)
-    # No mid-prose <br/> was injected into the Threat Description cell.
+    # No mid-prose <br/> was injected into the Threat cell.
     assert "server-side<br/>" not in out
     assert "<br/>interpreter" not in out
 
@@ -7358,26 +6793,6 @@ def test_ms_open_questions_are_omitted_when_the_selector_returns_none() -> None:
     assert compose._render_ms_open_questions(_Ctx()) == ""
 
 
-def test_weakness_remediation_rollup_is_deduped():
-    class _Ctx:
-        yaml_data = {
-            "threats": [
-                {"id": "T-008", "mitigation_ids": ["M-015"]},
-                {"id": "T-044", "mitigation_ids": ["M-015", "M-020"]},
-            ]
-        }
-
-    ctx = _Ctx()
-    w = {"instances": [{"id": "T-008"}, {"id": "T-044"}]}
-    fmap = compose._get_finding_mitigation_map(ctx)
-    tactical = []
-    for fid in compose._weakness_finding_ids(w):
-        for mid in fmap.get(fid, []):
-            if mid not in tactical:
-                tactical.append(mid)
-    assert tactical == ["M-015", "M-020"]  # M-015 deduped across the two findings
-
-
 def test_boundary_crossing_normalises_the_names_ascii_arrow():
     """`->` in the analyst-authored name must not survive into the cell.
 
@@ -7769,9 +7184,106 @@ def test_weakness_card_preserves_source_backing_without_duplicate_finding(tmp_pa
         },
     )
     result = compose._render_systemic_weaknesses(ctx)
-    assert result.count("[F-001](#f-001)") == 1
-    assert "Practice sites:" not in result
-    assert "Source evidence (`view.ts:3`)" in result
+    # Without a finding card, the weakness lists its place once, from both kinds of evidence.
+    assert result.count("view.ts:3") == 1 and "f-001" not in result
+    assert "Practice sites:" not in result and "Output encoding" not in result
+
+
+def _single_finding_weakness_render(tmp_path, **weakness):
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    finding = {"id": "T-001", "title": "Template built from request", "risk": "High", "cwe": "CWE-1336"}
+    model = {
+        "threats": [finding, {**finding, "id": "T-002"}, {**finding, "id": "T-003"}],
+        "mitigations": [],
+        "weaknesses": [
+            {
+                "id": "W-001",
+                "kind": "implementation",
+                "title": "Application data crosses into template source",
+                "severity": "High",
+                "severity_basis": "observed-practice",
+                "observable_backing": {"practice_evidence": [{"id": "T-001", "file": "a.ts", "line": 3}]},
+                "structural_recommendation": "compile fixed templates and pass values as data",
+                **weakness,
+            },
+            {
+                "id": "W-002",
+                "kind": "implementation",
+                "title": "Shared weakness",
+                "severity": "High",
+                "severity_basis": "confirmed",
+                "instances": [{"id": "T-002"}, {"id": "T-003"}],
+            },
+        ],
+    }
+    ctx = _mk_ctx(tmp_path, yaml_data=model)
+    register = compose._render_systemic_weaknesses(ctx)
+    cards = compose._render_threat_register(ctx, None, {"heading": "## 8. Findings Register"})
+    return register, cards
+
+
+def test_a_weakness_with_one_finding_stands_on_that_finding_card(tmp_path):
+    register, cards = _single_finding_weakness_render(tmp_path)
+    # REQ-012: no §7 row that only repeats the card; links still land.
+    assert "W-001" not in register and '<a id="w-001">' not in register
+    assert '<a id="w-002"></a>' in register and "<strong>Shared weakness</strong>" in register
+    card = cards.split("#### F-001 ", 1)[1].split("#### F-", 1)[0]
+    assert (
+        '**Root cause:** <a id="w-001"></a>W-001 · Application data crosses into template source.'
+        " **Lasting fix:** Compile fixed templates and pass values as data." in card
+    )
+    assert cards.count('<a id="w-001"></a>') == 1
+    # The shared weakness keeps its §7 block and is linked from its cards.
+    assert "**Root cause:** [W-002](#w-002) · " in cards
+
+
+def test_a_shared_root_cause_counts_its_findings_and_leaves_the_lasting_fix_to_its_register(tmp_path):
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    finding = {"id": "T-002", "title": "Template built from request", "risk": "High", "cwe": "CWE-1336"}
+    weakness = {
+        "id": "W-002",
+        "kind": "implementation",
+        "title": "Shared weakness",
+        "severity": "High",
+        "severity_basis": "confirmed",
+        "instances": [{"id": "T-002"}, {"id": "T-003"}],
+        "structural_recommendation": "render templates from fixed files",
+    }
+    model = {"threats": [finding, {**finding, "id": "T-003"}], "mitigations": [], "weaknesses": [weakness]}
+    ctx = _mk_ctx(tmp_path, yaml_data=model)
+    cards = compose._render_threat_register(ctx, None, {"heading": "## 8. Findings Register"})
+    assert cards.count("**Root cause:** [W-002](#w-002) · Shared weakness · shared by 2 findings") == 2
+    assert "Lasting fix" not in cards and "render templates from fixed files" not in cards
+
+
+def test_a_folded_weakness_that_only_repeats_the_card_title_leaves_its_anchor_in_the_footer(tmp_path):
+    title = compose._card_title({"id": "T-001", "title": "Template built from request", "cwe": "CWE-1336"})
+    _, cards = _single_finding_weakness_render(tmp_path, title=title, structural_recommendation="")
+    card = cards.split("#### F-001 ", 1)[1].split("#### F-", 1)[0]
+    assert "**Root cause:**" not in card
+    assert '<a id="w-001"></a>' in card.split("**Classification:**", 1)[1]
+    assert cards.count('<a id="w-001"></a>') == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"kind": "design"},
+        {"observable_backing": {"practice_evidence": [{"id": "T-001"}], "absent_control_signal": ["Output encoding"]}},
+        {"observable_backing": {"practice_evidence": [{"id": "T-001"}, {"file": "b.ts", "line": 9}]}},
+        {"observable_backing": {"practice_evidence": [{"id": "T-404"}]}},
+    ],
+    ids=["design", "architecture-evidence", "practice-site-without-finding", "finding-without-card"],
+)
+def test_a_weakness_with_more_than_its_finding_keeps_its_register_block(tmp_path, change):
+    register, cards = _single_finding_weakness_render(tmp_path, **change)
+    assert '<a id="w-001"></a>' in register and "Application data crosses into template source" in register
+    assert '<a id="w-001">' not in cards
+    if "b.ts" in str(change):
+        # REQ-008: the place without a finding stays in the report.
+        assert '<code title="b.ts:9">' in register
 
 
 @pytest.mark.parametrize(
@@ -7965,7 +7477,7 @@ def _card_with(tmp_path: Path, **extra) -> str:
 
 def test_classification_line_links_the_test_cases_and_rules_behind_a_finding(tmp_path: Path) -> None:
     cell = _card_with(tmp_path, test_case_ids=["TC-INPUT-01"], rule_ids=["INJ-001", "INJ-PY-001"])
-    assert "Test cases: [TC-INPUT-01](#tc-input-01) · Rules: INJ-001, INJ-PY-001" in cell
+    assert "Verification items: [TC-INPUT-01](#tc-input-01) · Rules: INJ-001, INJ-PY-001" in cell
 
 
 def test_classification_line_ignores_malformed_test_case_and_rule_ids(tmp_path: Path) -> None:

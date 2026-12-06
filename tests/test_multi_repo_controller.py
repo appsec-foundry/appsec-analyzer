@@ -821,7 +821,7 @@ def test_discovery_and_architecture_receive_their_own_repository_inventories(tmp
         lambda: False,
         lambda: None,
     )
-    architecture = controller._assessment_architecture(scope, jobs, progress=lambda text: None)
+    architecture = controller._assessment_architecture(scope, jobs, progress=lambda text: None, constrain_output=True)
     rid = {repo.root.name: repo.repository_id for repo in scope.repositories}
     discovery = {
         ctx["repository_id"]: ctx["deterministic_inventory"] for role, ctx in host.calls if role == "recon_scanner"
@@ -1744,6 +1744,44 @@ def test_a_silent_model_call_reports_missing_updates_without_inventing_a_cause(m
     _ReportedTransport(Silent(), lines.append).invoke("s", "p", {}, 30, lambda: False)
     assert any("no progress update for" in line and "model call is still running" in line for line in lines)
     assert not any("API" in line or "no model activity" in line for line in lines)
+
+
+@pytest.mark.parametrize(
+    "event, expected",
+    [
+        (
+            {
+                "subtype": "model_refusal_fallback",
+                "original_model": "claude-test",
+                "fallback_model": "claude-other",
+                "api_refusal_category": "cyber",
+            },
+            "claude-test declined the request under its usage policy (category: cyber); "
+            "the host's fallback model claude-other answered instead",
+        ),
+        (
+            {
+                "subtype": "model_refusal_no_fallback",
+                "original_model": "bad model\x1b[31m",
+                "api_refusal_category": "INJECTED text",
+                "content": "INJECTED",
+            },
+            "unknown model declined the request under its usage policy",
+        ),
+    ],
+)
+def test_a_declined_turn_is_reported_while_the_call_runs_without_host_text(event, expected):
+    from orchestrator.orchestration_controller import _AssessmentConsole, _ReportedTransport
+
+    lines = []
+    transport = _ReportedTransport(type("Host", (), {"on_event": None})(), lines.append)
+    transport._observe({"type": "system", **event})
+    assert lines == [expected]
+    records = []
+    console = _AssessmentConsole(False, write=lambda text: None, live=False)
+    console.record = lambda mark, text, *args: records.append(mark)
+    console.call(expected)
+    assert records == ["⚠"]
 
 
 def test_a_host_without_activity_events_reports_that_limit():

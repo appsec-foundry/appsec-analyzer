@@ -141,3 +141,7 @@ npm-debug.log*
 
 # Windows download markers created when files cross the WSL boundary.
 *:Zone.Identifier
+
+# graphify output is rebuilt locally; only its report is tracked.
+graphify-out/*
+!graphify-out/GRAPH_REPORT.md

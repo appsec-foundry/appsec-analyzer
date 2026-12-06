@@ -209,3 +209,202 @@ def test_camel_case_and_secret_key_credentials_never_reach_the_model(tmp_path):
     assert not any(f"fixture{n}-value-x7" in message for n in range(1, 6))
     # Code that only names a credential stays readable for the analysis.
     assert "promisify(jwt.verify)" in message
+
+
+@pytest.mark.parametrize("mask", ["*", "***", "****", "********"])
+def test_an_asterisk_mask_is_no_secret_and_does_not_collide_with_the_redaction_marker(mask):
+    secrets = ModelSecrets()
+    text = f'password = "{mask}"\nother = "kept"\n'
+    assert secrets.text(text, source=True) == text
+    secrets.learn(text)
+    assert mask not in secrets.values
+    assert secrets.protect([text]) == [text]
+
+
+def test_a_real_secret_next_to_a_mask_is_still_redacted_without_failing():
+    secrets = ModelSecrets()
+    text = 'masked = "***"\npassword = "s3cr3t-Value-91"\n'
+    secrets.learn(text)
+    cleaned = secrets.text(text, source=True)
+    assert "s3cr3t-Value-91" not in cleaned and 'masked = "***"' in cleaned
+
+
+@pytest.mark.parametrize("word", ["object", "string", "complete", "schema", "source", "context", "path", "x"])
+def test_a_short_repository_password_that_names_analyzer_vocabulary_does_not_withhold_the_call(tmp_path, word):
+    # Instructions, schema, preamble and packet keys are Analyzer's own text.
+    # A short password that happens to be one of their words discloses nothing there.
+    files = {"config.py": f'password = "{word}"\nprint({word!r})\n'.encode()}
+    transport = RecordingHost("accepted")
+    exchange(
+        tmp_path,
+        transport,
+        files=files,
+        preload=[(RID, "config.py", 1, 2)],
+        instructions=f"Review the supplied material; return a complete {word} result.",
+        context={"note": f"the {word} value"},
+    )
+    assert len(transport.requests) == 1
+    _, prompt, _ = transport.requests[0]
+    # Every copy in the data is masked: the quoted literal and the word in the note.
+    assert f"'{word}'" not in prompt and f"the {word} value" not in prompt
+    assert "the [REDACTED] value" in prompt
+
+
+def test_a_short_known_value_is_masked_as_a_word_but_not_inside_longer_words():
+    guard = ModelSecrets()
+    guard.learn('password = "admin"\n')
+    assert guard.protect("login admin as administrator; admin_panel; /admin/") == (
+        "login [REDACTED] as administrator; admin_panel; /[REDACTED]/"
+    )
+
+
+@pytest.mark.parametrize("blank", [" ", "  ", "\t"])
+def test_a_blank_password_is_no_secret_and_leaves_ordinary_text_alone(blank):
+    # A test that posts a blank password teaches no secret. Learned as one, the blank would
+    # replace every space of every model input and push packets past their limit.
+    guard = ModelSecrets()
+    guard.learn("password: 'pwned'\n")
+    guard.learn(f"      .send({{\n        password: '{blank}'\n      }})\n")
+    guard.learn({"password": blank})
+    text = "if (ok)  return this.http.get(url)\tdone"
+    assert guard.protect(text) == text
+    guard.require_clean(text)
+    # The source line with the blank password goes to the model unchanged.
+    source = f"        password: '{blank}'\n"
+    assert guard.protect(source) == source
+    # A real password beside the blank one is still masked.
+    assert guard.protect("login pwned now") == "login [REDACTED] now"
+
+
+def test_a_quote_left_open_on_a_source_line_is_not_read_across_the_next_lines():
+    # Each source line is its own data string, checked on its own. Joined in the prompt, the quote
+    # left open after access_token= would reach a quote lines later; only Analyzer's own text is
+    # searched for detections as a whole.
+    from runtime.assessment_host import _prompt
+
+    guard = ModelSecrets()
+    guard.learn('password = "pwned"\n')
+    lines = [
+        "1:   return this.http.get('https://example.test/userinfo?access_token=' + accessToken)",
+        "2: }",
+        "3: saveLoginIp () {",
+        "4:   return this.http.post('/rest/saveLoginIp')",
+    ]
+    prompt = _prompt({"context": {"note": "plain"}, "source_slices": [{"lines": lines}]}, secrets=guard)
+    guard.check_request("instructions", prompt, {"type": "object"})
+
+
+def test_long_learned_values_and_credentials_still_withhold_analyzer_text(tmp_path, monkeypatch):
+    long_value = "fixture-long-value-0123456789"
+    guard = ModelSecrets()
+    guard.learn(f'password = "{long_value}"\n')
+    with pytest.raises(ModelSecretError):
+        guard.check_request(f"Never mention {long_value}.", "data", {})
+    short_credential = "ab12"
+    monkeypatch.setenv("OPENAI_API_KEY", short_credential)
+    configured = ModelSecrets.configured()
+    with pytest.raises(ModelSecretError):
+        configured.check_request("system", "data", {"description": f"xx{short_credential}yy"})
+    # A credential merged into a shared set keeps matching anywhere.
+    shared = ModelSecrets()
+    shared.merge(configured)
+    assert short_credential in shared.credentials
+    with pytest.raises(ModelSecretError):
+        shared.check_request(f"zz{short_credential}zz", "data", {})
+
+
+def test_a_short_value_copied_into_framed_data_is_still_withheld():
+    from runtime.assessment_host import _prompt
+
+    guard = ModelSecrets()
+    guard.learn('password = "object"\n')
+    prompt = _prompt({"context": {"note": "plain"}, "source_slices": []}, secrets=guard)
+    guard.check_request("instructions", prompt, {"type": "object"})
+    # The same text with the value added to the data part no longer matches its framing.
+    forged = type(prompt)([block.replace("plain", "object") for block in prompt.blocks])
+    forged.framing = prompt.framing
+    with pytest.raises(ModelSecretError):
+        guard.check_request("instructions", forged, {"type": "object"})
+    # A prompt without a framing record counts entirely as data.
+    with pytest.raises(ModelSecretError):
+        guard.check_request("instructions", str(forged), {"type": "object"})
+
+
+def test_a_key_holding_a_detected_or_long_secret_still_withholds_the_call():
+    guard = ModelSecrets()
+    with pytest.raises(ModelSecretError):
+        guard.protect({'password = "fixture-1"': "value"})
+    guard = ModelSecrets()
+    guard.learn('password = "fixture-long-value-0123456789"\n')
+    with pytest.raises(ModelSecretError):
+        guard.protect({"fixture-long-value-0123456789": 1})
+    # A short learned word as a structural key is no copy of the secret.
+    guard = ModelSecrets()
+    guard.learn('password = "context"\n')
+    assert guard.protect({"context": "a context b"}) == {"context": "a [REDACTED] b"}
+
+
+def test_a_known_value_inside_a_redaction_marker_is_left_alone():
+    guard = ModelSecrets()
+    text = 'password = "chars"\nother = "chars"\n'
+    guard.learn(text)
+    masked = guard.text(text, source=True)
+    assert masked == 'password = "**** (5 chars)"\nother = "**** (5 chars)"\n'
+    guard.require_clean(masked)
+
+
+def test_a_value_that_begins_with_a_redaction_marker_is_masked_whole():
+    # Source that quotes the marker itself, followed by more text, such as a
+    # test of the masking, once stopped every scan of the repository.
+    from runtime.multi_repo_scope import _masked_source
+
+    value = "[PEM PRIVATE KEY — REDACTED]\\\\r\\\\n{KEY_LINE}"
+    text = f"privateKey = '{value}'\nkept = '[PEM PRIVATE KEY — REDACTED]'\n"
+    masked = _masked_source(text)
+    assert masked == f"privateKey = '**** ({len(value)} chars)'\nkept = '[PEM PRIVATE KEY — REDACTED]'\n"
+    assert len(masked.splitlines()) == len(text.splitlines())
+
+    secrets = ModelSecrets()
+    secrets.learn(text)
+    cleaned = secrets.protect([text])[0]
+    assert value not in cleaned and "{KEY_LINE}" not in cleaned
+    # A plain marker elsewhere still stands for a removed value and is left alone.
+    assert cleaned.endswith("kept = '[PEM PRIVATE KEY — REDACTED]'\n")
+    secrets.require_clean(cleaned)
+
+
+def test_a_source_without_a_secret_is_returned_as_it_is_without_a_second_scan(monkeypatch):
+    from runtime.multi_repo_scope import _masked_source
+
+    checked = []
+    monkeypatch.setattr(ModelSecrets, "require_clean", lambda self, data: checked.append(data))
+    text = 'print("hi")\n'
+    assert _masked_source(text) == text
+    assert checked == []
+
+
+def test_a_source_with_a_secret_is_masked_and_checked_again(monkeypatch):
+    from runtime.multi_repo_scope import _masked_source
+
+    checked = []
+    original = ModelSecrets.require_clean
+
+    def record(self, data):
+        checked.append(data)
+        return original(self, data)
+
+    monkeypatch.setattr(ModelSecrets, "require_clean", record)
+    masked = _masked_source('password = "fixture-value-0123"\n')
+    assert masked == 'password = "**** (18 chars)"\n'
+    assert checked == [masked]
+
+
+def test_a_masked_source_whose_check_fails_is_withheld(monkeypatch):
+    from runtime.multi_repo_scope import _masked_source
+
+    def refuse(self, data):
+        raise ModelSecretError()
+
+    monkeypatch.setattr(ModelSecrets, "require_clean", refuse)
+    with pytest.raises(ModelSecretError):
+        _masked_source('password = "fixture-value-0123"\n')

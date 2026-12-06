@@ -183,5 +183,6 @@ def test_a_held_job_writes_only_the_receipt_contract(tmp_path):
     jobs.budget.hold("open", 0.5, 3)
     assert jobs.execute(**kwargs, budget_group="open", **OPTIONAL) == {"result": "accepted"}
     receipt = json.loads(next(jobs.directory.glob("*.receipt.json")).read_text())
-    assert set(receipt) == set(json.loads(RECEIPT_SCHEMA.read_text())["required"])
+    # question_sha256 is written by every new receipt but optional, so older receipts stay readable.
+    assert set(receipt) == set(json.loads(RECEIPT_SCHEMA.read_text())["required"]) | {"question_sha256"}
     assert "hold" not in json.dumps(receipt)

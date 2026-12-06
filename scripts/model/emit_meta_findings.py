@@ -36,6 +36,7 @@ import sys
 from pathlib import Path
 
 import yaml
+from shared._atomic_io import atomic_write_text
 
 META_CATEGORIES: list[dict] = [
     {
@@ -163,9 +164,10 @@ def main(argv: list[str]) -> int:
         # Drop empty list to keep the YAML clean.
         data.pop("meta_findings", None)
 
-    yaml_path.write_text(
+    atomic_write_text(
+        yaml_path,
         yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=4096, default_flow_style=False),
-        encoding="utf-8",
+        keep_mode=True,
     )
     print(f"emit_meta_findings: wrote {len(meta_findings)} meta-finding(s) to {yaml_path}")
     return 0

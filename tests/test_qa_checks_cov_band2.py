@@ -503,12 +503,17 @@ def test_attack_surface_tables_to_html_noop():
 
 
 def test_emit_as_html_table_prose_col_strips_br():
-    spec = qa._FIXED_LAYOUT_SPECS[1]  # Asset table, prose col 2
-    rows = ["| Name | Conf | line one<br/>line two | [F-1](#f-1) |"]
+    # The requirements compliance table reflows its prose columns.
+    spec = next(spec for spec in qa._FIXED_LAYOUT_SPECS if spec[0] == qa._REQ_COMPLIANCE_HEADERS)
+    prose = min(spec[3])
+    cells = ["x"] * len(spec[0])
+    cells[prose] = "line one<br/>line two"
+    rows = ["| " + " | ".join(cells) + " |"]
     html = qa._emit_as_html_table(rows, spec)
     joined = "\n".join(html)
-    # Description col (2) had its <br/> collapsed to a space.
+    # The prose column had its <br/> collapsed to a space.
     assert "line one line two" in joined
+    assert "<br/>" not in joined
     # Styled narrow columns keep their wrapping override. Asserted on the
     # property, not the literal value: the Asset name and Linked Threats columns
     # moved from `anywhere` to `break-word` on 2026-07-31 so they stop splitting

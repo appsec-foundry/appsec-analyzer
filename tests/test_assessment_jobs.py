@@ -801,6 +801,22 @@ def test_one_expensive_batch_does_not_reserve_its_cost_for_every_pending_batch(t
     assert host.calls == 1 and jobs.gaps[0]["budget"]
 
 
+def test_survey_recovery_reserve_is_counted_once_for_all_pending_waves():
+    from runtime.assessment_jobs import FINALIZATION_SECONDS, MAX_CALL_SECONDS
+
+    budget = AssessmentBudget(10.0, 2.0, 1000, 14400, max_parallel=2)
+    budget.plan_completion()
+    budget.plan_required("stride:remaining", "stride_analyzer", 16)
+    budget.accepted("stride:first", "stride_analyzer", 0.1, 150, model_seconds=120)
+    budget.accepted("stride:second", "stride_analyzer", 0.1, 180, model_seconds=150)
+    budget.accepted("stride:recovered", "stride_analyzer", 0.1, 1117, model_seconds=210)
+    with budget.job("review", "evidence_verifier", optional=True):
+        _, seconds = budget._reserve()
+    # Eight waves at twice the average active time, plus one recovery
+    # allowance and the report's capped reserve.
+    assert seconds == 8 * 320 + (1117 - 210) + MAX_CALL_SECONDS + FINALIZATION_SECONDS
+
+
 def test_a_cold_optional_role_needs_the_run_average_above_the_full_report_reserve(tmp_path):
     jobs, host, kwargs, _ = setup(tmp_path)
     jobs.budget = AssessmentBudget(20.0, 2.0, 100, 7200)

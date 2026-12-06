@@ -176,7 +176,7 @@ def rendered_run(e2e_run: Path) -> Path:
 
 
 @pytest.mark.parametrize("registration,public_source", [(True, False), (False, True), (True, True), (False, False)])
-@pytest.mark.parametrize("fallback", [False, True])
+@pytest.mark.parametrize("fallback", [False, True], ids=["drawn", "failed-self-check"])
 def test_report_and_figure_explain_actual_actor_groupings(e2e_run, monkeypatch, registration, public_source, fallback):
     import xml.etree.ElementTree as ET
 
@@ -210,20 +210,23 @@ def test_report_and_figure_explain_actual_actor_groupings(e2e_run, monkeypatch, 
     }
     (e2e_run / ".fragments/security-posture-attack-paths.json").write_text(json.dumps(paths))
     if fallback:
-        monkeypatch.setattr(figure1_dfd, "check_diagram", lambda *a, **kw: ("", ["test forces SVG fallback"]))
+        # A diagram that fails its self-check is wrong; the report is not published with a stand-in.
+        monkeypatch.setattr(figure1_dfd, "check_diagram", lambda *a, **kw: ("", ["test forces a failed self-check"]))
+        with pytest.raises(compose.FigureError, match="failed its self-check"):
+            compose.render(CONTRACT, e2e_run)
+        assert yaml.safe_load(model_path.read_text()) == model
+        return
     markdown, warnings = compose.render(CONTRACT, e2e_run)
     svg = (e2e_run / "figure1.svg").read_text()
     svg_text = " ".join(" ".join(ET.fromstring(svg).itertext()).split())
-    assert (ET.fromstring(svg).find("{*}g[@data-legend-section='notation']") is not None) != fallback
-    assert not warnings or fallback
-    for text in (markdown, svg_text) if fallback else (markdown,):
-        assert ("because registration is open" in text) == registration
-        assert ("because the source repository is public" in text) == public_source
-        assert ("Each finding retains its login and privilege requirements." in text) == (registration or public_source)
-    if not fallback:
-        assert ("Self-registered users" in svg_text) == registration
-        assert ("Public-source readers" in svg_text) == public_source
-        assert ("Login / privileges: per finding" in svg_text) == (registration or public_source)
+    assert ET.fromstring(svg).find("{*}g[@data-legend-section='notation']") is not None
+    assert not warnings
+    assert ("because registration is open" in markdown) == registration
+    assert ("because the source repository is public" in markdown) == public_source
+    assert ("Each finding retains its login and privilege requirements." in markdown) == (registration or public_source)
+    assert ("Self-registered users" in svg_text) == registration
+    assert ("Public-source readers" in svg_text) == public_source
+    assert ("Login / privileges: per finding" in svg_text) == (registration or public_source)
     assert "it is shown distinctly" not in markdown
     # The privileged attacker keeps its own row, coded like its Figure 1 card.
     assert re.search(r"^\| (A\d+ · )?Privileged User \| Attacker \|", markdown, re.M)
@@ -251,7 +254,7 @@ def test_compose_renders_canonical_document(rendered_run: Path) -> None:
     assert "## 8. Findings Register" in md
     assert "**Risk Distribution:**" in md
     assert "**STRIDE Coverage:**" in md
-    assert "**Findings index:**" in md
+    assert '<a id="findings-overview"></a>' in md
     assert "### 🔴 Critical" in md
     assert "#### F-003 · " in md
 
@@ -801,9 +804,11 @@ def test_weakness_register_renders_and_is_qa_safe(e2e_run: Path) -> None:
     # Weaknesses are a first-class register (renamed + repositioned before the
     # Findings Register in the 2026-07-14 redesign), not a §8 class roll-up.
     assert "## 7. Weakness Register" in rendered
-    assert "W-001 — Database query safety" in rendered
+    # One root-cause row: the weakness, its sentence, and its two findings.
+    assert "<th>Root cause</th><th>Findings</th><th>Lasting fix</th>" in rendered
+    assert "<strong>Database query safety</strong>" in rendered
     assert "SQL built by concatenation; no parametrized layer." in rendered
-    assert "**Confirmed findings:**" in rendered
+    assert "2 findings" in rendered.split("## 7. Weakness Register", 1)[1].split("\n## ", 1)[0]
     # The standalone "### Security Principles" verdict table was retired from the
     # Management Summary (2026-07-14): it duplicated the root-cause view as a
     # second systemic-framing block and only partially linked to the register.
@@ -817,9 +822,8 @@ def test_weakness_register_renders_and_is_qa_safe(e2e_run: Path) -> None:
     assert '<a href="#w-001">W-001</a>' in rendered[ms_start:ms_end]
     assert "[Weakness Register](#weakness-register)" in rendered
     # Findings and systemic weaknesses are reported as separate evidence types.
-    assert "**Assessment evidence:**" in rendered
-    assert "finding(s) confirmed in code" in rendered
-    assert "**Weakness classes:**" in rendered
+    assert "**Confirmed in code:**" in rendered
+    assert "**Root causes:** 1 shared by several findings" in rendered
     # QA invariants pass on the rendered document (the block adds no anchor /
     # section that check_invariants would reject).
     (e2e_run / "threat-model.md").write_text(rendered, encoding="utf-8")

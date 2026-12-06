@@ -46,6 +46,7 @@ from pathlib import Path
 
 import yaml
 from analyzers.perimeter_patterns import PERIMETER_ABSENCE_PATTERNS as _PERIMETER_ABSENCE_PATTERNS
+from shared._atomic_io import atomic_write_text
 
 # Single neutral replacement appended exactly once when a field is fully
 # scrubbed (i.e. nothing left after removing every matched sub-clause).
@@ -167,9 +168,10 @@ def main(argv: list[str]) -> int:
     data, changes = sanitize_yaml(data)
 
     if changes:
-        yaml_path.write_text(
+        atomic_write_text(
+            yaml_path,
             yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=4096, default_flow_style=False),
-            encoding="utf-8",
+            keep_mode=True,
         )
         summary: dict[tuple[str, str], int] = {}
         for c in changes:

@@ -289,7 +289,16 @@ def _build_yaml(work: Path, repo_root: Path) -> None:
         raise RuntimeError(f"build_threat_model_yaml failed:\n{cp.stderr}")
 
 
-def _compose(work: Path) -> None:
+def _compose(work: Path, repo_root: Path) -> None:
+    # The report reads code excerpts from the recorded repository root. A
+    # fixture records it as ".", which would resolve against this checkout, so
+    # freeze and replay both point it at the same source (the pinned repo or an
+    # empty placeholder) before composing.
+    cfg_path = work / ".skill-config.json"
+    if cfg_path.is_file():
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        cfg["repo_root"] = str(repo_root)
+        cfg_path.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
     cp = _run(
         [
             "python3",
@@ -385,7 +394,7 @@ def freeze(run_dir: Path, into: Path, repo: Path | None, archive: bool) -> Path:
         # scrub the yaml *before* compose so the md inherits the sentinels
         norm = normalize_yaml_text((work / "threat-model.yaml").read_text())
         (work / "threat-model.yaml").write_text(norm, encoding="utf-8")
-        _compose(work)
+        _compose(work, repo_root)
         _export_sarif(work / "threat-model.yaml", work / "threat-model.sarif.json")
 
         (golden / "threat-model.yaml").write_text(norm, encoding="utf-8")
@@ -518,7 +527,7 @@ def replay(fixture: Path, stages: list[str], repo: Path | None) -> dict[str, Any
                 else:
                     shutil.copy2(entry, target)
             shutil.copy2(golden / "threat-model.yaml", work / "threat-model.yaml")
-            _compose(work)
+            _compose(work, repo.resolve() if repo else _no_repo_root(td))
             results["stages"]["md"] = _diff(
                 "threat-model.md",
                 (golden / "threat-model.md").read_text(),

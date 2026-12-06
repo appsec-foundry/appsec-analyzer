@@ -1,0 +1,839 @@
+"""REQ-053: the optional HTTPS check of a deployment (check-https and assess --base-url).
+
+The TLS tests run real handshakes against local servers with certificates from a test CA that
+openssl creates per module. Name resolution and connections go through the transport's two
+network primitives, so the destination checks stay in force while the servers listen on loopback.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import socket
+import ssl
+import subprocess
+import threading
+
+import pytest
+import yaml
+
+from appsec_analyzer import cli
+from appsec_analyzer.https_check import evaluate as ev
+from appsec_analyzer.https_check import phase, transport
+from appsec_analyzer.https_check.service import check, render_text, start_check
+from appsec_analyzer.https_check.target import TargetError, parse_target
+
+MARKS = ("MARKQUERY", "MARKCOOKIE", "MARKNONCE", "MARKSTATE", "MARKBODY", "MARKPROXYPW")
+HTML = (
+    b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+    b"Strict-Transport-Security: max-age=31536000; includeSubDomains\r\nX-Content-Type-Options: nosniff\r\n"
+    b"Referrer-Policy: no-referrer\r\n"
+    b"Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-MARKNONCE'; frame-ancestors 'none'\r\n"
+    b"Set-Cookie: session=MARKCOOKIE; Secure\r\nContent-Length: 22\r\n\r\n<html>MARKBODY</html>\n"
+)
+REDIRECT = (
+    b"HTTP/1.1 302 Found\r\nLocation: https://sso.test/authorize?state=MARKSTATE&code=x\r\n"
+    b"Content-Type: text/html\r\nStrict-Transport-Security: max-age=0\r\nContent-Length: 0\r\n\r\n"
+)
+
+
+def _openssl(directory, *args):
+    subprocess.run(["openssl", *args], cwd=directory, check=True, capture_output=True)
+
+
+@pytest.fixture(scope="module")
+def pki(tmp_path_factory):
+    """A test CA plus valid, expired, wrong-host, and self-signed server certificates."""
+    if not shutil.which("openssl"):
+        pytest.skip("openssl creates the test certificates")
+    d = tmp_path_factory.mktemp("pki")
+    (d / "index.txt").write_text("")
+    (d / "serial").write_text("01\n")
+    (d / "ca.cnf").write_text(
+        "[ca]\ndefault_ca=t\n[t]\ndir=.\ndatabase=index.txt\nnew_certs_dir=.\nserial=serial\ndefault_md=sha256\n"
+        "policy=p\ncopy_extensions=copy\nunique_subject=no\nx509_extensions=leaf\n[p]\ncommonName=supplied\n"
+        "[leaf]\nbasicConstraints=CA:FALSE\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n"
+    )
+    subject = "/CN=Analyzer Test CA/O=Example Test"
+    _openssl(
+        d,
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-keyout",
+        "ca.key",
+        "-out",
+        "ca.pem",
+        "-days",
+        "3",
+        "-subj",
+        subject,
+    )
+    leaves = {
+        "valid": ("app.test", ["-days", "3"]),
+        "expired": ("app.test", ["-startdate", "20200101000000Z", "-enddate", "20200102000000Z"]),
+        "other": ("other.test", ["-days", "3"]),
+    }
+    for name, (host, validity) in leaves.items():
+        san = f"subjectAltName=DNS:{host}"
+        _openssl(
+            d,
+            "req",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            f"{name}.key",
+            "-out",
+            f"{name}.csr",
+            "-subj",
+            f"/CN={host}",
+            "-addext",
+            san,
+        )
+        _openssl(
+            d,
+            "ca",
+            "-batch",
+            "-notext",
+            "-config",
+            "ca.cnf",
+            "-cert",
+            "ca.pem",
+            "-keyfile",
+            "ca.key",
+            "-in",
+            f"{name}.csr",
+            "-out",
+            f"{name}.pem",
+            *validity,
+        )
+    san = "subjectAltName=DNS:app.test"
+    _openssl(
+        d,
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-keyout",
+        "self.key",
+        "-out",
+        "self.pem",
+        "-days",
+        "3",
+        "-subj",
+        "/CN=app.test",
+        "-addext",
+        san,
+    )
+    return d
+
+
+class TLSServer:
+    """Answers each connection with one fixed response and records what arrived; plain HTTP without a cert."""
+
+    def __init__(self, pki, cert: str | None, response: bytes):
+        self.context = None
+        if cert is not None:
+            self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            self.context.load_cert_chain(pki / f"{cert}.pem", pki / f"{cert}.key")
+        self.response, self.connections, self.requests = response, 0, []
+        self.sock = socket.create_server(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            try:
+                raw, _ = self.sock.accept()
+            except OSError:
+                return
+            self.connections += 1
+            try:
+                with self.context.wrap_socket(raw, server_side=True) if self.context else raw as conn:
+                    conn.settimeout(5)
+                    data = b""
+                    while b"\r\n\r\n" not in data:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            break
+                        data += chunk
+                    self.requests.append(data.decode("latin-1"))
+                    conn.sendall(self.response)
+            except (OSError, ssl.SSLError):
+                raw.close()
+
+    def close(self):
+        self.sock.close()
+
+
+class HttpProxy:
+    """A proxy for plain HTTP that records each absolute-form request and answers with a fixed response."""
+
+    def __init__(self, response: bytes):
+        self.response, self.requests = response, []
+        self.sock = socket.create_server(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            try:
+                client, _ = self.sock.accept()
+            except OSError:
+                return
+            with client:
+                data = b""
+                while b"\r\n\r\n" not in data:
+                    data += client.recv(4096)
+                self.requests.append(data.decode("latin-1"))
+                client.sendall(self.response)
+
+    def close(self):
+        self.sock.close()
+
+
+class Proxy:
+    """A CONNECT proxy that tunnels to one local port and records the CONNECT requests."""
+
+    def __init__(self, upstream: int):
+        self.upstream, self.requests = upstream, []
+        self.sock = socket.create_server(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            try:
+                client, _ = self.sock.accept()
+            except OSError:
+                return
+            data = b""
+            while b"\r\n\r\n" not in data:
+                data += client.recv(4096)
+            self.requests.append(data.decode("latin-1"))
+            upstream = socket.create_connection(("127.0.0.1", self.upstream))
+            client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            for a, b in ((client, upstream), (upstream, client)):
+                threading.Thread(target=self._pipe, args=(a, b), daemon=True).start()
+
+    @staticmethod
+    def _pipe(source, sink):
+        try:
+            while chunk := source.recv(16384):
+                sink.sendall(chunk)
+        except OSError:
+            pass
+        finally:
+            for s in (source, sink):
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def close(self):
+        self.sock.close()
+
+
+@pytest.fixture
+def net(monkeypatch, pki):
+    """DNS answers and reachable addresses for the test; counts every lookup and connection."""
+    state = {"dns": {}, "ports": {}, "timeout": set(), "resolved": [], "connected": []}
+
+    def resolve(host, port, type=0, **_):
+        state["resolved"].append(host)
+        if host not in state["dns"]:
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+        return [
+            (socket.AF_INET6 if ":" in a else socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, port))
+            for a in state["dns"][host]
+        ]
+
+    def connect(address, timeout=None):
+        state["connected"].append(address)
+        if address[0] in state["timeout"]:
+            raise TimeoutError
+        if address[0] not in state["ports"]:
+            raise ConnectionRefusedError
+        return socket.create_connection(("127.0.0.1", state["ports"][address[0]]), timeout=timeout)
+
+    monkeypatch.setattr(transport, "_resolve", resolve)
+    monkeypatch.setattr(transport, "_connect", connect)
+    for name in (
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "NO_PROXY",
+        "no_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "APPSEC_URL_ALLOWLIST",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SSL_CERT_FILE", str(pki / "ca.pem"))
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    servers = []
+
+    def serve(cert="valid", response=HTML, host="app.test", address="203.0.113.10"):
+        server = TLSServer(pki, cert, response)
+        servers.append(server)
+        state["dns"][host] = [address]
+        state["ports"][address] = server.port
+        return server
+
+    state["serve"] = serve
+    yield state
+    for server in servers:
+        server.close()
+
+
+def _row(document, key):
+    return next(row for row in document["headers"] if row["id"] == key)
+
+
+def _failure(document):
+    return document["failure"]["stage"], document["failure"]["reason"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://user:pw@app.test/",
+        "https://app.test/a b",
+        "http://app.test/login?token=MARKQUERY",
+        "https://127.0.0.1/",
+        "https://169.254.169.254/latest",
+        "https://[fd00:ec2::254]/",
+        "https://[::ffff:10.0.0.1]/",
+        "ftp://app.test/",
+    ],
+)
+def test_invalid_targets_are_rejected_before_any_network_access(net, url, capsys):
+    with pytest.raises(TargetError):
+        parse_target(url)
+    assert cli.main(["check-https", "--base-url", url]) == 2
+    assert net["resolved"] == [] and net["connected"] == []
+    assert "appsec-analyzer: error: --base-url" in capsys.readouterr().err
+
+
+def test_allow_list_and_assess_options_fail_before_the_run(net, monkeypatch):
+    monkeypatch.setenv("APPSEC_URL_ALLOWLIST", "other.test")
+    with pytest.raises(TargetError, match="APPSEC_URL_ALLOWLIST"):
+        parse_target("https://app.test/")
+    monkeypatch.delenv("APPSEC_URL_ALLOWLIST")
+
+    def ns(**options):
+        return argparse.Namespace(**{"base_url": None, "expected_exposure": None, **options})
+
+    # --base-url alone starts the check in assess, so it meets the check's rules before the run.
+    for options, message in (
+        ({"expected_exposure": "internal"}, "--expected-exposure needs --base-url"),
+        ({"base_url": "http://app.test/?a=1"}, "query"),
+        ({"base_url": "https://127.0.0.1/"}, "loopback"),
+        ({"base_url": "http://169.254.169.254/"}, "metadata"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            cli._validate_deployment(ns(**options))
+    cli._validate_deployment(ns(base_url="http://app.test/"))  # checks whether it leads to HTTPS
+    assert net["resolved"] == [] and net["connected"] == []
+
+
+def test_a_check_reports_tls_certificate_and_headers_from_one_request(net, capsys):
+    server = net["serve"]()
+    assert cli.main(["check-https", "--base-url", "https://app.test/login?token=MARKQUERY", "--json"]) == 0
+    captured = capsys.readouterr()
+    document = json.loads(captured.out)
+    assert "Sending one anonymous GET to https://app.test/login directly" in captured.err
+    assert (document["outcome"], document["target"]) == ("completed", "https://app.test/login")
+    assert document["expected_exposure"] == "unknown"
+    assert document["route"] == {"kind": "direct", "address": "203.0.113.10"}
+    tls = document["tls"]
+    assert tls["version"] in ("TLSv1.2", "TLSv1.3") and tls["host"] == "app.test" and tls["cipher"]
+    assert tls["issuer"] == "Analyzer Test CA, Example Test" and tls["days_remaining"] in (2, 3)
+    assert document["http"] == {"status": 200, "content_type": "text/html", "redirect": None, "ignored_header_lines": 0}
+    assert _row(document, "hsts")["summary"] == "max-age=31536000 (365 days), includeSubDomains"
+    assert _row(document, "csp")["summary"] == "blocks inline scripts, limits script sources"
+    assert _row(document, "framing")["state"] == ev.OBSERVED
+    assert _row(document, "cors")["state"] == ev.NOT_CHECKABLE
+    assert _row(document, "version-headers") == {
+        "id": "version-headers",
+        "header": "Server and framework versions",
+        "state": ev.OBSERVED,
+        "summary": "no server or framework names sent",
+    }
+    assert (server.connections, len(server.requests)) == (1, 1)
+    assert (net["resolved"], net["connected"]) == (["app.test"], [("203.0.113.10", 443)])
+    request = server.requests[0].split("\r\n")
+    assert request[0] == "GET /login?token=MARKQUERY HTTP/1.1"
+    names = sorted(line.split(":", 1)[0].lower() for line in request[1:] if line)
+    # No Origin header: the CORS result is what the server answers without one.
+    assert names == ["accept", "accept-encoding", "connection", "host", "user-agent"]
+    assert "User-Agent: appsec-analyzer/" in server.requests[0] and "Accept: text/html" in server.requests[0]
+    text = " ".join(render_text(document).split())
+    assert "Certificate: valid for app.test, issued by Analyzer Test CA" in text and "does not show whether" in text
+    for mark in MARKS:
+        assert mark not in captured.out + captured.err + text
+
+
+@pytest.mark.parametrize(
+    "cert,reason",
+    [("expired", "certificate_expired"), ("other", "hostname_mismatch"), ("self", "untrusted_issuer")],
+)
+def test_certificate_failures_are_named_and_no_request_is_sent(net, cert, reason, capsys):
+    server = net["serve"](cert=cert)
+    assert cli.main(["check-https", "--base-url", "https://app.test/", "--json"]) == 1
+    document = json.loads(capsys.readouterr().out)
+    assert (document["outcome"], *_failure(document)) == ("failed", "tls", reason)
+    assert document["tls"] is None and document["http"] is None and document["headers"] == []
+    assert server.requests == []
+
+
+def test_dns_failure_timeout_and_refusal_are_distinguished(net):
+    assert _failure(check("https://unknown.test/")) == ("dns", "not_resolved")
+    net["dns"]["slow.test"] = ["203.0.113.20"]
+    net["timeout"].add("203.0.113.20")
+    assert _failure(check("https://slow.test/")) == ("connect", "timeout")
+    net["dns"]["closed.test"] = ["203.0.113.30"]
+    assert _failure(check("https://closed.test/")) == ("connect", "refused")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [["127.0.0.1"], ["203.0.113.10", "169.254.169.254"], ["fd00:ec2::254"], ["100.100.100.200"], ["::1"]],
+)
+def test_a_prohibited_dns_answer_stops_the_check_without_a_connection(net, answer):
+    net["dns"]["app.test"] = answer
+    assert _failure(check("https://app.test/")) == ("address", "prohibited_address")
+    assert net["connected"] == []
+
+
+def test_private_addresses_are_allowed_and_only_checked_addresses_are_contacted(net):
+    server = net["serve"](address="10.20.30.40")
+    assert check("https://app.test/")["outcome"] == "completed"
+    # One lookup; the connection goes to the address that passed the check, never to the name again.
+    assert net["resolved"] == ["app.test"] and net["connected"] == [("10.20.30.40", 443)]
+    assert server.connections == 1
+
+
+def test_a_redirect_is_reported_and_never_followed(net):
+    server = net["serve"](response=REDIRECT)
+    document = check("https://app.test/")
+    assert document["http"]["redirect"] == {"scheme": "https", "same_host": False, "host": "sso.test"}
+    assert "a redirect to sso.test" in " ".join(render_text(document).split())
+    assert net["resolved"] == ["app.test"] and len(server.requests) == 1
+    assert _row(document, "hsts")["state"] == ev.WEAK
+    assert _row(document, "hsts")["summary"].startswith("max-age=0 tells browsers to delete")
+    assert _row(document, "csp")["state"] == _row(document, "framing")["state"] == ev.NOT_APPLICABLE
+    assert "MARKSTATE" not in json.dumps(document)
+
+
+TO_HTTPS = b"HTTP/1.1 301 Moved Permanently\r\nLocation: https://app.test/login\r\nContent-Length: 0\r\n\r\n"
+PLAIN = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nServer: nginx\r\nContent-Length: 0\r\n\r\n"
+
+
+def test_an_http_address_shows_whether_it_leads_to_https(net, capsys):
+    server = net["serve"](cert=None, response=TO_HTTPS)
+    assert cli.main(["check-https", "--base-url", "http://app.test/login"]) == 0
+    captured = capsys.readouterr()
+    assert "Sending one anonymous GET to http://app.test/login directly" in captured.err
+    text = " ".join(captured.out.split())
+    assert "the HTTP endpoint answered with HTTP 301, a redirect to the same host over HTTPS" in text
+    assert "TLS: not used: this address uses unencrypted HTTP" in text
+    document = check("http://app.test/login")
+    assert (document["outcome"], document["tls"], document["target"]) == ("completed", None, "http://app.test/login")
+    assert _row(document, "https-redirect") == {
+        "id": "https-redirect",
+        "header": "Redirect to HTTPS",
+        "state": ev.OBSERVED,
+        "summary": "redirects to HTTPS on the same host",
+    }
+    assert _row(document, "hsts")["state"] == ev.NOT_APPLICABLE
+    assert "does not check the HTTPS address itself" in document["limits"]
+    # Port 80 of the checked address, one request, and the redirect target is never contacted.
+    assert net["connected"] == [("203.0.113.10", 80)] * 2 and server.connections == 2
+    assert server.requests[0].split("\r\n")[:2] == ["GET /login HTTP/1.1", "Host: app.test"]
+    net["serve"](cert=None, response=PLAIN)
+    plain = check("http://app.test/")
+    assert _row(plain, "https-redirect") == {
+        "id": "https-redirect",
+        "header": "Redirect to HTTPS",
+        "state": ev.WEAK,
+        "summary": "answers with HTTP 200 without encryption instead of redirecting to HTTPS",
+    }
+    # HSTS does not apply over HTTP; the start check leaves it to the report.
+    assert start_check(plain)[0] == "⚠" and "not applicable" not in start_check(plain)[1]
+    moved = _evaluate(302, ("Location", "/next"), media=None)
+    assert moved["csp"][0] == ev.NOT_APPLICABLE  # an https:// target gets no redirect row
+    assert "https-redirect" not in moved
+    target = parse_target("http://app.test/")
+    _, rows = ev.evaluate(302, [("location", "/next")], target)
+    assert rows[0]["state"] == ev.WEAK and rows[0]["summary"] == "redirects, but not to an HTTPS address"
+
+
+def test_plain_http_goes_through_http_proxy_in_absolute_form(net, monkeypatch, capsys):
+    proxy = HttpProxy(TO_HTTPS)
+    net["ports"]["proxy.test"] = proxy.port
+    monkeypatch.setenv("HTTP_PROXY", f"http://user:MARKPROXYPW@proxy.test:{proxy.port}")
+    monkeypatch.setenv("HTTPS_PROXY", "socks5://unused.test:1080")  # applies to https:// targets only
+    try:
+        assert cli.main(["check-https", "--base-url", "http://app.test/login", "--json"]) == 0
+        captured = capsys.readouterr()
+        document = json.loads(captured.out)
+        assert document["route"] == {"kind": "proxy", "proxy": f"proxy.test:{proxy.port}"}
+        assert _row(document, "https-redirect")["state"] == ev.OBSERVED
+        assert "sees and can change unencrypted traffic" in document["limits"]
+        assert net["resolved"] == [] and net["connected"] == [("proxy.test", proxy.port)]
+        request = proxy.requests[0]
+        assert request.startswith("GET http://app.test/login HTTP/1.1\r\nHost: app.test\r\n")
+        assert "Proxy-Authorization: Basic" in request and "MARKPROXYPW" not in captured.out + captured.err
+        proxy.response = b"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n"
+        assert _failure(check("http://app.test/login")) == ("proxy", "proxy_auth_required")
+        monkeypatch.setenv("NO_PROXY", "app.test")
+        net["serve"](cert=None, response=TO_HTTPS)
+        assert check("http://app.test/login")["route"] == {"kind": "direct", "address": "203.0.113.10"}
+    finally:
+        proxy.close()
+
+
+def test_oversized_headers_end_the_check_with_a_diagnosis(net):
+    net["serve"](response=b"HTTP/1.1 200 OK\r\nX-Filler: " + b"a" * 70_000 + b"\r\n\r\n")
+    failed = check("https://app.test/")
+    assert _failure(failed) == ("http", "headers_too_large")
+    assert failed["tls"]["host"] == "app.test"
+
+
+def test_the_proxy_route_reaches_only_the_proxy_and_keeps_its_credentials_private(net, monkeypatch, capsys):
+    server = net["serve"]()
+    proxy = Proxy(server.port)
+    net["ports"]["proxy.test"] = proxy.port
+    monkeypatch.setenv("HTTPS_PROXY", f"http://user:MARKPROXYPW@proxy.test:{proxy.port}")
+    try:
+        assert cli.main(["check-https", "--base-url", "https://app.test/", "--json"]) == 0
+    finally:
+        proxy.close()
+    captured = capsys.readouterr()
+    document = json.loads(captured.out)
+    assert document["route"] == {"kind": "proxy", "proxy": f"proxy.test:{proxy.port}"}
+    assert "inspects TLS replaces the certificate" in document["limits"]
+    assert net["resolved"] == [] and net["connected"] == [("proxy.test", proxy.port)]
+    assert proxy.requests[0].startswith("CONNECT app.test:443 HTTP/1.1")
+    assert "Proxy-Authorization: Basic" in proxy.requests[0]
+    assert "Proxy-Authorization" not in server.requests[0]
+    assert "MARKPROXYPW" not in captured.out + captured.err
+
+
+def test_an_unsupported_proxy_is_named_before_any_connection(net, monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "socks5://proxy.test:1080")
+    assert _failure(check("https://app.test/")) == ("proxy", "unsupported_proxy")
+    assert net["resolved"] == [] and net["connected"] == []
+
+
+def _evaluate(status, *headers, media="text/html"):
+    target = parse_target("https://app.test/x")
+    rows = [("content-type", media)] if media else []
+    rows += [(name.lower(), value) for name, value in headers]
+    _, result = ev.evaluate(status, rows, target)
+    return {row["id"]: (row["state"], row["summary"]) for row in result}
+
+
+def test_header_rules_follow_the_response_type_and_status():
+    data = _evaluate(200, media="application/json")
+    assert data["csp"][0] == data["framing"][0] == data["referrer-policy"][0] == ev.NOT_APPLICABLE
+    assert data["hsts"][0] == data["content-type-options"][0] == ev.MISSING
+    denied = _evaluate(401)
+    assert denied["csp"][0] == denied["framing"][0] == ev.MISSING
+    assert denied["referrer-policy"][1].startswith("missing: the browser default strict-origin-when-cross-origin")
+    moved = _evaluate(302, ("Location", "/next"))
+    assert moved["content-type-options"][0] == ev.NOT_APPLICABLE and moved["referrer-policy"][0] == ev.MISSING
+
+
+def test_content_security_policy_is_evaluated_for_the_named_points_only():
+    rows = _evaluate(200, ("Content-Security-Policy-Report-Only", "script-src 'self'"))
+    assert rows["csp"] == (
+        ev.MISSING,
+        "missing: no enforced policy restricts scripts; a report-only policy is present but blocks nothing",
+    )
+    assert rows["csp-report-only"][1] == (
+        "reports only, enforces nothing: would block inline scripts, would limit script sources"
+    )
+    rows = _evaluate(200, ("Content-Security-Policy", "default-src * 'unsafe-inline'"))
+    assert rows["csp"] == (
+        ev.WEAK,
+        "allows inline scripts ('unsafe-inline' without nonce or hash), allows scripts from any host (*, http: or https:)",
+    )
+    rows = _evaluate(
+        200,
+        ("Content-Security-Policy", "script-src 'unsafe-inline' 'nonce-abc' https:"),
+        ("Content-Security-Policy", "default-src 'self'"),
+    )
+    assert rows["csp"] == (ev.OBSERVED, "2 policies apply together; blocks inline scripts, limits script sources")
+    rows = _evaluate(200, ("Content-Security-Policy", "img-src 'self'"))
+    assert rows["csp"] == (ev.WEAK, "no script-src or default-src, so scripts are not restricted")
+    rows = _evaluate(200, ("Content-Security-Policy", "script-src 'self' 'unsafe-eval' data:"))
+    assert rows["csp"] == (
+        ev.WEAK,
+        "blocks inline scripts, allows eval ('unsafe-eval'), limits script sources, "
+        "allows scripts from data: or blob: URLs",
+    )
+    # 'strict-dynamic' makes browsers ignore 'unsafe-inline' and scheme sources; a nonce keeps it strict.
+    rows = _evaluate(
+        200, ("Content-Security-Policy", "script-src 'nonce-abc' 'unsafe-inline' 'strict-dynamic' https: data:")
+    )
+    assert rows["csp"] == (ev.OBSERVED, "blocks inline scripts, limits script sources")
+    # Report-only policies enforce nothing, so only the enforced policy decides the state.
+    rows = _evaluate(200, ("Content-Security-Policy-Report-Only", "script-src 'unsafe-eval'"))
+    assert rows["csp-report-only"] == (
+        ev.OBSERVED,
+        "reports only, enforces nothing: would block inline scripts, would allow eval ('unsafe-eval'), "
+        "would limit script sources",
+    )
+    assert _evaluate(200, ("Content-Security-Policy", "default-src 'self'; frame-ancestors *"))["framing"] == (
+        ev.WEAK,
+        "frame-ancestors allows any site (*, http: or https:)",
+    )
+    assert rows["framing"] == (ev.MISSING, "missing: any site can embed this page in a frame")
+    assert (
+        _evaluate(200, ("Content-Security-Policy", "script-src 'self'; s\N{LATIN SMALL LETTER E WITH ACUTE}lf"))["csp"][
+            0
+        ]
+        == ev.NOT_CHECKABLE
+    )
+    assert _evaluate(200, ("X-Frame-Options", "ALLOW-FROM https://x.test"))["framing"][0] == ev.UNUSABLE
+
+
+def test_hsts_and_other_header_values_are_validated():
+    rows = _evaluate(
+        200,
+        ("Strict-Transport-Security", "includeSubDomains"),
+        ("X-Content-Type-Options", "sniff"),
+        ("Referrer-Policy", "bogus"),
+    )
+    assert rows["hsts"][0] == rows["content-type-options"][0] == rows["referrer-policy"][0] == ev.UNUSABLE
+    rows = _evaluate(200, ("Strict-Transport-Security", 'max-age="600"'), ("Strict-Transport-Security", "max-age=0"))
+    assert rows["hsts"] == (
+        ev.OBSERVED,
+        "max-age=600 (0 days), without includeSubDomains; only the first of several headers counts",
+    )
+
+
+@pytest.mark.parametrize(
+    "headers,expected",
+    [
+        ((), (ev.NOT_CHECKABLE, "not set in this answer")),
+        ((("Access-Control-Allow-Origin", "*"),), (ev.OBSERVED, "*: any site may read this response")),
+        (
+            (("Access-Control-Allow-Origin", "*"), ("Access-Control-Allow-Credentials", "true")),
+            (ev.WEAK, "* with Access-Control-Allow-Credentials: true"),
+        ),
+        ((("Access-Control-Allow-Origin", "null"),), (ev.WEAK, "null: sandboxed pages of any site")),
+        (
+            (("Access-Control-Allow-Origin", "https://web.test:8443"), ("Access-Control-Allow-Credentials", "true")),
+            (ev.OBSERVED, "allows https://web.test:8443 with credentials"),
+        ),
+        ((("Access-Control-Allow-Origin", "https://a.test, https://b.test"),), (ev.UNUSABLE, "several values")),
+        (
+            (("Access-Control-Allow-Origin", "https://x.test/<script>"),),
+            (ev.UNUSABLE, "present, but not a valid origin"),
+        ),
+    ],
+)
+def test_cors_is_judged_only_from_the_answer_without_an_origin(headers, expected):
+    state, summary = _evaluate(200, *headers, media="application/json")["cors"]
+    assert (state, summary[: len(expected[1])]) == expected
+    assert "<" not in summary
+
+
+def test_version_headers_are_reduced_to_safe_names_and_weak_with_a_version():
+    assert _evaluate(200)["version-headers"] == (ev.OBSERVED, "no server or framework names sent")
+    rows = _evaluate(302, ("Server", "nginx"), ("X-Powered-By", "Express"), ("Location", "/next"))
+    assert rows["version-headers"] == (
+        ev.OBSERVED,
+        "product names without versions: Server: nginx; X-Powered-By: Express",
+    )
+    rows = _evaluate(
+        200, ("Server", "Apache/2.4.41 (Ubuntu)"), ("X-Powered-By", "PHP/7.4.3"), ("X-AspNet-Version", "4.0.30319")
+    )
+    assert rows["version-headers"] == (
+        ev.WEAK,
+        "versions disclosed: Server: Apache/2.4.41 (Ubuntu); X-Powered-By: PHP/7.4.3; X-AspNet-Version: 4.0.30319",
+    )
+    hostile = "x|<script>`MARK`</script>" + "a" * 400
+    rows = _evaluate(
+        200, *((name, hostile) for name in ("Server", "X-Powered-By", "X-AspNet-Version", "X-AspNetMvc-Version"))
+    )
+    state, summary = rows["version-headers"]
+    assert state == ev.OBSERVED and len(summary) <= 300
+    assert not set("|<>`") & set(summary)
+
+
+def test_console_output_counts_states_wraps_and_names_open_headers():
+    target = parse_target("https://app.test/login")
+    http, rows = ev.evaluate(
+        200,
+        [
+            ("content-type", "text/html"),
+            ("strict-transport-security", "max-age=31536000"),
+            ("content-security-policy", "script-src 'self' 'unsafe-inline'"),
+            ("server", "nginx/1.25.3"),
+        ],
+        target,
+    )
+    document = _completed(http=http, headers=rows)
+    text = render_text(document, width=72)
+    assert all(len(line) <= 72 for line in text.splitlines())
+    assert "Headers:     1 observed · 2 weak · 3 missing · 1 not checkable" in text
+    symbol, line = start_check(document)
+    assert symbol == "⚠"
+    assert line == (
+        "HTTP 200, TLSv1.3, certificate valid for 26 more days; headers: 1 observed, "
+        "2 weak (Content-Security-Policy, Server and framework versions), "
+        "3 missing (X-Content-Type-Options, Referrer-Policy, Framing protection), 1 not checkable. "
+        "Details in the report."
+    )
+    clean = [{"id": "hsts", "header": "Strict-Transport-Security", "state": ev.OBSERVED, "summary": "x"}]
+    assert start_check(_completed(headers=clean))[0] == "✓"
+    assert start_check(_failed()) == (
+        "⚠",
+        "From this machine, the check failed at the TLS stage: the certificate has expired.",
+    )
+
+
+def _completed(**changes):
+    document = {
+        "schema_version": 1,
+        "target": "https://app.test/login",
+        "checked_at": "2026-12-05T10:00:00Z",
+        "expected_exposure": "internal",
+        "route": {"kind": "direct", "address": "203.0.113.10"},
+        "outcome": "completed",
+        "failure": None,
+        "tls": {
+            "version": "TLSv1.3",
+            "cipher": "TLS_AES_128_GCM_SHA256",
+            "host": "app.test",
+            "issuer": "Test CA",
+            "not_after": "2027-01-01T00:00:00Z",
+            "days_remaining": 26,
+        },
+        "http": {
+            "status": 302,
+            "content_type": "text/html",
+            "redirect": {"scheme": "https", "same_host": False, "host": "sso.test"},
+            "ignored_header_lines": 0,
+        },
+        "headers": [{"id": "hsts", "header": "Strict-Transport-Security", "state": "missing", "summary": "missing: x"}],
+        "limits": "limits",
+    }
+    return {**document, **changes}
+
+
+def _failed(stage="tls", reason="certificate_expired", detail="the certificate has expired"):
+    failure = {"stage": stage, "reason": reason, "detail": detail}
+    return _completed(outcome="failed", failure=failure, tls=None, http=None, headers=[])
+
+
+def test_the_assess_phase_checks_once_records_failures_and_reuses_a_completed_result(tmp_path, monkeypatch):
+    calls, lines = [], []
+
+    def say(symbol, text):
+        lines.append((symbol, text))
+
+    results = iter([_failed(), _completed()])
+    monkeypatch.setattr(phase, "check", lambda url, exposure: calls.append(url) or next(results))
+    url = "https://app.test/login?k=MARKQUERY"
+    assert phase.run_phase(url, "internal", tmp_path, resume=False, say=say)["outcome"] == "failed"
+    assert lines[-1] == ("⚠", "From this machine, the check failed at the TLS stage: the certificate has expired.")
+    # A failed result is checked once more on resume; a completed one is reused.
+    assert phase.run_phase(url, "internal", tmp_path, resume=True, say=say)["outcome"] == "completed"
+    assert lines[-1] == (
+        "⚠",
+        "HTTP 302, a redirect to sso.test, TLSv1.3, certificate valid for 26 more days; headers: "
+        "1 missing (Strict-Transport-Security). Details in the report.",
+    )
+    assert phase.run_phase(url, "internal", tmp_path, resume=True, say=say)["outcome"] == "completed"
+    assert len(calls) == 2 and lines[-1] == ("·", "reusing the HTTPS check of the interrupted run")
+    # Another target or another exposure statement is never relabelled; it needs its own check.
+    monkeypatch.setattr(
+        phase, "check", lambda url, exposure: calls.append(url) or _completed(target="https://app.test/other")
+    )
+    phase.run_phase("https://app.test/other", "internal", tmp_path, resume=True, say=say)
+    phase.run_phase("https://app.test/other", "public", tmp_path, resume=True, say=say)
+    assert len(calls) == 4
+
+    def broken(url, exposure):
+        raise RuntimeError("defect")
+
+    monkeypatch.setattr(phase, "check", broken)
+    document = phase.run_phase("https://app.test/", "public", tmp_path, resume=False, say=say)
+    assert (document["outcome"], document["failure"]["reason"]) == ("failed", "check_failed")
+    assert "MARKQUERY" not in (tmp_path / phase.ARTIFACT).read_text() + json.dumps(lines)
+
+
+def test_the_report_block_validates_against_both_schemas():
+    from jsonschema import Draft202012Validator
+
+    from appsec_analyzer import resource_root
+
+    schema = yaml.safe_load((resource_root() / "schemas/threat-model.output.schema.yaml").read_text())
+    validator = Draft202012Validator(schema["properties"]["meta"]["properties"]["deployment"])
+    _, every_row = ev.evaluate(
+        200,
+        [
+            ("content-type", "text/html"),
+            ("strict-transport-security", "max-age=0"),
+            ("content-security-policy", "script-src 'unsafe-eval'; frame-ancestors *"),
+            ("content-security-policy-report-only", "script-src 'self'"),
+            ("access-control-allow-origin", "null"),
+            ("server", "Apache/2.4.41 (Ubuntu)"),
+        ],
+        parse_target("https://app.test/"),
+    )
+    assert len(every_row) == 8 and {row["state"] for row in every_row} == {ev.WEAK, ev.MISSING, ev.OBSERVED}
+    http, http_rows = ev.evaluate(200, [("content-type", "text/html")], parse_target("http://app.test/"))
+    http_document = _completed(target="http://app.test/", tls=None, http=http, headers=http_rows)
+    assert len(http_rows) == 8 and http_rows[0]["id"] == "https-redirect"
+    documents = (_completed(), _completed(headers=every_row), http_document, _failed("dns", "not_resolved", "x"), None)
+    for document in documents:
+        block = phase.deployment_block("https://app.test/login?k=MARKQUERY", "internal", document)
+        assert not list(validator.iter_errors(block)), block
+        assert "MARKQUERY" not in json.dumps(block)
+    assert phase.deployment_block(None, "public", _completed()) is None
+    assert phase.deployment_block("http://app.test/", None, None) == {
+        "base_url": "http://app.test/",
+        "expected_exposure": "unknown",
+    }
+    rows = [{"id": "x", "state": "observed"}, {"id": "csp", "state": "observed", "summary": "a | b"}]
+    block = phase.deployment_block("https://app.test/", "public", _completed(headers=rows))
+    assert block["https_check"]["headers"] == [
+        {"id": "csp", "header": "Content-Security-Policy", "state": "observed", "summary": ""}
+    ]
+    v2 = yaml.safe_load((resource_root() / "schemas/threat-model.output-v2.schema.yaml").read_text())
+    assert v2["properties"]["meta"]["properties"]["deployment"]["$ref"].endswith(
+        "/properties/meta/properties/deployment"
+    )
+
+
+def test_the_report_section_renders_the_observation_and_is_absent_without_it(tmp_path):
+    from renderers import compose_threat_model as compose
+
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    def render(meta):
+        return compose._render_deployment_https_check(_mk_ctx(tmp_path, yaml_data={"meta": meta}), None, {})
+
+    out = render({"deployment": phase.deployment_block("https://app.test/login", "internal", _completed())})
+    assert out.startswith("### HTTPS Check of the Deployment")
+    assert (
+        "Expected exposure according to the operator: internal. From this machine, the HTTPS endpoint answered "
+        "with HTTP 302, a redirect to sso.test." in out
+    )
+    assert "| TLS | TLSv1.3 | TLS_AES_128_GCM_SHA256 |" in out
+    assert "| Strict-Transport-Security | missing | missing: x |" in out
+    assert "changes no finding, severity, or score" in out
+    assert render({"deployment": phase.deployment_block("https://app.test/", None, None)}) == ""
+    assert render({}) == ""

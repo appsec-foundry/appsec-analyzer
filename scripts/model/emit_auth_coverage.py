@@ -50,6 +50,7 @@ import sys
 from pathlib import Path
 
 import yaml
+from shared._atomic_io import atomic_write_text
 
 # Domain string the §7 renderer groups the Identity & Authentication section on
 # (matches the value Phase-8 already uses for password/MFA controls).
@@ -331,16 +332,18 @@ def apply(output_dir: Path, repo_root: Path | None) -> int:
     if not additions:
         print("emit_auth_coverage: all canonical auth mechanisms already covered")
         # Still rewrite to persist the strip of stale auto rows (idempotent).
-        yaml_path.write_text(
+        atomic_write_text(
+            yaml_path,
             yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=4096, default_flow_style=False),
-            encoding="utf-8",
+            keep_mode=True,
         )
         return 0
 
     controls.extend(additions)
-    yaml_path.write_text(
+    atomic_write_text(
+        yaml_path,
         yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=4096, default_flow_style=False),
-        encoding="utf-8",
+        keep_mode=True,
     )
     for n in notes:
         print(n)

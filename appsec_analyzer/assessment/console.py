@@ -23,7 +23,7 @@ from appsec_analyzer.engine import initialize
 from appsec_analyzer.version_info import describe
 
 initialize()
-from renderers.term_style import _PALETTE, ANSI_RE, SPINNER, Style, logo
+from renderers.term_style import _PALETTE, ANSI_RE, SPINNER, Style, color_enabled, logo
 
 ASSESS_PAUSED_EXIT = 3
 
@@ -67,9 +67,10 @@ def _claude_cli_bills_api() -> bool:
     The CLI knows where its credentials come from (environment, ``settings.json``, ``apiKeyHelper``,
     Console login, Bedrock, Vertex), so ask it instead of inspecting only this process's environment.
     """
-    executable = os.environ.get("APPSEC_CLAUDE_EXECUTABLE") or "claude"
+    from runtime.analyst_host import claude_command
+
     try:
-        result = subprocess.run([executable, "auth", "status"], capture_output=True, timeout=10, check=False)
+        result = subprocess.run([*claude_command(), "auth", "status"], capture_output=True, timeout=10, check=False)
         status = json.loads(result.stdout[:8192])
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return False
@@ -86,9 +87,10 @@ _CLAUDE_BASE_URL = re.compile(r"ANTHROPIC_(?:[A-Z0-9_]+_)?BASE_URL")
 @functools.lru_cache(maxsize=1)
 def _claude_cli_provider() -> str | None:
     """The cloud provider the Claude CLI reports for its login, or nothing for Anthropic directly."""
-    executable = os.environ.get("APPSEC_CLAUDE_EXECUTABLE") or "claude"
+    from runtime.analyst_host import claude_command
+
     try:
-        result = subprocess.run([executable, "auth", "status"], capture_output=True, timeout=10, check=False)
+        result = subprocess.run([*claude_command(), "auth", "status"], capture_output=True, timeout=10, check=False)
         status = json.loads(result.stdout[:8192])
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
@@ -647,6 +649,7 @@ class _AssessmentConsole:
         "evidence_verifier": "evidence review",
         "threat_merger": "merge review",
         "finding_combiner": "text combination",
+        "fix_proposer": "code changes",
         "actor_discoverer": "actor discovery",
         "architect_reviewer": "architect review",
         "post_stride_synthesizer": "root-cause synthesis",
@@ -694,6 +697,9 @@ class _AssessmentConsole:
         ("Reviewing promoted findings as architect", "Abuse cases"),
         # Root causes cover the findings abuse verification adds.
         ("Synthesizing cross-finding", "Finalization"),
+        # REQ-012: the proposed changes cover the final register, so they follow abuse verification.
+        ("Proposing code changes", "Finalization"),
+        ("Code changes · ", "Finalization"),
         ("Updating the assessment model", "Finalization"),
         ("Rendering the report", "Finalization"),
         ("Stage 2:", "Finalization"),
@@ -776,6 +782,10 @@ class _AssessmentConsole:
     # analysis (Juice Shop, 2026-10-26: the survey of nine components took about
     # 11.5 minutes, 19 verification jobs about 12.5).
     VERIFY_JOB_WEIGHT = PER_COMPONENT["Threat analysis"] / 2
+    # Until the verification plan counts its jobs, each verified aspect lets a component expect this many: the
+    # Juice Shop standard runs of November and December 2026 planned 19 to 24 jobs for five aspects and nine
+    # components, the thorough run of 2026-11-12 28 jobs for six.
+    VERIFY_JOBS_PER_ASPECT = 0.45
     # Finalization follows the depth's quality checks: 3.2 minutes with the core
     # checks of quick, 7 with the full checks of standard. The extended checks of
     # thorough are not measured yet and count as full.
@@ -789,6 +799,19 @@ class _AssessmentConsole:
         "Scanners": "deterministic code and configuration checks, no model calls; hits feed {starts}",
         "Survey": "STRIDE-based review per component: entry points, outbound calls, scanner hits",
         "Verify": "fixed verification catalog",
+    }
+    # What each threat analysis method and the evidence review do, in plain words for readers who skipped the header:
+    # a line under the method's start, above the evidence review's counts. The marker sets it apart in a plain log;
+    # a terminal shows it in the models' colour.
+    EXPLAINED = "› "
+    EXPLANATIONS = {
+        "Scanners": "fixed rules search code and configuration for known weak spots, such as routes without a login"
+        " check (no AI)",
+        "Survey": "an AI model reads each component's code like a security reviewer, guided by the six STRIDE threat"
+        " categories, and reports every weakness it finds",
+        "Evidence": "an AI model rechecks the findings against the code they cite",
+        "Verify": 'an AI model works through a fixed checklist, such as "is access to a record limited to its owner?",'
+        " at every place in the code it applies to",
     }
     # Width of the method column that starts DETAIL in the threat analysis, and of the group column in the abuse cases.
     _METHOD_WIDTH = max(len(name) for name in METHODS)
@@ -849,11 +872,16 @@ class _AssessmentConsole:
         # survey jobs and the current stage; and the components finished.
         self.units: dict[str, dict] = {}
         self.units_done = 0
+        # Each component's planned survey jobs, once known, and the components whose survey has finished.
+        self.survey_jobs: dict[str, int] = {}
+        self.surveyed: list[str] = []
         # Verification jobs after the survey, planned before it (REQ-040), and
         # the finished ones; the components they verify, the finished ones,
         # and each component's parts by its number.
         self.verify_jobs, self.verify_done = 0, 0
         self.verify_components, self.verify_components_done = 0, 0
+        # The aspects the depth verifies; until the plan arrives, they stand for its jobs.
+        self.verify_aspects = 0
         self.verify_running: dict[str, dict] = {}
         # Start times and durations of the threat analysis steps, Survey and Verify.
         self.steps: dict[str, float] = {}
@@ -909,6 +937,8 @@ class _AssessmentConsole:
         self._call_notices: set[tuple[str, str]] = set()
         self.prompting = False
         self.activity, self.activity_started = "", time.monotonic()
+        # Before the header: what the start is doing, and since when, for the status line.
+        self.preparing, self.preparing_started = "", 0.0
 
     _MODEL_ID = re.compile(r"(?:claude-)?(haiku|sonnet|opus|fable)(?:-(\d+)(?:-(\d{1,2}))?)?(?:-\d{8})?")
 
@@ -931,6 +961,10 @@ class _AssessmentConsole:
             return self.PHASE_DESCRIPTIONS.get(phase, "")
         *first, last = names
         return f"{', '.join(first)} and {last}" if first else last
+
+    def _explained(self, method: str) -> str:
+        """A threat analysis method's explanation line for the console: ``› fixed rules search …``."""
+        return self.EXPLAINED + self.EXPLANATIONS[method]
 
     def phase_agents(self, phase: str) -> str:
         """The models of a phase's or a threat analysis method's agents as its start line names them: ``(Sonnet 5.5)``.
@@ -981,9 +1015,23 @@ class _AssessmentConsole:
             if isinstance(sys.stdout, _StatusGuard):
                 sys.stdout = sys.stdout.stream
 
+    def prepare(self, text: str) -> None:
+        """Name what the start is doing before the header; the status line shows it with its age."""
+        self.preparing, self.preparing_started = text, time.monotonic()
+
     def tick(self) -> None:
         """Redraw the status line: what runs right now and for how long."""
-        if not self.phase or self.prompting:
+        if self.prompting:
+            return
+        if not self.phase:
+            if self.preparing:
+                # Before the header there is no grid yet: the spinner, the step and its age,
+                # broken between its parts where the window is too narrow for one line.
+                self.frame += 1
+                detail = f"{self.preparing} · {_duration(time.monotonic() - self.preparing_started)}"
+                indent, pieces = self._wrap_detail(2, detail, self.clock(), live=True)
+                spin = self.st(SPINNER[self.frame % len(SPINNER)], "accent")
+                self._status(self._join(f"{spin} ", indent, pieces), [])
             return
         now = time.monotonic()
         # Copied first: calls register and leave from their own threads.
@@ -1050,14 +1098,17 @@ class _AssessmentConsole:
         qa_depth: str = "full",
         architect_review: bool = False,
         business_cases: bool = True,
+        verify_aspects: int = 0,
     ) -> None:
         """Number the phases this run will execute; skipped abuse cases shorten the count.
 
-        The depth's quality checks and architect review weigh finalization and consolidation. A run that
-        verifies no business cases does not name their group.
+        The depth's quality checks and architect review weigh finalization and consolidation, its verified
+        aspects the threat analysis until the verification plan counts the jobs. A run that verifies no
+        business cases does not name their group.
         """
         self.plan = self.planned_phases(abuse_cases=abuse_cases)
         self.qa_depth, self.architect_review = qa_depth, architect_review
+        self.verify_aspects = verify_aspects
         if not business_cases:
             self.case_groups = [group for group in self.case_groups if group != "Business"]
 
@@ -1163,16 +1214,26 @@ class _AssessmentConsole:
 
     @staticmethod
     def wraps() -> bool:
-        """Whether lines wrap: on a terminal, and off it only under --width."""
-        return _AssessmentConsole.max_columns is not None or sys.stderr.isatty()
+        """Whether lines wrap: on a terminal and in forced colour, which a terminal shows; otherwise only under --width."""
+        return _AssessmentConsole.max_columns is not None or sys.stderr.isatty() or color_enabled(sys.stderr)
 
     @staticmethod
     def columns() -> int:
-        """Columns a line may use: the terminal's, at most --width or 140; --width alone off a terminal."""
+        """Columns a line may use: the terminal's, at most --width or 140; --width alone off a terminal.
+
+        Forced colour off a terminal, such as through `| tee`, takes the width COLUMNS or a terminal on standard
+        output names, at most 140, and 140 where none does: Python's guess of 80 columns would move the detail
+        column's continuation lines after the time stamp.
+        """
         columns = shutil.get_terminal_size().columns
         limit = _AssessmentConsole.max_columns
         if limit is None:
-            return min(columns, _AssessmentConsole.DEFAULT_COLUMNS) if sys.stderr.isatty() else columns
+            if sys.stderr.isatty():
+                return min(columns, _AssessmentConsole.DEFAULT_COLUMNS)
+            if color_enabled(sys.stderr):
+                known = shutil.get_terminal_size((_AssessmentConsole.DEFAULT_COLUMNS, 24)).columns
+                return min(known, _AssessmentConsole.DEFAULT_COLUMNS)
+            return columns
         return min(columns, limit) if sys.stderr.isatty() else limit
 
     @staticmethod
@@ -1242,14 +1303,50 @@ class _AssessmentConsole:
         else:
             weight = self.WEIGHTS[phase]
         if phase == "Threat analysis":
-            weight += self.verify_jobs * self.VERIFY_JOB_WEIGHT
+            weight += self._verify_jobs() * self.VERIFY_JOB_WEIGHT
         elif phase == "Consolidation" and self.architect_review:
             weight += self.ARCHITECT_REVIEW
         return weight
 
+    def _verify_jobs(self) -> float:
+        """The planned verification jobs; before the plan, those the verified aspects let expect.
+
+        Without them, the time left jumped by a third when the plan arrived at the start of the threat analysis.
+        The phase weights assume nine components until the run counts its own.
+        """
+        return self.verify_jobs + self.verify_aspects * self.VERIFY_JOBS_PER_ASPECT * (self.components or 9)
+
+    def _plan_verification(self, jobs: int) -> None:
+        """Weigh the threat analysis with ``jobs`` planned verification jobs instead of the expected ones."""
+        weight = self._weight(self.phase)
+        self.verify_jobs, self.verify_aspects = jobs, 0
+        if (changed := self._weight(self.phase)) != weight:
+            # The finished part keeps its weight in the changed phase.
+            self.fraction *= weight / changed
+            self._advance(self.fraction)
+
     def _survey_share(self) -> float:
         """The survey's part of the threat analysis; the verification jobs take the rest."""
-        return 1 - self.verify_jobs * self.VERIFY_JOB_WEIGHT / self._weight("Threat analysis")
+        return 1 - self._verify_jobs() * self.VERIFY_JOB_WEIGHT / self._weight("Threat analysis")
+
+    def _surveyed(self, total: int) -> float:
+        """The finished part of the survey, each component weighed by its survey jobs.
+
+        Components differ up to tenfold in jobs, and the small ones finish first. Counted alike, they made the
+        run look faster than it was, and LEFT stood still while the large ones ran. A component whose job
+        count is not known yet weighs as much as the known ones on average.
+        """
+        known = self.survey_jobs
+        average = sum(known.values()) / len(known) if known else 1
+
+        def weight(name: str) -> float:
+            return known.get(name, average)
+
+        finished = sum(weight(name) for name in self.surveyed)
+        running = sum(weight(name) * self._unit_progress(unit) / 100 for name, unit in self.units.items())
+        waiting = max(0, total - len(self.surveyed) - len(self.units)) * average
+        whole = finished + sum(weight(name) for name in self.units) + waiting
+        return (finished + running) / whole if whole else 0.0
 
     def _survey_done(self, now: float, found: str = "") -> None:
         """The survey's done line: components, what it found, duration and cost, and what came from the earlier run."""
@@ -1277,12 +1374,7 @@ class _AssessmentConsole:
                 # The job count only weighs the step; the line shows the components.
                 text = text[: text.rindex(" · ")]
                 self.verify_components = components
-                if jobs != self.verify_jobs:
-                    # The finished part keeps its weight in the larger phase.
-                    weight = self._weight(self.phase)
-                    self.verify_jobs = jobs
-                    self.fraction *= weight / self._weight(self.phase)
-                    self._advance(self.fraction)
+                self._plan_verification(jobs)
                 if text.startswith(self._VERIFY_START):
                     # The survey's own line, when it came, already ended its step.
                     if "Survey" in self.steps and "Survey" not in self.step_times:
@@ -1296,7 +1388,9 @@ class _AssessmentConsole:
                     self.current = f"0/{components} components done"
                     shown = self._VERIFY_SHOWN.match(text)
                     agents = f" {models}" if (models := self.phase_agents("Verify")) else ""
-                    self.record("·", f"start · {shown[1]}{agents}{shown[2]}" if shown else text, now)
+                    # The explanation follows the start; the cost estimate after it takes its own line.
+                    head, rest = (f"start · {shown[1]}{agents}", shown[2].removeprefix(" · ")) if shown else (text, "")
+                    self.record("·", "\n".join(part for part in (head, self._explained("Verify"), rest) if part), now)
                 self.shown = (self.current, round(100 * self.done))
                 return True
             if text.startswith(self._VERIFY_DONE):
@@ -1568,6 +1662,12 @@ class _AssessmentConsole:
             for p in pieces
         ]
         cells = [st(piece, "warn") if event == "⚠" and piece else piece for piece in cells]
+        # A method's explanation and the lines it wraps to stand out in the models' colour.
+        explaining = False
+        for index, piece in enumerate(cells):
+            explaining = piece.startswith(self.EXPLAINED) or (explaining and piece.startswith("  "))
+            if explaining:
+                cells[index] = st(piece, "agent")
         if event == "start" or (method and detail.startswith("start")):
             # The models of the phase's or the method's roles carry the colour the header gives its models.
             key = method or self.phase or ""
@@ -1592,6 +1692,10 @@ class _AssessmentConsole:
             wrapped = self.st.enabled or self.wraps()
 
             def wrap(line, width):
+                if wrapped and width >= 20 and line.startswith(self.EXPLAINED):
+                    # A method's explanation continues under its text, after the marker.
+                    hang = " " * len(self.EXPLAINED)
+                    return textwrap.wrap(line, width, subsequent_indent=hang, break_on_hyphens=False)
                 if wrapped and width >= 20:
                     # A long entry continues under its title, other text under itself.
                     found = self._LIST_ENTRY.match(line)
@@ -1674,6 +1778,8 @@ class _AssessmentConsole:
 
     def facts(self, title: str | None, rows: list[tuple[str, str]], *, sectioned: bool = False) -> None:
         """Run facts as ``Key : value`` rows, the single-repository wrapper's header format."""
+        # The header ends the start's preparation; its status line does not come back below it.
+        self.preparing = ""
         st = self.st
         if named := [key for key, value in rows if key in self.METHODS and not value.startswith("skipped")]:
             self.methods = named
@@ -1716,7 +1822,7 @@ class _AssessmentConsole:
             for key, value in rows:
                 section = (
                     "Scope"
-                    if key in ("Focus", "Abuse cases", "Coverage", "Excludes", "Trust mode")
+                    if key in ("Focus", "HTTPS check", "Abuse cases", "Coverage", "Excludes", "Trust mode")
                     else "Workflow & results"
                     if key in ("Pipeline", "Artifacts", "Estimates")
                     else "Threat analysis methods"
@@ -1860,6 +1966,7 @@ class _AssessmentConsole:
                 self.phase, self.started, self.finished_jobs = phase, now, 0
                 self.current, self.count, self.positioned, self.parts = "", None, False, {}
                 self.units, self.units_done = {}, 0
+                self.survey_jobs, self.surveyed = {}, []
                 self.verify_done, self.verify_running, self.steps, self.step_times = 0, {}, {}, {}
                 self.verify_components_done = 0
                 # The threat analysis opens with the scanners; its start line belongs to the phase.
@@ -1886,6 +1993,8 @@ class _AssessmentConsole:
                 )
                 if phase == "Threat analysis":
                     self.method = "Scanners"
+                    if prefix == "Running deterministic source scanners":
+                        self.record("·", "start\n" + self._explained("Scanners"), now)
                 self.shown = (self.current, round(100 * self.done))
                 if self.on_phase:
                     self.on_phase()
@@ -1900,7 +2009,7 @@ class _AssessmentConsole:
         if prefix == "Evidence · ":
             # It reviews survey findings and scanner hits, so it is a line of neither method.
             method, self.method = self.method, "Evidence"
-            self.record("·", text[len(prefix) :], now)
+            self.record("·", self._explained("Evidence") + "\n" + text[len(prefix) :], now)
             self.method = method
             return
         if prefix in self.FINAL_STEPS:
@@ -1995,13 +2104,15 @@ class _AssessmentConsole:
             if prefix == "Surveying component":
                 self.positioned = True
                 if "Survey" not in self.steps:
+                    if self.verify_aspects:
+                        # The plan comes before the survey: without one, verification has nothing to check.
+                        self._plan_verification(self.verify_jobs)
                     self.steps["Survey"] = now
                     self._mark_step("Survey")
                     self.method = "Survey"
                     count = f" · {_count_noun(int(position[2]), 'component')}" if position else ""
-                    self.record(
-                        "·", " ".join(part for part in ("start" + count, self.phase_agents("Survey")) if part), now
-                    )
+                    start = " ".join(part for part in ("start" + count, self.phase_agents("Survey")) if part)
+                    self.record("·", start + "\n" + self._explained("Survey"), now)
                 if position:
                     self.count = (max(int(position[2]), self.count[0] if self.count else 0), "component")
                 self.units[name] = {"done": 0, "total": None, "stage": "STRIDE", "started": now}
@@ -2010,6 +2121,8 @@ class _AssessmentConsole:
                     self.record("·", line, now)
             elif prefix == "Finished survey job":
                 unit = self.units.get(name)
+                if position:
+                    self.survey_jobs[name] = int(position[2])
                 if unit is not None and position:
                     unit["done"], unit["total"] = int(position[1]), int(position[2])
             elif prefix == "Independently verifying evidence":
@@ -2019,6 +2132,7 @@ class _AssessmentConsole:
             if prefix == "Analyzed component":
                 unit = self.units.pop(name, None)
                 self.units_done += 1
+                self.surveyed.append(name)
                 finished = name + (f" · {found[1]}" if found else "")
                 # A component taken from the earlier run took no time worth naming; the done line counts it.
                 if reused:
@@ -2027,8 +2141,7 @@ class _AssessmentConsole:
                     finished += f" · {_duration(now - unit['started'])}{self._spent()}"
             total = self.count[0] if self.count else 0
             if total:
-                running = sum(self._unit_progress(unit) / 100 for unit in self.units.values())
-                self._advance(self._survey_share() * (self.units_done + running) / total)
+                self._advance(self._survey_share() * self._surveyed(total))
                 # Under concurrency no single component is current; the bars name the running ones.
                 self.current = f"{self.units_done}/{total} components done"
             if finished is not None:
@@ -2066,7 +2179,11 @@ class _AssessmentConsole:
         label = self.ROLE_LABELS.get(role, (role or "").replace("_", " "))
         who = context + (f"{label} [{model}]: " if role and model else (f"{label}: " if role else ""))
         call_key = identity + "|" + (role or "") + "|" + (model or "")
-        if "no model activity" in text or text.startswith(("model call stopped", "host connection interrupted")):
+        if (
+            "no model activity" in text
+            or "declined the request under its usage policy" in text
+            or text.startswith(("model call stopped", "host connection interrupted"))
+        ):
             self.record("⚠", f"{who}{text}")
             return
         if "no progress update for" in text or "intermediate activity is unavailable" in text:

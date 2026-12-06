@@ -42,6 +42,7 @@ import sys
 from pathlib import Path
 
 import yaml
+from shared._atomic_io import atomic_write_text
 
 from model.enrichment_pass import EnrichmentContinuation
 
@@ -252,7 +253,9 @@ def main(argv: list[str] | None = None) -> int:
     count = hydrate(data)
     if count:
         continuation.refresh(data)
-        yaml_path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=4096), encoding="utf-8")
+        atomic_write_text(
+            yaml_path, yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=4096), keep_mode=True
+        )
     print(f"hydrate_mitigation_details: hydrated {count} mitigation card(s)")
     return 0
 

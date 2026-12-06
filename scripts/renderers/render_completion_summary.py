@@ -1134,7 +1134,6 @@ def render_change_summary(cs: dict) -> list[str]:
         lines.append(f"  Removed IDs: {', '.join(gone_ids) if gone_ids else 'none'}")
         if not new_ids and not gone_ids:
             lines.append("  (no new or resolved findings since the baseline)")
-    lines.append(f"  Changelog : v{cs['version']} prepended to threat-model.md")
     return lines
 
 
@@ -2513,6 +2512,10 @@ def render_verdict(md_text: str, cfg: dict, verdict: dict | None = None, fixes: 
         if plain.startswith(
             (
                 "About this assessment:",
+                "Findings:",
+                "Risks:",
+                "Confirmed in code:",
+                "Root causes:",
                 "Risk distribution:",
                 "Findings register:",
                 "Reporting threshold:",

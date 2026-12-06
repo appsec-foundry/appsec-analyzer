@@ -51,6 +51,8 @@ GROUPS = {
         compact_tables
         mitigation_register
         report_markup
+        mermaid_svg
+        fix_proposals
         analysis_contributions
         actor_attribution
         actor_presentation
@@ -216,6 +218,9 @@ GROUPS = {
         multi_repo_boundaries
         multi_repo_controller
         multi_repo_assessment
+        repository_link_check
+        repository_links
+        verification_context
         single_repo_controller
         controller_fixture
         controller_e2e
@@ -412,6 +417,8 @@ GROUPS = {
         oscal_catalog_e2e
         build_verify_diff
         catalog_formats
+        several_catalogs
+        several_catalogs_e2e
         fetch_requirements
         harvest_requirements
         render_requirements_banner
@@ -473,6 +480,7 @@ GROUPS = {
         ensure_output_gitignore
         legacy_import
         path_guard
+        model_secrets
         preflight_untrusted
         redact_known_secrets
         remote_url
@@ -516,6 +524,7 @@ GROUPS = {
     "analyzer": _tests("""
         assess_depth_prompt
         console_cost_display
+        console_log
         public_update_cli
         version_info
         active_stride_policy
@@ -526,6 +535,7 @@ GROUPS = {
         failure_debug
         assessment_scope
         authnz_review_cli
+        claude_token_env
         container_image
         depth_settings
         distribution
@@ -534,6 +544,8 @@ GROUPS = {
         organization_distribution
         platform_security_settings
         platform_settings_controller
+        https_check
+        https_check_controller
         profiles
         public_abuse_cases_cli
         public_assessment_operations
@@ -623,6 +635,7 @@ SOURCE_TESTS = {
     "scripts/model/assessment_scanner_findings.py": _tests(
         "assessment_scanner_findings assessment_posture multi_repo_controller check_target_specificity"
     ),
+    "scripts/model/fix_proposals.py": _tests("fix_proposals multi_repo_assessment"),
     "scripts/model/assessment_posture.py": _tests(
         "assessment_posture assessment_declarations check_target_specificity"
     ),
@@ -1734,6 +1747,7 @@ SOURCE_TESTS = {
         check_target_specificity
         e2e_pipeline
         export_html
+        mermaid_svg
         export_threat_model_skill
         gate_preconditions
         requirements_verification
@@ -4521,11 +4535,13 @@ SOURCE_TESTS = {
     """),
     "scripts/requirements/catalog_formats.py": _tests("""
         catalog_formats
+        several_catalogs
         fetch_requirements
         requirements_verification
     """),
     "scripts/requirements/fetch_requirements.py": _tests("""
         catalog_formats
+        several_catalogs
         check_target_specificity
         fetch_requirements
         gate_preconditions
@@ -5399,6 +5415,11 @@ SOURCE_TESTS = {
         compose_threat_model
         check_target_specificity
     """),
+    "scripts/renderers/mermaid_svg.py": _tests("""
+        mermaid_svg
+        export_html
+        public_export_cli
+    """),
     "scripts/runtime/assessment_diagnostics.py": _tests("""
         assessment_diagnostics
         failure_debug
@@ -5790,6 +5811,22 @@ SOURCE_TESTS = {
         check_target_specificity
         requirements_verification
         resolve_analyst_catalog
+    """),
+    "scripts/contexts/repository_links.py": _tests("""
+        repository_links
+        repository_link_check
+        multi_repo_assessment
+    """),
+    "scripts/runtime/model_secrets.py": _tests("""
+        model_secrets
+        provider_backends
+        assessment_host
+        analyst_host
+        analyst_controller
+        multi_repo_scope
+        preflight_untrusted
+        requirements_audit_cli
+        authnz_review_cli
     """),
     "scripts/contexts/build_analyst_context.py": _tests("""
         portable_model_readers

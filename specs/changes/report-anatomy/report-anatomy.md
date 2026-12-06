@@ -8,7 +8,7 @@ It does not describe wording, ranking, limits, diagram geometry, or how content 
 
 A report has these chapters, in this order. Chapters in *italics* appear only under a condition.
 
-1. Front matter: info box, *Changelog*, *quick-mode notice*, Table of Contents
+1. Front matter: info box, *quick-mode notice*, Table of Contents
 2. Management Summary
 3. *Critical Findings by Root Cause*
 4. §1 System Overview
@@ -38,9 +38,8 @@ Section numbers are fixed, so links such as `#8-findings-register` stay the same
 
 Covers the identity of the assessed project and how to navigate the report.
 
+- Labels under the title with the date of the assessment, its depth, and `not tested at runtime` — always.
 - Info box with project name, version, repository, and license — always.
-- `## Changelog` — only when the model records assessment runs.
-  - Table: `| Version | Date | Scan | Model | Δ Threats | Note |`
 - Quick-mode notice — only when the run used quick depth.
 - `## Table of Contents` — always.
 
@@ -49,13 +48,15 @@ Covers the identity of the assessed project and how to navigate the report.
 Covers the overall verdict, the systemic weaknesses, the most important threats, what to do first, and what already works. A reader who stops here knows how bad it is and what to fix first.
 
 - `## Management Summary` — always. Its blocks appear in this order:
-  - `### Verdict` — always. A 🟢, 🟡, or 🔴 rating with a highlighted statement citing at least two findings, then **About this assessment**, **Method and limits**, **Risk distribution**, and the security concerns behind the rating.
+  - `### Verdict` — always. A 🟢, 🟡, or 🔴 rating with a highlighted statement citing at least two findings, then **About this assessment**, **Method and limits**, the **Findings** count (with a **Risks** count when practice sites fold under their weakness), and the security concerns behind the rating.
   - `### Remediation Priorities` — always. What to fix first: one row per mitigation, grouped under the top root causes. The root-cause cell spans its group's rows and names the lasting fix. Every mitigation that fixes a Critical finding is listed; one without a root cause appears under *No root cause linked*.
     - Table: `| Root cause → lasting fix | Do first | Resolves | Effort |` The HTML root-cause cell spans its group's rows.
   - `### Open Questions for the Team` — only when a decision is open that only the team can settle. At most three questions.
-  - `### Security Posture & Top Threats` — always. **Figure 1a** (runtime architecture and threats), **Figure 1b** (supply chain and build, only when a build is evidenced), **Figure 2** (attack routes and impact), and the threat actors behind the routes. Every route in Figure 2 has exactly one table row, and every row links its findings into §8.
-    - Table: `| # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |`
-  - `### AI / LLM Exposure` — only when the system has an LLM or AI surface. One bullet per affected OWASP LLM Top 10 category with its findings.
+  - `### Security Posture & Top Threats` — always. The threat table first, then **Figure 1a** (runtime architecture and threats), **Figure 1b** (supply chain and build, only when a build is evidenced), **Figure 2** (attack routes and impact), and the threat actors behind the routes. Every route in Figure 2 has exactly one table row, and every row links its Critical and High findings into §8 and counts the lighter ones.
+    - Table: `| # | Threat | Risk and impact | Findings | Primary measures |`
+  - `### AI / LLM Exposure` — only when the system has an LLM or AI surface. One sentence names the AI component, then one row per affected OWASP LLM Top 10 category with its meaning and findings, worst finding first.
+    - Table, only when one component carries the AI risks: `| OWASP LLM risk | Meaning | Findings |`
+    - Table, only when several components carry the AI risks: `| OWASP LLM risk | Meaning | Component | Findings |`
   - `### Requirements Compliance` — only when a requirements catalog was checked. The overall result: **Baseline**, **Overall status**, and **Result**. The per-requirement detail is in §7b.
   - `### Operational Strengths` — always, closing with a **Bottom line**.
     - Table, only when no strength has an open gap: `| Strength | What's in Place | Effectiveness |`
@@ -151,23 +152,13 @@ The analysis writes this block. The quality checks of every run hold it to the c
 
 ## §7 Weakness Register
 
-Covers the systemic control gaps behind the findings, each with its findings, affected components, and a structural and tactical remedy.
+Covers the root causes behind the findings: the weaknesses that several findings share, where they show in the code, and the lasting fix that closes them.
 
-- `## 7. Weakness Register` — only when at least one weakness was derived. A list of all weaknesses ordered by severity, then one entry per weakness.
-  - `### W-NNN — <title>` — always, one per weakness. The title names the missing or misused control.
+- `## 7. Weakness Register` — only when at least one weakness was derived. One table of root causes, worst first, then by their number of findings.
+  - Table, only when a weakness has a finding card and does not fold into it: `| Root cause | Findings | Lasting fix |` *Root cause* names the severity, the weakness, one sentence about it, and its components. *Findings* counts the finding cards, names the Critical and High ones, folds lighter ones when there are more than six, and folds the places in the code that no card shows.
+  - `### Insecure practices without a finding` — only when a weakness has no finding card. One line per weakness with its places in the code and its lasting fix.
 
-Each weakness entry has these fields, in this order:
-
-| Field | Content | When |
-|---|---|---|
-| **severity line** | Severity, confirmed or design risk, and the number of findings. | always |
-| **description** | The control gap. | always |
-| `**Architectural anti-pattern - <name>.**` | The anti-pattern behind the gap. | only when one applies |
-| `**Confirmed findings:**` | The findings that confirm the gap. | only when there are any |
-| `**Practice sites:**` | Code locations that show the unsafe practice without a confirmed finding. | only when there are any |
-| `**Architecture evidence:**` | The missing controls and the sources the assessment rests on. | only when a missing control was recorded |
-| `**Affected components:**` | The affected components. | only when there are any |
-| `**Remediation:**` | A structural change and, when they exist, the mitigations that fix individual findings. | always |
+A weakness folds into its finding's card when it is an implementation weakness with exactly one finding, no architectural anti-pattern, no architecture evidence, and no place without a finding. The card's `**Root cause:**` field then carries the weakness anchor, its title, and its lasting fix.
 
 ## §7b Requirements Compliance
 
@@ -180,9 +171,10 @@ Covers, per requirement of the checked catalog, whether it is met, violated, or 
 
 ## §8 Findings Register
 
-Covers every finding with location, attack, evidence, and fix.
+Covers every finding with location, attack, evidence, and its fix. Each fix stands in full on one card only, the first in this order that it applies to; other cards name it and link there.
 
-- `## 8. Findings Register` — always. An intro, **Risk Distribution**, **STRIDE Coverage**, and a **Findings index**, then the findings grouped by severity.
+- `## 8. Findings Register` — always. An intro, **Risk Distribution**, **STRIDE Coverage**, and the **Findings overview**, then the findings grouped by severity. The overview has one row per finding card with its threat number, fix priority, and reliability; Critical and High rows stay open, lighter ones fold under their count.
+  - Table, only when there are findings: `| ID | Finding | Location | Threat | Fix | Reliability |` One table per severity.
   - `### 🔴 Critical (n)` — only when there are Critical findings.
   - `### 🟠 High (n)` — only when there are High findings.
   - `### 🟡 Medium (n)` — only when there are Medium findings.
@@ -194,20 +186,31 @@ Each finding is a card `#### F-NNN · <title>`. The title names the weakness, no
 |---|---|---|
 | `**Severity:**` | Severity, component, and source location on one line. An unproven finding is marked as unproven. | always |
 | `**Development only:**` | The file serves only local development, so the finding does not raise the verdict. | only when no build or deployment definition refers to the file |
-| `**Found by:**` | The analysis methods that found it, with the verification items behind it. | only when verification found it or more than one method did |
+| `**Reliability:**` | High, Medium, or Low, and the reason; the analysis methods that found it when verification found it or more than one method did. | always |
+| `**Check first:**` | A review or investigation to do before changing code, with its steps; for an undecided evidence review, the code to read and the choice to keep, downgrade, or remove the finding. | only when the analysis recorded one for the finding |
+| `**Risk decision:**` | A risk the team is asked to accept or fix, with its reasoning. | only when the analysis recorded one for the finding |
 | `**Contradicted by verification:**` | A control that verification evidenced at the finding's location. | only when verification evidenced one |
 | `**Contradicted by the evidence review:**` | Why the evidence review contradicts the finding. | only when the review contradicted it |
-| `**Reliability:**` | High, Medium, or Low, and the reason. | always |
 | `**Violates:**` | The violated catalog requirements. | only when a checked requirement is violated |
-| `**Weakness:**` | The weakness this finding belongs to. | only when it belongs to one |
 | `**Trust boundary gap:**` | The trust boundary whose assumption fails. | only when one applies |
 | `**Instances (n):**` | Further locations, grouped by file. | only when there is more than one location |
 | `**Issue:**` | What the attacker does and achieves. | always |
-| `**Root cause:**` | Why the code allows it, specific to this finding. | only when the analysis wrote one |
-| `**Evidence:**` | The verification result and what the code shows. | only when evidence was recorded |
-| **code excerpt** | The source lines, secrets redacted. | only when the finding is Critical or High, or marked as important, and a source excerpt is available |
-| `**Fix:**` | The required change and its mitigation. | always |
-| `**Classification:**` | Weakness class, STRIDE category, CWE, OWASP Top 10, and the walkthrough link. | always |
+| `**Evidence review:**` | What the evidence review found in the code, or that the finding was carried over unverified. | only when the review wrote a reason or the finding was carried over |
+| `**Evidence:**` | What the code shows. | only when evidence was recorded and no code excerpt or proposed change shows it |
+| **code excerpt** | The source lines with line numbers, the flagged line marked, secrets redacted; up to three locations. | only when the finding has a source location whose lines are available and no proposed change shows them |
+| `**Existing control:**` | A control in the source that may already prevent the finding, with its line, why, and how to confirm it; no change is proposed. | only when the fix proposal found such a control |
+| `**Fix:**` | The mitigation's title with its priority, effort, and ID, or, when an earlier card shows it, `same fix as` with a link to that card. | always |
+| `**Proposed change:**` | An untested change to the vulnerable code with the catalog requirements it fulfils and why it fixes the finding, then one diff block per changed location: `-` removed, `+` added, `→` vulnerable and kept, with source line numbers. | only when a proposed change passed the check against the examined source |
+| `**Built on:**` | The project parts the change uses, each with its file and line, or a note that none was found. | only when a change is proposed |
+| `**Where to change:**` | The file and line where a change that is not local to the shown lines belongs, and why. | only when the fix proposal named such a place |
+| `**Why:**` | Why the fix is needed. | only when the analysis wrote it |
+| **steps** | Ordered steps, optionally followed by an example implementation. Beside a proposed change they fold under *Further steps without code*, together with their own check. | only when written; every P1 or P2 fix that changes code has them |
+| `**Blueprint:**` | The organization's implementation blueprint. | only when one is configured |
+| `**Check:**` | How to confirm that the fix works; with a proposed change, how to confirm the change. The card shows one check. | only when written; every P1 or P2 fix that changes code has it |
+| `**Root cause:**` | The weakness behind the finding: with a link to §7 and the number of findings it shares, or, for a weakness only this finding has, its lasting fix. Then the root cause the analysis wrote for this finding. | only when the finding belongs to a weakness or the analysis wrote one |
+| `**Classification:**` | Weakness class, STRIDE category, CWE, OWASP Top 10, the walkthrough link, and an external guide. | always |
+
+A second fix on the same card follows the first as `_Also fix:_` with italic field labels.
 
 ## §9 Abuse Cases
 
@@ -227,15 +230,15 @@ Covers which abuse scenarios were checked against the code and with what outcome
 
 ## §10 Mitigation Register
 
-Covers every mitigation, ordered by urgency, with the steps to implement it and a way to verify it.
+Covers every mitigation, ordered by urgency. A fix stands in full on its finding card in §8, so this chapter links to it.
 
-- `## 10. Mitigation Register` — always. A legend and a **Mitigations index**, then four priority groups. An empty group shows a one-line note.
+- `## 10. Mitigation Register` — always. A short intro, then four priority groups. Each group lists its mitigations as links, each followed by the findings whose cards name it. An empty group shows a one-line note.
   - `### P1 — Immediate` — always.
   - `### P2 — This Sprint` — always.
   - `### P3 — Next Quarter` — always.
   - `### P4 — Backlog` — always.
 
-Each mitigation is a block `#### M-NNN — <title>`. The title names the action. Every finding has at least one mitigation. The fields appear in this order:
+A mitigation that no finding card names is a block `#### M-NNN — <title>` in its priority group. The title names the action. The fields appear in this order:
 
 | Field | Content | When |
 |---|---|---|
@@ -339,5 +342,7 @@ The test renders two frozen runs: `tests/fixtures/report-anatomy/quick-run` for 
 The test does not catch everything:
 
 - Level-4 headings are checked only in §8 and §10, where every one must be a finding card or a mitigation block.
+- Proposed fixes are checked on cards of the quick run into which the test inserts one of each outcome.
+- The fields of a fix are checked only on the card that shows it in full; a second fix on a card uses italic labels, which the test does not read.
 - A field is seen only when its label starts a line. A label added inside the severity or priority line goes unnoticed.
 - The frozen runs contain no §6 content, abuse-case scenario, accepted risk, composition warning, verification result, stage statistics, root cause, or why field, so those parts are described here but not yet checked against a rendered report.

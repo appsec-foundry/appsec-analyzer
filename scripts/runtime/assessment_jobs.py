@@ -151,6 +151,9 @@ class AssessmentBudget(DiscoveryBudget):
         self.init_retries()
         self.required = {}
         self.observed = {}
+        self.survey_model_seconds = 0.0
+        self.survey_jobs_measured = 0
+        self.survey_wait_seconds = 0.0
         # The most one accepted job of each role cost; the report reserve reads the survey's,
         # and it stands in for a role whose calls this session has not measured, as after a resume.
         self.largest_job = {}
@@ -228,12 +231,22 @@ class AssessmentBudget(DiscoveryBudget):
     @contextmanager
     def job(self, group, role, optional):
         self._local.job = (group, role, optional)
+        self._local.job_model_seconds = 0.0
         try:
             yield
         finally:
             del self._local.job
+            del self._local.job_model_seconds
 
-    def accepted(self, group, role, usd, seconds=None):
+    def _record_usage(self, usage, seconds=0.0):
+        super()._record_usage(usage, seconds)
+        if hasattr(self._local, "job_model_seconds"):
+            self._local.job_model_seconds += seconds
+
+    def job_model_seconds(self):
+        return self._local.job_model_seconds
+
+    def accepted(self, group, role, usd, seconds=None, *, model_seconds=None):
         """Learn only from accepted jobs under this run's fixed model selection."""
         with self._lock:
             cost, jobs, duration = self.observed.get(role, (0.0, 0, 0.0))
@@ -241,6 +254,11 @@ class AssessmentBudget(DiscoveryBudget):
             estimate = 0.0 if self.subscription else usd
             self.observed[role] = (cost + estimate, jobs + 1, max(duration, seconds or 0.0))
             self.largest_job[role] = max(self.largest_job.get(role, 0.0), estimate)
+            if role == "stride_analyzer" and seconds is not None:
+                active = seconds if model_seconds is None else model_seconds
+                self.survey_model_seconds += active
+                self.survey_jobs_measured += 1
+                self.survey_wait_seconds = max(self.survey_wait_seconds, seconds - active)
             if group in self.required:
                 planned_role, count = self.required[group]
                 self.plan_required(group, planned_role, count - 1)
@@ -330,7 +348,7 @@ class AssessmentBudget(DiscoveryBudget):
 
     def _reserve(self):
         group, _role, optional = getattr(self._local, "job", (None, None, False))
-        dollars, serial, parallel = 0.0, 0.0, 0.0
+        dollars, serial = 0.0, 0.0
         parallel_count = 0
         for key, (role, count) in self.required.items():
             # Required source analysis protects the report; optional work also
@@ -344,14 +362,22 @@ class AssessmentBudget(DiscoveryBudget):
             dollars += count * usd
             if role == "stride_analyzer":
                 parallel_count += count
-                parallel = max(parallel, seconds)
             else:
                 serial += count * seconds
         if dollars:
             # An API host admits the last reserved call only with its worst case left.
             dollars += self.call_floor_usd
         # The last, partially filled worker group still needs a full job slot.
-        parallel_seconds = math.ceil(parallel_count / self.workers) * parallel
+        parallel_seconds = 0.0
+        if parallel_count:
+            parallel = (
+                2 * self.survey_model_seconds / self.survey_jobs_measured
+                if self.survey_jobs_measured
+                else MAX_CALL_SECONDS
+            )
+            # The elapsed time has already been charged to the deadline. Keep
+            # headroom for one further delay, not for one in every worker wave.
+            parallel_seconds = math.ceil(parallel_count / self.workers) * parallel + self.survey_wait_seconds
         return dollars, math.ceil(serial + parallel_seconds) + FINALIZATION_SECONDS
 
     def available_usd(self):
@@ -675,6 +701,7 @@ class AssessmentJobs:
         trace=None,
         salvage=None,
         shared_context_keys=0,
+        constrain_response=None,
     ):
         """Execute or resume one job, including its accepted retrieval receipt.
 
@@ -863,7 +890,10 @@ class AssessmentJobs:
                     context_limit_bytes=self.context_limit(instructions, schema),
                     salvage=salvage,
                     shared_context_keys=shared_context_keys,
+                    constrain_response=constrain_response,
+                    prompt_capacity=self.prompt_capacity,
                 )
+                model_seconds = self.budget.job_model_seconds()
         except BudgetExhausted as exc:
             if on_failure is None or self.budget.unsettled or self.should_stop():
                 raise
@@ -903,7 +933,15 @@ class AssessmentJobs:
             failure = failure_fields(exc)
             self._debug(trace, exc, "replaced; the run continued without this check", role, selector, context)
             reason = re.sub(r"\s+", " ", str(exc))[:300]
-            self._gap({"role": role, "selector": selector, "reason": reason, "failure_code": failure["reason"]})
+            self._gap(
+                {
+                    "role": role,
+                    "selector": selector,
+                    "reason": reason,
+                    "failure_code": failure["reason"],
+                    **({"refusal_category": failure["refusal_category"]} if "refusal_category" in failure else {}),
+                }
+            )
             self._record(role, seconds=time.monotonic() - started)
             if trace:
                 trace.emit("job_replaced", **failure)
@@ -929,8 +967,9 @@ class AssessmentJobs:
         atomic_write_json(receipt_path, receipt)
         receipt_path.chmod(0o600)
         self.checkpoint()
-        self._record(role, seconds=time.monotonic() - started, calls=result.calls)
-        self.budget.accepted(group, role, result.usd, time.monotonic() - started)
+        elapsed = time.monotonic() - started
+        self._record(role, seconds=elapsed, calls=result.calls)
+        self.budget.accepted(group, role, result.usd, elapsed, model_seconds=model_seconds)
         self._remember(role, selector, artifact)
         if trace:
             trace.emit("job_accepted", calls=result.calls)

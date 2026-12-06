@@ -285,7 +285,7 @@ def review_repository(
     _engine_imports()
     from model.authnz_report import finalize
     from renderers.render_pentest_tasks import _authnz_finding_to_merged, build_document
-    from runtime.analyst_host import ClaudeCliTransport
+    from runtime.analyst_host import ClaudeCliTransport, claude_command
     from runtime.assessment_host import run_exchange
     from runtime.multi_repo_discovery import BudgetedHost, DiscoveryBudget
     from runtime.multi_repo_scope import admit
@@ -345,7 +345,9 @@ def review_repository(
                 max_usd=float(hard_budget), call_usd=min(2.0, float(hard_budget)), max_calls=12, timeout_s=600
             )
             factory = host_factory or (
-                lambda ceiling: ClaudeCliTransport(work / "host", model=model, max_budget_usd=ceiling)
+                lambda ceiling: ClaudeCliTransport(
+                    work / "host", model=model, max_budget_usd=ceiling, executable=claude_command()
+                )
             )
             progress("Cross-component AuthN/AuthZ reasoning")
             exchange = run_exchange(

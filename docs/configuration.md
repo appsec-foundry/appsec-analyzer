@@ -42,7 +42,11 @@ The selected limit appears on stderr before analysis. These defaults do not chan
 
 ## Provider access
 
-The `claude` profile uses `APPSEC_CLAUDE_EXECUTABLE` (default `claude`) with your Claude login or external Anthropic API credential. Keep credentials outside repositories and reports.
+The `claude` profile uses your Claude login or an external Anthropic API credential. Keep credentials outside repositories and reports.
+
+`APPSEC_CLAUDE_EXECUTABLE` sets the command that starts the Claude CLI, by default `claude`. Every command that uses the Claude CLI follows it, and so does `review` with Claude Code. Give a program name or an absolute path, optionally followed by arguments, for example `export APPSEC_CLAUDE_EXECUTABLE="my-launcher claude"`. Put quotes around a path that contains spaces. Analyzer splits the value into words without a shell, so aliases, variables and `;` do not work. Options such as `--model` are refused, because they could switch off Analyzer's own safeguards; put them in a script instead. Do not put a token in the value: other users on the machine can see command arguments in the process list.
+
+If your Claude token is stored under another name, pass that name with `--claude-token-env NAME` on `assess`, `preflight`, `analyze-threats`, `audit-requirements` or `authnz-review`. Pass the variable's name, never the token. For that run, the token replaces `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` and your Claude login. A token that starts with `sk-ant-oat` is used as an OAuth token from `claude setup-token`; any other value is used as an API key. If the variable is unset or empty, Analyzer stops before it makes a model call. For example: `appsec-analyzer assess --repo . --claude-token-env TEAM_CLAUDE_TOKEN`.
 
 The `codex` profile uses `OPENAI_API_KEY` and models from the installed catalog. It sends limited source excerpts to `https://api.openai.com/v1/responses`, sets `store: false`, and gives the model no tools. Requests have no explicit output-token limit unless your model profile sets one. The legacy generic gateway is available only to offline contract tests. Repository content cannot select profiles, hosts, endpoints, credentials, or models.
 

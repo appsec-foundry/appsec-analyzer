@@ -1600,6 +1600,81 @@ def local_architecture_normalizer(local_components: list[dict]):
     return normalize
 
 
+def local_architecture_response_constraints(components):
+    """Constrain generation to references the controller already admitted."""
+    from validators.validate_fragment import _cited_line_problem
+
+    component_ids = sorted({row["id"] for row in components})
+    # Leave room for the static schema's enums and the per-file constants.
+    # Large enums also have a separate provider limit on total string length.
+    bound_components = 0 < len(component_ids) <= 400 and sum(map(len, component_ids)) <= 15_000
+    component_ref = {"$ref": "#/$defs/local_component"}
+    endpoint_ref = {"$ref": "#/$defs/local_endpoint"}
+
+    def constrain(schema, slices, fits):
+        if bound_components:
+            scoped = copy.deepcopy(schema)
+            artifact = scoped["$defs"]["assessment_artifact"]
+            artifact["$defs"] = {
+                "local_component": {"type": "string", "enum": component_ids},
+                "local_endpoint": {"anyOf": [component_ref, {"type": "string", "const": "external"}]},
+            }
+            fields = artifact["properties"]
+            endpoints = fields["data_flows"]["items"]["properties"]
+            endpoints.update({"from": endpoint_ref, "to": endpoint_ref})
+            asset = fields["assets"]["items"]["properties"]
+            asset["component_refs"]["items"]["properties"]["component_id"] = component_ref
+            if fits(scoped, component_ids):
+                schema = scoped
+
+        # Union the served code lines by source identity. The range schema
+        # binds line numbers to their file, repository and captured bytes.
+        eligible = {}
+        for piece in slices:
+            source = (piece["path"], piece["repository_id"], piece["sha256"])
+            lines = eligible.setdefault(source, set())
+            for number, line in enumerate(piece["lines"], piece["start_line"]):
+                if _cited_line_problem(line.partition(": ")[2], allow_imports=True) is None:
+                    lines.add(number)
+
+        variants, range_count = [], 0
+        for (file, repository_id, sha256), lines in sorted(eligible.items()):
+            ranges = []
+            for line in sorted(lines):
+                if ranges and line == ranges[-1]["maximum"] + 1:
+                    ranges[-1]["maximum"] = line
+                else:
+                    ranges.append({"type": "integer", "minimum": line, "maximum": line})
+                    range_count += 1
+                    if range_count > 256:
+                        return schema
+            if ranges:
+                variants.append(
+                    {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["file", "line", "repository_id", "sha256"],
+                        "properties": {
+                            "file": {"type": "string", "const": file},
+                            "line": {"anyOf": ranges},
+                            "repository_id": {"type": "string", "const": repository_id},
+                            "sha256": {"type": "string", "const": sha256},
+                        },
+                    }
+                )
+        scoped = copy.deepcopy(schema)
+        artifact = scoped["$defs"]["assessment_artifact"]
+        flow = artifact["properties"]["data_flows"]["items"]["properties"]
+        if variants:
+            flow["authentication"]["properties"]["evidence"]["items"] = {"anyOf": variants}
+        else:
+            del flow["authentication"]
+        values = [value for source, lines in eligible.items() if lines for value in source]
+        return scoped if fits(scoped, values) else schema
+
+    return constrain
+
+
 def validate_local_architecture(
     scope, repository_id, components, receipt, artifact, ranges, connections=(), client_entries=None
 ):
@@ -1615,9 +1690,14 @@ def validate_local_architecture(
     local_ids = {c["id"] for c in local}
     allowed = source_selection(local)
     validate_retrieved_sources(scope, artifact, ranges, allowed)
+    endpoint_ids = local_ids | {"external"}
     for flow in artifact["data_flows"]:
-        if flow["from"] not in local_ids | {"external"} or flow["to"] not in local_ids | {"external"}:
-            raise ExchangeError("Local architecture cannot create a cross-repository connection")
+        invalid = [field for field in ("from", "to") if flow[field] not in endpoint_ids]
+        if invalid:
+            raise ExchangeError(
+                f"Local architecture data flow {flow['id']} has unknown endpoint fields: {', '.join(invalid)}. "
+                "Use an ID from the local component inventory or external."
+            )
         if flow["from"] == flow["to"] == "external":
             raise ExchangeError("Local architecture must attach each flow to a selected component")
         if "connection_id" in flow:
@@ -1643,28 +1723,20 @@ def validate_local_architecture(
     from validators.validate_assessment_architecture import flow_invariant_errors, legacy_source_errors
 
     anchors = []
-    errors = legacy_source_errors(
+    source_errors = legacy_source_errors(
         scope,
         "data-flows",
         {"data_flows": artifact["data_flows"], "external_entities": artifact["external_entities"]},
         repository_ids={repository_id},
         anchors=anchors,
     )
-    if errors:
-        # When every violation is a non-executable citation, the exchange asks
-        # for those lines alone (MR-2); a full regeneration tends to repeat them.
-        raise Rejection(
-            "Local architecture violates repository evidence rules",
-            errors,
-            anchors=anchors if len(anchors) == len(errors) else (),
-        )
     # The combined flow gate enforces these invariants too, but no job can
     # still correct its result there; checking them here lets the analyst
     # repair it in the exchange.
     # Flows the controller adds after the job count as present: the model is
     # never asked for a client use the controller writes itself.
     completed = add_client_use(copy.deepcopy(artifact), client_entries or {})
-    errors = flow_invariant_errors(
+    flow_errors = flow_invariant_errors(
         {"data_flows": completed["data_flows"], "external_entities": completed["external_entities"]},
         {"components": local},
     )
@@ -1673,12 +1745,24 @@ def validate_local_architecture(
     # not part of the combined gate.
     clients = sorted(c["id"] for c in local if c.get("tier") == "client")
     if clients and not any(e.get("kind") == "legitimate-role" for e in completed["external_entities"]):
-        errors.append(
+        flow_errors.append(
             f"no legitimate role uses the client component(s) {', '.join(clients)}: model the people who use "
             "each client as legitimate roles and add their interaction flows"
         )
-    if errors:
-        raise Rejection("Local architecture violates flow invariants", errors)
+    if source_errors and flow_errors:
+        # A citation-only edit cannot repair the graph. Give the analyst both
+        # sets of violations in the same correction before the allowance runs out.
+        raise Rejection(
+            "Local architecture violates repository evidence rules and flow invariants", source_errors + flow_errors
+        )
+    if source_errors:
+        raise Rejection(
+            "Local architecture violates repository evidence rules",
+            source_errors,
+            anchors=anchors if len(anchors) == len(source_errors) else (),
+        )
+    if flow_errors:
+        raise Rejection("Local architecture violates flow invariants", flow_errors)
     validate_executable_evidence(scope, artifact, "Architecture evidence does not cite an executable implementation")
 
 

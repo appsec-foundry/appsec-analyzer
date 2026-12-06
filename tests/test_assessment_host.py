@@ -76,6 +76,60 @@ def test_controller_services_a_valid_read_and_requires_a_valid_final_artifact(tm
     assert "print('frozen')" in model.prompts[1]
 
 
+@pytest.mark.parametrize("requested_repo", [REPO, "repo-aaaaaaaaaaaaaaaa"])
+def test_redacted_source_reference_round_trips_only_in_its_repository(tmp_path, requested_repo):
+    peer = "repo-aaaaaaaaaaaaaaaa"
+    secret = "syntheticTestCredential"
+    path = f"src/{secret}.py"
+    scope = AssessmentScope(
+        (
+            RepositoryView(REPO, tmp_path / "source", "a" * 40, "b" * 64, {path: b"print('selected source')\n"}),
+            RepositoryView(peer, tmp_path / "peer", "c" * 40, "d" * 64, {path: b"print('unselected peer')\n"}),
+        ),
+        tmp_path / "out",
+    )
+    scope.model_secrets.add([secret])
+    answer = {**complete(), "artifact": {"file": "source-ref-1", "repository_id": requested_repo}}
+    model = Model([read("source-ref-1", requested_repo), answer, answer, answer])
+    artifact_schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["file", "repository_id"],
+        "properties": {"file": {"type": "string"}, "repository_id": {"type": "string"}},
+    }
+
+    def review(artifact, slices):
+        assert artifact["repository_id"] == requested_repo
+        if requested_repo == REPO:
+            assert artifact["file"] == path and slices[0]["path"] == path
+        else:
+            assert artifact["file"] == "source-ref-1" and not slices
+            raise host.ExchangeError("Citation is outside the job's source selection")
+
+    def run():
+        return host.run_exchange(
+            model,
+            scope,
+            instructions="trusted task",
+            context={"files": [path]},
+            artifact_schema=artifact_schema,
+            allowed_sources=frozenset({(REPO, path)}),
+            timeout_s=30,
+            should_stop=lambda: False,
+            review=review,
+        )
+
+    if requested_repo == REPO:
+        assert run().artifact["file"] == path
+        assert "selected source" in model.prompts[1]
+    else:
+        with pytest.raises(host.ModelAnswerFailure, match="outside the job's source selection"):
+            run()
+        assert "selected source" not in model.prompts[1]
+    assert all(secret not in prompt and "unselected peer" not in prompt for prompt in model.prompts)
+    assert '"files": ["source-ref-1"]' in model.prompts[0]
+
+
 @pytest.mark.parametrize(
     "path,source,start,end",
     [

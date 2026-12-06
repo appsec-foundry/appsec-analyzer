@@ -157,7 +157,9 @@ def test_footprint_count_sees_bare_recursive_patterns(tmp_path: Path) -> None:
     bare = len(bm._glob_files(tmp_path, ["routes/**"]))
     expanded = len(bm._glob_files(tmp_path, bm._expand_recursive(["routes/**"])))
 
-    assert bare == 0, "pathlib behaviour changed; this guard may be obsolete"
+    # Python 3.13 made a trailing `**` match files too; the expansion must work either way.
+    if sys.version_info < (3, 13):
+        assert bare == 0, "pathlib behaviour changed; this guard may be obsolete"
     assert expanded == 12, f"recursive expansion counted {expanded} of 12 files"
 
 

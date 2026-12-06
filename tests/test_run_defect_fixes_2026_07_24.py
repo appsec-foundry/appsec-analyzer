@@ -229,13 +229,18 @@ def test_family_only_tie_does_not_bind_an_unrelated_finding():
 def test_the_steps_own_cwe_wins_a_family_tie():
     """A finding carrying exactly the CWE the chain step declares IS the
     intended target and must still bind — juice-shop AC-T-002 step 1."""
+    # CWE-862/863 alone are too broad to bind (_CONTEXT_DEPENDENT_CWES); with the
+    # same mechanism evidence on both, the step's own CWE breaks the tie.
+    mechanism = "handler reads req.user.role from the token"
     findings = [
-        _finding("T-016", "CWE-862", "Discount Cap Bypass"),
-        _finding("T-009", "CWE-863", "Authorization trusts an unrefreshed role claim"),
+        {**_finding("T-016", "CWE-862", "Discount Cap Bypass"), "scenario": mechanism},
+        {**_finding("T-009", "CWE-863", "Authorization trusts an unrefreshed role claim"), "scenario": mechanism},
         _finding("T-050", "CWE-862", "Sensitive Routes Without Auth"),
     ]
     result = mac.match_step(_role_step(), findings)
     assert result["matched_finding_id"] == "T-009"
+    # Without mechanism evidence the exact CWE alone does not bind.
+    assert mac.match_step(_role_step(), [_finding("T-009", "CWE-863", "Role claim")])["matched_finding_id"] is None
 
 
 def test_mechanism_evidence_still_binds_a_single_family_member():

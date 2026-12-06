@@ -557,11 +557,9 @@ def test_a_verification_finding_the_evidence_review_refuted_shows_the_reason_as_
 
     block = {"finding_ids": ["TCF-001"], "test_case_ids": ["TC-AUTHZ-01"]}
     reason = "A guard at [entry.ts](https://example.test) <b>rejects</b> foreign IDs."
-    card = compose._verification_card(
-        {"found_by": ["verification"], "verification": block, "evidence_review_contradicted": {"reason": reason}}
-    )
-    first, second = card.split("\n\n")
-    assert first == "**Found by:** verification ([TC-AUTHZ-01](#tc-authz-01))"
+    threat = {"found_by": ["verification"], "verification": block, "evidence_review_contradicted": {"reason": reason}}
+    assert compose._found_by(threat) == "verification ([TC-AUTHZ-01](#tc-authz-01))"
+    second = compose._contradiction_cards(threat)
     assert second.startswith("**Contradicted by the evidence review:** A guard at \\[entry.ts\\](https://")
     assert "<b>" not in second and second.endswith(" Check this finding before acting on it.")
 
@@ -1196,32 +1194,29 @@ def test_the_report_names_both_methods_a_contradiction_and_an_incomplete_aspect(
 
     block = {"finding_ids": ["TCF-001"], "test_case_ids": ["TC-AUTHZ-01"]}
     # A finding names its methods when several or verification found it, with the verification items.
-    assert compose._verification_card({"found_by": ["survey", "verification"], "verification": block}) == (
-        "**Found by:** survey and verification ([TC-AUTHZ-01](#tc-authz-01))"
+    assert compose._found_by({"found_by": ["survey", "verification"], "verification": block}) == (
+        "survey and verification ([TC-AUTHZ-01](#tc-authz-01))"
     )
-    assert compose._verification_card({"found_by": ["verification"], "verification": block}) == (
-        "**Found by:** verification ([TC-AUTHZ-01](#tc-authz-01))"
+    assert compose._found_by({"found_by": ["verification"], "verification": block}) == (
+        "verification ([TC-AUTHZ-01](#tc-authz-01))"
     )
     every = {"found_by": ["survey", "scanners", "verification"], "verification": block}
-    assert compose._verification_card(every).startswith("**Found by:** survey, scanners and verification (")
-    assert compose._verification_card({"found_by": ["survey", "scanners"]}) == "**Found by:** survey and scanners"
-    assert compose._verification_card({"found_by": ["survey"]}) == ""
+    assert compose._found_by(every).startswith("survey, scanners and verification (")
+    assert compose._found_by({"found_by": ["survey", "scanners"]}) == "survey and scanners"
+    assert compose._found_by({"found_by": ["survey"]}) == ""
     # A saved model from before names the linked verification findings.
-    assert compose._verification_card({"verification": block}) == (
-        "**Found by:** survey and verification (TCF-001; [TC-AUTHZ-01](#tc-authz-01))"
+    assert (
+        compose._found_by({"verification": block}) == "survey and verification (TCF-001; [TC-AUTHZ-01](#tc-authz-01))"
     )
     disputed = {"verification_contradicted": [{"test_case_id": "TC-AUTHZ-01", "file": "routes/a.ts", "line": 3}]}
-    assert compose._verification_card(disputed).startswith(
-        "**Contradicted by verification:** a control was evidenced at [TC-AUTHZ-01](#tc-authz-01) at routes/a.ts:3."
+    assert compose._contradiction_cards(disputed) == (
+        "**Contradicted by verification:** a control was evidenced at [TC-AUTHZ-01](#tc-authz-01) at routes/a.ts:3. "
+        "Check this finding before acting on it."
     )
-    # A contradicted finding of several methods keeps the contradiction below its methods.
+    # The methods join the Reliability line; the contradiction stands as its own field.
     both = {**disputed, "found_by": ["survey", "scanners"]}
-    assert compose._verification_card(both) == (
-        "**Found by:** survey and scanners\n\n**Contradicted by verification:** a control was evidenced at "
-        "[TC-AUTHZ-01](#tc-authz-01) at routes/a.ts:3. Check this finding before acting on it."
-    )
-    assert compose._verification_card({**disputed, "found_by": ["scanners"]}).startswith("**Contradicted by")
-    assert compose._verification_card({}) == ""
+    assert compose._reliability_card(both).endswith(" · found by survey and scanners")
+    assert compose._found_by({}) == "" and compose._contradiction_cards({}) == ""
     findings = [
         {**_verified("TCF-001", "CWE-639", "a.ts", 1), "survey_finding_ids": ["T-001"], "title": "x", "risk": "High"},
         {**_verified("TCF-002", "CWE-639", "b.ts", 1), "title": "Only verification", "risk": "High"},
@@ -1241,17 +1236,24 @@ def test_the_report_names_both_methods_a_contradiction_and_an_incomplete_aspect(
     [
         (
             {"evidence_basis": "llm-verified", "found_by": ["survey", "verification"]},
-            "**Reliability:** High. Probably real",
+            "**Reliability:** High · confirmed by a model review · found by survey and verification",
         ),
         (
             {"evidence_basis": "llm-verified", "found_by": ["scanners", "survey"]},
-            "**Reliability:** Medium. A model review",
+            "**Reliability:** Medium · confirmed by a model review · found by survey and scanners",
         ),
-        ({"evidence_basis": "post-check", "found_by": ["verification"]}, "**Reliability:** Medium. An automatic check"),
-        ({"evidence_basis": "ambiguous"}, "**Reliability:** Low. Not confirmed"),
+        (
+            {"evidence_basis": "llm-verified", "found_by": ["survey"]},
+            "**Reliability:** Medium · confirmed by a model review; found by one method",
+        ),
+        (
+            {"evidence_basis": "post-check", "found_by": ["verification"]},
+            "**Reliability:** Medium · an automatic check confirmed part of the claim · found by verification",
+        ),
+        ({"evidence_basis": "ambiguous"}, "**Reliability:** Low · not confirmed"),
         (
             {"evidence_basis": "llm-verified", "verification_contradicted": [{"file": "a.ts"}]},
-            "**Reliability:** Low. This may",
+            "**Reliability:** Low · this may",
         ),
     ],
 )
@@ -1269,4 +1271,4 @@ def test_the_reason_of_an_open_review_stays_text_on_the_card():
     card = compose._reliability_card({"evidence_basis": "ambiguous", "evidence_review_unproven": {"reason": reason}})
     # An escaped bracket renders as text, so "\\](https" is no link.
     assert "<img" not in card and "&lt;img" in card and "\\[here\\](https" in card and "\n" not in card
-    assert card.startswith("**Reliability:** Low. Not confirmed, this may be a false positive: See \\[here\\]")
+    assert card.startswith("**Reliability:** Low · not confirmed, this may be a false positive: See \\[here\\]")

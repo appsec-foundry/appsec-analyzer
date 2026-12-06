@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -94,12 +95,13 @@ def test_preflight_without_repo_keeps_its_default(monkeypatch):
     assert seen == [None]
 
 
-def test_missing_command_still_fails_and_shows_examples(capsys):
+def test_missing_command_still_fails_and_shows_overview(capsys):
     assert cli.main([]) == 2
-    err = capsys.readouterr().err
-    assert "name a command" in err
-    assert "appsec-analyzer assess --repo /path/to/project" in err and "appsec-analyzer score " in err
-    assert "All commands: appsec-analyzer --help" in err
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Start here:" in captured.err and "assess" in captured.err
+    assert "appsec-analyzer assess --repo /path/to/project" in captured.err
+    assert captured.err.rstrip().endswith("appsec-analyzer: error: no command given")
 
 
 def _refused(capsys, *args: str, **kwargs) -> str:
@@ -132,7 +134,8 @@ def test_unknown_command_cannot_write_control_characters_to_the_terminal(capsys)
 
 def test_unknown_subcommand_keeps_its_own_short_choice_list(capsys):
     err = _refused(capsys, "profiles", "udpate")
-    assert "invalid choice: 'udpate' (choose from 'list', 'show', 'validate')" in err
+    # Python 3.12 lists the choices without quotes; 3.13 quotes them.
+    assert re.search(r"invalid choice: 'udpate' \(choose from '?list'?, '?show'?, '?validate'?\)", err)
     assert "Start here:" not in err
 
 

@@ -17,6 +17,7 @@ from appsec_analyzer.engine import initialize
 
 initialize()
 from jsonschema import Draft202012Validator
+from runtime.model_secrets import ModelSecretError
 from runtime.multi_repo_scope import ScopeError, _git, admit
 from runtime.plain_directory import no_git_directory
 from runtime.remote_repositories import RemoteError, checkout_arguments, parse_remote
@@ -27,6 +28,11 @@ from appsec_analyzer.score import collection as security_score
 from appsec_analyzer.score.events import ScoreEvent
 
 SOURCE_POLICY = "analyzer-admitted-redacted-v1"
+# The scanners read only masked source; a file whose secrets cannot be masked stops the score.
+UNMASKABLE_SOURCE = (
+    "Security score could not be computed: a source file could not be checked for secrets, "
+    "and Analyzer scans no source it cannot mask. Update Analyzer and retry; if it persists, report it as a defect."
+)
 SCANNER_PROGRESS = {
     "route-inventory": "Discovering application routes...",
     "architecture-coverage": "Checking architecture coverage...",
@@ -197,6 +203,8 @@ def score_repository(selection: str, *, progress: Callable[[ScoreEvent], None] |
         raise ScoreError(_safe_fields(message)) from None
     except ScoreError:
         raise
+    except ModelSecretError:
+        raise ScoreError(UNMASKABLE_SOURCE) from None
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, yaml.YAMLError):
         raise ScoreError(
             "Security score could not be computed; check the Git checkout and Analyzer resources"

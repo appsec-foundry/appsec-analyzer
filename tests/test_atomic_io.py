@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -185,3 +186,18 @@ def test_atomic_write_json_accepts_dataclass_via_default_str(tmp_path: Path):
     atomic_io.atomic_write_json(target, {"path": _P("/tmp/foo")})
     loaded = json.loads(target.read_text())
     assert loaded == {"path": "/tmp/foo"}
+
+
+def test_keep_mode_keeps_the_permissions_of_a_file_rewritten_in_place(tmp_path):
+    target = tmp_path / "threat-model.yaml"
+    target.write_text("old\n", encoding="utf-8")
+    target.chmod(0o644)
+    atomic_io.atomic_write_text(target, "new\n", keep_mode=True)
+    assert target.read_text(encoding="utf-8") == "new\n"
+    assert stat.S_IMODE(target.stat().st_mode) == 0o644
+
+
+def test_a_new_file_stays_private_even_with_keep_mode(tmp_path):
+    target = tmp_path / "fresh.json"
+    atomic_io.atomic_write_text(target, "{}\n", keep_mode=True)
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600

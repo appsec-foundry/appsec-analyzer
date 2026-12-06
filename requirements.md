@@ -16,6 +16,8 @@ Each requirement keeps its `REQ-NNN` ID when it moves or is reworded. Retired ID
 
 - **REQ-038:** **Check platform security settings.** Analyzer checks security settings of a repository on GitHub, GitLab, or a self-hosted GitLab instance the user has named, such as branch protection and secret scanning, without model calls. The check runs on its own or as part of an assessment, which uses the results. Each setting is reported as set, not set, or not checkable, with the reason. A setting Analyzer cannot read never counts as set, and the analysis treats it as unknown. Without a read-only token supplied by the user, only public data is checked.
 
+- **REQ-053:** **Check a deployment's HTTPS settings.** Users can explicitly check one HTTPS URL on its own or alongside a source assessment to see the negotiated TLS settings, the certificate validation result, and the security headers returned to an anonymous request. For an HTTP URL, the check shows whether the deployment answers without encryption or leads to HTTPS.
+
 - **REQ-042:** **Find leaked secrets.** A secret scan finds credentials in the selected source without model calls, and users can add their own detection rules. On request, a model reviews each hit in its code context: whether it is likely real or a test or example value, what it could give access to, and what to fix. The model also points out credentials the scanner missed. Analyzer proposes rules for them, which apply only after the user adds them to their own rules. Secret values never appear in results or reach a model, and a review never removes a hit.
 
 - **REQ-002:** **Choose what to assess.** An assessment can cover one repository or several that belong to the same system, supplied as local Git repositories, local directories without Git, or supported Git URLs. When several repositories are selected and Analyzer finds no link between them before the first model call, it names the unlinked repositories and, in an interactive terminal, asks whether to continue. If an HTTPS Git URL without `.git` fails, Analyzer tries it once more with `.git` on the same host and says which URL it used. The user chooses the depth and result directory. If no depth is given in an interactive terminal, Analyzer asks for one. If Analyzer cannot honor a restriction to specific components or directories, it rejects the request instead of analyzing a different scope.
@@ -46,13 +48,13 @@ Each requirement keeps its `REQ-NNN` ID when it moves or is reworded. Retired ID
 
 - **REQ-048:** **Understand the contribution of each analysis step.** The assessment shows which steps added distinct problems, additional affected locations, stronger evidence, or contradictions, together with their recorded model cost and any uncertainty in the comparison.
 
-- **REQ-012:** **Explain what to fix.** Findings describe how an attack could work, what damage it could do, and what developers need to change. Recommendations address this system and show what to tackle first. The report's threat overview lists the most severe threats first. When any threat has a Critical or High finding, the threat overview shows only those threats and names the others below it. Without such findings, it shows all threats. Urgent fixes include concrete steps and a way to check the result.
+- **REQ-012:** **Explain what to fix.** Findings describe how an attack could work and what damage it could do, mark the vulnerable code, and show the fix as a change to that code, built from what the project already uses and, when a requirements catalog is configured, from its requirements. Recommendations address this system and show what to tackle first. The report's threat overview lists the most severe threats first. When any threat has a Critical or High finding, the threat overview shows only those threats and names the others below it. Without such findings, it shows all threats. Urgent fixes include concrete steps and a way to check the result.
 
 - **REQ-013:** **Make the report easy to follow.** Architecture diagrams are readable, and finding references stay consistent throughout the report. Supporting detail is easy to find, and the most important open decisions are highlighted without hiding the rest. The report does not leave finding verification to the reader.
 
 - **REQ-049:** **Prepare targeted runtime checks.** For findings that can be tested, users receive the evidenced input processing, existing controls, prerequisites, and expected observations so they can plan a suitable runtime test.
 
-- **REQ-014:** **Use results in other tools.** Results come in Markdown and structured YAML, with optional HTML, PDF, SARIF, Threat Dragon, and penetration-test task exports. Exports retain the relevant evidence references and conclusions. Analyzer explains any format limitations or missing export tools.
+- **REQ-014:** **Use results in other tools.** Results come as an HTML report for reading, in Markdown, and in structured YAML, with optional PDF, SARIF, Threat Dragon, and penetration-test task exports. Users can leave out the Markdown file for a run when the HTML report is written. Exports retain the relevant evidence references and conclusions. Analyzer explains any format limitations or missing export tools.
 
 - **REQ-015:** **Export without running the analysis again.** A saved, validated assessment can be exported without repeating the analysis or paying for new model calls.
 
@@ -104,7 +106,7 @@ Each requirement keeps its `REQ-NNN` ID when it moves or is reworded. Retired ID
 
 - **REQ-030:** **Decide whether an audit should block CI.** Requirements results are advisory unless the user explicitly chooses a blocking CI gate based on verdicts and requirement priorities. An unfinished audit is reported separately from a failed policy check. Unverifiable requirements never count as passing.
 
-- **REQ-046:** **Use requirements in standard formats.** Commands that accept a requirements catalog also read OSCAL catalogs without prior conversion. Analyzer reports the format it read and what it left out. It refuses a catalog that does not fit the command before any model call.
+- **REQ-046:** **Use requirements in standard formats.** Commands that accept a requirements catalog also read OSCAL catalogs without prior conversion. Analyzer reports the format it read and what it left out. It refuses a catalog that does not fit the command before any model call. `assess` and `audit-requirements` accept several catalogs in one run, such as guidelines and blueprints in separate files, and map them as one set.
 
 ## Protect sources and results
 
@@ -121,3 +123,5 @@ Each requirement keeps its `REQ-NNN` ID when it moves or is reworded. Retired ID
 - **REQ-035:** **Protect local results.** Assessment results are kept outside the analyzed repositories. Results and working data are readable only by the current user. Concurrent runs and untrusted paths cannot overwrite another run's work or unrelated files.
 
 - **REQ-045:** **Authenticate Git access.** Users can give Analyzer an HTTPS token for private Git URLs and merge or pull request URLs through an environment variable, either one they name or a documented default. The token is never placed in a URL or command argument, and a token meant for one host is not sent to unrelated hosts. When access fails, the message names the cause and, for a login problem, the variables Analyzer looked for.
+
+- **REQ-052:** **Choose the variable that holds the Claude token.** For model-backed commands on the Claude CLI host, users can name the environment variable that holds their Claude token instead of using the documented default names.

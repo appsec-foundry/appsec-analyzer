@@ -47,15 +47,24 @@ from pathlib import Path
 from typing import Any
 
 
-def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -> None:
+def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8", keep_mode: bool = False) -> None:
     """Write `text` to `path` atomically (tmp + fsync + rename).
 
     The parent directory must exist — this helper does not create it, to keep
     the crash-semantics predictable (a missing parent is a programming bug,
     not a runtime condition to paper over).
+
+    The new file is private (0600). With `keep_mode`, a file rewritten in place
+    keeps the permissions it had.
     """
     target = Path(path)
     parent = target.parent
+    mode = None
+    if keep_mode:
+        try:
+            mode = target.stat().st_mode & 0o7777
+        except FileNotFoundError:
+            mode = None
     # mkstemp in the same directory guarantees os.replace is on one filesystem.
     fd, tmp_name = tempfile.mkstemp(
         dir=str(parent),
@@ -64,6 +73,8 @@ def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "w", encoding=encoding) as fh:
+            if mode is not None:
+                os.chmod(tmp_path, mode)
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())

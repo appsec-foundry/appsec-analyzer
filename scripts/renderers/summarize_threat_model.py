@@ -622,12 +622,16 @@ def render_text(summary: dict, freshness: dict | None, show_all: bool, *, next_s
     # (practice sites fold into the weakness register, design-risk weaknesses
     # are added once); say so instead of letting the reader find the gap.
     total_findings = sum(counts.values())
-    buf.append(f"Findings   {total_findings} findings across {totals['components']} components")
     if totals["threats"] != total_findings:
         buf.append(
-            f"           §8 register lists {totals['threats']}"
-            " — the headline folds practice sites into the weakness register"
+            f"Risks      {total_findings} risk{'s' if total_findings != 1 else ''} across {totals['components']} components"
+            f" · {totals['threats']} findings in the report"
         )
+        buf.append(
+            "           a practice found in several places counts once; design risks without a finding count too"
+        )
+    else:
+        buf.append(f"Findings   {total_findings} findings across {totals['components']} components")
     if total_findings == 0 and totals["threats"] == 0:
         buf.append("           no findings recorded — run /appsec-advisor:appsec-analyzer to (re)scan")
         buf.append("")
@@ -729,17 +733,18 @@ def completion_rows(output_dir: Path) -> list[tuple[str, str]]:
     if summary is None:
         return []
     counts = summary["severity_counts"]
-    rows = [("Verdict", verdict_headline(summary["verdict"]))] if summary.get("verdict") else []
-    rows.append(
-        ("Findings", " · ".join([str(sum(counts.values())), *(f"{sev} {n}" for sev, n in counts.items() if n)]))
-    )
     register = summary["register_counts"]
+    rows = [("Verdict", verdict_headline(summary["verdict"]))] if summary.get("verdict") else []
+
+    def _tally(c: dict) -> str:
+        return " · ".join([str(sum(c.values())), *(f"{sev} {n}" for sev, n in c.items() if n)])
+
+    # The report's verdict names both tallies the same way: findings are its cards,
+    # risks count a practice found in several places once.
+    rows.append(("Findings", _tally(register)))
     if register != counts:
-        # Without this row the console understates what the report lists, Critical findings included.
-        rows[-1] = ("Findings", rows[-1][1] + " · management-summary basis")
-        parts = [str(sum(register.values())), *(f"{sev} {n}" for sev, n in register.items() if n)]
-        rows.append(("Register", " · ".join(parts)))
-        rows.append(("", "Summary counts practice sites under their weakness; design risks count once."))
+        rows.append(("Risks", _tally(counts)))
+        rows.append(("", "A practice found in several places counts once; design risks without a finding count too."))
     if summary["totals"]["mitigations"]:
         rows.append(("Mitigations", mitigation_line(summary["totals"]["mitigations"], summary["backlog"])))
     if summary.get("test_case_counts"):
@@ -845,13 +850,15 @@ def _completion_summary(output_dir: Path) -> dict | None:
     if not isinstance(data, dict):
         return None
     summary = build_summary(data, Path(output_dir))
-    # The §8 register by severity: the headline counts practice sites under their weakness instead.
-    register = {label: 0 for label in summary["severity_counts"]}
-    for threat in _severity_rollup.register_threats(data):
-        label = _severity_label(threat)
-        if label in register:
-            register[label] += 1
-    summary["register_counts"] = register
+    # The findings the report's verdict counts, one per card; the headline counts risks instead.
+    tally = _severity_rollup.register_counts(data)
+    summary["register_counts"] = {
+        "Critical": tally["critical"],
+        "High": tally["high"],
+        "Medium": tally["medium"],
+        "Low": tally["low"],
+        "Informational": tally["info"],
+    }
     if line := abuse_case_line(data.get("abuse_case_analysis")):
         summary["abuse_case_line"] = line
     block = data.get("test_case_results")

@@ -238,6 +238,81 @@ def test_assess_forwards_hyphenated_export_and_control_flags(tmp_path: Path, mon
     assert not any("_" in argument for argument in observed if argument.startswith("--"))
 
 
+@pytest.mark.parametrize(("flags", "html"), [([], True), (["--html"], True), (["--no-html"], False)])
+def test_assess_writes_the_html_report_unless_the_run_switches_it_off(tmp_path: Path, monkeypatch, flags, html) -> None:
+    """REQ-014: HTML is a default output; --no-html skips it for one run."""
+    from appsec_analyzer import cli, hosts
+
+    cli._engine_imports()
+    from orchestrator import orchestration_controller
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    output = tmp_path / "output"
+    output.mkdir(mode=0o700)
+    observed = {}
+    monkeypatch.setattr(hosts, "claude_preflight", lambda: None)
+    monkeypatch.setattr(
+        orchestration_controller,
+        "assess_main",
+        lambda arguments, **kwargs: observed.update(arguments=arguments, profile=kwargs["run_profile"]) or 0,
+    )
+    command = ["assess", "--repo", str(repo), "--output", str(output), "--assessment-depth", "quick", *flags]
+    assert cli.main(command) == 0
+    assert ("--html" in observed["arguments"]) is html
+    assert ("html" in observed["profile"]["settings"]["outputs"]) is html
+    assert {"markdown", "yaml"} <= set(observed["profile"]["settings"]["outputs"])
+    # A run started before HTML became the default resumes with --no-html under the same settings.
+    assert (observed["profile"]["origins"]["settings"]["outputs"] == "CLI export flags") is (flags == ["--html"])
+
+
+def test_assess_rejects_html_and_no_html_together(capsys) -> None:
+    from appsec_analyzer import cli
+
+    with pytest.raises(SystemExit) as stopped:
+        cli._parser().parse_args(["assess", "--repo", ".", "--html", "--no-html"])
+    assert stopped.value.code == 2
+    assert "not allowed with argument" in capsys.readouterr().err
+
+
+def test_assess_forwards_no_markdown_without_changing_the_settings(tmp_path: Path, monkeypatch) -> None:
+    """REQ-014: --no-markdown reaches the run; the settings keep Markdown, so --resume keeps the run's settings."""
+    from appsec_analyzer import cli, hosts
+
+    cli._engine_imports()
+    from orchestrator import orchestration_controller
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    output = tmp_path / "output"
+    output.mkdir(mode=0o700)
+    observed = {}
+    monkeypatch.setattr(hosts, "claude_preflight", lambda: None)
+    monkeypatch.setattr(
+        orchestration_controller,
+        "assess_main",
+        lambda arguments, **kwargs: observed.update(arguments=arguments, profile=kwargs["run_profile"]) or 0,
+    )
+    command = ["assess", "--repo", str(repo), "--output", str(output), "--assessment-depth", "quick", "--no-markdown"]
+    assert cli.main(command) == 0
+    assert {"--no-markdown", "--html"} <= set(observed["arguments"])
+    assert {"markdown", "yaml", "html"} <= set(observed["profile"]["settings"]["outputs"])
+
+
+def test_assess_refuses_no_markdown_without_the_html_report(tmp_path: Path, monkeypatch, capsys) -> None:
+    """REQ-014: every run keeps a readable report, so the refusal comes before the run starts."""
+    from appsec_analyzer import cli
+
+    cli._engine_imports()
+    from orchestrator import orchestration_controller
+
+    monkeypatch.setattr(orchestration_controller, "assess_main", lambda *a, **k: pytest.fail("the run must not start"))
+    assert cli.main(["assess", "--repo", str(tmp_path), "--no-markdown", "--no-html"]) == 2
+    assert "--no-markdown needs the HTML report" in capsys.readouterr().err
+
+
 def test_assess_starts_full_assessment_with_headless_defaults(tmp_path: Path, monkeypatch) -> None:
     from appsec_analyzer import cli, hosts
 
@@ -847,3 +922,42 @@ def test_status_of_a_killed_run_is_interrupted_while_a_live_run_stays_running(tm
 
     acquire_lock._write_lock(output / ".appsec-lock", os.getpid(), now, "assessment-" + "a" * 32, acquired_ts=now)
     assert json.loads(_run("status", output).stdout)["assessment_status"] == "running"
+
+
+def test_progress_skips_an_event_still_being_written_and_returns_it_later(tmp_path):
+    output = tmp_path / "out"
+    _state(output)
+    feed = output / ".assessment-progress.jsonl"
+    whole = json.dumps({"event": "warning", "detail": "second"}) + "\n"
+    feed.write_text(json.dumps({"event": "warning", "detail": "first"}) + "\n" + whole[:10])
+    result = _run("progress", output)
+    assert result.returncode == 0, result.stderr
+    body = json.loads(result.stdout)
+    # The cursor stays before the unfinished event, so the next read returns it.
+    assert [row["detail"] for row in body["events"]] == ["first"] and body["next_offset"] == 1
+    feed.write_text(json.dumps({"event": "warning", "detail": "first"}) + "\n" + whole)
+    later = subprocess.run(
+        [sys.executable, "-m", "appsec_analyzer.cli", "progress", "--output", str(output), "--after", "1"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert [row["detail"] for row in json.loads(later.stdout)["events"]] == ["second"]
+
+
+def test_progress_still_refuses_a_damaged_event_before_the_last_line(tmp_path):
+    output = tmp_path / "out"
+    _state(output)
+    (output / ".assessment-progress.jsonl").write_text('{"event": "warn\n{"event": "warning"}\n')
+    result = _run("progress", output)
+    assert result.returncode == 2 and result.stdout == ""
+    assert "unreadable event" in result.stderr
+
+
+def test_commands_name_a_directory_without_an_assessment(tmp_path):
+    output = tmp_path / "empty"
+    output.mkdir(mode=0o700)
+    for command in ("status", "progress", "stop", "results"):
+        result = _run(command, output)
+        assert result.returncode == 2 and result.stdout == ""
+        assert "no assessment was found in this directory" in result.stderr

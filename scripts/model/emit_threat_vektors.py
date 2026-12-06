@@ -48,6 +48,8 @@ import sys
 from pathlib import Path
 
 import yaml
+from shared._atomic_io import atomic_write_text
+from shared._paths import strip_dot_slash
 
 # CWE → vektor overrides. Position-independent — applies regardless of
 # whether the route is authenticated or not.
@@ -128,12 +130,12 @@ def _handler_auth_required(file_path: str, line, attack_surface: list[dict]) -> 
     in another module also as ``registered: <file>:<line>``; the closest preceding location is the
     route the evidence belongs to.
     """
-    target = file_path.replace("\\", "/").lstrip("./")
+    target = strip_dot_slash(file_path.replace("\\", "/"))
     evidence_line = line if isinstance(line, int) else None
     best: tuple[int, bool] | None = None
     for entry in attack_surface or []:
         for match in _HANDLER_NOTE_RE.finditer(str(entry.get("notes") or "")):
-            if match.group("file").lstrip("./") != target:
+            if strip_dot_slash(match.group("file")) != target:
                 continue
             handler_line = int(match.group("line"))
             if evidence_line is not None and handler_line > evidence_line:
@@ -265,7 +267,8 @@ def emit(output_dir: Path) -> tuple[int, int, int]:
         filled += 1
 
     if filled > 0:
-        yaml_path.write_text(
+        atomic_write_text(
+            yaml_path,
             yaml.safe_dump(
                 data,
                 sort_keys=False,
@@ -273,7 +276,7 @@ def emit(output_dir: Path) -> tuple[int, int, int]:
                 width=4096,
                 default_flow_style=False,
             ),
-            encoding="utf-8",
+            keep_mode=True,
         )
     return (len(threats), filled, preserved)
 

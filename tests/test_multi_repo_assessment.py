@@ -94,6 +94,30 @@ class FullHost:
         if role in ("ms_renderer", "secarch_renderer"):
             context = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])["context"]
             return HostReply(dict(action="complete", reads=[], artifact=self.stage2(role, context)), 0.01)
+        if role == "fix_proposer":
+            # REQ-012: replace each finding's first location with a line copied from the served source.
+            packet = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])
+            served = {}
+            for piece in packet["source_slices"]:
+                for row in piece["lines"]:
+                    number, _, text = row.partition(": ")
+                    served[(piece["repository_id"], piece["path"], int(number))] = text
+            fixes = []
+            for finding in packet["context"]["findings"]:
+                place = finding["locations"][0]
+                key = (place["repository_id"], place["file"], place["line"])
+                if key in served:
+                    lines = [dict(op="remove", text=served[key]), dict(op="add", text="value = checked(request.args)")]
+                    fixes.append(
+                        dict(
+                            key=finding["key"],
+                            outcome="change",
+                            reason="The value is checked before use.",
+                            check="Send an unexpected value and expect a rejection.",
+                            changes=[dict(repository_id=key[0], file=key[1], start_line=key[2], lines=lines)],
+                        )
+                    )
+            return HostReply(dict(action="complete", reads=[], artifact={"fixes": fixes}), 0.01)
         reply = Host(self.scope).invoke(role, prompt)
         artifact = reply.payload.get("artifact")
         if role == "architecture_analyst" and artifact and "assets" in artifact:
@@ -277,11 +301,86 @@ def test_single_repository_controller_publishes_a_complete_report(tmp_path, monk
     # MR-8: one repository publishes the version-1 single-repository contract.
     assert "source_inventory" not in model
     assert model["meta"]["schema_version"] == 1
+    # REQ-012: a checked proposal keeps plain repository paths in the version-1 contract.
+    changes = [c for t in model["threats"] for c in (t.get("proposed_fix") or {}).get("changes", [])]
+    assert changes and all(set(c) == {"file", "line", "lines"} and c["file"] == "app.py" for c in changes)
     report = (out / "appsec-assessment.md").read_text()
     assert "app.py" in report and f"{name}/app.py" not in report
     assert "NARRATIVE_PLACEHOLDER" not in report
     assert "ms_renderer" in host.roles
     assert json.loads((out / ".assessment-state.json").read_text())["status"] == "complete"
+
+
+def _publication_without_markdown(tmp_path, monkeypatch, *, html):
+    """Publish a small report with --no-markdown and --slug while the HTML converter succeeds or fails."""
+    from model.finalize_component_inventory import component_inventory_fingerprint
+    from orchestrator import assessment_workspace as ws
+
+    from tests.test_assessment_sources import fixture
+
+    scope = _scope(tmp_path, ("solo",))
+    names = ws.Namespaces(scope)
+    original, _ = fixture(tmp_path)
+    original["source_inventory"] = scope.inventory()
+    original["components"] = [
+        {**_component(scope, "app.py"), "id": f"component-{i}", "name": f"Processor {i}"} for i in (1, 2)
+    ]
+    path = original["components"][0]["paths"][0]
+    original["data_flows"] = [
+        {
+            "id": "df-001",
+            "from": "component-1",
+            "to": "component-2",
+            "label": "Record exchange",
+            "protocol": "gRPC",
+            "data_classification": "Internal",
+            "direction": "request-response",
+            "evidence": [
+                {"repository_id": path["repository_id"], "file": path["path"], "line": 1, "sha256": path["sha256"]}
+            ],
+        }
+    ]
+    original["meta"].update(
+        source_scope_sha256=scope.inventory()["scope_sha256"],
+        component_inventory_fingerprint=component_inventory_fingerprint(original["components"]),
+    )
+    scope.output.mkdir()
+    workspace = tmp_path / "render"
+    workspace.mkdir()
+    (workspace / "threat-model.yaml").write_text(yaml.safe_dump(ws.legacy_model(original, names)))
+    (workspace / "threat-model.md").write_text("# Report\n\n![Figure 1](appsec-assessment.figure1.svg)\n")
+    (workspace / "appsec-assessment.figure1.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
+
+    def convert(script, args):
+        if not html:
+            return "converter failed"
+        Path(args[args.index("--output") + 1]).write_text("<html>report</html>")
+        return None
+
+    monkeypatch.setattr(controller, "_html_export_args", lambda extra, output: (extra, []))
+    monkeypatch.setattr(controller, "_script_failure", convert)
+    warnings = []
+    cfg = {"write_html": True, "no_markdown": True, "slug": "copy"}
+    delivered = controller._assessment_publish(scope, original, names, workspace, cfg, warnings, record=lambda _: None)
+    return scope.output, delivered, warnings
+
+
+def test_publication_without_markdown_leaves_html_and_yaml(tmp_path, monkeypatch):
+    """REQ-014: --no-markdown publishes the HTML report and model without the Markdown report, figures or copies."""
+    output, delivered, warnings = _publication_without_markdown(tmp_path, monkeypatch, html=True)
+    published = {"appsec-assessment.yaml", "appsec-assessment.html"}
+    assert set(delivered) == published | {name.replace("assessment.", "assessment-copy.") for name in published}
+    assert {path.name for path in output.iterdir()} == set(delivered)
+    assert not any("Markdown" in warning for warning in warnings)
+
+
+def test_publication_keeps_markdown_when_the_html_report_is_missing(tmp_path, monkeypatch):
+    """REQ-014: without the HTML report, --no-markdown keeps the Markdown report and says so."""
+    output, delivered, warnings = _publication_without_markdown(tmp_path, monkeypatch, html=False)
+    assert {"appsec-assessment.md", "appsec-assessment.figure1.svg", "appsec-assessment-copy.md"} <= set(delivered)
+    assert "appsec-assessment.html" not in delivered
+    assert (output / "appsec-assessment.md").is_file()
+    assert "The Markdown report was kept because the HTML report was not written." in warnings
 
 
 @pytest.mark.parametrize(("label", "count"), [("dispatch", 9), ("telemetry", 10), ("compact", 2)])
@@ -435,6 +534,14 @@ TRUST = "checks where data crosses between components"
 CONTROLS = "assesses the security controls"
 THREATS = "Scanners and Survey"
 FINAL = "builds the report and runs the quality checks"
+# The plain-words line under a threat analysis method's start and above the evidence review's counts.
+EXPLAINED = {
+    method: controller._AssessmentConsole.EXPLAINED + text
+    for method, text in controller._AssessmentConsole.EXPLANATIONS.items()
+}
+# Where a threat analysis row's continuation lines start: under its method's text, after the time stamp,
+# the grid's columns and the method column.
+UNDER_METHOD = " " * 76
 
 
 def _rows(lines):
@@ -449,6 +556,11 @@ def _rows(lines):
             cuts = ((0, 20), (22, 27), (29, 37), (39, 46), (48, 54), (56, None))
             rows.append(tuple(body[a:b].strip() for a, b in cuts))
     return rows
+
+
+def _unwrapped(detail):
+    """A row's detail without the grid indent of its continuation lines."""
+    return re.sub(r"\n +", "\n", detail)
 
 
 def _console_run(console, clock):
@@ -719,8 +831,15 @@ def test_default_console_writes_every_line_in_one_column_grid():
         ("3/8 Trust boundaries", "start", "~19%", "1m", "~14m", f"3 crossings · {TRUST}"),
         ("3/8 Trust boundaries", "done", "~26%", "2m", "~13m", "1m00s · 3 crossings"),
         ("5/8 Threat analysis", "start", "~28%", "2m", "~13m", f"2 components · {THREATS}"),
-        # Each threat analysis line names its method; the run header says how the survey examines the code.
-        ("5/8 Threat analysis", "·", "~28%", "2m", "~13m", "Survey    start · 2 components"),
+        # Each threat analysis line names its method; its start line continues, under its text, with what it does.
+        (
+            "5/8 Threat analysis",
+            "·",
+            "~28%",
+            "2m",
+            "~13m",
+            f"Survey    start · 2 components\n{UNDER_METHOD}{EXPLAINED['Survey']}",
+        ),
         # Every STRIDE component gets its own line, so a model status within
         # the heartbeat interval adds none.
         ("5/8 Threat analysis", "·", "~28%", "2m", "~13m", "Survey    component 1/2 · API"),
@@ -743,7 +862,7 @@ def test_default_console_writes_every_line_in_one_column_grid():
         ("8/8 Finalization", "done", "100%", "7m", "", "30s"),
     ]
     # No model-call detail or crossing hash in the default view.
-    assert not any("reads " in line or "signal-" in line or "answered" in line for line in lines)
+    assert not any("reads app/" in line or "signal-" in line or "answered" in line for line in lines)
 
 
 def test_a_run_opens_its_progress_file_with_what_it_is_about_to_spend(tmp_path, monkeypatch):
@@ -783,7 +902,9 @@ def test_the_progress_file_names_every_row_field_by_field(tmp_path):
     width = controller._AssessmentConsole._METHOD_WIDTH
     assert [
         (r["event"], (f"{r['method']:<{width}}  " if "method" in r else "") + r["detail"]) for r in records[:-1]
-    ] == [(controller._AssessmentConsole.EVENTS[event], detail) for _, event, _, _, _, detail in _rows(lines)]
+    ] == [
+        (controller._AssessmentConsole.EVENTS[event], _unwrapped(detail)) for _, event, _, _, _, detail in _rows(lines)
+    ]
     finished = next(r for r in records if r["event"] == "component_done")
     assert finished == {
         "event": "component_done",
@@ -900,8 +1021,10 @@ def test_progress_counts_the_planned_components(components, share, prior):
     assert _rows(lines)[-1][2] == "planning"
     console.plan_components(components)
     console.step("Running deterministic source scanners")
-    phase, event, progress, elapsed, left, _ = _rows(lines)[-1]
+    # The phase starts, then the scanners say what they do.
+    (phase, event, progress, elapsed, left, _), scanners = _rows(lines)[-2:]
     assert (phase, event, progress, elapsed, left) == ("5/8 Threat analysis", "start", share, "5m", prior)
+    assert _unwrapped(scanners[5]) == f"Scanners  start\n{EXPLAINED['Scanners']}"
     # Once a component has finished, LEFT extrapolates the measured speed:
     # elapsed × (1 − share) / share. A start alone is no progress (MR-16).
     console.step("Surveying component: api (1/2)")
@@ -942,6 +1065,47 @@ def test_quality_checks_and_architect_review_weigh_their_phases():
     # Not measured yet: the extended checks count as the full ones.
     assert _prior_minutes(qa_depth="extended") == pytest.approx(full)
     assert _prior_minutes(architect_review=True) == pytest.approx(full + console.ARCHITECT_REVIEW)
+
+
+def test_the_verified_aspects_weigh_the_run_until_the_verification_plan():
+    """Without them, LEFT jumped by a third when the plan arrived at the start of the threat analysis."""
+    console = controller._AssessmentConsole(False, [].append, clock=_Clock())
+    console.plan_phases(abuse_cases=True, verify_aspects=5)
+    console.step("Discovering every selected repository")
+    console.plan_components(9)
+    assert console._verify_jobs() == pytest.approx(5 * console.VERIFY_JOBS_PER_ASPECT * 9)
+    # Standard depth verifies five aspects; its prior matches the measured standard run before any plan.
+    assert _prior_minutes(9, qa_depth="full", verify_aspects=5) == pytest.approx(41.0, rel=0.1)
+    console.step("Running deterministic source scanners")
+    console.step("Verify planned · 6 components for AuthN after the survey · 24 jobs")
+    assert console._verify_jobs() == 24
+    # The plan comes before the survey: a survey that starts without one has nothing to verify after it.
+    other = controller._AssessmentConsole(False, [].append, clock=_Clock())
+    other.plan_phases(abuse_cases=True, verify_aspects=5)
+    other.plan_components(2)
+    other.step("Running deterministic source scanners")
+    other.step("Surveying component: API (1/2)")
+    assert other._verify_jobs() == 0
+
+
+def test_the_survey_weighs_each_component_by_its_jobs():
+    """Components differ up to tenfold in jobs and the small ones finish first; counted alike, LEFT stood still.
+
+    A component with one job of ten finished counts for a tenth of the survey, not half of it.
+    """
+    console = controller._AssessmentConsole(False, [].append, clock=_Clock())
+    console.plan_components(2)
+    console.step("Running deterministic source scanners")
+    console.step("Surveying component: Big (1/2)")
+    console.step("Surveying component: Small (2/2)")
+    console.step("Finished survey job: Big (1/9)")
+    console.step("Finished survey job: Small (1/1)")
+    console.step("Analyzed component: Small · 1 finding (1/2)")
+    # Small is done (1 of 10 jobs); Big counts 90 % of its finished share of jobs, 1 of 9.
+    assert console.fraction == pytest.approx((1 + 9 * 0.9 / 9) / 10)
+    console.step("Finished survey job: Big (9/9)")
+    console.step("Analyzed component: Big · 4 findings (2/2)")
+    assert console.fraction == pytest.approx(1.0)
 
 
 def test_phase_results_and_skipped_phases_shape_the_done_lines():
@@ -1019,11 +1183,85 @@ def test_the_evidence_review_gets_its_own_line_after_the_survey():
     console.step("Analyzed component: API · 3 findings (1/1)")
     console.step("Survey done · 3 findings")
     console.step("Evidence · 5 checked · 3 confirmed · 1 unclear · 1 refuted (1 scanner hit)")
-    assert [row[5] for row in _rows(lines)][-2:] == [
+    assert [_unwrapped(row[5]) for row in _rows(lines)][-2:] == [
         "Survey    done · 1 component · 3 findings · 5s",
-        "Evidence  5 checked · 3 confirmed · 1 unclear · 1 refuted (1 scanner hit)",
+        f"Evidence  {EXPLAINED['Evidence']}\n5 checked · 3 confirmed · 1 unclear · 1 refuted (1 scanner hit)",
     ]
     assert console.method == "Survey"
+
+
+def test_each_threat_analysis_method_says_in_plain_words_what_it_does():
+    """A reader who skipped the run header learns what each method does when it starts, once per method."""
+    lines, clock = [], _Clock()
+    console = controller._AssessmentConsole(False, lines.append, clock=clock)
+    console.plan_components(2)
+    console.step("Running deterministic source scanners")
+    console.step("Verify planned · 2 components for AuthZ after the survey · 2 jobs")
+    console.step("Scanners · 4 hits")
+    console.step("Surveying component: API (1/2)")
+    console.step("Surveying component: Web (2/2)")
+    console.step("Analyzed component: API · 2 findings")
+    console.step("Analyzed component: Web · 1 finding")
+    console.step("Survey done · 3 findings")
+    console.step("Evidence · 3 checked · 3 confirmed · 0 unclear · 0 refuted")
+    console.step(
+        "Verify start · 2 components · AuthZ · ≈ USD 1.20, USD 3.00 available after the completion reserve · 2 jobs"
+    )
+    console.step("Finished verifying component 1/2, part 1/1, AuthZ: API")
+    console.step("Finished verifying component 2/2, part 1/1, AuthZ: Web")
+    console.step("Verify done")
+    console.close()
+    details = [_unwrapped(row[5]) for row in _rows(lines)]
+    # The scanners get a start line of their own, right after the phase's; the others explain under their start
+    # line, and the evidence review above its counts.
+    assert details[1] == f"Scanners  start\n{EXPLAINED['Scanners']}"
+    assert f"Survey    start · 2 components\n{EXPLAINED['Survey']}" in details
+    assert f"Evidence  {EXPLAINED['Evidence']}\n3 checked · 3 confirmed · 0 unclear · 0 refuted" in details
+    assert (
+        f"Verify    start · 2 components\n{EXPLAINED['Verify']}\n"
+        "≈ USD 1.20, USD 3.00 available after the completion reserve"
+    ) in details
+    # Each says it once, in the wording agreed with users.
+    said = [line.removeprefix("Evidence  ") for detail in details for line in detail.split("\n") if "› " in line]
+    assert said == [
+        "› fixed rules search code and configuration for known weak spots, such as routes without a login check"
+        " (no AI)",
+        "› an AI model reads each component's code like a security reviewer, guided by the six STRIDE threat"
+        " categories, and reports every weakness it finds",
+        "› an AI model rechecks the findings against the code they cite",
+        '› an AI model works through a fixed checklist, such as "is access to a record limited to its owner?", at'
+        " every place in the code it applies to",
+    ]
+
+
+def test_a_terminal_colours_a_method_explanation_and_wraps_it_under_its_text(monkeypatch):
+    monkeypatch.setattr(controller._AssessmentConsole, "max_columns", 120)
+    lines = []
+    console = controller._AssessmentConsole(False, lines.append, clock=_Clock(), live=False)
+    from renderers.term_style import Style
+
+    console.st = Style(True)
+    console.plan_components(1)
+    console.step("Running deterministic source scanners")
+    console.step(
+        "Verify start · 1 component · AuthZ · ≈ USD 1.20, USD 3.00 available after the completion reserve · 1 job"
+    )
+    row = next(line for line in lines if "Verify" in _ANSI.sub("", line))
+    _, *rest = row.split("\n")
+    colour = console.st("x", "agent").partition("x")[0]
+    explanation = [line for line in rest if colour in line]
+    # Every line of the explanation carries the models' colour, right under the start; the cost estimate after it
+    # does not.
+    assert len(explanation) > 1 and rest[: len(explanation)] == explanation
+    assert all(line.lstrip(" ").startswith(colour) for line in explanation)
+    cost = " ".join(_ANSI.sub("", line).strip() for line in rest[len(explanation) :])
+    assert cost == "≈ USD 1.20, USD 3.00 available after the completion reserve"
+    plain = [_ANSI.sub("", line) for line in explanation]
+    # It wraps within the window and continues under its text, after the marker.
+    assert all(len(line) < 120 for line in plain)
+    marker = plain[0].index("›")
+    assert all(line.index(line.strip()[0]) == marker + 2 for line in plain[1:])
+    assert " ".join(line.strip() for line in plain) == EXPLAINED["Verify"]
 
 
 def test_the_evidence_line_counts_each_verdict_and_says_where_the_refuted_came_from():
@@ -1161,7 +1399,9 @@ def test_a_phase_start_line_names_what_the_phase_does_and_its_agents():
     assert starts[0] == f"{RECON} (Haiku)"
     # The threat analysis names its methods; each method's start line names its models.
     assert starts[1] == f"2 components · {THREATS}"
-    assert "Survey    start · 2 components (Sonnet 5.5)" in [row[5] for row in _rows(rows)]
+    assert f"Survey    start · 2 components (Sonnet 5.5)\n{EXPLAINED['Survey']}" in [
+        _unwrapped(row[5]) for row in _rows(rows)
+    ]
 
 
 def test_a_phase_with_agents_on_different_models_names_them_by_role():
@@ -1174,7 +1414,7 @@ def test_a_phase_with_agents_on_different_models_names_them_by_role():
     console.step("Surveying component: API (1/2)")
     console.close()
     start = next(row[5] for row in _rows(rows) if row[5].startswith("Survey    start"))
-    assert start.endswith("(survey: Sonnet 5.5, evidence review: Haiku)")
+    assert start.partition("\n")[0].endswith("(survey: Sonnet 5.5, evidence review: Haiku)")
 
 
 def test_the_threat_analysis_start_line_names_the_methods_of_the_run_header():
@@ -1198,10 +1438,11 @@ def test_the_threat_analysis_start_line_names_the_methods_of_the_run_header():
         details = [row[5] for row in _rows(rows) if row[0].endswith("Threat analysis")]
         assert details[0] == methods
         # Verification runs on the survey's model, so one model names both of its roles.
+        # Its explanation follows the start; the cost estimate comes after it.
         assert (
-            "Verify    start · 1 component (Sonnet 5.5) · ≈ USD 1.20, USD 3.00 available after the completion reserve"
-            in details
-        )
+            f"Verify    start · 1 component (Sonnet 5.5)\n{EXPLAINED['Verify']}\n"
+            "≈ USD 1.20, USD 3.00 available after the completion reserve"
+        ) in [_unwrapped(detail) for detail in details]
         assert not any("Haiku" in detail for detail in details if detail.startswith("Verify"))
 
 
@@ -2996,7 +3237,7 @@ def test_every_stride_component_gets_its_own_line_and_the_abuse_cases_one_list(c
     # in completion order; a terminal shows the running ones as bars instead of start lines.
     started = ["Survey    component 1/2 · Gateway", "Survey    component 2/2 · Ledger ?[2J?"]
     assert listed == [
-        "Survey    start · 2 components",
+        f"Survey    start · 2 components\n{UNDER_METHOD}{EXPLAINED['Survey']}",
         *([] if live else started),
         # The concurrent cases are named once, listed under their group's name; a start prints no line.
         "Technical  2 cases to verify\n" + " " * 66 + "AC-901  Replay a signed callback\n" + " " * 66 + "AC-902?[2J",
@@ -3342,6 +3583,60 @@ def test_failure_summaries_keep_distinct_errors_and_sanitise_names():
     assert not any("\n" in text or "\x1b" in text or "PRIVATE" in text for text in warnings)
 
 
+def test_model_refusals_keep_their_category_in_the_gap_line_and_the_summary():
+    gaps = [
+        {
+            "role": "evidence_verifier",
+            "selector": f"evidence:c-{i}",
+            "failure_code": "model_refusal",
+            "refusal_category": "cyber",
+            "reason": "PRIVATE_PROVIDER_TEXT",
+        }
+        for i in range(2)
+    ]
+    gaps += [
+        {
+            "role": "evidence_verifier",
+            "selector": "evidence:c-1",
+            "failure_code": "model_refusal",
+            "refusal_category": "INJECTED text\n",
+        },
+        {"role": "evidence_verifier", "selector": "evidence:c-0", "failure_code": "validation"},
+    ]
+    message = controller._assessment_gap_message(gaps[0])
+    assert message.endswith(
+        "declined the request under its usage policy (category: cyber); deterministic replacement used"
+    )
+    assert controller._assessment_gap_message(gaps[2]).endswith("usage policy; deterministic replacement used")
+    components = [{"id": "c-0", "name": "Gateway"}, {"id": "c-1", "name": "Ledger"}]
+    warnings = controller._assessment_gap_warnings(gaps, components, verbose=False)
+    # Each category keeps its own line; other failures keep theirs.
+    assert len(warnings) == 3
+    assert "2 jobs across 2 components" in warnings[0] and "(category: cyber); choose another model" in warnings[0]
+    assert "usage policy; choose another model" in warnings[1] and "(validation)" in warnings[2]
+    details = controller._assessment_gap_details(gaps)
+    assert sum("(model_refusal, category: cyber)" in text for text in details) == 2
+    texts = [message, *warnings, *details]
+    assert not any("PRIVATE" in text or "INJECTED" in text or "\n" in text for text in texts)
+
+
+def test_answers_of_a_fallback_model_are_named_once_per_model_pair_and_category():
+    labels = controller._AssessmentConsole.ROLE_LABELS
+    rows = [
+        {"original_model": "claude-sonnet-5-5", "fallback_model": "claude-opus-5-5", "category": "cyber", "role": role}
+        for role in ("stride_analyzer", "stride_analyzer", "evidence_verifier")
+    ]
+    rows.append({"original_model": "bad\nmodel", "fallback_model": None, "category": "INJECTED text", "role": "x\x1b"})
+    roles = ", ".join(sorted({labels["stride_analyzer"], labels["evidence_verifier"]}))
+    assert controller._refusal_fallback_warnings(rows) == [
+        "claude-sonnet-5-5 declined 3 requests under its usage policy (category: cyber); "
+        f"the host's fallback model claude-opus-5-5 answered instead, in {roles}",
+        "unknown model declined 1 request under its usage policy; "
+        "the host's fallback model unknown model answered instead, in analysis",
+    ]
+    assert controller._refusal_fallback_warnings([]) == []
+
+
 def _closing_lines(tmp_path, monkeypatch, capsys, yaml_text, deliverables):
     (tmp_path / "appsec-assessment.yaml").write_text(yaml_text)
     outcome = {"repositories": ["edge"], "output": str(tmp_path), "calls": 1, "spent_usd": 0.1}
@@ -3514,7 +3809,7 @@ def test_budget_skips_of_one_role_get_one_line_per_phase_unless_verbose(verbose)
     skipped = [text for text in notices if "abuse-case verification" in text and "skipped" in text]
     assert len(skipped) == (4 if verbose else 2)
     assert sum("architect review job skipped" in text for text in notices) == 1
-    assert sum("using fallback" in text for text in notices) == 2
+    assert sum("deterministic replacement used" in text for text in notices) == 2
     summary = "3 abuse cases" if verbose else "2 more abuse-case verification jobs skipped for budget"
     assert done[0].endswith(summary)
     # The next phase counts on its own.
@@ -3634,6 +3929,36 @@ def test_a_stopped_console_draws_no_further_status(capsys, monkeypatch):
     assert capsys.readouterr().err == "" and not controller._AssessmentConsole.status_shown
 
 
+def test_the_start_shows_what_it_prepares_until_the_header(capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "140")
+    monkeypatch.setattr(controller._AssessmentConsole, "max_columns", None)
+    console = controller._AssessmentConsole(False, [].append, live=True)
+    console.tick()
+    assert capsys.readouterr().err == ""
+    console.prepare("Preparing 3 source files · masking secrets before any model call")
+    console.tick()
+    assert "Preparing 3 source files · masking secrets before any model call · 0s" in capsys.readouterr().err
+    # A narrow window breaks the line between its parts instead of cutting off its age.
+    monkeypatch.setenv("COLUMNS", "60")
+    console.tick()
+    rows = [row for row in _screen(capsys.readouterr().err, 60) if row]
+    assert (
+        rows[-2].endswith("Preparing 3 source files")
+        and rows[-1].strip() == "masking secrets before any model call · 0s"
+    )
+    # A question at the start keeps its line free.
+    console.prompting = True
+    console.tick()
+    assert capsys.readouterr().err == ""
+    console.prompting = False
+    console.facts(None, [("Output", "out")])
+    controller._AssessmentConsole.clear_status()
+    capsys.readouterr()
+    # Below the header the preparation line does not come back.
+    console.tick()
+    assert capsys.readouterr().err == "" and not controller._AssessmentConsole.status_shown
+
+
 class _FailingHost(FullHost):
     """Every call of the named roles fails with its cost settled, as a host without a result does."""
 
@@ -3649,6 +3974,28 @@ class _FailingHost(FullHost):
         return super().invoke(role, *args)
 
 
+class _CyberHost(FullHost):
+    """The model declines one role under its cyber safeguard; for threat analysis another model answers instead."""
+
+    def __init__(self, declining):
+        super().__init__()
+        self.declining = declining
+
+    def invoke(self, role, *args):
+        from runtime.analyst_host import TransportError
+
+        if role == self.declining:
+            raise TransportError(
+                "host call failed: model_refusal", reason="model_refusal", usd=0.0, refusal_category="cyber"
+            )
+        reply = super().invoke(role, *args)
+        if role == "stride_analyzer":
+            reply.refusal_fallbacks = (
+                {"original_model": "claude-sonnet-5-5", "fallback_model": "claude-opus-5-5", "category": "cyber"},
+            )
+        return reply
+
+
 OPTIONAL_ROLES = (
     "evidence_verifier",
     "threat_merger",
@@ -3656,6 +4003,7 @@ OPTIONAL_ROLES = (
     "abuse_case_verifier",
     "architect_reviewer",
     "post_stride_synthesizer",
+    "fix_proposer",
     "ms_renderer",
 )
 
@@ -3790,6 +4138,43 @@ def test_after_stride_a_failed_optional_job_is_replaced_and_named_not_fatal(tmp_
     # Findings no independent review read stay unproven.
     model = yaml.safe_load((out / "appsec-assessment.yaml").read_text())
     assert model["threats"] and all(t.get("evidence_check") != "verified" for t in model["threats"])
+
+
+def test_a_cyber_refusal_stays_named_after_the_run_whether_a_job_was_replaced_or_another_model_answered(
+    tmp_path, monkeypatch
+):
+    seen = []
+    outcome, _, _ = _assess(
+        tmp_path,
+        monkeypatch,
+        ("edge", "service"),
+        ("--assessment-depth", "thorough"),
+        progress=seen.append,
+        host=_CyberHost("evidence_verifier"),
+    )
+    assert outcome["status"] == "complete"
+    labels = controller._AssessmentConsole.ROLE_LABELS
+    # The line while the run goes on, the summary line, and the job details all name the category.
+    assert any(text.startswith("Coverage gap: ") and "(category: cyber)" in text for text in seen)
+    declined = [text for text in outcome["warnings"] if text.startswith(labels["evidence_verifier"] + ": ")]
+    assert declined and all("(category: cyber); choose another model" in text for text in declined)
+    assert any("(model_refusal, category: cyber)" in text for text in outcome["job_failure_details"])
+    assert any(
+        text.startswith("claude-sonnet-5-5 declined ")
+        and "(category: cyber); the host's fallback model claude-opus-5-5 answered instead" in text
+        and labels["stride_analyzer"] in text
+        for text in outcome["warnings"]
+    )
+
+
+def test_a_cyber_refusal_of_required_threat_analysis_stops_the_run_with_its_category(tmp_path, monkeypatch):
+    from runtime.analyst_host import TransportError
+
+    with pytest.raises(TransportError) as caught:
+        _assess(tmp_path, monkeypatch, ("edge", "service"), host=_CyberHost("stride_analyzer"))
+    message = str(caught.value)
+    assert caught.value.reason == "model_refusal" and caught.value.refusal_category == "cyber"
+    assert "usage policy (category: cyber); choose another model" in message
 
 
 @pytest.mark.parametrize("selector", ["stage2:requirements-compliance", "actors"])
@@ -4138,6 +4523,7 @@ def test_a_narrowed_header_wraps_its_title_and_aligns_facts_without_time_stamps(
 
 
 def test_without_width_the_console_keeps_the_terminal_width(monkeypatch):
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
     monkeypatch.setenv("COLUMNS", "300")
     monkeypatch.setattr(controller._AssessmentConsole, "max_columns", None)
     assert controller._AssessmentConsole.columns() == 300
@@ -4166,6 +4552,34 @@ def test_without_width_a_terminal_wraps_every_line_at_140_columns(monkeypatch, c
     lines += warning.splitlines()
     assert len(lines) > 4 and all(len(line) <= 139 for line in lines)
     assert max(len(line) for line in lines) > 100
+
+
+def test_forced_colour_off_a_terminal_keeps_every_line_in_the_detail_column(monkeypatch, capsys):
+    """Piped output in forced colour wraps as on a terminal: at 140 columns where no width is known, not at 80."""
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("COLUMNS", raising=False)
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.setattr(controller._AssessmentConsole, "max_columns", None)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: False, raising=False)
+
+    def no_terminal(*_):
+        raise OSError("not a terminal")
+
+    monkeypatch.setattr("os.get_terminal_size", no_terminal)
+    assert controller._AssessmentConsole.wraps()
+    assert controller._AssessmentConsole.columns() == 140
+    console = controller._AssessmentConsole(False, clock=_Clock(), live=False)
+    console.phase, console.method = "Threat analysis", "Scanners"
+    console.record("·", "start\n" + console._explained("Scanners"))
+    console.method = "Survey"
+    console.record("✓", "1/9 SQLite Embedded Store · 0 findings · 14s · USD 1.59 of 20.00 used at API prices")
+    lines = [_ANSI.sub("", line) for line in capsys.readouterr().err.splitlines() if line.strip()]
+    column = lines[0].index("start")
+    # The explanation and the budget figure continue under the detail text, not after the time stamp or at column 0.
+    assert lines[1][:column].strip() == "" and lines[1][column:].startswith("› fixed rules")
+    survey = next(index for index, line in enumerate(lines) if "1/9 SQLite" in line)
+    assert lines[survey + 1] == " " * column + "USD 1.59 of 20.00 used at API prices"
+    assert all(len(line) <= 139 for line in lines)
 
 
 @pytest.mark.parametrize("value", ["59", "0", "wide"])
@@ -4789,14 +5203,19 @@ def test_verification_is_a_second_threat_analysis_step_whose_share_never_falls()
     # so the start line names what the phase does and the scope.
     assert [(event, detail) for _, event, _, _, _, detail in rows] == [
         ("start", THREATS),
+        ("·", f"Scanners  start\n{UNDER_METHOD}{EXPLAINED['Scanners']}"),
         ("·", "Scanners  4 hits · 0s"),
-        ("·", "Survey    start · 2 components"),
+        ("·", f"Survey    start · 2 components\n{UNDER_METHOD}{EXPLAINED['Survey']}"),
         ("·", "Survey    component 1/2 · API"),
         ("·", "Survey    component 2/2 · Web"),
         ("✓", "Survey    1/2 API · 2 findings · 1m00s"),
         ("✓", "Survey    2/2 Web · 1 finding · 1m00s"),
         ("·", "Survey    done · 2 components · 3 findings · 1m05s"),
-        ("·", "Verify    start · 2 components · ≈ USD 1.20, USD 3.00 available after the completion reserve"),
+        (
+            "·",
+            f"Verify    start · 2 components\n{UNDER_METHOD}{EXPLAINED['Verify']}\n"
+            f"{UNDER_METHOD}≈ USD 1.20, USD 3.00 available after the completion reserve",
+        ),
         ("·", "Verify    component 1 started · API"),
         ("·", "Verify    component 2 started · Web"),
         ("⚠", "Verify    1/2 API · AuthZ · 1 of 2 parts without result (budget) · 1m00s"),
@@ -4868,7 +5287,7 @@ def test_a_component_whose_every_job_was_reused_says_so():
         "Verify    2/2 API · AuthZ · 5s",
         "Verify    done · 5s · 1 of 2 from the earlier run",
     ]
-    assert f"Verify    start · 2 components · {taken}" in details
+    assert f"Verify    start · 2 components\n{EXPLAINED['Verify']}\n{taken}" in [_unwrapped(d) for d in details]
     assert not any("reused" in detail for detail in details)
 
 
@@ -4896,9 +5315,9 @@ def test_each_phase_and_method_says_once_when_its_first_job_is_taken_over(resume
     expected = [
         ("1/8 Reconnaissance", f"  taken over from {source}"),
         ("5/8 Threat analysis", f"  Survey    taken over from {source}"),
-        ("5/8 Threat analysis", f"  Verify    start · 1 component · {taken}"),
+        ("5/8 Threat analysis", f"  Verify    start · 1 component\n{EXPLAINED['Verify']}\n{taken}"),
     ]
-    shown = [line for line in lines if "taken over" in line]
+    shown = [_unwrapped(line) for line in lines if "taken over" in line]
     assert len(shown) == len(expected)
     assert all(phase in line and line.endswith(detail) for line, (phase, detail) in zip(shown, expected, strict=True))
 
@@ -5017,7 +5436,10 @@ def test_without_verification_the_threat_analysis_has_no_steps():
     details = [row[-1] for row in _rows(lines)]
     assert details[-1] == "1m00s · 1 component"
     # The survey still names its method and opens with a start line when it is the only approach.
-    assert details[1:3] == ["Survey    start · 1 component", "Survey    component 1/1 · API"]
+    assert [_unwrapped(detail) for detail in details[1:3]] == [
+        f"Survey    start · 1 component\n{EXPLAINED['Survey']}",
+        "Survey    component 1/1 · API",
+    ]
     assert not any(detail.startswith(("Survey    done", "Verify")) for detail in details)
 
 
@@ -5056,6 +5478,137 @@ def test_the_merge_opens_the_consolidation_and_each_says_what_it_kept():
         ("·", "AuthZ · 2 found by both · 1 only by Verify · 0 only by the survey"),
     ]
     assert consolidation[-1][0] == "done" and consolidation[-1][1].endswith(f" · {result}")
+
+
+def test_fix_proposals_send_each_located_finding_once_and_attach_the_checked_changes(tmp_path):
+    """REQ-012: one job per component on bounded windows; only proposals that match the source join the findings."""
+    import types
+
+    from orchestrator import assessment_workspace as ws
+    from runtime.assessment_host import Rejection
+
+    sql = "  return db.query(`SELECT * FROM p WHERE n = '${term}'`)"
+    scope = _scope(
+        tmp_path,
+        ("api",),
+        {
+            "routes/search.ts": "export function search (req, res) {\n  const term = req.query.q\n" + sql + "\n}\n",
+            "server.ts": "app.use('/search', security.isAuthorized())\n",
+        },
+    )
+    component = _component(scope, "routes/search.ts")
+    rid = scope.repositories[0].repository_id
+    workspace = tmp_path / "render"
+    workspace.mkdir()
+    threats = [
+        dict(
+            id="T-001",
+            component="component-1",
+            title="SQL injection",
+            risk="High",
+            scenario="A crafted term.",
+            evidence=[dict(file="routes/search.ts", line=3)],
+        ),
+        dict(
+            id="T-002",
+            component="component-1",
+            title="Open search",
+            risk="Medium",
+            scenario="Anyone searches.",
+            evidence=[dict(file="routes/search.ts", line=1)],
+        ),
+        dict(
+            id="T-003", component="component-1", title="No location", risk="Medium", scenario="Somewhere.", evidence=[]
+        ),
+    ]
+    (workspace / "threat-model.yaml").write_text(yaml.safe_dump({"threats": threats}))
+    merged = {"threats": [{"t_id": row["id"], "proposed_fix": {"outcome": "stale"}} for row in threats]}
+    (workspace / ".threats-merged.json").write_text(json.dumps(merged))
+    change = dict(
+        repository_id=rid,
+        file="routes/search.ts",
+        start_line=3,
+        lines=[
+            dict(op="remove", text=sql),
+            dict(op="add", text="  return db.query('SELECT * FROM p WHERE n = ?', [term])"),
+        ],
+    )
+    control = dict(name="security.isAuthorized", repository_id=rid, file="server.ts", line=1)
+    reply = {
+        "fixes": [
+            dict(key="T-001", outcome="change", reason="Bind the term.", check="Send a quote.", changes=[change]),
+            dict(
+                key="T-002",
+                outcome="existing_control",
+                reason="It is authorized.",
+                check="Search without a session.",
+                control=control,
+            ),
+        ]
+    }
+    calls = []
+
+    class View:
+        def execute(self, **kwargs):
+            calls.append(kwargs)
+            kwargs["validate"](reply, [])
+            return reply
+
+    class Jobs:
+        halts = ()
+        budget = types.SimpleNamespace(workers=1)
+
+        def view(self):
+            return View()
+
+        def join(self, view):
+            pass
+
+    said = []
+    controller._assessment_fix_proposals(
+        scope,
+        Jobs(),
+        ws.Namespaces(scope),
+        workspace,
+        architecture={"components": {"components": [component]}, "data_flows": {"data_flows": []}},
+        controls=[dict(id="ctl-1", component_ids=["component-1"], evidence=[dict(control, name=None)])],
+        captured=None,
+        progress=said.append,
+    )
+    (call,) = calls
+    assert call["role"] == "fix_proposer" and call["selector"] == "fix:component-1"
+    assert call["schema"]["title"] == "Proposed fixes"
+    assert [row["key"] for row in call["context"]["findings"]] == ["T-001", "T-002"]
+    assert call["allowed_sources"] == {(rid, "routes/search.ts"), (rid, "server.ts")}
+    assert {key[:2] for key in call["preload"]} == {(rid, "routes/search.ts"), (rid, "server.ts")}
+    assert said == ["Proposing code changes for 2 findings", "Code changes · 1 change · 1 existing control"]
+    rows = {row["t_id"]: row for row in json.loads((workspace / ".threats-merged.json").read_text())["threats"]}
+    assert rows["T-001"]["proposed_fix"]["changes"][0] == dict(file="routes/search.ts", line=3, lines=change["lines"])
+    assert rows["T-002"]["proposed_fix"]["control"] == {"name": "security.isAuthorized", "file": "server.ts", "line": 1}
+    assert "proposed_fix" not in rows["T-003"]
+    # A change that does not match the source goes back for correction; what still fails is dropped.
+    wrong = {"fixes": [dict(reply["fixes"][0], changes=[dict(change, start_line=2)]), reply["fixes"][1]]}
+    with pytest.raises(Rejection):
+        call["validate"](wrong, [])
+    assert [row["key"] for row in call["salvage"](wrong, None)["fixes"]] == ["T-002"]
+    # A failed or unaffordable job leaves its findings with their steps.
+    assert call["on_failure"]("budget") == {"fixes": []}
+
+
+def test_published_findings_carry_their_checked_proposed_change(tmp_path, monkeypatch):
+    """REQ-012: a checked proposal reaches the qualified model and the report; proposed code is never run."""
+    outcome, host, out = _assess(tmp_path, monkeypatch, ("edge", "service"), ("--no-pdf",))
+    assert outcome["status"] == "complete" and "fix_proposer" in host.roles
+    model = yaml.safe_load((out / "appsec-assessment.yaml").read_text())
+    fixes = [row["proposed_fix"] for row in model["threats"] if "proposed_fix" in row]
+    assert fixes and {fix["outcome"] for fix in fixes} == {"change"}
+    for fix in fixes:
+        (change,) = fix["changes"]
+        assert set(change) == {"file", "line", "lines", "repository_id", "sha256"}
+        assert change["lines"][-1] == {"op": "add", "text": "value = checked(request.args)"}
+    report = (out / "appsec-assessment.md").read_text()
+    assert report.count("**Proposed change:** untested.") == len(fixes)
+    assert "+   │ value = checked(request.args)" in report or "+    │ value = checked(request.args)" in report
 
 
 def test_a_terminal_shows_running_verification_jobs_on_the_status_line_only():
@@ -5213,6 +5766,87 @@ def test_closing_summary_aligns_values_keeps_extensions_and_names_review_gaps(tm
         assert name in compact
     continuation = next(line for line in lines if "repository rule" not in line and "component check" in line)
     assert continuation.startswith(" " * value_column)
+
+
+def test_the_completion_names_the_html_report_first(tmp_path):
+    from renderers.term_style import Style
+
+    outcome = dict(
+        repositories=["demo"],
+        output=str(tmp_path),
+        deliverables=["appsec-assessment.md", "appsec-assessment.yaml", "appsec-assessment.html"],
+        calls=1,
+        spent_usd=0.1,
+    )
+    stream = io.StringIO()
+    controller._print_completion(outcome, "1m", Style(False), stream)
+    report = "".join(line.strip() for line in stream.getvalue().splitlines() if "appsec-assessment" in line)
+    assert report.index("appsec-assessment.html") < report.index("appsec-assessment.md")
+
+
+@pytest.mark.parametrize(
+    ("tools", "args", "note"),
+    [
+        ({"pandoc", "mmdc"}, ["--require-mermaid"], None),
+        ({"pandoc"}, ["--no-mermaid"], None),
+        ({"mmdc"}, None, "Pandoc is not installed"),
+    ],
+)
+def test_the_default_html_report_never_fails_the_run(tmp_path, monkeypatch, tools, args, note):
+    """REQ-014: without Pandoc the run names the later export; without mmdc the built-in renderer draws."""
+    monkeypatch.setattr(controller.shutil, "which", lambda name: f"/usr/bin/{name}" if name in tools else None)
+    result, notes = controller._html_export_args(["--require-mermaid"], tmp_path / "out")
+    assert result == args
+    assert [n for n in notes if note and note in n] == notes and len(notes) == (1 if note else 0)
+    if args is None:
+        assert f"appsec-analyzer export --assessment {tmp_path / 'out'} --output {tmp_path / 'out'}-html" in notes[0]
+        assert notes[0].endswith("--formats html")
+
+
+def test_a_failing_diagram_renderer_keeps_the_html_report_with_its_diagrams(monkeypatch):
+    """REQ-014: when the Mermaid CLI cannot start, the report is written again without it."""
+    calls = []
+
+    def export(script, args):
+        calls.append(args)
+        return "mmdc: Chrome could not start" if "--require-mermaid" in args or "broken" in args else None
+
+    monkeypatch.setattr(controller, "_script_failure", export)
+    assert controller._html_with_fallback("export_html.py", ["--require-mermaid"], ["--input", "r.md"]) == (
+        None,
+        "mmdc: Chrome could not start",
+    )
+    assert calls == [["--require-mermaid", "--input", "r.md"], ["--no-mermaid", "--input", "r.md"]]
+    # A failure that is not about the diagrams stays a failure.
+    calls.clear()
+    failure, cli_failure = controller._html_with_fallback("export_html.py", ["--require-mermaid"], ["broken"])
+    assert failure == "mmdc: Chrome could not start" and cli_failure == "mmdc: Chrome could not start"
+    # Without the Mermaid CLI there is nothing to retry.
+    calls.clear()
+    assert controller._html_with_fallback("export_html.py", ["--no-mermaid"], ["broken"])[1] is None
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("blocks", "tools", "cli_failure", "note"),
+    [
+        (0, set(), None, None),
+        (0, set(), "mmdc failed", None),
+        (2, set(), None, "The HTML report shows 2 Mermaid diagrams as text; install the Mermaid CLI (mmdc)"),
+        (1, {"mmdc"}, "mmdc failed", "shows 1 Mermaid diagram as text because drawing them failed: mmdc failed"),
+        (1, {"mmdc"}, None, "shows 1 Mermaid diagram as text because they could not be drawn"),
+    ],
+)
+def test_the_run_names_only_diagrams_left_as_text(tmp_path, monkeypatch, blocks, tools, cli_failure, note):
+    """REQ-014: diagrams the built-in renderer drew need no warning; those still shown as text do."""
+    monkeypatch.setattr(controller.shutil, "which", lambda name: f"/usr/bin/{name}" if name in tools else None)
+    report = tmp_path / "appsec-assessment.html"
+    drawn = '<p><img src="data:image/svg+xml;base64,PHN2Zz4=" alt="Diagram 1" /></p>'
+    report.write_text(drawn + '<pre class="mermaid"><code>gantt</code></pre>' * blocks, encoding="utf-8")
+    notes = controller._diagrams_as_text(report, cli_failure)
+    assert notes == ([] if note is None else [notes[0]])
+    if note:
+        assert note in notes[0]
 
 
 def test_model_cost_columns_align_for_different_name_and_call_lengths():

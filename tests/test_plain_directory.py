@@ -336,3 +336,41 @@ def test_a_stale_checkout_error_names_the_directory_to_remove(source, output, pr
     with pytest.raises(remote.RemoteError, match=str(root).replace("\\", "\\\\")):
         with remote.checkout_arguments(["--repo", str(source), "--output", str(output)]):
             pass
+
+
+@pytest.mark.parametrize("content", [None, b"\0\0", "nested"], ids=["empty", "only-binary", "nested-repository"])
+def test_assess_names_a_directory_without_source_files_before_any_model_call(tmp_path, output, content):
+    empty = tmp_path / "nothing"
+    empty.mkdir()
+    if content == "nested":
+        (empty / "inner").mkdir()
+        git("init", "-q", cwd=empty / "inner")
+        (empty / "inner" / "app.py").write_text("print('app')\n")
+    elif content:
+        (empty / "data.bin").write_bytes(content)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    marker = tmp_path / "claude-invoked"
+    claude = bin_dir / "claude"
+    claude.write_text(f'#!/bin/sh\nprintf invoked > "{marker}"\nexit 42\n')
+    claude.chmod(0o755)
+    run = subprocess.run(
+        [sys.executable, "-m", "appsec_analyzer", "assess", "--repo", str(empty), "--output", str(output)]
+        + ["--assessment-depth", "quick"],
+        cwd=ROOT,
+        env={
+            **os.environ,
+            "TMPDIR": str(tmp_path / "scratch"),
+            "ANTHROPIC_API_KEY": "unused",
+            "APPSEC_CLAUDE_EXECUTABLE": str(claude),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode != 0
+    assert "nothing has no source files to analyze" in run.stderr + run.stdout
+    assert "no admitted discovery sources" not in run.stderr + run.stdout
+    if content == "nested":
+        assert "select one with --repo" in run.stderr + run.stdout and "inner" in run.stderr + run.stdout
+    assert not marker.exists()

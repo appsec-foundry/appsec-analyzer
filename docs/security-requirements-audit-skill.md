@@ -17,7 +17,7 @@ The CLI response uses interface version 1 with `kind: requirements-audit`, `audi
 
 Every conclusive result must cite a source line served from the fixed source copy. Missing evidence cannot establish a pass or failure. A changed checkout or invalid result stops publication.
 
-`--category FILTER` selects catalog IDs or categories. `--demo` uses the packaged sample. The command accepts a local regular catalog file and at most 160 selected requirements, with a size-limited source inventory. It cannot fetch remote catalogs or resume an interrupted audit.
+`--category FILTER` selects catalog IDs or categories. `--demo` uses the packaged sample. The command accepts local regular catalog files, up to eight combined as described under [several catalogs](#several-catalogs), and at most 160 selected requirements, with a size-limited source inventory. It cannot fetch remote catalogs or resume an interrupted audit.
 
 Before publishing, the audit scans the JSON and the optional Markdown for unmasked secrets. A match blocks both files. The error does not print the secret. See the [security policy](../SECURITY.md) for handling results.
 
@@ -48,5 +48,28 @@ Each command also has a limit that is checked before any model call:
 | `analyze-threats` | 300 requirements |
 
 A catalog above a limit is refused with its size and the limit, for every format. For example, the full NIST SP 800-53 Rev. 5.2.0 catalog has 1 014 active controls and fits only `audit-requirements --category`. Its resolved LOW baseline has 149 controls and fits all four commands. A catalog is never checked in part.
+
+## Several catalogs
+
+`assess` and `audit-requirements` accept up to eight catalogs in one run. Repeat `--requirements` for each one, for example secure coding guidelines, a blueprint file and an OSCAL catalog. The catalogs can mix both formats. `assess` also accepts HTTPS URLs.
+
+```sh
+appsec-analyzer assess --repo /checkout --output /private/assessment \
+  --requirements /catalogs/secure-coding.yaml \
+  --requirements /catalogs/blueprints.yaml \
+  --requirements /catalogs/web-baseline.oscal.json
+```
+
+Analyzer checks each catalog on its own first, then combines them into one set. A blueprint section applies to the requirement its `references` name, whichever file holds that requirement. OSCAL has no blueprints, so supply blueprints in the Analyzer format. A file with only blueprints has `categories: []`.
+
+The command checks at its start that every local catalog file exists and can be read, and names the file that cannot. Analyzer refuses the run before any model call when:
+
+- a catalog does not load, is invalid, or is refused as described above;
+- the same requirement ID or blueprint ID appears in two catalogs; the message names both files;
+- the combined catalog exceeds the limit of the command in the table above.
+
+Warnings about incomplete requirements, such as a missing text, name the catalog file. The limits apply to all catalogs together. Several catalogs are never read from or written to the requirements cache. A bare `--requirements`, which selects the configured source, cannot be combined with other sources. `authnz-review` and `analyze-threats` accept one catalog.
+
+The result lists each catalog with its file name, format, title, version, number of requirements and blueprints, and the checksum of the file as supplied. It names blueprint references that match no requirement in any catalog; that guidance is not linked to a requirement. The recorded catalog checksum is then the checksum of the combined catalog. In an assessment, the list is in the Requirement Scope note of the report and in `requirements_provenance.catalogs` of `appsec-assessment.yaml`.
 
 `UNVERIFIABLE` results are reported apart from `PASS`, and neither gate policy blocks on them. An audit where everything is unverifiable can still pass the gate. Check coverage and the unverifiable counts before you treat an audit as evidence of compliance. Before the analysis, the command states that masked source excerpts, the file inventory, and the catalog requirements are sent to Claude CLI. Provider retention is not verified.

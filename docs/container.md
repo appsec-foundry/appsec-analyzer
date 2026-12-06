@@ -5,7 +5,8 @@ The container image runs one `appsec-analyzer` command and exits. Use it with Do
 ## What the image contains
 
 - Analyzer from the checkout you build, with the version stamp of that checkout, as in an [installation from a checkout](../README.md#version).
-- Python 3.12, Git, pandoc for HTML export, and Claude CLI 2.1.311 for the `claude` profile and for `analyze-threats`, `authnz-review`, and `audit-requirements`.
+- Python 3.12, Git, pandoc for the HTML report, and Claude CLI 2.1.311 for the `claude` profile and for `analyze-threats`, `authnz-review`, and `audit-requirements`.
+- A built-in renderer for the diagrams in the HTML report, so the report needs neither Mermaid CLI nor a browser.
 - The API profiles `codex`, `lite`, and `bedrock`, which need only their credentials and, for `lite` and `bedrock`, your [provider connections](providers.md).
 
 The image leaves out:
@@ -26,7 +27,7 @@ docker build -t appsec-analyzer .
 
 To build with Podman, replace `docker` with `podman`; the run examples below are written for Docker.
 
-The image contains only files that Git tracks. Uncommitted changes to them go into the image, and `--version` then shows `+local changes`. Files that Git ignores or does not track, such as local assessment results, stay out. Build in a checkout or a clone. In a git worktree the build stops, because the worktree keeps its Git data outside the build context.
+The image contains only files that Git tracks. Uncommitted changes to them go into the image, and `--version` does not show them. Files that Git ignores or does not track, such as local assessment results, stay out. Build in a checkout or a clone. In a git worktree the build stops, because the worktree keeps its Git data outside the build context.
 
 ## Run with Docker
 

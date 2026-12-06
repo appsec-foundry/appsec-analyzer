@@ -51,11 +51,19 @@ def _checked(path: str, result: dict) -> tuple[str, str]:
     summary, titles = result["summary"], dict(CATALOG)
     missing = [titles[row["id"]] for row in result["checks"] if row["state"] == NOT_SET and row["id"] in titles]
     tokenless = sum(row["state"] == NOT_CHECKABLE and row["reason"] == MISSING_PERMISSION for row in result["checks"])
-    text = f"{path}: {summary[SET]} set, {summary[NOT_SET]} not set"
-    text += f" ({'; '.join(missing)})" if missing else ""
-    text += f", {summary[NOT_CHECKABLE]} not checkable"
-    if tokenless and result["access"] == "anonymous":
-        text += f" ({tokenless} {'needs' if tokenless == 1 else 'need'} a read-only token)"
+    parts = [f"{summary[SET]} set"] if summary[SET] else []
+    if missing:
+        parts.append(f"{summary[NOT_SET]} not set ({'; '.join(missing)})")
+    if summary[NOT_CHECKABLE]:
+        unchecked = f"{summary[NOT_CHECKABLE]} not checkable"
+        if tokenless and result["access"] == "anonymous":
+            unchecked += (
+                " without a read-only token"
+                if tokenless == summary[NOT_CHECKABLE]
+                else f" ({tokenless} without a read-only token)"
+            )
+        parts.append(unchecked)
+    text = f"{path}: {', '.join(parts)}"
     return ("⚠" if missing else "·" if summary[NOT_CHECKABLE] else "✓"), text
 
 
@@ -104,7 +112,7 @@ def run_phase(
             rows.append({"source": label, "status": "skipped", "reason": reason, "code": code})
             continue
         access = "with your read-only token" if token else "anonymously (public data only)"
-        say("·", f"sending read requests to {repo.host} {access}; no source code is sent")
+        say("·", f"sending read requests to {repo.host} {access}; no source code")
         try:
             result = check_platform_settings(source, token)
         except PlatformSettingsError:

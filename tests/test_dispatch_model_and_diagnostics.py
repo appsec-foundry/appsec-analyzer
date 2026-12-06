@@ -115,11 +115,15 @@ class TestEvidenceCoverageShortfall:
     def test_the_ratio_is_the_reported_fraction(self):
         assert agg.evidence_coverage_shortfall(100, 10) == 0.1
 
-    def test_the_controller_uses_the_aggregator_threshold(self):
+    def test_the_aggregator_owns_the_only_threshold(self):
         # Two copies of this rule would drift, and the run would then warn at
-        # the end about a shortfall the dispatch gate had already cleared.
-        source = (REPO_ROOT / "scripts" / "orchestrator/orchestration_controller.py").read_text(encoding="utf-8")
-        assert "from runtime.aggregate_run_issues import evidence_coverage_shortfall" in source
+        # the end about a shortfall another gate had already cleared.
+        owners = [
+            path.relative_to(REPO_ROOT).as_posix()
+            for path in (REPO_ROOT / "scripts").rglob("*.py")
+            if "def evidence_coverage_shortfall(" in path.read_text(encoding="utf-8")
+        ]
+        assert owners == ["scripts/runtime/aggregate_run_issues.py"]
 
 
 # ---------------------------------------------------------------------------

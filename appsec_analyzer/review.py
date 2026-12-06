@@ -13,7 +13,12 @@ from urllib.parse import urlsplit, urlunsplit
 
 from appsec_analyzer import resource_root
 from appsec_analyzer.engine import initialize
-from appsec_analyzer.saved_assessment import IncompatibleStateError, load_assessment, validate_directory
+from appsec_analyzer.saved_assessment import (
+    IncompatibleStateError,
+    SavedAssessmentError,
+    load_assessment,
+    validate_directory,
+)
 
 ASSISTANTS = {"claude-cli": "claude", "codex-cli": "codex"}
 SESSION_TIMEOUT = 4 * 60 * 60
@@ -89,6 +94,11 @@ def _load(assessment: str):
             "its state file is not valid for this Analyzer version; "
             "if a newer Analyzer created the result, update the installed Analyzer (README, Install)" + _offer_update()
         ) from None
+    except SavedAssessmentError as exc:
+        # The same fixed reasons export reports; they name no artifact content.
+        raise ReviewError(
+            f"review requires a private, completed assessment with unchanged valid artifacts; {exc}"
+        ) from None
     except Exception:
         raise ReviewError(
             "review requires a private, completed assessment with unchanged valid artifacts; "
@@ -139,7 +149,10 @@ def _prompt(path: Path, state: dict, files: dict, stem: str) -> str:
     try:
         reports = [files[name].decode("utf-8") for name in (stem + ".md", stem + ".yaml") if name in files]
         guard = ModelSecrets.configured()
-        guard.require_clean([yaml.safe_load(files[stem + ".yaml"]), context, instructions, *reports])
+        guard.require_clean([yaml.safe_load(files[stem + ".yaml"]), context, *reports])
+        # The bundled skill is Analyzer's own text: a short value from the reports
+        # that it happens to contain is no disclosure (see ModelSecrets.trusted).
+        guard.require_trusted(instructions)
     except (UnicodeError, ModelSecretError):
         raise ReviewError("Review handoff withheld because its material could not be cleared of secrets") from None
     return (
@@ -210,7 +223,21 @@ def review_assessment(assessment: str, *, assistant: str | None = None, preview:
     # Ignore relative PATH entries: neither the invoking repo nor the report
     # directory may substitute an executable simply through its basename.
     search_path = os.pathsep.join(p for p in os.get_exec_path() if Path(p).is_absolute())
-    executable = shutil.which(selected, path=search_path)
+    # The same Claude command as assess; a relative program path would depend on the current directory.
+    configured = selected == "claude" and bool(os.environ.get("APPSEC_CLAUDE_EXECUTABLE"))
+    command = [selected]
+    if configured:
+        from runtime.analyst_host import claude_command
+
+        try:
+            command = claude_command()
+        except ValueError as exc:
+            raise ReviewError(str(exc)) from None
+        if os.sep in command[0] and not Path(command[0]).is_absolute():
+            raise ReviewError("APPSEC_CLAUDE_EXECUTABLE must start with a program name or an absolute path")
+    executable = shutil.which(command[0], path=search_path)
+    if not executable and configured:
+        raise ReviewError("APPSEC_CLAUDE_EXECUTABLE names no executable program; correct or unset it, then retry")
     if not executable:
         raise ReviewError(f"{selected} is not installed on PATH; install and sign in to it, then retry")
     if Path(executable).resolve().is_relative_to(path):
@@ -226,10 +253,10 @@ def review_assessment(assessment: str, *, assistant: str | None = None, preview:
         _, current = _load(str(path))
         if current[0] != original or current[2] != files:
             raise ReviewError("assessment changed while preparing the review; retry with stable results")
+        arguments = _arguments(executable, selected, prompt)
+        arguments[1:1] = command[1:]
         try:
-            result = subprocess.run(
-                _arguments(executable, selected, prompt), cwd=work, env=env, timeout=SESSION_TIMEOUT, check=False
-            )
+            result = subprocess.run(arguments, cwd=work, env=env, timeout=SESSION_TIMEOUT, check=False)
         except subprocess.TimeoutExpired:
             raise ReviewError("review reached its four-hour session limit; start a new review when ready") from None
         except OSError:

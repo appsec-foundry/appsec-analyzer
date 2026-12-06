@@ -1979,14 +1979,15 @@ CONTRACT_SECTION_FRAGMENTS: dict[str, list[str]] = {
 # the legacy form is intentionally NOT in the accept-list so reports rendered by
 # old code are flagged. Single source for BOTH the column-schema check and the
 # label → section-id repair mapping below, so they can never drift apart.
+# The Top Threats table opens the Security Posture section, before the figures.
+_TOP_THREATS_HEADER = "| # | Threat | Risk and impact | Findings | Primary measures |"
+
 _TABLE_SCHEMA_CHECKS: list[tuple[str, str, list[str]]] = [
     # 2026-05 — Top Threats merged Top Findings into one section. One row per attack class.
     (
         "top_threats",
         "Top Threats",
-        [
-            "| # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |",
-        ],
+        [_TOP_THREATS_HEADER],
     ),
     (
         "operational_strengths",
@@ -5458,7 +5459,6 @@ def check_toc_contract(
         sid = item if isinstance(item, str) else item.get("id")
         if sid in {
             "infobox",
-            "changelog",
             "quick_mode_notice",
             "toc",
             "skipped_sections_placeholder",
@@ -10275,9 +10275,12 @@ _MD_THREAT_HEADING_RE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 _MD_MITIGATION_HEADING_RE = re.compile(
-    r"^####\s+(?:<a\s+id=\"m-\d{3,4}\"></a>\s*)?M-\d+",
+    r"^####\s+(?:<a\s+id=\"m-\d{3,4}\"></a>\s*)?M-(\d+)",
     re.IGNORECASE | re.MULTILINE,
 )
+# Since REQ-012 a fix stands on its finding card, which carries the mitigation
+# anchor, and §10 only indexes it; a mitigation no card names keeps its block.
+_MD_MITIGATION_ANCHOR_RE = re.compile(r'<a\s+id="m-(\d{3,4})"></a>', re.IGNORECASE)
 
 
 def check_yaml_md_consistency(md_path: Path, yaml_path: Path) -> Report:
@@ -10346,7 +10349,9 @@ def check_yaml_md_consistency(md_path: Path, yaml_path: Path) -> Report:
             if (raw_id := (m.group(1) or m.group(2))) is not None
         }
     md_threat_count = len(md_threat_ids)
-    md_mitigation_count = len(_MD_MITIGATION_HEADING_RE.findall(md_text))
+    md_mitigation_ids = {int(n) for n in _MD_MITIGATION_HEADING_RE.findall(md_text)}
+    md_mitigation_ids |= {int(n) for n in _MD_MITIGATION_ANCHOR_RE.findall(md_text)}
+    md_mitigation_count = len(md_mitigation_ids)
 
     if yaml_threat_count != md_threat_count:
         report.issues.append(f"threat count drift: yaml={yaml_threat_count}, md (distinct F/T-NNN)={md_threat_count}")
@@ -10356,7 +10361,7 @@ def check_yaml_md_consistency(md_path: Path, yaml_path: Path) -> Report:
         report.issues.append(f"threat id drift: yaml-only={yaml_only}; md-only={md_only}")
     if yaml_mitigation_count != md_mitigation_count:
         report.issues.append(
-            f"mitigation count drift: yaml={yaml_mitigation_count}, md (M-NNN headings)={md_mitigation_count}"
+            f"mitigation count drift: yaml={yaml_mitigation_count}, md (M-NNN anchors)={md_mitigation_count}"
         )
 
     # meta.schema_version must be 1 — sanity check.
@@ -10624,8 +10629,8 @@ def _check_posture_structure_svg(report: Report, section: str, md_path: Path, im
         report.issues.extend(f"D-SVG: {problem}" for problem in check_figure2_svg(svg_text))
 
     # T1: table header present.
-    if "| # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |" not in section:
-        report.issues.append("T1: missing Top Threats table header below Figure 2")
+    if _TOP_THREATS_HEADER not in section:
+        report.issues.append("T1: missing Top Threats table header")
     # T2/G3: figure arrow glyphs (from data-glyphs) == Top Threats row glyphs.
     # Table glyphs are circled unicode (①..); normalise both to integers.
     table_glyphs = re.findall(
@@ -10714,7 +10719,6 @@ def check_security_posture_structure(md_path: Path) -> Report:
         report.issues.append("D2: ```mermaid block is not closed")
         return report
     mermaid = section[m_start : m_end + 3]
-    after_mermaid = section[m_end + 3 :]
 
     # ---- D-rules: diagram structure ----------------------------------------
     # D1: ELK renderer init directive.
@@ -10867,20 +10871,20 @@ def check_security_posture_structure(md_path: Path) -> Report:
     # This is what produced the "SERVER" box in the 2026-05-08 juice-shop run.
     _check_heatmap_undeclared_nodes(report, mermaid, tiers_block or "")
 
-    # ---- T-rules: Top Threats table below the diagram ----------------------
-    # 2026-05 — the merged section renders the **Top Threats** table after
-    # Figure 2 (not the legacy attack-path bullet list). Validate the table is
+    # ---- T-rules: Top Threats table ---------------------------------------
+    # The merged section opens with the **Top Threats** table, before the
+    # figures (not the legacy attack-path bullet list). Validate the table is
     # present, that its row glyphs agree 1:1 with the diagram's attack-arrow
     # glyphs (G3, now diagram↔table), and that finding/mitigation/component
     # cross-references are linked.
     # T1: table header present.
-    if "| # | Threat Description | Findings (→ Component) | Risk & Impact | Primary Measures |" not in after_mermaid:
-        report.issues.append("T1: missing Top Threats table header below the diagram")
+    if _TOP_THREATS_HEADER not in section:
+        report.issues.append("T1: missing Top Threats table header")
     # T2/G3: every diagram arrow glyph appears exactly once as a table-row `#`
     # glyph (the row carries `<a id="path-…"></a>①`), and vice versa.
     table_glyphs = re.findall(
         r'^\|\s*(?:<a id="[^"]+"></a>)?\s*(' + _GLYPH_CLASS + r")\s*\|",
-        after_mermaid,
+        section,
         re.MULTILINE,
     )
     arrow_glyph_set = set(actual_glyphs)
@@ -10890,7 +10894,7 @@ def check_security_posture_structure(md_path: Path) -> Report:
         )
     # T3: at least one finding is linked into §8; the table is the canonical
     # place those cross-references now live.
-    if table_glyphs and not _TOP_THREATS_FINDING_LINK_RE.search(after_mermaid):
+    if table_glyphs and not _TOP_THREATS_FINDING_LINK_RE.search(section):
         report.issues.append("T3: Top Threats findings are not linked to §8 (`#f-nnn`)")
 
     if not report.issues:

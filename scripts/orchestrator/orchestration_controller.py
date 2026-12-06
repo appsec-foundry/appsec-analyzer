@@ -221,6 +221,70 @@ def _append_event(output_dir: Path, event: str, detail: str, level: str = "INFO"
         pass
 
 
+# While an assessment holds its output: whether the run was asked to stop (`stop`,
+# SIGTERM, Ctrl-C). A controller step polls it and is stopped with its children.
+_STEP_STOP = None
+STEP_POLL_SECONDS = 0.5
+STEP_STOP_GRACE_SECONDS = 5
+
+
+def _stop_step(process: subprocess.Popen) -> None:
+    """End a step's whole process group: first politely, then for certain."""
+    import signal
+
+    for signum in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(process.pid, signum)
+        except ProcessLookupError:
+            break
+        try:
+            process.wait(timeout=STEP_STOP_GRACE_SECONDS)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+    process.communicate()
+
+
+def _run_step(
+    argv: list[str], *, timeout: float | None = None, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run one controller step in its own session, so the terminal's Ctrl-C reaches the controller.
+
+    A requested stop ends the step at the next poll instead of after it finished.
+    The run then stops as interrupted and keeps its accepted work for --resume.
+    """
+    from runtime.analyst_host import HostCancelled
+
+    process = subprocess.Popen(
+        argv,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+        cwd=str(cwd) if cwd is not None else None,
+    )
+    deadline = None if timeout is None else time.monotonic() + timeout
+    try:
+        while True:
+            wait = STEP_POLL_SECONDS
+            if deadline is not None:
+                wait = max(0.0, min(wait, deadline - time.monotonic()))
+            try:
+                stdout, stderr = process.communicate(timeout=wait)
+                return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+            except subprocess.TimeoutExpired:
+                pass
+            stop = _STEP_STOP
+            if stop is not None and stop():
+                step = argv[1] if argv[0] == sys.executable and len(argv) > 1 else argv[0]
+                raise HostCancelled(f"Assessment stopped during {Path(step).name}")
+            if deadline is not None and time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired(argv, timeout)
+    finally:
+        if process.returncode is None:
+            _stop_step(process)
+
+
 # Keep child stdout captured so the controller can emit exactly one JSON action.
 # Even non-quiet diagnostics go to stderr; callers explicitly admit nonzero exits.
 def _run_script(
@@ -233,18 +297,7 @@ def _run_script(
     cwd: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     # Own session: the terminal's Ctrl-C must reach the controller's cancellation, not kill a step into a failure.
-    execution_options: dict[str, Any] = {"start_new_session": True}
-    if timeout is not None:
-        execution_options["timeout"] = timeout
-    if cwd is not None:
-        execution_options["cwd"] = str(cwd)
-    completed = subprocess.run(
-        [sys.executable, str(SCRIPT_DIR / name), *args],
-        text=True,
-        capture_output=True,
-        check=False,
-        **execution_options,
-    )
+    completed = _run_step([sys.executable, str(SCRIPT_DIR / name), *args], timeout=timeout, cwd=cwd)
     if completed.returncode not in acceptable:
         detail = (completed.stderr or completed.stdout).strip()
         raise ControllerError(
@@ -265,13 +318,7 @@ def _run_external(
     acceptable: tuple[int, ...] = (0,),
 ) -> subprocess.CompletedProcess[str]:
     """Run a fixed controller-owned command and keep stdout out of context."""
-    completed = subprocess.run(
-        command,
-        text=True,
-        capture_output=True,
-        check=False,
-        start_new_session=True,
-    )
+    completed = _run_step(command)
     if completed.returncode not in acceptable:
         detail = (completed.stderr or completed.stdout).strip()
         raise ControllerError(
@@ -967,9 +1014,9 @@ def _assessment_session(
             "cli_version": run_profile["cli_version"],
             "billing": "chatgpt-subscription" if adapter == "codex-cli" else "github-copilot-subscription",
         }
-    # Invocation spelling, argument order, and the deliverable postfix (random for a
-    # bare --slug) do not change assessment policy.
-    identity = {key: value for key, value in cfg.items() if key not in ("invocation_args", "slug")}
+    # Invocation spelling, argument order, the deliverable postfix (random for a
+    # bare --slug) and leaving out the Markdown report do not change assessment policy.
+    identity = {key: value for key, value in cfg.items() if key not in ("invocation_args", "slug", "no_markdown")}
     state = AssessmentState(
         scope,
         configuration=identity,
@@ -1573,7 +1620,7 @@ def _assessment_flow_route_auth(scope, flows: dict, route_inventories: dict) -> 
     return result
 
 
-def _assessment_architecture(scope, jobs, *, progress, depth="standard"):
+def _assessment_architecture(scope, jobs, *, progress, depth="standard", constrain_output=False):
     """Sequence fresh per-root discovery and the existing architecture handoff.
 
     This is an internal controller stage, not a separate assessment pipeline.
@@ -1656,12 +1703,17 @@ def _assessment_architecture(scope, jobs, *, progress, depth="standard"):
                 "and cannot be added here. Cite retrieved qualified sources for every claim. Use local "
                 "asset-<slug> and ext-<slug> identifiers; the controller namespaces them. Do not infer "
                 "authentication, encryption, deployment activation, trust or identity propagation from names. "
+                "For flow authentication, cite the executable route registration, middleware, or handler that "
+                "supports the claim. Check the numbered source line itself. Comments and blank lines are "
+                "not evidence for authentication. If the code does not establish authentication, omit the claim. "
                 "The reviewed connections are already modelled; do not repeat their calls as external services. "
                 "The deterministic_inventory lists routes, role units and embedded stores, outbound destinations "
                 "and workloads found by static scanning: account for each with a flow, an external entity or an "
                 "asset after reading its cited source, or leave it out when the source does not support it. "
-                "A client component's requests to the API it calls are flows from that client component. When "
-                "exactly one regular legitimate role exists, the controller adds its use of each client itself. "
+                "Describe human use of a client with an interaction flow from external, identifying the "
+                "legitimate role in from_entity and the client in to. The client's API requests are separate "
+                "flows from that client component. The controller can add a missing interaction when the "
+                "client entry is evidenced and there is exactly one regular legitimate role. "
                 "Its model_integrations name source lines that use a model SDK or provider client: when the cited "
                 "source calls a model, record the model provider as an external entity with service role "
                 "llm-inference and the call as a flow from that component, citing that call rather than an "
@@ -1688,6 +1740,7 @@ def _assessment_architecture(scope, jobs, *, progress, depth="standard"):
                 scope, rid, components, receipt, artifact, ranges, reviewed, client_entries
             ),
             normalize=analysis.local_architecture_normalizer(local),
+            constrain_response=analysis.local_architecture_response_constraints(local) if constrain_output else None,
         )
         artifact = analysis.add_client_use(artifact, client_entries)
         external_ids = {row["id"]: _id("ext", rid, row["id"]) for row in artifact["external_entities"]}
@@ -2836,6 +2889,133 @@ def _assessment_finding_combination(jobs, requests: list[dict], *, progress) -> 
     return replies
 
 
+def _assessment_fix_proposals(
+    scope, jobs, names, workspace: Path, *, architecture, controls, captured, progress
+) -> None:
+    """REQ-012: propose a change to the vulnerable lines of every register finding with a source location.
+
+    Jobs run per component on bounded source windows: the findings' locations and the component's controls,
+    with further reads limited to the component's sources. Every proposed line is checked against the admitted
+    source; a proposal that still fails after its corrections is dropped, and a failed or unaffordable job
+    leaves its findings with their steps. The accepted proposals join the merged findings, so the next model
+    build carries them into the report. Proposed code is never run.
+    """
+    from contexts import multi_repo_analysis as analysis
+    from model import fix_proposals
+    from runtime.assessment_host import MAX_PRELOAD_WINDOWS, Rejection, preload_room
+
+    from orchestrator.assessment_workspace import write_json
+
+    model = yaml.safe_load((workspace / "threat-model.yaml").read_text(encoding="utf-8")) or {}
+    groups = fix_proposals.findings_to_fix(model, names.split, (captured or {}).get("requirements"))
+    components, flows = architecture["components"], architecture["data_flows"]
+    by_id = {row["id"]: row for row in components["components"]}
+    items = []
+    for component_id, findings in groups.items():
+        component = by_id.get(component_id)
+        if component is None:
+            continue
+        neighborhood = analysis.component_neighborhood(components, flows, component_id)
+        component_controls = [row for row in controls if component_id in row["component_ids"]]
+        allowed = analysis.source_selection(neighborhood) | {
+            (row["repository_id"], row["file"]) for control in component_controls for row in control["evidence"]
+        }
+        size = fix_proposals.FINDINGS_PER_JOB
+        batches = [findings[n : n + size] for n in range(0, len(findings), size)]
+        for number, batch in enumerate(batches, 1):
+            # A location outside the neighborhood, such as a shared helper, is readable for its own finding.
+            readable = allowed | {(row["repository_id"], row["file"]) for f in batch for row in f["locations"]}
+            selector = f"fix:{component_id}" + (f":{number}/{len(batches)}" if len(batches) > 1 else "")
+            items.append((selector, component, neighborhood, component_controls, readable, batch))
+    if not items:
+        return
+    total = sum(len(item[-1]) for item in items)
+    progress(f"Proposing code changes for {_count_noun(total, 'finding')}")
+    schema = json.loads((PLUGIN_ROOT / "schemas/fix-proposal.schema.json").read_text(encoding="utf-8"))
+    instructions = _assessment_role_instructions(
+        "fix_proposer",
+        "Return at most one entry per supplied finding. The controller serves the source around every location "
+        "and the component's existing controls in source_slices; request any further source in one read action. "
+        "Every removed, vulnerable and context line must match the served source. Proposed code is shown to "
+        "developers as an untested proposal and is never run.",
+    )
+
+    def propose(item, view):
+        selector, component, neighborhood, component_controls, readable, batch = item
+        context = {
+            "component": analysis.listed_components([component])[0],
+            "readable_sources": analysis.owned_sources(neighborhood, readable),
+            "existing_controls": component_controls,
+            "findings": batch,
+        }
+        room = preload_room(context)
+        preload = analysis.evidence_preload(
+            scope,
+            [row for finding in batch for row in finding["locations"]],
+            readable,
+            room=room * 3 // 4,
+            max_windows=MAX_PRELOAD_WINDOWS * 3 // 4,
+            before=12,
+            after=20,
+            ordered=True,
+        )
+        served = {key[:2] for key in preload}
+        preload += [
+            key
+            for key in analysis.evidence_preload(
+                scope,
+                [row for control in component_controls for row in control["evidence"]],
+                readable,
+                room=room // 4,
+                max_windows=MAX_PRELOAD_WINDOWS // 4,
+                before=4,
+                after=12,
+            )
+            if key[:2] not in served
+        ]
+
+        def validate(artifact, ranges):
+            errors = fix_proposals.check(scope, batch, artifact, readable)
+            if errors:
+                raise Rejection("Proposed fixes do not match the examined source", errors)
+
+        def salvage(artifact, exc):
+            return fix_proposals.keep_valid(scope, batch, artifact, readable)
+
+        salvage.version = "fix-proposal-salvage-1"
+        artifact = view.execute(
+            role="fix_proposer",
+            selector=selector,
+            instructions=instructions,
+            context=context,
+            schema=schema,
+            allowed_sources=readable,
+            preload=preload,
+            validate=validate,
+            salvage=salvage,
+            # Without an answer, the findings keep their steps (OR-39).
+            on_failure=lambda reason: {"fixes": []},
+        )
+        return artifact["fixes"]
+
+    accepted = {}
+    for fixes in _assessment_components_concurrently(jobs, items, lambda _, item, view: propose(item, view)):
+        accepted.update((row["key"], row) for row in fixes)
+    merged_path = workspace / ".threats-merged.json"
+    merged = json.loads(merged_path.read_text(encoding="utf-8"))
+    fix_proposals.attach(merged, accepted, names.qualify)
+    write_json(merged_path, merged)
+    outcomes = Counter(row["outcome"] for row in accepted.values())
+    parts = [_count_noun(outcomes["change"], "change")]
+    if outcomes["steps"]:
+        parts.append(f"{outcomes['steps']} named where to change")
+    if outcomes["existing_control"]:
+        parts.append(_count_noun(outcomes["existing_control"], "existing control"))
+    if total - len(accepted):
+        parts.append(f"{total - len(accepted)} keep their steps only")
+    progress("Code changes · " + " · ".join(parts))
+
+
 def _assessment_evidence_review(
     jobs,
     analysis,
@@ -3135,6 +3315,9 @@ def _assessment_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-duration", type=int, metavar="SECONDS")
     parser.add_argument("--max-parallel", type=int, choices=range(1, MAX_PARALLEL + 1), metavar="N")
     parser.add_argument("--test-cases", action="store_true", help="Set by the scan profile; not a public option.")
+    # REQ-053: the deployment address, checked once before the first model call.
+    parser.add_argument("--base-url", metavar="URL")
+    parser.add_argument("--expected-exposure", choices=("public", "internal", "unknown"))
     parser.add_argument(
         "--test-case-aspects",
         type=lambda text: tuple(text.split(",")),
@@ -3168,7 +3351,8 @@ def _assessment_argument_parser() -> argparse.ArgumentParser:
         type=_console_width,
         metavar="COLUMNS",
         help=f"Wrap console output at most at COLUMNS columns (at least {MIN_CONSOLE_WIDTH}), "
-        "also when it is not a terminal. In a terminal, lines wrap at 140 columns without it.",
+        "also when it is not a terminal. In a terminal, and with FORCE_COLOR when the output is not one, "
+        "lines wrap at most at 140 columns without it.",
     )
     parser.add_argument(
         "--progress-file",
@@ -3312,7 +3496,14 @@ def _assessment_gap_message(gap: dict) -> str:
     if gap.get("budget"):
         limit = "time" if gap.get("limit") == "time" else "budget"
         return f"Coverage gap: {role}{subject} job skipped: {limit} reserved for required completion work"
-    return f"Coverage gap: {role}{subject} job incomplete: no accepted model result; using fallback"
+    if gap.get("failure_code") == "model_refusal":
+        category = _assessment_gap_category(gap)
+        named = f" (category: {category})" if category else ""
+        return (
+            f"Coverage gap: {role}{subject} job incomplete: the model declined the request under its usage policy"
+            f"{named}; deterministic replacement used"
+        )
+    return f"Coverage gap: {role}{subject} job incomplete: no accepted model result; deterministic replacement used"
 
 
 def _assessment_gap_code(gap: dict) -> str:
@@ -3324,13 +3515,29 @@ def _assessment_gap_code(gap: dict) -> str:
     )
 
 
+def _assessment_gap_category(gap: dict) -> str | None:
+    """The provider's reduced category of a job the model declined, or None when it names none."""
+    from runtime.analyst_host import refusal_category
+
+    if gap.get("failure_code") != "model_refusal":
+        return None
+    category = refusal_category(gap.get("refusal_category"))
+    return None if category == "unspecified" else category
+
+
+def _assessment_gap_cause(gap: dict) -> str:
+    """The failure code, with the category of a model refusal."""
+    category = _assessment_gap_category(gap)
+    return _assessment_gap_code(gap) + (f", category: {category}" if category else "")
+
+
 def _assessment_gap_details(gaps: list[dict]) -> list[str]:
     from runtime.assessment_diagnostics import identifier
 
     return [
         f"{_AssessmentConsole.ROLE_LABELS.get(gap.get('role'), 'optional analysis')} job "
         f"{identifier(gap.get('selector', 'unknown'))} was replaced after a model failure "
-        f"({_assessment_gap_code(gap)}); the check remains incomplete"
+        f"({_assessment_gap_cause(gap)}); the check remains incomplete"
         for gap in gaps
         if not gap.get("budget")
     ]
@@ -3338,6 +3545,8 @@ def _assessment_gap_details(gaps: list[dict]) -> list[str]:
 
 def _assessment_gap_warnings(gaps: list[dict], components: list[dict], *, verbose: bool) -> list[str]:
     """Group equivalent failures while retaining every job in diagnostics and verbose output."""
+    from runtime.analyst_host import refusal_hint
+
     from appsec_analyzer.terminal import field
 
     names = {row["id"]: field(row["name"]) for row in components}
@@ -3345,7 +3554,8 @@ def _assessment_gap_warnings(gaps: list[dict], components: list[dict], *, verbos
     for gap in gaps:
         if not gap.get("budget"):
             role = _AssessmentConsole.ROLE_LABELS.get(gap.get("role"), "optional analysis")
-            groups.setdefault((role, _assessment_gap_code(gap)), []).append(gap)
+            # A model refusal is grouped by its category, so each category keeps its own line.
+            groups.setdefault((role, _assessment_gap_cause(gap)), []).append(gap)
     warnings = []
     for (role, code), entries in groups.items():
         affected = sorted(
@@ -3361,6 +3571,12 @@ def _assessment_gap_warnings(gaps: list[dict], components: list[dict], *, verbos
             if len(affected) > 3:
                 listed += f", +{len(affected) - 3} more"
             scope = f" across {_count_noun(len(affected), 'component')} ({listed})"
+        if entries[0].get("failure_code") == "model_refusal":
+            warnings.append(
+                f"{role}: {_count_noun(len(entries), 'job')}{scope} without an accepted result; "
+                f"{refusal_hint(_assessment_gap_category(entries[0]))}; coverage is incomplete"
+            )
+            continue
         warnings.append(
             f"{role}: {_count_noun(len(entries), 'job')}{scope} without an accepted result ({code}); "
             "coverage is incomplete"
@@ -3457,6 +3673,11 @@ class _ReportedTransport:
                 count = event.get("characters", 0)
                 if type(count) is int and 0 <= count <= 1_048_576:
                     self.written = count
+        elif event.get("type") == "system" and event.get("subtype") in (
+            "model_refusal_fallback",
+            "model_refusal_no_fallback",
+        ):
+            self.report(self._refusal_notice(event))
         elif event.get("type") == "system" and event.get("subtype") == "thinking_tokens":
             self.phase = "thinking"
             self.thinking = int(event.get("estimated_tokens") or 0)
@@ -3467,6 +3688,24 @@ class _ReportedTransport:
             elif delta.get("partial_json") or delta.get("text"):
                 self.phase = "writing"
                 self.written += len(delta.get("partial_json") or delta.get("text") or "")
+
+    @staticmethod
+    def _refusal_notice(event) -> str:
+        """Name a declined turn by its reduced category and model ids, never by host or model prose."""
+        from runtime.analyst_host import _MODEL_ID_RE, refusal_category
+
+        def model(key):
+            value = event.get(key)
+            return value if isinstance(value, str) and _MODEL_ID_RE.fullmatch(value) else "unknown model"
+
+        category = refusal_category(event.get("api_refusal_category"))
+        named = f" (category: {category})" if category != "unspecified" else ""
+        if event.get("subtype") == "model_refusal_fallback":
+            return (
+                f"{model('original_model')} declined the request under its usage policy{named}; "
+                f"the host's fallback model {model('fallback_model')} answered instead"
+            )
+        return f"{model('original_model')} declined the request under its usage policy{named}"
 
     def state(self):
         """What the running call does right now."""
@@ -3575,7 +3814,7 @@ _PHASE_ROLES = {
     "Verify": ("test_case_investigator", "open_reviewer"),
     "Consolidation": ("threat_merger", "triage_validator", "architect_reviewer", "actor_discoverer"),
     "Abuse cases": ("abuse_case_deriver", "abuse_case_verifier"),
-    "Finalization": ("post_stride_synthesizer", "ms_renderer", "secarch_renderer"),
+    "Finalization": ("post_stride_synthesizer", "fix_proposer", "ms_renderer", "secarch_renderer"),
 }
 
 
@@ -3633,7 +3872,7 @@ def _assessment_artifacts(cfg: dict[str, Any]) -> str:
     be produced is dropped there and reported in the closing block.
     Embedded diagrams are omitted from this list.
     """
-    names = [REPORT, MODEL]
+    names = [MODEL] if cfg.get("no_markdown") else [REPORT, MODEL]
     names += [basename for key, _script, basename in _YAML_DERIVED_EXPORTS if cfg.get(key)]
     if cfg.get("write_pentest_tasks"):
         names.append("pentest-tasks.yaml")
@@ -3865,6 +4104,7 @@ def _assessment_start_lines(ns, budget, depth: str, cfg: dict[str, Any], state, 
         "Time limit",
         "Models",
         "Focus",
+        "HTTPS check",
         "Abuse cases",
         "Coverage",
         "Excludes",
@@ -3970,7 +4210,7 @@ def _assessment_cli_host_factory(work_root: Path, events_dir: Path | None = None
     import itertools
     import tempfile
 
-    from runtime.analyst_host import ClaudeCliTransport
+    from runtime.analyst_host import ClaudeCliTransport, claude_command
 
     if (run_profile or {}).get("adapter") in ("codex-cli", "copilot-cli"):
         if run_profile["adapter"] == "codex-cli":
@@ -3988,7 +4228,7 @@ def _assessment_cli_host_factory(work_root: Path, events_dir: Path | None = None
             )
 
         return cli_factory
-    executable = os.environ.get("APPSEC_CLAUDE_EXECUTABLE") or "claude"
+    executable = claude_command()
     sequence = itertools.count(1)
     event_attempt = None
     event_lock = threading.Lock()
@@ -4280,10 +4520,16 @@ def _record_failed_steps(model_path: Path, receipts: list[str]) -> None:
     steps = sorted({r.split(":", 1)[0] for r in receipts if r.endswith(BEST_EFFORT_FAILURE)})
     if not steps:
         return
+    from model import enrichment_pass
+
     model = yaml.safe_load(model_path.read_text(encoding="utf-8"))
+    # The note runs after the emitter pass; it adds no enrichment, so a current receipt stays current.
+    enriched = enrichment_pass.valid_receipt(model)
     rows = [row for row in model["meta"].get("unanalysed_source") or [] if row["reason"] != "failed-step"]
     rows.append({"reason": "failed-step", "files": len(steps), "examples": steps[:10]})
     model["meta"]["unanalysed_source"] = rows
+    if enriched:
+        enrichment_pass.stamp(model)
     atomic_write_text(model_path, yaml.safe_dump(model, sort_keys=False, allow_unicode=True))
 
 
@@ -4337,6 +4583,7 @@ def _write_assessment_stage_stats(workspace: Path, timing: dict, budget=None, *,
         "triage_validator": (10, "Scan Synthesis"),
         "architect_reviewer": (10, "Scan Synthesis"),
         "post_stride_synthesizer": (10, "Scan Synthesis"),
+        "fix_proposer": (11, "Finalization"),
         "abuse_case_deriver": (11, "Finalization"),
         "abuse_case_verifier": (11, "Finalization"),
     }
@@ -4422,8 +4669,13 @@ def _assessment_prepare_render(
     progress,
     history: Path | None = None,
     platform_settings=None,
+    fix_inputs: dict | None = None,
 ) -> list[str]:
-    """Prepare the ranked model and deterministic fragments; retain tolerated failures."""
+    """Prepare the ranked model and deterministic fragments; retain tolerated failures.
+
+    ``fix_inputs`` holds the architecture and controls the proposed fixes need (REQ-012); without it the
+    report shows each finding's steps only.
+    """
     receipts: list[str] = []
     _run_script("validators/validate_intermediate.py", ["threats_merged", str(workspace / ".threats-merged.json")])
     progress("Building the deterministic route inventory and coverage checks")
@@ -4590,6 +4842,9 @@ def _assessment_prepare_render(
     )
     if json.loads((workspace / ".threats-merged.json").read_text(encoding="utf-8")).get("threats"):
         _assessment_synthesis(jobs, workspace, progress=progress)
+        if fix_inputs is not None:
+            # The register is final here; the rebuild below carries the proposals into the model.
+            _assessment_fix_proposals(scope, jobs, names, workspace, captured=captured, progress=progress, **fix_inputs)
         build_model("Updating the assessment model with the root causes")
         _run_script("model/triage_compute_ranking.py", [str(workspace), "--if-deterministic-owner"])
         if not cfg.get("skip_abuse_case_verification"):
@@ -4622,6 +4877,8 @@ def _assessment_render(
     platform_settings=None,
     prepared: list[str] | None = None,
     before_summary=None,
+    fix_inputs: dict | None = None,
+    deployment: dict | None = None,
 ) -> list[str]:
     """Finish report authoring and all gates, optionally from a checked snapshot."""
     receipts = (
@@ -4636,6 +4893,7 @@ def _assessment_render(
             progress=progress,
             history=history,
             platform_settings=platform_settings,
+            fix_inputs=fix_inputs,
         )
         if prepared is None
         else list(prepared)
@@ -4649,6 +4907,19 @@ def _assessment_render(
         before_summary=(lambda: before_summary(receipts)) if before_summary is not None else None,
         architecture_done=prepared is not None,
     )
+    if deployment is not None:
+        # REQ-053: the deployment observation joins the model only after all model work,
+        # so no analysis or summary role sees it; composition and exports read it from here.
+        # It adds no enrichment, so a receipt that was current before stays current.
+        from model.enrichment_pass import EnrichmentContinuation
+        from shared._atomic_io import atomic_write_text
+
+        model_path = workspace / "threat-model.yaml"
+        model = yaml.safe_load(model_path.read_text(encoding="utf-8"))
+        continuation = EnrichmentContinuation(model)
+        model["meta"]["deployment"] = deployment
+        continuation.refresh(model)
+        atomic_write_text(model_path, yaml.safe_dump(model, sort_keys=False, allow_unicode=True))
     _write_assessment_stage_stats(workspace, jobs.timing, jobs.budget, show_costs=_AssessmentProgress.show_costs)
     from model.analysis_contributions import persist as persist_contributions
 
@@ -4729,13 +5000,23 @@ def _assessment_publish(
     for key, script, basename, extra in _DOCUMENT_EXPORTS:
         if not cfg.get(key):
             continue
-        failure = _script_failure(
-            script, [*extra, "--input", str(staging / REPORT), "--output", str(staging / basename)]
-        )
+        if key == "write_html":
+            extra, notes = _html_export_args(extra, output)
+            warnings.extend(notes)
+            if extra is None:
+                continue
+        args = ["--input", str(staging / REPORT), "--output", str(staging / basename)]
+        if key == "write_html":
+            failure, cli_failure = _html_with_fallback(script, extra, args)
+        else:
+            failure, cli_failure = _script_failure(script, [*extra, *args]), None
         if failure or not (staging / basename).is_file():
-            warnings.append(f"{basename} was not exported: {_cap_reason(failure or 'no output')}")
+            later = f". {_html_later(output)}" if key == "write_html" else ""
+            warnings.append(f"{basename} was not exported: {_cap_reason(failure or 'no output')}{later}")
         else:
             delivered[basename] = hashlib.sha256((staging / basename).read_bytes()).hexdigest()
+            if key == "write_html":
+                warnings.extend(_diagrams_as_text(staging / basename, cli_failure))
     # --slug adds the same postfix-stamped copy set a single-repository run ships.
     slug = str(cfg.get("slug") or "").strip()
     if slug:
@@ -4743,6 +5024,18 @@ def _assessment_publish(
         for basename, digest in list(delivered.items()):
             if (staging / (stamped := stamp_threat_model._stamped_name(basename, slug))).is_file():
                 delivered[stamped] = digest
+    # REQ-014: --no-markdown leaves out the Markdown report and the figures only it links to, which the
+    # HTML report embeds. The PDF and the --slug copies needed them until here.
+    if cfg.get("no_markdown"):
+        if "appsec-assessment.html" in delivered:
+            markdown_only = [REPORT, *(name for name in _ASSESSMENT_PUBLISHED if name.endswith(".svg"))]
+            if slug:
+                markdown_only += [stamp_threat_model._stamped_name(name, slug) for name in markdown_only]
+            for name in markdown_only:
+                if delivered.pop(name, None) is not None:
+                    (staging / name).unlink()
+        else:
+            warnings.append("The Markdown report was kept because the HTML report was not written.")
     from appsec_analyzer.artifacts import MAX_DELIVERABLE_BYTES, MAX_DELIVERABLE_TOTAL
 
     sizes = [(staging / name).stat().st_size for name in delivered]
@@ -4760,6 +5053,57 @@ def _assessment_publish(
     # Appended: warnings collected before publication, such as excluded files, stay named.
     delivered_warnings.extend(warnings)
     return delivered
+
+
+def _html_export_args(extra: list[str], output: Path) -> tuple[list[str] | None, list[str]]:
+    """The HTML export's arguments on this machine, or None to skip it, and what the run says about it.
+
+    REQ-014: the default HTML report never fails the run. Without Pandoc the run
+    says how to create it later. Without the Mermaid CLI, Figures 1 and 2 are
+    still embedded (they are SVG files) and the built-in renderer draws the
+    Mermaid diagrams it supports.
+    """
+    if shutil.which("pandoc") is None:
+        return None, [f"The HTML report was not written because Pandoc is not installed. {_html_later(output)}"]
+    if shutil.which("mmdc") is None:
+        return ["--no-mermaid"], []
+    return extra, []
+
+
+def _html_with_fallback(script: str, extra: list[str], args: list[str]) -> tuple[str | None, str | None]:
+    """Run the HTML export, and again without the Mermaid CLI when that failed.
+
+    REQ-014: a Mermaid CLI that is installed but cannot start (no usable browser)
+    costs neither the report nor its diagrams; the built-in renderer draws the
+    ones it supports. Returns the export's failure and the Mermaid CLI's, if any.
+    """
+    failure = _script_failure(script, [*extra, *args])
+    if not failure or "--require-mermaid" not in extra:
+        return failure, None
+    return _script_failure(script, ["--no-mermaid", *args]), failure
+
+
+def _diagrams_as_text(report: Path, cli_failure: str | None) -> list[str]:
+    """What the run says about Mermaid diagrams that the HTML report still shows as text (REQ-014)."""
+    count = report.read_text(encoding="utf-8", errors="replace").count('<pre class="mermaid"')
+    if not count:
+        return []
+    shown = f"{count} Mermaid diagram{'s' if count != 1 else ''} as text"
+    if cli_failure:
+        return [f"The HTML report shows {shown} because drawing them failed: {_cap_reason(cli_failure)}"]
+    if shutil.which("mmdc") is None:
+        return [f"The HTML report shows {shown}; install the Mermaid CLI (mmdc) to draw them."]
+    return [f"The HTML report shows {shown} because they could not be drawn."]
+
+
+def _html_later(output: Path) -> str:
+    """How to create the HTML report of a finished run later, without model calls."""
+    import shlex
+
+    command = shlex.join(
+        ["appsec-analyzer", "export", "--assessment", str(output), "--output", f"{output}-html", "--formats", "html"]
+    )
+    return f"Create it later with: {command}"
 
 
 def _default_output(repos: list[str]) -> str:
@@ -4833,6 +5177,12 @@ def assess_repositories(
         ns, rest = argv.namespace(), list(argv.configuration)
     else:
         ns, rest = _assessment_argument_parser().parse_known_args(argv)
+    from appsec_analyzer.https_check.target import TargetError, validate_options
+
+    try:
+        validate_options(getattr(ns, "base_url", None), getattr(ns, "expected_exposure", None))
+    except TargetError as exc:
+        raise CallError(str(exc)) from None
     ns.output = _assessment_destination(ns)
     resume_blocker = None
     if run_profile is not None:
@@ -4921,6 +5271,7 @@ def assess_repositories(
     _AssessmentProgress.show_costs = display_costs
     console = None if progress or ns.quiet else _AssessmentConsole(ns.verbose, show_costs=display_costs)
     if console:
+        console.prepare("Reading the selected repositories")
         console.start_ticker()
     emit = progress or (console.step if console else (lambda text: None))
     review_coverage: dict[str, str] = {}
@@ -4964,6 +5315,29 @@ def assess_repositories(
             scope = replace(scope, platform_token_env=ns.platform_token_env)
     except ScopeError as exc:
         raise CallError(f"repository selection rejected: {exc}") from exc
+    for repository, row in zip(
+        sorted(scope.repositories, key=lambda r: r.repository_id),
+        sorted(scope.inventory()["repositories"], key=lambda r: r["repository_id"]),
+    ):
+        if not repository.files:
+            nested = [
+                e["path"] for e in row.get("exclusions", ()) if e.get("reason") in ("nested-repository", "submodule")
+            ]
+            hint = (
+                f"; it holds the separate Git repositories {', '.join(nested[:5])}: select one with --repo"
+                if nested
+                else ""
+            )
+            raise CallError(
+                f"{row['label']} has no source files to analyze: the directory is empty, or every file is "
+                f"excluded (.gitignore, binary, too large, or secret-named){hint}"
+            )
+    if console:
+        # Masking every file takes most of the time before the header on a large repository.
+        count = sum(len(repository.files) for repository in scope.repositories)
+        console.prepare(
+            f"Preparing {count:,} source file{'' if count == 1 else 's'} · masking secrets before any model call"
+        )
     # Before the run holds its output: a stopped start leaves nothing to resume.
     if _repository_link_check_applies(ns, scope):
         link_row = _assessment_repository_links(ns, scope, console, say, progress=progress)
@@ -5060,7 +5434,7 @@ def assess_repositories(
                 from orchestrator.assessment_review import AssessmentReviewError
 
                 try:
-                    planned_scope = scope_facts(scope, cfg)
+                    planned_scope = scope_facts(scope, cfg, getattr(ns, "base_url", None))
                 except AssessmentReviewError as exc:
                     raise CallError(str(exc)) from exc
                 jobs.on_gap = lambda gap: say(_assessment_gap_message(gap))
@@ -5118,6 +5492,10 @@ def assess_repositories(
                         qa_depth=cfg.get("qa_depth", "full"),
                         architect_review=bool(cfg.get("architect_review")),
                         business_cases=_business_cases_planned(cfg),
+                        # REQ-040: until the plan counts the verification jobs, the verified aspects stand for them.
+                        verify_aspects=len(cfg["test_cases"].get("aspects") or ())
+                        if isinstance(cfg.get("test_cases"), dict)
+                        else 0,
                     )
                     if state.worked_before:
                         # ELAPSED adds the working time of a resumed run's earlier attempts, or of the
@@ -5167,6 +5545,24 @@ def assess_repositories(
                     if console
                     else (lambda symbol, text: say(f"Platform settings: {text}")),
                 )
+                https_check = None
+                if getattr(ns, "base_url", None):
+                    from appsec_analyzer.https_check.phase import run_phase as run_https_check
+
+                    https_check = run_https_check(
+                        ns.base_url,
+                        getattr(ns, "expected_exposure", None),
+                        state.directory,
+                        resume=state.resume,
+                        say=(lambda symbol, text: console.preflight([(symbol, "HTTPS check", text)]))
+                        if console
+                        else (lambda symbol, text: say(f"HTTPS check: {text}")),
+                    )
+                from appsec_analyzer.https_check.phase import deployment_block
+
+                deployment = deployment_block(
+                    getattr(ns, "base_url", None), getattr(ns, "expected_exposure", None), https_check
+                )
                 from appsec_analyzer.platform_settings.projection import model_context as platform_context
 
                 platform = platform_context(platform_settings)
@@ -5175,6 +5571,8 @@ def assess_repositories(
 
                 workspace = state.directory / "render"
                 checkpoint_inputs = {"context": captured, "platform": platform}
+                # REQ-012: a run that resumes at the Management Summary keeps the proposals it saved.
+                fix_inputs = None
                 saved_render = assessment_checkpoint.restore(state, jobs, workspace, inputs=checkpoint_inputs)
                 if saved_render is not None:
                     review_coverage.update(saved_render.get("review_coverage") or {})
@@ -5182,7 +5580,9 @@ def assess_repositories(
                     original = saved_render["original"]
                     architecture = saved_render["architecture"]
                 else:
-                    architecture = _assessment_architecture(scope, jobs, progress=say, depth=depth)
+                    architecture = _assessment_architecture(
+                        scope, jobs, progress=say, depth=depth, constrain_output=ns.model_host == "codex-cli"
+                    )
                     jobs.budget.components = len(architecture["components"]["components"])
                     if console:
                         console.plan_components(len(architecture["components"]["components"]))
@@ -5234,6 +5634,7 @@ def assess_repositories(
                         pilot=pilot,
                         show_costs=display_costs,
                     )
+                    fix_inputs = {"architecture": architecture, "controls": controls}
                     original, _ = build_assessment_model(
                         scope,
                         skill_cfg={**cfg, "mode": "full"},
@@ -5308,6 +5709,8 @@ def assess_repositories(
                             platform_settings=platform_settings,
                             prepared=saved_render["receipts"] if saved_render is not None else None,
                             before_summary=save_render if saved_render is None else None,
+                            fix_inputs=fix_inputs,
+                            deployment=deployment,
                         )
                     )
                     _export_pentest_tasks_if_configured(workspace, settings)
@@ -5340,6 +5743,8 @@ def assess_repositories(
                 )
                 if retry_warning:
                     warnings.append(retry_warning)
+                # Results another model produced after a declined turn; the live console named each one.
+                warnings.extend(_refusal_fallback_warnings(budget.refusal_fallbacks))
                 warnings.extend(
                     f"{name} references a model SDK or provider in its source, but the architecture models no "
                     "LLM inference service for it; review its AI exposure manually"
@@ -5534,11 +5939,10 @@ def _assessment_restart_choice(ns, budget, *, readline=None, write=None, show_co
         return None
     readline = readline or _restart_readline
     write = write or _restart_write
-    summary = _restart_summary(found)
     accepted = found["accepted"]
     if not accepted and not found["history"]:
-        write(f"The unfinished assessment in {ns.output} left nothing to reuse, so a new run starts. {summary}\n")
         return None
+    summary = _restart_summary(found)
     started = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(found["started_at"]))
     ago = _restart_span(time.time() - found["started_at"])
     spent = (
@@ -5615,6 +6019,31 @@ def _assessment_legacy(ns, output: Path) -> str | None:
     except (LegacyImportError, OSError) as exc:
         raise CallError(f"the earlier assessment could not be imported: {exc}") from exc
     return f"imported the earlier assessment from {legacy.directory} ({len(delivered)} files); its files there stay"
+
+
+def _refusal_fallback_warnings(rows: list[dict]) -> list[str]:
+    """One line per declining model, fallback model and category, naming the roles another model answered for."""
+    from runtime.analyst_host import _MODEL_ID_RE, refusal_category
+
+    def model(value):
+        return value if isinstance(value, str) and _MODEL_ID_RE.fullmatch(value) else "unknown model"
+
+    groups: dict[tuple[str, str, str], list[str]] = {}
+    for row in rows:
+        key = (
+            model(row.get("original_model")),
+            model(row.get("fallback_model")),
+            refusal_category(row.get("category")),
+        )
+        groups.setdefault(key, []).append(_AssessmentConsole.ROLE_LABELS.get(row.get("role"), "analysis"))
+    warnings = []
+    for (original, fallback, category), roles in groups.items():
+        named = f" (category: {category})" if category != "unspecified" else ""
+        warnings.append(
+            f"{original} declined {_count_noun(len(roles), 'request')} under its usage policy{named}; "
+            f"the host's fallback model {fallback} answered instead, in {', '.join(sorted(set(roles)))}"
+        )
+    return warnings
 
 
 def _assessment_retry_warning(retries: list[dict], *, show_costs=True, api_prices=False) -> str | None:
@@ -5700,12 +6129,24 @@ def _stop_on_terminate(state):
     processes, in their own sessions, kept running and billing. A second
     Ctrl-C interrupts at once.
     """
-    import signal
     import threading
 
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
+    global _STEP_STOP
+    previous_stop = _STEP_STOP
+    _STEP_STOP = lambda: state.cancelled  # noqa: E731
+    try:
+        if threading.current_thread() is not threading.main_thread():
+            yield
+        else:
+            with _signals_cancel(state):
+                yield
+    finally:
+        _STEP_STOP = previous_stop
+
+
+@contextmanager
+def _signals_cancel(state):
+    import signal
 
     def cancel(signum, frame):
         if signum == signal.SIGINT and state.cancelled:
@@ -5883,9 +6324,10 @@ def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> N
     )
     print(out(head, "ok", "bold"), file=stream)
     output = Path(outcome["output"])
+    # REQ-014: the HTML report comes first, then the Markdown report.
     files = sorted(
         (str(output / name) for name in outcome["deliverables"] if not name.endswith(".svg")),
-        key=lambda path: not path.endswith(".md"),
+        key=lambda path: (not path.endswith(".html"), not path.endswith(".md")),
     )
     # The trust mode matters when it is not the default.
     rows = [

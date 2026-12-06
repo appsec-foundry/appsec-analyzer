@@ -87,7 +87,9 @@ def _export_assessment(assessment: str, output: str, formats: tuple[str, ...]) -
     ):
         raise ExportError("export destination must be outside Git checkouts")
     if any(f in formats for f in ("markdown", "html", "pdf")) and stem + ".md" not in files:
-        raise ExportError("the selected format requires the recorded Markdown report")
+        raise ExportError(
+            "Markdown, HTML, and PDF need the Markdown report, which this assessment did not keep; select other formats"
+        )
     # A fresh destination is the exclusive claim; another run cannot take it over.
     _directory(destination.parent, private=False)
     try:
@@ -111,7 +113,8 @@ def _export_assessment(assessment: str, output: str, formats: tuple[str, ...]) -
             selected[stem + ".yaml"] = files[stem + ".yaml"]
         if "html" in formats or "pdf" in formats:
             _documents(work, stem, files, formats)
-            warnings.append("Document exports retain Mermaid source blocks as text; recorded SVG figures are embedded.")
+            if "pdf" in formats:
+                warnings.append("The PDF keeps Mermaid source blocks as text; recorded SVG figures are embedded.")
         exporters = {
             "sarif": ("exporters/export_sarif.py", stem + ".sarif.json", "--threat-model"),
             "threatdragon": ("exporters/export_threat_dragon.py", stem + ".threatdragon.json", "--threat-model"),
@@ -136,6 +139,11 @@ def _export_assessment(assessment: str, output: str, formats: tuple[str, ...]) -
                 args.append("--no-mermaid")
             _run(args, work)
             selected[name] = read_bounded(target, MAX_CONVERSION_BYTES)
+            # REQ-014: the HTML export draws Mermaid diagrams with the built-in renderer.
+            if format_ == "html" and (kept := selected[name].count(b'<pre class="mermaid"')):
+                warnings.append(
+                    f"The HTML export shows {kept} Mermaid diagram(s) as text; the built-in renderer cannot draw them."
+                )
         if set(formats) & {"sarif", "pentest-tasks"}:
             warnings.append(
                 "SARIF and pentest tasks use their existing evidence/CWE filters; YAML retains the complete model."

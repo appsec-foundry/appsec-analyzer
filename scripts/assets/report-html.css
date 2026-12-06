@@ -1,0 +1,55 @@
+/* Screen styles for the standalone HTML report, added after print.css.
+   Code excerpts and diffs as coloured rows, framed Critical and High cards, folded Medium and lower cards,
+   and the navigation: a contents panel beside the page on wide windows, a button back to the table of
+   contents on narrow ones, and a link symbol on each heading. */
+.codeblock{border:1px solid #e5e7eb;border-radius:6px;overflow:hidden;margin:6px 0 10px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px}
+.codecap{background:#f3f4f6;padding:4px 10px;color:#374151;font-size:12px;font-weight:600;border-bottom:1px solid #e5e7eb}
+.codeblock table{border-collapse:collapse;width:100%;margin:0;border:0;table-layout:fixed;font-size:1em}
+.codeblock col.sym{width:26px} .codeblock col.ln{width:52px}
+.codeblock td{padding:1px 8px;vertical-align:top;border:0;background:#fff}
+.codeblock tr:nth-child(even) td{background:#fff}
+.codeblock td.sym{text-align:center;font-weight:700;padding:1px 0}
+.codeblock td.ln{text-align:right;color:#9ca3af;user-select:none;border-right:1px solid #e5e7eb}
+.codeblock td.code{white-space:pre-wrap;overflow-wrap:anywhere}
+.codeblock tr.ctx td.sym{border-left:3px solid transparent}
+.codeblock tr.vuln td{background:#fff4e5} .codeblock tr.vuln td.sym{color:#b45309;border-left:3px solid #f59e0b}
+.codeblock tr.del td{background:#fde8e8} .codeblock tr.del td.sym{color:#b91c1c;border-left:3px solid #ef4444}
+.codeblock tr.add td{background:#e7f6ec} .codeblock tr.add td.sym{color:#15803d;border-left:3px solid #22c55e}
+.codeblock tr.gap td{color:#9ca3af;background:#fafafa}
+details.card{border:1px solid #e5e7eb;border-left:5px solid #a16207;border-radius:8px;padding:2px 14px;margin:0 0 12px}
+details.card.low,details.card.info,details.card.informational{border-left-color:#6b7280}
+details.card summary{cursor:pointer}
+details.card summary h4{display:inline;margin:0}
+details.card[open] summary{margin-bottom:6px}
+section.card{border:1px solid #e5e7eb;border-left:5px solid #b91c1c;border-radius:8px;padding:2px 16px 8px;margin:0 0 16px}
+section.card.high{border-left-color:#ea580c}
+section.card h4{margin-top:.7em}
+nav.report-nav{display:none}
+a.to-contents{position:fixed;right:16px;bottom:16px;z-index:10;background:#fff;border:1px solid #d0d7de;border-radius:20px;padding:6px 14px;font-size:14px;color:#24292f;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+a.to-contents:hover{text-decoration:none;background:#f6f8fa}
+h2,h3,h4{scroll-margin-top:16px}
+a.heading-link{visibility:hidden;margin-left:.35em;color:#8c959f;font-weight:400}
+h2:hover a.heading-link,h3:hover a.heading-link,h4:hover a.heading-link,a.heading-link:focus{visibility:visible}
+/* From 1200px the panel (280px, 24px gap) stands right of the page. print.css gives the page 1240px of content,
+   1354px with padding and border; below a 1658px window the page narrows instead of the panel. */
+@media screen and (min-width:1200px){
+body{box-sizing:border-box;max-width:min(1354px,calc(100vw - 352px));margin-left:max(24px,calc((100vw - 1658px) / 2));margin-right:auto}
+a.to-contents{display:none}
+nav.report-nav{display:block;position:fixed;top:2.5rem;right:max(24px,calc((100vw - 1658px) / 2));width:280px;box-sizing:border-box;max-height:calc(100vh - 5rem);overflow-y:auto;background:#fff;border:1px solid #e3e6ea;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.06);padding:12px 8px 12px 6px;font-size:13.5px;line-height:1.35}
+nav.report-nav a{color:#374151}
+nav.report-nav a:hover{text-decoration:none;background:#f3f4f6}
+nav.report-nav .report-nav-title a{display:block;font-weight:600;color:#1a1a1a;padding:2px 8px 8px}
+nav.report-nav .report-nav-groups{display:flex;flex-wrap:wrap;gap:6px;padding:0 8px 10px;margin-bottom:6px;border-bottom:1px solid #eaecef}
+nav.report-nav .report-nav-groups a{border:1px solid #d0d7de;border-radius:12px;padding:1px 8px;font-size:12.5px;white-space:nowrap}
+nav.report-nav ul{list-style:none;margin:0;padding:0}
+nav.report-nav li{max-width:none;margin:0}
+nav.report-nav li ul{padding-left:22px}
+nav.report-nav li a{display:block;padding:3px 8px}
+nav.report-nav a.leaf{padding-left:16px}
+nav.report-nav details>summary{list-style:none;display:flex;align-items:baseline;color:inherit}
+nav.report-nav details>summary::-webkit-details-marker{display:none}
+nav.report-nav details>summary::before{content:"\25B8";width:14px;flex:none;color:#8c959f;font-size:11px}
+nav.report-nav details[open]>summary::before{content:"\25BE"}
+nav.report-nav details>summary>a{flex:1;padding-left:2px}
+}
+@media print{details.card{border:0;padding:0}section.card{border:0;padding:0}nav.report-nav,a.to-contents,a.heading-link{display:none!important}}

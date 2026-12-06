@@ -19,6 +19,7 @@ VERSION_TIMEOUT = 30
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _TAG = re.compile(r"v\d+\.\d+\.\d+[0-9A-Za-z.+-]*")
+_BRANCH = re.compile(r"[0-9A-Za-z._/-]{1,60}")
 
 
 def _git(root: Path, *args: str) -> str | None:
@@ -75,6 +76,10 @@ def build_info() -> dict | None:
     info = _clean(stamped)
     if info is None and (PACKAGE.parent / ".git").exists():
         info = _clean(read_git(PACKAGE.parent))
+        # Only a checkout knows its branch; an installed stamp does not carry one.
+        branch = _git(PACKAGE.parent, "branch", "--show-current") if info else None
+        if info and branch and _BRANCH.fullmatch(branch):
+            info["branch"] = branch
     return info
 
 
@@ -85,10 +90,10 @@ def describe() -> str:
         from appsec_analyzer import ENGINE_VERSION
 
         return f"{ENGINE_VERSION} (commit unknown)"
-    suffix = " +local changes" if info["dirty"] else ""
     if info["tag"]:
-        return info["tag"].removeprefix("v") + suffix
-    return f"{info['commit'][:8]} ({info['date']}){suffix}"
+        return info["tag"].removeprefix("v")
+    branch = f" [{info['branch']}]" if info.get("branch") else ""
+    return f"{info['commit'][:8]} ({info['date']}){branch}"
 
 
 def installed_version() -> str | None:

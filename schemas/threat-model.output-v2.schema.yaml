@@ -42,6 +42,8 @@ properties:
         description: Resolved model settings per assessment role; contains no credentials.
       platform_security_settings:
         $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/platform_security_settings
+      deployment:
+        $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/deployment
       schema_version:
         const: 2
       project:
@@ -967,6 +969,92 @@ properties:
           $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/prior_finding_ref
         remediation_reference:
           $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/remediation_reference
+        proposed_fix:
+          type: object
+          additionalProperties: false
+          required: [outcome, reason, check]
+          properties:
+            outcome:
+              $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/proposed_fix/properties/outcome
+            reason:
+              $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/proposed_fix/properties/reason
+            check:
+              $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/proposed_fix/properties/check
+            changes:
+              type: array
+              minItems: 1
+              maxItems: 3
+              items:
+                type: object
+                additionalProperties: false
+                required: [file, line, lines, repository_id, sha256]
+                properties:
+                  file:
+                    $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/proposed_fix/properties/changes/items/properties/file
+                  line:
+                    $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/proposed_fix/properties/changes/items/properties/line
+                  lines:
+                    $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/proposed_fix/properties/changes/items/properties/lines
+                  repository_id:
+                    type: string
+                    pattern: ^repo-[a-f0-9]{16}$
+                  sha256:
+                    type: string
+                    pattern: ^[a-f0-9]{64}$
+            built_on:
+              type: array
+              maxItems: 5
+              items:
+                type: object
+                additionalProperties: false
+                required: [name, file, line, repository_id, sha256]
+                properties:
+                  name:
+                    $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/proposed_fix/properties/built_on/items/properties/name
+                  file:
+                    $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/proposed_fix/properties/built_on/items/properties/file
+                  line:
+                    $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/proposed_fix/properties/built_on/items/properties/line
+                  repository_id:
+                    type: string
+                    pattern: ^repo-[a-f0-9]{16}$
+                  sha256:
+                    type: string
+                    pattern: ^[a-f0-9]{64}$
+            requirement_ids:
+              $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/proposed_fix/properties/requirement_ids
+            location:
+              type: object
+              additionalProperties: false
+              required: [file, line, repository_id, sha256]
+              properties:
+                file:
+                  $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/proposed_fix/properties/location/properties/file
+                line:
+                  $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/proposed_fix/properties/location/properties/line
+                repository_id:
+                  type: string
+                  pattern: ^repo-[a-f0-9]{16}$
+                sha256:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+            control:
+              type: object
+              additionalProperties: false
+              required: [name, file, line, repository_id, sha256]
+              properties:
+                name:
+                  $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/proposed_fix/properties/control/properties/name
+                file:
+                  $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/proposed_fix/properties/control/properties/file
+                line:
+                  $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/proposed_fix/properties/control/properties/line
+                repository_id:
+                  type: string
+                  pattern: ^repo-[a-f0-9]{16}$
+                sha256:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
         source:
           $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/source
         rule_id:
@@ -989,6 +1077,8 @@ properties:
     $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/verdict
   run_statistics:
     $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/run_statistics
+  analysis_contributions:
+    $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/analysis_contributions
   cross_repo_dependencies:
     $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/cross_repo_dependencies
   meta_findings:

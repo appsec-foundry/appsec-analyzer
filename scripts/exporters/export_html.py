@@ -9,8 +9,9 @@ attachments, or hand-off to a styling pipeline.
 
 Pipeline:
   1. Pre-process Mermaid blocks (same logic as exporters/export_pdf.py). When mmdc is
-     available, each ```mermaid``` block is rendered to an inline SVG; when
-     missing, blocks stay as code.
+     available, each ```mermaid``` block is rendered to an inline SVG. The
+     built-in renderer (renderers/mermaid_svg.py) draws the blocks mmdc did not,
+     or all of them without mmdc; a block that neither can draw stays as code.
   2. Pandoc Markdown → standalone HTML5 with print.css embedded.
 
 Hard dependency (preflight aborts if missing):
@@ -18,7 +19,7 @@ Hard dependency (preflight aborts if missing):
 
 Optional dependency:
   - mmdc            (npm install -g @mermaid-js/mermaid-cli)
-                    Without it, Mermaid blocks render as <pre><code>.
+                    Without it, the built-in renderer draws the Mermaid blocks.
 
 Exit codes:
   0  success
@@ -40,6 +41,7 @@ if not __package__:
 import argparse
 import base64
 import html
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -56,6 +58,7 @@ try:
     from exporters.export_pdf import (  # noqa: E402
         DETAIL_LINK_RE,
         INSTALL_HINTS,
+        MERMAID_FENCE_RE,
         _inject_table_colgroups,
         check_tool,
         keep_known_markup,
@@ -74,6 +77,7 @@ except ImportError:
     from exporters.export_pdf import (  # noqa: E402
         DETAIL_LINK_RE,
         INSTALL_HINTS,
+        MERMAID_FENCE_RE,
         _inject_table_colgroups,
         check_tool,
         keep_known_markup,
@@ -86,6 +90,207 @@ except ImportError:
         render_mermaid_blocks,
         rewrite_vscode_links,
         stage_relative_images,
+    )
+
+
+from renderers.mermaid_svg import render_svg  # noqa: E402
+
+# REQ-014: the page requests nothing from other hosts and runs no script. Pandoc
+# embeds the stylesheet and images, so only inline styles and data: images remain.
+CONTENT_SECURITY_POLICY = (
+    "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"
+)
+
+# A numbered code line from the report: "→ 23 │ code" marks the flagged line; in a proposed change
+# "- 23 │ code" is removed and "+    │ code" added (REQ-012).
+_EXCERPT_LINE_RE = re.compile(r"^(?P<mark>[→ +-]) *(?P<number>\d*) │ ?(?P<code>.*)$")
+_EXCERPT_KINDS = {"→": "vuln", " ": "ctx", "-": "del", "+": "add"}
+# A fence may be longer than three backticks, so that model-written code cannot end it.
+_FENCE_RE = re.compile(r"^(?P<fence>`{3,})(?P<lang>[\w+#.-]*)\n(?P<body>.*?)\n(?P=fence)$", re.MULTILINE | re.DOTALL)
+_CARD_START_RE = re.compile(r"^#### F-\d+ ")
+_ANCHOR_LINE_RE = re.compile(r'^(?:<a id="[\w-]+"></a>)+$')
+_SEVERITY_RE = re.compile(r"^\*\*Severity:\*\* \S+ (?P<severity>\w+)")
+_SYMBOLS = {"ctx": "", "vuln": "→", "del": "−", "add": "+", "gap": ""}
+# Headings the contents panel lists, and the severity groups of the findings register ("🔴 Critical (4)").
+_HEADING_RE = re.compile(
+    r'<h(?P<level>[1-4]) id="(?P<id>[^"]+)"(?P<attrs>[^>]*)>(?P<inner>.*?)</h(?P=level)>', re.DOTALL
+)
+_SEVERITY_GROUP_RE = re.compile(r"^(?P<mark>\W*)(?P<label>Critical|High|Medium|Low|Info\w*) \((?P<count>\d+)\)$")
+_TOC_ID = "table-of-contents"
+
+
+def _code_table(rows: list[tuple[str, str, str]], caption: str = "") -> str:
+    """One code block as rows of symbol, line number, and code; all text is encoded."""
+    out = ['<div class="codeblock">']
+    if caption:
+        out.append(f'<div class="codecap">{html.escape(caption)}</div>')
+    # Own column widths, so the report's table-width pass leaves this table alone.
+    out.append('<table><colgroup><col class="sym" /><col class="ln" /><col /></colgroup>')
+    for kind, number, code in rows:
+        text = "⋯" if kind == "gap" else (html.escape(code) or "&nbsp;")
+        out.append(
+            f'<tr class="{kind}"><td class="sym">{_SYMBOLS[kind]}</td>'
+            f'<td class="ln">{html.escape(number)}</td><td class="code">{text}</td></tr>'
+        )
+    out.append("</table></div>")
+    # No blank line inside: Markdown would end the raw HTML block there.
+    return "\n".join(out)
+
+
+def _excerpt_table(lang: str, body: str) -> str | None:
+    lines = body.split("\n")
+    caption = ""
+    if lines and not _EXCERPT_LINE_RE.match(lines[0]):
+        caption, lines = lines[0], lines[1:]
+    rows = []
+    for line in lines:
+        match = _EXCERPT_LINE_RE.match(line)
+        if not match:
+            return None
+        rows.append((_EXCERPT_KINDS[match["mark"]], match["number"], match["code"]))
+    return _code_table(rows, caption) if rows else None
+
+
+def _diff_table(body: str) -> str:
+    rows = []
+    caption = ""
+    for line in body.split("\n"):
+        if line.startswith(("--- ", "+++ ")):
+            caption = caption or line[4:].strip()
+        elif line.startswith("@@"):
+            rows.append(("gap", "", ""))
+        elif line.startswith("+"):
+            rows.append(("add", "", line[1:]))
+        elif line.startswith("-"):
+            rows.append(("del", "", line[1:]))
+        else:
+            rows.append(("ctx", "", line[1:] if line.startswith(" ") else line))
+    return _code_table(rows, caption)
+
+
+def colour_code_blocks(md_text: str) -> str:
+    """Show code excerpts and diffs as coloured rows (REQ-014 presentation only).
+
+    The flagged line of an excerpt and the removed and added lines of a diff
+    get their own colour and symbol. Other code blocks stay as they are.
+    """
+
+    def replace(match: re.Match[str]) -> str:
+        lang, body = match["lang"], match["body"]
+        if lang == "diff":
+            # A proposed change numbers its lines; another diff is a plain unified diff.
+            return _excerpt_table(lang, body) or _diff_table(body)
+        return _excerpt_table(lang, body) or match[0]
+
+    return _FENCE_RE.sub(replace, md_text)
+
+
+def fold_minor_findings(md_text: str) -> str:
+    """Fold Medium and lower finding cards; Critical and High stay open in a frame of their colour.
+
+    The card's anchors stay outside the fold and the frame, so a link lands on its title.
+    """
+    lines = md_text.split("\n")
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        if not _CARD_START_RE.match(lines[i]):
+            out.append(lines[i])
+            i += 1
+            continue
+        end = i + 1
+        while end < len(lines):
+            line = lines[end]
+            if line.startswith(("#### ", "### ", "## ", "_**Reliability** says")) or (
+                _ANCHOR_LINE_RE.match(line) and end + 1 < len(lines) and _CARD_START_RE.match(lines[end + 1])
+            ):
+                break
+            end += 1
+        card = lines[i:end]
+        severity = next((m["severity"].lower() for m in map(_SEVERITY_RE.match, card) if m), "")
+        if severity == "":
+            out.extend(card)
+        elif severity in ("critical", "high"):
+            while card and not card[-1].strip():
+                card.pop()
+            out += [f'<section class="card {severity}">', "", *card, "", "</section>", ""]
+        else:
+            body = card[1:]
+            while body and not body[-1].strip():
+                body.pop()
+            out += [f'<details class="card {severity}">', "<summary>", "", card[0], "", "</summary>", *body]
+            out += ["", "</details>", ""]
+        i = end
+    return "\n".join(out)
+
+
+def _heading_text(inner: str) -> str:
+    """The visible text of a heading, decoded; the caller encodes it again where it writes it."""
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", "", inner)).split())
+
+
+def _with_heading_link(match: re.Match[str]) -> str:
+    if match["level"] == "1":
+        return match[0]
+    link = f'<a class="heading-link" href="#{match["id"]}" aria-label="Link to this section">#</a>'
+    return f'<h{match["level"]} id="{match["id"]}"{match["attrs"]}>{match["inner"]}{link}</h{match["level"]}>'
+
+
+def add_navigation(page: str) -> str:
+    """Keep every section within reach on screen (REQ-014 presentation only).
+
+    A contents panel lists the sections with their subsections and jumps to the severity groups
+    of the findings register; narrow windows get a button back to the table of contents instead.
+    Each heading links to itself for sharing. All of it is plain links, so the page still runs no
+    script, and heading text is encoded again wherever it is copied.
+    """
+    headings = [
+        (int(m["level"]), html.unescape(m["id"]), _heading_text(m["inner"])) for m in _HEADING_RE.finditer(page)
+    ]
+    page = _HEADING_RE.sub(_with_heading_link, page)
+    title = next(((ident, text) for level, ident, text in headings if level == 1), None)
+    sections: list[tuple[str, str, list[tuple[str, str]]]] = []
+    groups: list[tuple[str, str]] = []
+    for level, ident, text in headings:
+        if ident == _TOC_ID:
+            continue
+        if level == 2:
+            sections.append((ident, text, []))
+        elif level == 3 and sections:
+            sections[-1][2].append((ident, text))
+            if group := _SEVERITY_GROUP_RE.match(text):
+                groups.append((ident, f"{group['mark']}{group['label']} {group['count']}"))
+    if not sections:
+        return page
+
+    def link(ident: str, text: str, css_class: str = "") -> str:
+        attribute = f' class="{css_class}"' if css_class else ""
+        return f'<a{attribute} href="#{html.escape(ident)}">{html.escape(text)}</a>'
+
+    items = []
+    for ident, text, subsections in sections:
+        if subsections:
+            nested = "".join(f"<li>{link(sub_ident, sub_text)}</li>" for sub_ident, sub_text in subsections)
+            items.append(f"<li><details><summary>{link(ident, text)}</summary><ul>{nested}</ul></details></li>")
+        else:
+            items.append(f"<li>{link(ident, text, 'leaf')}</li>")
+    panel = '<nav class="report-nav" aria-label="Report contents">'
+    if title:
+        panel += f'<div class="report-nav-title">{link(*title)}</div>'
+    if groups:
+        panel += '<div class="report-nav-groups">' + "".join(link(*group) for group in groups) + "</div>"
+    panel += f"<ul>{''.join(items)}</ul></nav>"
+    if any(ident == _TOC_ID for _, ident, _ in headings):
+        panel += f'<a class="to-contents" href="#{_TOC_ID}">&#9776; Contents</a>'
+    return re.sub(r"<body[^>]*>", lambda m: m[0] + "\n" + panel, page, count=1)
+
+
+def _add_page_policy(html_text: str, extra_css: str) -> str:
+    """Add the content security policy and the report's extra styles to the head."""
+    head = f'<meta http-equiv="Content-Security-Policy" content="{CONTENT_SECURITY_POLICY}" />'
+    style = f"<style>\n{extra_css}\n</style>" if extra_css else ""
+    return re.sub(r"(<head[^>]*>)", lambda m: m[1] + "\n" + head, html_text, count=1).replace(
+        "</head>", style + "\n</head>", 1
     )
 
 
@@ -124,6 +329,28 @@ def _expand_architecture_detail(md_text: str, base_dir: Path | None = None) -> s
     return DETAIL_LINK_RE.sub(expand, md_text)
 
 
+def draw_mermaid_blocks(md_text: str, work_dir: Path) -> tuple[str, int, int]:
+    """Draw the Mermaid blocks that are still text with the built-in renderer (REQ-014).
+
+    Returns (rewritten_md, drawn_count, kept_count). A block the renderer does
+    not support stays as code, as it would without any renderer.
+    """
+    drawn = kept = 0
+
+    def replace(match: re.Match[str]) -> str:
+        nonlocal drawn, kept
+        svg = render_svg(match.group(1))
+        if svg is None:
+            kept += 1
+            return match.group(0)
+        drawn += 1
+        name = f"diagram-drawn-{drawn}.svg"
+        (work_dir / name).write_text(svg, encoding="utf-8")
+        return f"\n![Diagram {drawn}]({name})\n"
+
+    return MERMAID_FENCE_RE.sub(replace, md_text), drawn, kept
+
+
 def preflight(require_mermaid: bool) -> tuple[bool, list[str]]:
     """Probe required tools. Returns (ok, messages).
 
@@ -155,7 +382,7 @@ def preflight(require_mermaid: bool) -> tuple[bool, list[str]]:
             messages.append("  [miss] mmdc        not found (required by --require-mermaid)")
             messages.append(f"           install: {INSTALL_HINTS['mmdc']}")
         else:
-            messages.append("  [skip] mmdc        not found — Mermaid blocks will stay as code")
+            messages.append("  [skip] mmdc        not found — the built-in renderer draws the Mermaid blocks")
     elif require_mermaid:
         # `which mmdc` is insufficient: mmdc shells out to Puppeteer/Chrome,
         # and a missing or blocked browser would leave every diagram as raw
@@ -188,10 +415,13 @@ def export_html(
     # The browser runs what reaches it, so a report composed before the filter gets it here.
     md_text = keep_known_markup(md_text)
     md_text = _expand_architecture_detail(md_text, input_md.parent)
+    # After the markup filter: these passes write their own encoded HTML.
+    md_text = fold_minor_findings(colour_code_blocks(md_text))
 
     with tempfile.TemporaryDirectory(prefix="export-html-") as tmp:
         work = Path(tmp)
 
+        rendered = failed = 0
         if use_mermaid and check_tool("mmdc"):
             # SVG, not PNG: HTML is rendered by a browser (no WeasyPrint), which
             # handles mermaid SVG faithfully, and the embedded vector asset is a
@@ -199,23 +429,27 @@ def export_html(
             # PNG for WeasyPrint's sake — this path opts into SVG explicitly.
             md_text, rendered, failed = render_mermaid_blocks(md_text, work, fmt="svg")
             sys.stderr.write(f"[export_html] mermaid: {rendered} rendered, {failed} failed\n")
-            # Preflight only proves mmdc is *present*; rendering can still die
-            # per-diagram (under a sandbox, Chrome's process_singleton socket()
-            # is blocked, so every block fails while `which mmdc` succeeds).
-            # Writing anyway ships a diagram-less document that looks complete —
-            # the 2026-08-18 juice-shop HTML carried 0/18 diagrams and exit 0.
-            # When the caller asked for diagrams, refuse instead.
-            if require_mermaid and failed and not rendered:
-                sys.stderr.write(
-                    "[export_html] Mermaid renderer cannot run (mmdc present but every diagram "
-                    "failed — under a sandbox Chrome's process_singleton socket() syscall is "
-                    "blocked).\n"
-                    "[export_html] Refusing to ship a diagram-less HTML. Do one of:\n"
-                    "[export_html]   - re-run the export with the sandbox disabled, or\n"
-                    "[export_html]   - pass --no-mermaid to deliberately export with diagrams "
-                    "kept as code blocks.\n"
-                )
-                return 1
+        # The built-in renderer draws what mmdc did not, or everything without it.
+        md_text, drawn, kept = draw_mermaid_blocks(md_text, work)
+        if drawn or kept:
+            sys.stderr.write(f"[export_html] built-in renderer: {drawn} drawn, {kept} kept as text\n")
+        # Preflight only proves mmdc is *present*; rendering can still die
+        # per-diagram (under a sandbox, Chrome's process_singleton socket()
+        # is blocked, so every block fails while `which mmdc` succeeds).
+        # Writing anyway ships a diagram-less document that looks complete —
+        # the 2026-08-18 juice-shop HTML carried 0/18 diagrams and exit 0.
+        # When the caller asked for diagrams and no renderer drew any, refuse instead.
+        if require_mermaid and failed and not rendered and not drawn:
+            sys.stderr.write(
+                "[export_html] Mermaid renderer cannot run (mmdc present but every diagram "
+                "failed — under a sandbox Chrome's process_singleton socket() syscall is "
+                "blocked).\n"
+                "[export_html] Refusing to ship a diagram-less HTML. Do one of:\n"
+                "[export_html]   - re-run the export with the sandbox disabled, or\n"
+                "[export_html]   - pass --no-mermaid to deliberately export with diagrams "
+                "kept as code blocks.\n"
+            )
+            return 1
 
         # Stage relative image assets (e.g. the hand-built figure1.svg) from the
         # document's own directory into the work dir, so pandoc — whose
@@ -243,7 +477,10 @@ def export_html(
         # same helper here so the standalone HTML gets the same sensible,
         # content-proportional distribution. Idempotent: the helper skips any
         # <table> that already carries a <colgroup>.
-        html_out = _inject_table_colgroups(html_tmp.read_text(encoding="utf-8"))
+        html_out = add_navigation(_inject_table_colgroups(html_tmp.read_text(encoding="utf-8")))
+        report_css = css_path.with_name("report-html.css")
+        extra_css = report_css.read_text(encoding="utf-8") if report_css.is_file() else ""
+        html_out = _add_page_policy(html_out, extra_css)
 
         # Atomic copy from the work dir to the final destination.
         atomic_write_text(output_html, html_out)
@@ -273,7 +510,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--no-mermaid",
         action="store_true",
-        help="Skip Mermaid SVG pre-rendering even if mmdc is installed",
+        help="Do not use mmdc even if it is installed; the built-in renderer still draws the diagrams it supports",
     )
     parser.add_argument(
         "--require-mermaid",

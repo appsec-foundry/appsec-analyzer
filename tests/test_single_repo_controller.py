@@ -1,11 +1,14 @@
 """A one-repository controller run reports into its checkout (MR-6) as a single-repository model (MR-8)."""
 
+import functools
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -237,11 +240,12 @@ def test_dialog_answers_reach_the_checkout_context_without_a_session_run(tmp_pat
     output = application_directory(root)
     reports = root / "docs" / "security"
     assert Path(action["preview"]).is_file() and Path(action["output_dir"]) == output
-    # The dialog belongs to this skill and names only the launch helpers' own save command.
+    # The dialog belongs to this skill and names only the public CLI's own save command.
     instructions = Path(action["instruction_file"])
     assert instructions.parent == controller.PLUGIN_ROOT / "skills" / "appsec-analyzer"
-    commands = set(re.findall(r"orchestration_controller\.py\" ([a-z-]+)", instructions.read_text()))
-    assert commands == {"assess-context-save"}
+    text = instructions.read_text()
+    assert set(re.findall(r"appsec-analyzer assessment-entry ([a-z-]+)", text)) == {"context-save"}
+    assert "orchestration_controller.py" not in text
     _answer(output)
     saved = controller.assess_context_save(
         str(root), context_answer="answered", impact_choice=None, use_case_choice="confirmed"
@@ -284,9 +288,38 @@ def test_a_linked_report_directory_is_refused_before_any_write(tmp_path, monkeyp
     assert not any(elsewhere.iterdir())
 
 
-def _running(reports, pid, *, run_id="assessment-0123", age=0):
+RUN_ID = "assessment-" + "0123" * 8
+
+
+@functools.cache
+def _state_template() -> str:
+    """A state document that meets the state contract, written by a real lifecycle."""
+    from runtime.assessment_jobs import AssessmentBudget
+    from runtime.assessment_state import AssessmentState
+
+    base = Path(tempfile.mkdtemp(prefix="state-template-"))
+    try:
+        checkout(base / "app")
+        scope = multi_repo_scope.admit([str(base / "app")], str(base / "out"), minimum=1)
+        state = AssessmentState(
+            scope,
+            configuration={"stride_model": "haiku"},
+            runtime_sha256="a" * 64,
+            budget=AssessmentBudget(1.0, 0.05, 10, 60),
+        )
+        with state.hold():
+            return (base / "out" / ".assessment-state.json").read_text()
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+def _write_state(reports, **fields):
     reports.mkdir(parents=True, exist_ok=True)
-    (reports / ".assessment-state.json").write_text(json.dumps({"status": "running", "run_id": run_id}))
+    (reports / ".assessment-state.json").write_text(json.dumps({**json.loads(_state_template()), **fields}))
+
+
+def _running(reports, pid, *, run_id=RUN_ID, age=0):
+    _write_state(reports, status="running", run_id=run_id)
     controller.acquire_lock._write_lock(reports / ".appsec-lock", pid, int(time.time()) - age, run_id)
 
 
@@ -297,7 +330,7 @@ def test_stop_signals_only_the_running_controller_assessment(tmp_path):
         _running(reports, target.pid)
         assert controller.assess_stop(reports)["action"] == "stopping"
         assert target.wait(timeout=10) == -signal.SIGTERM
-        assert (reports / ".assessment-stop").read_text() == "assessment-0123\n"
+        assert (reports / ".assessment-stop").read_text() == RUN_ID + "\n"
     finally:
         target.kill()
 
@@ -310,7 +343,7 @@ def test_stop_reaches_a_run_whose_process_it_cannot_see(tmp_path):
     _running(reports, gone.pid)
     action = controller.assess_stop(reports)
     assert action["action"] == "stopping" and "next checkpoint" in action["reason"]
-    assert (reports / ".assessment-stop").read_text() == "assessment-0123\n"
+    assert (reports / ".assessment-stop").read_text() == RUN_ID + "\n"
 
 
 @pytest.mark.parametrize("planted", ["stale", "foreign-run", "finished"])
@@ -322,10 +355,8 @@ def test_stop_never_signals_through_a_stale_or_planted_lock(tmp_path, planted):
         if planted == "foreign-run":
             controller.acquire_lock._write_lock(reports / ".appsec-lock", target.pid, int(time.time()), "other")
         if planted == "finished":
-            (reports / ".assessment-state.json").write_text(
-                json.dumps({"status": "complete", "run_id": "assessment-0123"})
-            )
-        with pytest.raises(controller.CallError):
+            _write_state(reports, status="complete", run_id=RUN_ID)
+        with pytest.raises(controller.CallError, match="no running controller assessment"):
             controller.assess_stop(reports)
         assert target.poll() is None
         assert not (reports / ".assessment-stop").exists()
@@ -557,10 +588,10 @@ def test_a_destination_another_process_could_redirect_is_refused(tmp_path, monke
     checkout(tmp_path / "solo")
     (tmp_path / "data").mkdir()
     (tmp_path / "elsewhere").mkdir()
-    (tmp_path / "data" / "appsec-advisor").symlink_to(tmp_path / "elsewhere")
+    (tmp_path / "data" / "appsec-analyzer").symlink_to(tmp_path / "elsewhere")
     with pytest.raises(controller.CallError, match="not private"):
         _destination(["--repo", str(tmp_path / "solo")])
-    group = tmp_path / "data2" / "appsec-advisor"
+    group = tmp_path / "data2" / "appsec-analyzer"
     group.mkdir(parents=True, mode=0o755)
     group.chmod(0o755)
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data2"))
@@ -570,7 +601,7 @@ def test_a_destination_another_process_could_redirect_is_refused(tmp_path, monke
 
 def test_the_run_creates_files_for_its_owner_only_and_restores_the_umask(monkeypatch):
     seen = []
-    monkeypatch.setattr(controller, "_assess_main", lambda argv: seen.append(os.umask(0o077)) or 0)
+    monkeypatch.setattr(controller, "_assess_main", lambda argv, **_options: seen.append(os.umask(0o077)) or 0)
     before = os.umask(0o022)
     try:
         assert controller.assess_main([]) == 0
