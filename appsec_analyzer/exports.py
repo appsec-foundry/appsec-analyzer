@@ -87,7 +87,9 @@ def _export_assessment(assessment: str, output: str, formats: tuple[str, ...]) -
     ):
         raise ExportError("export destination must be outside Git checkouts")
     if any(f in formats for f in ("markdown", "html", "pdf")) and stem + ".md" not in files:
-        raise ExportError("the selected format requires the recorded Markdown report")
+        raise ExportError(
+            "Markdown, HTML, and PDF need the Markdown report, which this assessment did not keep; select other formats"
+        )
     # A fresh destination is the exclusive claim; another run cannot take it over.
     _directory(destination.parent, private=False)
     try:

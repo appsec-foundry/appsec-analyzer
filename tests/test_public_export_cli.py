@@ -23,7 +23,7 @@ def _bundle(tmp_path, *, markdown="# Saved assessment\n\nVerified findings.\n", 
     source = tmp_path / "assessment"
     files = {
         "appsec-assessment.yaml": (ROOT / "tests/fixtures/report-anatomy/quick-run/threat-model.yaml").read_bytes(),
-        "appsec-assessment.md": markdown.encode(),
+        **({"appsec-assessment.md": markdown.encode()} if markdown is not None else {}),
         **(extra or {}),
     }
     _state(source, deliverables={name: hashlib.sha256(body).hexdigest() for name, body in files.items()})
@@ -124,6 +124,18 @@ def test_yaml_export_verifies_a_large_optional_pdf(tmp_path):
         pdf.write(b"changed")
     with pytest.raises(ExportError, match="hashes"):
         export_assessment(str(source), str(tmp_path / "second"), ("yaml",))
+
+
+def test_export_of_a_result_without_markdown_keeps_yaml_formats(tmp_path):
+    """REQ-014: a result saved with --no-markdown still exports YAML formats and says why documents cannot."""
+    source = _bundle(tmp_path, markdown=None)
+    for format_ in ("markdown", "html", "pdf"):
+        with pytest.raises(ExportError, match="need the Markdown report"):
+            export_assessment(str(source), str(tmp_path / format_), (format_,))
+        assert not (tmp_path / format_).exists()
+    result = export_assessment(str(source), str(tmp_path / "sarif"), ("yaml", "sarif"))
+    assert result["export_status"] == "complete"
+    assert set(result["deliverables"]) == {"appsec-assessment.yaml", "appsec-assessment.sarif.json"}
 
 
 def test_export_preserves_existing_destination(tmp_path):

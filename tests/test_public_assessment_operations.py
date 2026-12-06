@@ -276,6 +276,43 @@ def test_assess_rejects_html_and_no_html_together(capsys) -> None:
     assert "not allowed with argument" in capsys.readouterr().err
 
 
+def test_assess_forwards_no_markdown_without_changing_the_settings(tmp_path: Path, monkeypatch) -> None:
+    """REQ-014: --no-markdown reaches the run; the settings keep Markdown, so --resume keeps the run's settings."""
+    from appsec_analyzer import cli, hosts
+
+    cli._engine_imports()
+    from orchestrator import orchestration_controller
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    output = tmp_path / "output"
+    output.mkdir(mode=0o700)
+    observed = {}
+    monkeypatch.setattr(hosts, "claude_preflight", lambda: None)
+    monkeypatch.setattr(
+        orchestration_controller,
+        "assess_main",
+        lambda arguments, **kwargs: observed.update(arguments=arguments, profile=kwargs["run_profile"]) or 0,
+    )
+    command = ["assess", "--repo", str(repo), "--output", str(output), "--assessment-depth", "quick", "--no-markdown"]
+    assert cli.main(command) == 0
+    assert {"--no-markdown", "--html"} <= set(observed["arguments"])
+    assert {"markdown", "yaml", "html"} <= set(observed["profile"]["settings"]["outputs"])
+
+
+def test_assess_refuses_no_markdown_without_the_html_report(tmp_path: Path, monkeypatch, capsys) -> None:
+    """REQ-014: every run keeps a readable report, so the refusal comes before the run starts."""
+    from appsec_analyzer import cli
+
+    cli._engine_imports()
+    from orchestrator import orchestration_controller
+
+    monkeypatch.setattr(orchestration_controller, "assess_main", lambda *a, **k: pytest.fail("the run must not start"))
+    assert cli.main(["assess", "--repo", str(tmp_path), "--no-markdown", "--no-html"]) == 2
+    assert "--no-markdown needs the HTML report" in capsys.readouterr().err
+
+
 def test_assess_starts_full_assessment_with_headless_defaults(tmp_path: Path, monkeypatch) -> None:
     from appsec_analyzer import cli, hosts
 

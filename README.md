@@ -28,7 +28,7 @@ This example assesses the intentionally vulnerable [OWASP Juice Shop](https://gi
    pipx install git+https://github.com/appsec-foundry/appsec-analyzer.git@main
    ```
 
-2. **Run a full assessment.** Analyzer creates the output directory, readable only by you, and writes the report to `appsec-assessment.md` there:
+2. **Run a full assessment.** Analyzer creates the output directory, readable only by you, and writes the report there, as `appsec-assessment.html` for the browser and as `appsec-assessment.md`:
 
    ```sh
    appsec-analyzer assess --repo https://github.com/juice-shop/juice-shop.git \
@@ -54,7 +54,7 @@ To update Analyzer later, run `appsec-analyzer update`. See [Install](#install) 
 
 ## Reports and exports
 
-Each assessment writes `appsec-assessment.md` for reading and `appsec-assessment.yaml` for further processing. The report includes diagrams of the analyzed system. The two details below come from an assessment of OWASP Juice Shop; click a diagram to open it in full.
+Each assessment writes the report `appsec-assessment.html` for reading in the browser, the same report as `appsec-assessment.md`, and `appsec-assessment.yaml` for further processing. The report includes diagrams of the analyzed system. The two details below come from an assessment of OWASP Juice Shop; click a diagram to open it in full.
 
 The run-statistics appendix compares the recorded contributions of survey, verification, evidence review, and abuse cases with their attributable model costs. Additional source locations are not necessarily new weaknesses; semantic novelty or missing comparison data is shown as unknown. This overview makes no additional model calls.
 
@@ -78,7 +78,7 @@ The build pipeline and the most severe supply-chain attacks on it:
 </picture>
 </a>
 
-Analyzer also writes `appsec-assessment.html`, the same report as one file for the browser. It shows code lines in colour, folds Medium findings, keeps a contents list beside the page in wide windows, and loads nothing from other hosts. It needs Pandoc. Figures 1 and 2 are always included; Mermaid diagrams are drawn when the Mermaid CLI and Chrome are installed and appear as text otherwise. Without Pandoc, the assessment still completes with Markdown and YAML and names the command that creates the HTML report later.
+The HTML report is one file. It shows code lines in colour, folds Medium findings, keeps a contents list beside the page in wide windows, and loads nothing from other hosts. It needs Pandoc. Figures 1 and 2 are always included; Mermaid diagrams are drawn when the Mermaid CLI and Chrome are installed and appear as text otherwise. Without Pandoc, the assessment still completes with Markdown and YAML and names the command that creates the HTML report later.
 
 Request more formats when you start the assessment, for example `assess --repo /path/to/project --sarif`:
 
@@ -86,6 +86,7 @@ Request more formats when you start the assessment, for example `assess --repo /
 | --- | --- |
 | `--sarif` | SARIF 2.1.0 findings for code-scanning tools. |
 | `--no-html` | Skips the HTML report for this run. |
+| `--no-markdown` | Leaves out `appsec-assessment.md` and its figure files; the HTML report contains the figures. Cannot be combined with `--no-html`. |
 | `--pdf` | PDF report. Requires Pandoc and WeasyPrint; diagrams may also need Mermaid CLI and Chrome. |
 | `--threatdragon` | OWASP Threat Dragon model. |
 | `--pentest-tasks` | Tasks for follow-up penetration testing. |

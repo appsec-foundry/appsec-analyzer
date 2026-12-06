@@ -1621,6 +1621,12 @@ requirements:
       - tests/test_multi_repo_builder.py::test_verification_findings_about_different_routes_on_one_line_stay_apart
       - tests/test_multi_repo_assessment.py::test_analyzed_and_generated_routes_keep_their_identity_through_publication
       - tests/test_multi_repo_assessment.py::test_route_publication_rejects_ambiguous_identity_or_unadmitted_sources
+      - tests/test_multi_repo_assessment.py::test_publication_without_markdown_leaves_html_and_yaml
+      - tests/test_multi_repo_assessment.py::test_publication_keeps_markdown_when_the_html_report_is_missing
+      - tests/test_public_assessment_operations.py::test_assess_forwards_no_markdown_without_changing_the_settings
+      - tests/test_public_assessment_operations.py::test_assess_refuses_no_markdown_without_the_html_report
+      - tests/test_public_export_cli.py::test_export_of_a_result_without_markdown_keeps_yaml_formats
+      - tests/test_public_review_cli.py::test_preview_of_a_result_without_markdown_names_only_the_yaml_model
       - tests/test_controller_fixture.py::test_generated_routes_reach_pilot_and_report_with_the_same_identity
       - tests/test_public_assessment_operations.py::test_assess_writes_the_html_report_unless_the_run_switches_it_off
       - tests/test_multi_repo_assessment.py::test_the_default_html_report_never_fails_the_run

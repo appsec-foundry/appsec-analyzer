@@ -58,6 +58,16 @@ def test_preview_uses_recorded_assistant_and_bundled_skill(tmp_path, monkeypatch
     assert {p.name: p.read_bytes() for p in source.iterdir()} == before
 
 
+def test_preview_of_a_result_without_markdown_names_only_the_yaml_model(tmp_path, monkeypatch, capsys):
+    """REQ-014: a result saved with --no-markdown opens for review with its YAML model."""
+    source = _assessment(tmp_path, markdown=None)
+    monkeypatch.setattr(review.subprocess, "run", lambda *a, **kw: pytest.fail("preview must not launch"))
+    assert cli.main(["review", str(source), "--preview"]) == 0
+    output = capsys.readouterr().out
+    assert str(source / "appsec-assessment.yaml") in output
+    assert str(source / "appsec-assessment.md") not in output
+
+
 @pytest.mark.parametrize("adapter", [None, "openai", "lite", "bedrock", "codex", ["claude-cli"]])
 def test_api_and_unknown_adapters_require_selection(tmp_path, adapter, capsys):
     source = _assessment(tmp_path, adapter)

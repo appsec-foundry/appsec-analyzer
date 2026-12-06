@@ -904,6 +904,11 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
     html_choice.add_argument(
         "--no-html", action="store_true", help="Skip the HTML report for this run; Markdown and YAML are still written"
     )
+    output_group.add_argument(
+        "--no-markdown",
+        action="store_true",
+        help="Leave out the Markdown report and its figure files for this run; the HTML report contains them",
+    )
     for flag in ("no-requirements", "skip-context", "no-qa", "ignore-legacy", "migrate-legacy"):
         control_group.add_argument("--" + flag, action="store_true")
 
@@ -1615,6 +1620,7 @@ def _assess(ns: argparse.Namespace) -> int:
         "threatdragon",
         "pdf",
         "html",
+        "no_markdown",
         "pentest_tasks",
         "keep_runtime_files",
         "no_requirements",
@@ -2032,6 +2038,9 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
                     }
             print(json.dumps(document, indent=2, sort_keys=True))
             return 0
+        if ns.command == "assess" and ns.no_markdown and ns.no_html:
+            # REQ-014: every run keeps a readable report.
+            raise ValueError("--no-markdown needs the HTML report; drop --no-html or --no-markdown")
         if ns.command == "assess" and ns.non_interactive and not (ns.repo and (ns.profile or ns.host)):
             raise ValueError("assess --non-interactive requires --repo and an explicit --profile (or legacy --host)")
         if ns.command == "assess" and not ns.repo:

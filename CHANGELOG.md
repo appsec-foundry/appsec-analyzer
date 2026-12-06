@@ -17,7 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 
 - Each finding in the report shows its affected code and its fix on one card, with a proposed code change where it matches the examined source. Proposing changes adds model cost that has not been measured yet.
-- `assess` also writes an HTML report, `appsec-assessment.html`, that loads nothing from other hosts. `--no-html` skips it; without Pandoc, the run names the command that creates it later.
+- `assess` also writes an HTML report, `appsec-assessment.html`, that loads nothing from other hosts. `--no-html` skips it and `--no-markdown` leaves out the Markdown report instead; without Pandoc, the run names the command that creates the HTML report later.
 - The report no longer shows the table of earlier runs. Labels under its title show when the assessment ran, at which depth, and that no finding was tested in the running application; the run history stays in `appsec-assessment.yaml`.
 
 ### Fixed

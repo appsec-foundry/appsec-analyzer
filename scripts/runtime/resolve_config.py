@@ -1623,6 +1623,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pdf", action="store_true", help="Skill-layer flag — exports threat-model.pdf after Stage 4.")
     p.add_argument("--html", action="store_true", help="Skill-layer flag — exports threat-model.html after Stage 4.")
     p.add_argument(
+        "--no-markdown", action="store_true", help="Leave out the Markdown report once the HTML report is written."
+    )
+    p.add_argument(
         "--embed-figures",
         action="store_true",
         help="Embed Figure 1 inline in threat-model.md as a base64 data: URI "
@@ -1725,6 +1728,7 @@ def resolve(
         "logo": ns.logo,
         "write_pdf": bool(ns.pdf),
         "write_html": bool(ns.html),
+        "no_markdown": bool(ns.no_markdown),
     }
 
     cfg.update(resolve_write_yaml(ns))

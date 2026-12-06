@@ -311,6 +311,78 @@ def test_single_repository_controller_publishes_a_complete_report(tmp_path, monk
     assert json.loads((out / ".assessment-state.json").read_text())["status"] == "complete"
 
 
+def _publication_without_markdown(tmp_path, monkeypatch, *, html):
+    """Publish a small report with --no-markdown and --slug while the HTML converter succeeds or fails."""
+    from model.finalize_component_inventory import component_inventory_fingerprint
+    from orchestrator import assessment_workspace as ws
+
+    from tests.test_assessment_sources import fixture
+
+    scope = _scope(tmp_path, ("solo",))
+    names = ws.Namespaces(scope)
+    original, _ = fixture(tmp_path)
+    original["source_inventory"] = scope.inventory()
+    original["components"] = [
+        {**_component(scope, "app.py"), "id": f"component-{i}", "name": f"Processor {i}"} for i in (1, 2)
+    ]
+    path = original["components"][0]["paths"][0]
+    original["data_flows"] = [
+        {
+            "id": "df-001",
+            "from": "component-1",
+            "to": "component-2",
+            "label": "Record exchange",
+            "protocol": "gRPC",
+            "data_classification": "Internal",
+            "direction": "request-response",
+            "evidence": [
+                {"repository_id": path["repository_id"], "file": path["path"], "line": 1, "sha256": path["sha256"]}
+            ],
+        }
+    ]
+    original["meta"].update(
+        source_scope_sha256=scope.inventory()["scope_sha256"],
+        component_inventory_fingerprint=component_inventory_fingerprint(original["components"]),
+    )
+    scope.output.mkdir()
+    workspace = tmp_path / "render"
+    workspace.mkdir()
+    (workspace / "threat-model.yaml").write_text(yaml.safe_dump(ws.legacy_model(original, names)))
+    (workspace / "threat-model.md").write_text("# Report\n\n![Figure 1](appsec-assessment.figure1.svg)\n")
+    (workspace / "appsec-assessment.figure1.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
+
+    def convert(script, args):
+        if not html:
+            return "converter failed"
+        Path(args[args.index("--output") + 1]).write_text("<html>report</html>")
+        return None
+
+    monkeypatch.setattr(controller, "_html_export_args", lambda extra, output: (extra, []))
+    monkeypatch.setattr(controller, "_script_failure", convert)
+    warnings = []
+    cfg = {"write_html": True, "no_markdown": True, "slug": "copy"}
+    delivered = controller._assessment_publish(scope, original, names, workspace, cfg, warnings, record=lambda _: None)
+    return scope.output, delivered, warnings
+
+
+def test_publication_without_markdown_leaves_html_and_yaml(tmp_path, monkeypatch):
+    """REQ-014: --no-markdown publishes the HTML report and model without the Markdown report, figures or copies."""
+    output, delivered, warnings = _publication_without_markdown(tmp_path, monkeypatch, html=True)
+    published = {"appsec-assessment.yaml", "appsec-assessment.html"}
+    assert set(delivered) == published | {name.replace("assessment.", "assessment-copy.") for name in published}
+    assert {path.name for path in output.iterdir()} == set(delivered)
+    assert not any("Markdown" in warning for warning in warnings)
+
+
+def test_publication_keeps_markdown_when_the_html_report_is_missing(tmp_path, monkeypatch):
+    """REQ-014: without the HTML report, --no-markdown keeps the Markdown report and says so."""
+    output, delivered, warnings = _publication_without_markdown(tmp_path, monkeypatch, html=False)
+    assert {"appsec-assessment.md", "appsec-assessment.figure1.svg", "appsec-assessment-copy.md"} <= set(delivered)
+    assert "appsec-assessment.html" not in delivered
+    assert (output / "appsec-assessment.md").is_file()
+    assert "The Markdown report was kept because the HTML report was not written." in warnings
+
+
 @pytest.mark.parametrize(("label", "count"), [("dispatch", 9), ("telemetry", 10), ("compact", 2)])
 def test_publication_keeps_the_rendered_figure_1a_detail_and_its_stamped_link(tmp_path, monkeypatch, label, count):
     from model.finalize_component_inventory import component_inventory_fingerprint

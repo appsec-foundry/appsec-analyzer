@@ -1014,9 +1014,9 @@ def _assessment_session(
             "cli_version": run_profile["cli_version"],
             "billing": "chatgpt-subscription" if adapter == "codex-cli" else "github-copilot-subscription",
         }
-    # Invocation spelling, argument order, and the deliverable postfix (random for a
-    # bare --slug) do not change assessment policy.
-    identity = {key: value for key, value in cfg.items() if key not in ("invocation_args", "slug")}
+    # Invocation spelling, argument order, the deliverable postfix (random for a
+    # bare --slug) and leaving out the Markdown report do not change assessment policy.
+    identity = {key: value for key, value in cfg.items() if key not in ("invocation_args", "slug", "no_markdown")}
     state = AssessmentState(
         scope,
         configuration=identity,
@@ -3872,7 +3872,7 @@ def _assessment_artifacts(cfg: dict[str, Any]) -> str:
     be produced is dropped there and reported in the closing block.
     Embedded diagrams are omitted from this list.
     """
-    names = [REPORT, MODEL]
+    names = [MODEL] if cfg.get("no_markdown") else [REPORT, MODEL]
     names += [basename for key, _script, basename in _YAML_DERIVED_EXPORTS if cfg.get(key)]
     if cfg.get("write_pentest_tasks"):
         names.append("pentest-tasks.yaml")
@@ -5021,6 +5021,18 @@ def _assessment_publish(
         for basename, digest in list(delivered.items()):
             if (staging / (stamped := stamp_threat_model._stamped_name(basename, slug))).is_file():
                 delivered[stamped] = digest
+    # REQ-014: --no-markdown leaves out the Markdown report and the figures only it links to, which the
+    # HTML report embeds. The PDF and the --slug copies needed them until here.
+    if cfg.get("no_markdown"):
+        if "appsec-assessment.html" in delivered:
+            markdown_only = [REPORT, *(name for name in _ASSESSMENT_PUBLISHED if name.endswith(".svg"))]
+            if slug:
+                markdown_only += [stamp_threat_model._stamped_name(name, slug) for name in markdown_only]
+            for name in markdown_only:
+                if delivered.pop(name, None) is not None:
+                    (staging / name).unlink()
+        else:
+            warnings.append("The Markdown report was kept because the HTML report was not written.")
     from appsec_analyzer.artifacts import MAX_DELIVERABLE_BYTES, MAX_DELIVERABLE_TOTAL
 
     sizes = [(staging / name).stat().st_size for name in delivered]
