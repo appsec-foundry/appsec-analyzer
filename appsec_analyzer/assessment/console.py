@@ -23,7 +23,7 @@ from appsec_analyzer.engine import initialize
 from appsec_analyzer.version_info import describe
 
 initialize()
-from renderers.term_style import _PALETTE, ANSI_RE, SPINNER, Style, logo
+from renderers.term_style import _PALETTE, ANSI_RE, SPINNER, Style, color_enabled, logo
 
 ASSESS_PAUSED_EXIT = 3
 
@@ -1214,16 +1214,26 @@ class _AssessmentConsole:
 
     @staticmethod
     def wraps() -> bool:
-        """Whether lines wrap: on a terminal, and off it only under --width."""
-        return _AssessmentConsole.max_columns is not None or sys.stderr.isatty()
+        """Whether lines wrap: on a terminal and in forced colour, which a terminal shows; otherwise only under --width."""
+        return _AssessmentConsole.max_columns is not None or sys.stderr.isatty() or color_enabled(sys.stderr)
 
     @staticmethod
     def columns() -> int:
-        """Columns a line may use: the terminal's, at most --width or 140; --width alone off a terminal."""
+        """Columns a line may use: the terminal's, at most --width or 140; --width alone off a terminal.
+
+        Forced colour off a terminal, such as through `| tee`, takes the width COLUMNS or a terminal on standard
+        output names, at most 140, and 140 where none does: Python's guess of 80 columns would move the detail
+        column's continuation lines after the time stamp.
+        """
         columns = shutil.get_terminal_size().columns
         limit = _AssessmentConsole.max_columns
         if limit is None:
-            return min(columns, _AssessmentConsole.DEFAULT_COLUMNS) if sys.stderr.isatty() else columns
+            if sys.stderr.isatty():
+                return min(columns, _AssessmentConsole.DEFAULT_COLUMNS)
+            if color_enabled(sys.stderr):
+                known = shutil.get_terminal_size((_AssessmentConsole.DEFAULT_COLUMNS, 24)).columns
+                return min(known, _AssessmentConsole.DEFAULT_COLUMNS)
+            return columns
         return min(columns, limit) if sys.stderr.isatty() else limit
 
     @staticmethod

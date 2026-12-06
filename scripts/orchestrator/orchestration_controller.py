@@ -3351,7 +3351,8 @@ def _assessment_argument_parser() -> argparse.ArgumentParser:
         type=_console_width,
         metavar="COLUMNS",
         help=f"Wrap console output at most at COLUMNS columns (at least {MIN_CONSOLE_WIDTH}), "
-        "also when it is not a terminal. In a terminal, lines wrap at 140 columns without it.",
+        "also when it is not a terminal. In a terminal, and with FORCE_COLOR when the output is not one, "
+        "lines wrap at most at 140 columns without it.",
     )
     parser.add_argument(
         "--progress-file",

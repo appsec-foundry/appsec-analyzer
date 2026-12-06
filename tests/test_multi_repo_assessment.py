@@ -4523,6 +4523,7 @@ def test_a_narrowed_header_wraps_its_title_and_aligns_facts_without_time_stamps(
 
 
 def test_without_width_the_console_keeps_the_terminal_width(monkeypatch):
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
     monkeypatch.setenv("COLUMNS", "300")
     monkeypatch.setattr(controller._AssessmentConsole, "max_columns", None)
     assert controller._AssessmentConsole.columns() == 300
@@ -4551,6 +4552,34 @@ def test_without_width_a_terminal_wraps_every_line_at_140_columns(monkeypatch, c
     lines += warning.splitlines()
     assert len(lines) > 4 and all(len(line) <= 139 for line in lines)
     assert max(len(line) for line in lines) > 100
+
+
+def test_forced_colour_off_a_terminal_keeps_every_line_in_the_detail_column(monkeypatch, capsys):
+    """Piped output in forced colour wraps as on a terminal: at 140 columns where no width is known, not at 80."""
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("COLUMNS", raising=False)
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.setattr(controller._AssessmentConsole, "max_columns", None)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: False, raising=False)
+
+    def no_terminal(*_):
+        raise OSError("not a terminal")
+
+    monkeypatch.setattr("os.get_terminal_size", no_terminal)
+    assert controller._AssessmentConsole.wraps()
+    assert controller._AssessmentConsole.columns() == 140
+    console = controller._AssessmentConsole(False, clock=_Clock(), live=False)
+    console.phase, console.method = "Threat analysis", "Scanners"
+    console.record("·", "start\n" + console._explained("Scanners"))
+    console.method = "Survey"
+    console.record("✓", "1/9 SQLite Embedded Store · 0 findings · 14s · USD 1.59 of 20.00 used at API prices")
+    lines = [_ANSI.sub("", line) for line in capsys.readouterr().err.splitlines() if line.strip()]
+    column = lines[0].index("start")
+    # The explanation and the budget figure continue under the detail text, not after the time stamp or at column 0.
+    assert lines[1][:column].strip() == "" and lines[1][column:].startswith("› fixed rules")
+    survey = next(index for index, line in enumerate(lines) if "1/9 SQLite" in line)
+    assert lines[survey + 1] == " " * column + "USD 1.59 of 20.00 used at API prices"
+    assert all(len(line) <= 139 for line in lines)
 
 
 @pytest.mark.parametrize("value", ["59", "0", "wide"])
