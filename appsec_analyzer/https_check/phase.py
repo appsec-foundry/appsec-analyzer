@@ -67,10 +67,7 @@ def run_phase(
         say("·", "reusing the HTTPS check of the interrupted run")
         return document
     route = plan_route(target).public()
-    over = " over unencrypted HTTP" if target.scheme == "http" else ""
-    say(
-        "·", f"sending one anonymous GET{over} to {target.authority} {route_text(route)}; no source code or credentials"
-    )
+    say("·", f"sending one anonymous GET to {target.display} {route_text(route)}; no source code or credentials")
     try:
         document = check(url, exposure)
     except Exception:  # noqa: BLE001 - a defect in the check must not stop the source analysis

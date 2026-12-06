@@ -6,7 +6,7 @@ import textwrap
 from datetime import UTC, datetime
 
 from appsec_analyzer import ENGINE_VERSION
-from appsec_analyzer.https_check.evaluate import MISSING, STATES, UNUSABLE, WEAK, evaluate
+from appsec_analyzer.https_check.evaluate import MISSING, NOT_APPLICABLE, STATES, UNUSABLE, WEAK, evaluate
 from appsec_analyzer.https_check.target import EXPOSURES, TargetError, parse_target
 from appsec_analyzer.https_check.transport import CheckFailure, exchange, plan_route
 from appsec_analyzer.terminal import field
@@ -141,8 +141,9 @@ def start_check(document: dict) -> tuple[str, str]:
         facts.append(tls["version"])
     if tls.get("days_remaining") is not None:
         facts.append(f"certificate valid for {tls['days_remaining']} more days")
-    text = ", ".join(facts) + f"; headers: {counts(rows, ', ', named=True)}."
-    text += " Details in the report section HTTPS Check of the Deployment."
+    # Headers that do not apply to this response say nothing at the start; the report lists them.
+    applicable = [row for row in rows if row["state"] != NOT_APPLICABLE]
+    text = ", ".join(facts) + f"; headers: {counts(applicable, ', ', named=True)}. Details in the report."
     open_ = any(row["state"] in (WEAK, MISSING, UNUSABLE) for row in rows)
     return ("⚠" if open_ else "✓"), text
 

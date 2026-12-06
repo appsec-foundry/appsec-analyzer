@@ -207,7 +207,7 @@ def run(ns, *, api_profile=None, runtime=None):
                 "CLI version checked only; authentication, model access, quota, and live assessment quality remain unverified."
             )
         else:
-            _say(ns, "Local CLI", "login or credential configuration checked", status="ok")
+            _say(ns, "Local CLI", "login or credentials configured", status="ok")
             result["limitations"].append(
                 "Local CLI login or credential configuration checked; server authentication, model access and quota remain unverified."
             )
@@ -226,7 +226,7 @@ def run(ns, *, api_profile=None, runtime=None):
                 limitation = (
                     "not tested; no model call before the assessment"
                     if getattr(ns, "command", "preflight") == "preflight"
-                    else "not tested yet; the first model call in Reconnaissance checks it"
+                    else "not tested yet; checked by the first model call"
                 )
             else:
                 limitation += " No model call made."

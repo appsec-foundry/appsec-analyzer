@@ -348,7 +348,7 @@ def test_a_check_reports_tls_certificate_and_headers_from_one_request(net, capsy
     assert cli.main(["check-https", "--base-url", "https://app.test/login?token=MARKQUERY", "--json"]) == 0
     captured = capsys.readouterr()
     document = json.loads(captured.out)
-    assert "Sending one anonymous GET to app.test directly" in captured.err
+    assert "Sending one anonymous GET to https://app.test/login directly" in captured.err
     assert (document["outcome"], document["target"]) == ("completed", "https://app.test/login")
     assert document["expected_exposure"] == "unknown"
     assert document["route"] == {"kind": "direct", "address": "203.0.113.10"}
@@ -440,7 +440,7 @@ def test_an_http_address_shows_whether_it_leads_to_https(net, capsys):
     server = net["serve"](cert=None, response=TO_HTTPS)
     assert cli.main(["check-https", "--base-url", "http://app.test/login"]) == 0
     captured = capsys.readouterr()
-    assert "Sending one anonymous GET over unencrypted HTTP to app.test directly" in captured.err
+    assert "Sending one anonymous GET to http://app.test/login directly" in captured.err
     text = " ".join(captured.out.split())
     assert "the HTTP endpoint answered with HTTP 301, a redirect to the same host over HTTPS" in text
     assert "TLS: not used: this address uses unencrypted HTTP" in text
@@ -465,7 +465,8 @@ def test_an_http_address_shows_whether_it_leads_to_https(net, capsys):
         "state": ev.WEAK,
         "summary": "answers with HTTP 200 without encryption instead of redirecting to HTTPS",
     }
-    assert start_check(plain)[0] == "⚠"
+    # HSTS does not apply over HTTP; the start check leaves it to the report.
+    assert start_check(plain)[0] == "⚠" and "not applicable" not in start_check(plain)[1]
     moved = _evaluate(302, ("Location", "/next"), media=None)
     assert moved["csp"][0] == ev.NOT_APPLICABLE  # an https:// target gets no redirect row
     assert "https-redirect" not in moved
@@ -692,7 +693,7 @@ def test_console_output_counts_states_wraps_and_names_open_headers():
         "HTTP 200, TLSv1.3, certificate valid for 26 more days; headers: 1 observed, "
         "2 weak (Content-Security-Policy, Server and framework versions), "
         "3 missing (X-Content-Type-Options, Referrer-Policy, Framing protection), 1 not checkable. "
-        "Details in the report section HTTPS Check of the Deployment."
+        "Details in the report."
     )
     clean = [{"id": "hsts", "header": "Strict-Transport-Security", "state": ev.OBSERVED, "summary": "x"}]
     assert start_check(_completed(headers=clean))[0] == "✓"
@@ -752,7 +753,7 @@ def test_the_assess_phase_checks_once_records_failures_and_reuses_a_completed_re
     assert lines[-1] == (
         "⚠",
         "HTTP 302, a redirect to sso.test, TLSv1.3, certificate valid for 26 more days; headers: "
-        "1 missing (Strict-Transport-Security). Details in the report section HTTPS Check of the Deployment.",
+        "1 missing (Strict-Transport-Security). Details in the report.",
     )
     assert phase.run_phase(url, "internal", tmp_path, resume=True, say=say)["outcome"] == "completed"
     assert len(calls) == 2 and lines[-1] == ("·", "reusing the HTTPS check of the interrupted run")

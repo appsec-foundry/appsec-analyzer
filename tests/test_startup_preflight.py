@@ -268,7 +268,7 @@ def test_assessment_preflight_hands_completed_checks_to_the_console(repository, 
         (
             ("✓", "Repository", "local Git checkout"),
             ("✓", "Codex CLI", "0.163.0 · ChatGPT login configured"),
-            ("·", "Provider", "not tested yet; the first model call in Reconnaissance checks it"),
+            ("·", "Provider", "not tested yet; checked by the first model call"),
         )
     ]
 
@@ -408,8 +408,7 @@ def test_remote_checkout_is_a_preflight_row_and_the_summary_names_the_url(monkey
     assert options.preflight_checks[1] == (
         "✓",
         "Checkout",
-        f"commit {heads[0][:9]}, the latest on the default branch; HTTPS clone in a temporary directory, "
-        "removed after the run",
+        f"commit {heads[0][:9]}, latest on the default branch; temporary HTTPS clone",
     )
     # The controller reads the temporary checkout; the summary names what the operator selected.
     assert options.repo != (url,) and options.repo_sources == (url,)
@@ -508,7 +507,7 @@ def test_assess_makes_no_model_call_before_the_run_and_says_so(repository, monke
     assert [kind for kind, _ in events] == ["assess"]
     checks = events[0][1]
     assert not [check for check in checks if check[1] == "Model test"]
-    assert ("·", "Provider", "not tested yet; the first model call in Reconnaissance checks it") in checks
+    assert ("·", "Provider", "not tested yet; checked by the first model call") in checks
     assert "Model test" not in capsys.readouterr().err
 
 

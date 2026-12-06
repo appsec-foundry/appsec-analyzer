@@ -1126,9 +1126,8 @@ def _check_https(ns: argparse.Namespace) -> int:
         target = parse_target(ns.base_url)
     except TargetError as exc:
         raise ValueError(f"--base-url: {exc}") from None
-    over = " over unencrypted HTTP" if target.scheme == "http" else ""
     print(
-        f"Sending one anonymous GET{over} to {target.authority} {route_text(plan_route(target).public())}. "
+        f"Sending one anonymous GET to {target.display} {route_text(plan_route(target).public())}. "
         "No model is used, and no source code or credentials are sent.",
         file=sys.stderr,
     )
@@ -1663,8 +1662,7 @@ def _assess(ns: argparse.Namespace) -> int:
         row = (
             "✓",
             label,
-            f"commit {commit[:9]}, the latest on the default branch; "
-            f"{remote.scheme.upper()} clone in a temporary directory, removed after the run",
+            f"commit {commit[:9]}, latest on the default branch; temporary {remote.scheme.upper()} clone",
         )
         ns.preflight_checks = (*checks[:at], row, *checks[at:])
 
