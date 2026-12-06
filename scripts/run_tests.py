@@ -52,6 +52,7 @@ GROUPS = {
         mitigation_register
         report_markup
         mermaid_svg
+        fix_proposals
         analysis_contributions
         actor_attribution
         actor_presentation
@@ -634,6 +635,7 @@ SOURCE_TESTS = {
     "scripts/model/assessment_scanner_findings.py": _tests(
         "assessment_scanner_findings assessment_posture multi_repo_controller check_target_specificity"
     ),
+    "scripts/model/fix_proposals.py": _tests("fix_proposals multi_repo_assessment"),
     "scripts/model/assessment_posture.py": _tests(
         "assessment_posture assessment_declarations check_target_specificity"
     ),
