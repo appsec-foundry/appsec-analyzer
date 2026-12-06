@@ -10,29 +10,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
-- `assess` and `audit-requirements` accept up to eight catalogs by repeating `--requirements`, such as guidelines, blueprints and OSCAL catalogs, and map them as one set; blueprints apply to requirements from another file. A requirement or blueprint ID in two catalogs stops the run before any model call. See [several catalogs](docs/security-requirements-audit-skill.md#several-catalogs).
-- `APPSEC_CLAUDE_EXECUTABLE` accepts a command with arguments, such as `my-launcher claude`, and now applies to `review`, `audit-requirements`, `authnz-review` and `analyze-threats` too, which used to start `claude` from PATH. Options and shell syntax are refused; see [provider access](docs/configuration.md#provider-access).
-- `check-https --base-url URL` shows the TLS version, certificate check, security headers, CORS answer, and disclosed server versions that one anonymous request to a deployed HTTPS address receives, without model calls. An `http://` address shows whether it leads to HTTPS. `assess --base-url URL --check-https` adds the same check to the report; no model sees it. See [`check-https`](README.md#check-https-https-settings-of-a-deployment).
-- Commands that use the Claude CLI accept `--claude-token-env NAME` to read the Claude API key or OAuth token from a variable you name instead of `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`. See [provider access](docs/configuration.md#provider-access).
+- `check-https --base-url URL` checks a deployed HTTPS address with one anonymous request and without model calls: TLS version, certificate, security headers, CORS, and disclosed server versions. `assess --base-url URL --check-https` adds the result to the report without sending it to a model. See [`check-https`](README.md#check-https-https-settings-of-a-deployment).
+- `assess` and `audit-requirements` check up to eight requirement catalogs as one set when you repeat `--requirements`, for example guidelines, blueprints, and OSCAL catalogs. See [several catalogs](docs/security-requirements-audit-skill.md#several-catalogs).
+- `--claude-token-env NAME` reads the Claude API key or OAuth token from a variable you name. `APPSEC_CLAUDE_EXECUTABLE` can name a launcher with arguments, such as `my-launcher claude`, and now applies to every command that starts Claude, not only `assess`. See [provider access](docs/configuration.md#provider-access).
 
 ### Changed
 
-- `assess` shows from the first second what it prepares before the run header, such as masking secrets in the source files, and reaches the header sooner: on a repository the size of Juice Shop after about 16 instead of 27 seconds.
-- `assess` now also writes `appsec-assessment.html` and names it first when the run ends. It shows code in colour, folds Medium findings, keeps a contents list beside the page in wide windows, and loads nothing from other hosts; `--no-html` skips it, and without Pandoc the run names the command that creates it later.
-- Each finding in the report now shows its affected code lines and its fix on one card, at every severity, with a proposed change to that code when it matches the examined source. Proposing changes adds model cost that is not measured yet; the Mitigation Register lists the fixes and links to their cards.
+- Each finding in the report shows its affected code and its fix on one card, with a proposed code change where it matches the examined source. Proposing changes adds model cost that has not been measured yet.
+- `assess` also writes an HTML report, `appsec-assessment.html`, that loads nothing from other hosts. `--no-html` skips it; without Pandoc, the run names the command that creates it later.
 - The report no longer shows the table of earlier runs. Labels under its title show when the assessment ran, at which depth, and that no finding was tested in the running application; the run history stays in `appsec-assessment.yaml`.
 
 ### Fixed
 
-- Assessments use a stable source reference when redaction masks part of an allowed filename. The model can still read and cite the file without seeing the masked name.
-- The Survey time reserve uses the average time spent in successful model calls and budgets once for a repeat of the longest observed delay. A slow recovery no longer inflates the reserve for every remaining batch and causes avoidable gaps in evidence review.
-- With Codex CLI, the architecture step limits the model's choices to local component IDs and eligible authentication citations when the output schema fits. If any architecture draft contains both invalid evidence and a missing client interaction, the Analyzer reports both in one correction.
-- A run with the Claude CLI now stops within seconds when the API rejects the credential (HTTP 401 or 403), instead of after about three minutes of host retries. The message names an expired `ANTHROPIC_AUTH_TOKEN` as a possible cause.
-- An assessment no longer stops with "Model input could not be checked for secrets" or "Assessment packet exceeds its context limit" when the repository contains a short password that is also a word in Analyzer's own instructions, such as `object` or `complete`, or a blank one such as `' '` in a test, which masked every space of the code sent to the model. Short known values are masked as whole words only, so `admin` no longer masks part of `administrator`.
-- `score`, `scan-sources` and `assess` no longer stop when source code quotes one of Analyzer's redaction markers followed by more text, as a test of secret masking does. The whole quoted value is now masked.
-- `progress` no longer fails while the run is writing an event, or after a run ended while writing one; it returns that event on the next call.
-- `stop`, Ctrl-C and `docker stop` now pause an assessment within seconds also while a step without model calls runs, such as a scanner or report composition, instead of after that step finished. Such a step no longer leaves a partly written threat model behind.
-- When a model declines a request under its usage policy, for example by a cyber safeguard, the run reports `model_refusal` with the provider's category and advises choosing another model or narrowing the scope, instead of an unnamed host error or an invalid answer. Analyzer no longer repeats a declined call. The closing summary names the category of each declined check, also when the run replaced an optional one, and the requests that the Claude CLI's fallback model answered instead. This covers the Claude CLI, OpenAI Responses and Bedrock; Codex CLI and Copilot CLI refusals are not yet recognized.
+- `assess`, `score`, and `scan-sources` no longer stop on secret masking, for example with "Model input could not be checked for secrets", when the repository contains a very short or blank password, such as in a test, or quotes Analyzer's own redaction markers. The model can now also read and cite files whose name is partly masked.
+- When a model declines a request under its usage policy, such as a cyber safeguard, the run names the refusal and its category and suggests another model or a narrower scope, instead of an unnamed error. Analyzer no longer repeats a declined call; refusals from Codex CLI and Copilot CLI are not yet recognized.
+- A run with the Claude CLI stops within seconds when the API rejects the credential (HTTP 401 or 403), instead of after about three minutes. The message names an expired `ANTHROPIC_AUTH_TOKEN` as a possible cause.
+- `stop`, Ctrl-C, and `docker stop` pause an assessment within seconds also during steps without model calls, such as a scanner, and no longer leave a partly written threat model behind.
+- `progress` no longer fails while a run writes an event.
 
 ## 0.1.0 (2026-11-28)
 
