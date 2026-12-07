@@ -1763,10 +1763,13 @@ def test_boundary_candidate_cites_the_guard_its_flow_names_but_not_another_cross
         lambda: None,
     )
     if not accepted:
-        with pytest.raises(ExchangeError, match="outside this job's sources"):
+        with pytest.raises(ExchangeError, match="outside the sources of the signals") as raised:
             controller._assessment_boundary_candidates(
                 scope, jobs, architecture, context, "standard", progress=lambda text: None
             )
+        # The correction names the scope the candidate left, not the job's, and the way back.
+        assert "this job's sources" not in str(raised.value)
+        assert "mark the crossing unresolved" in str(raised.value)
         return
     _, candidates = controller._assessment_boundary_candidates(
         scope, jobs, architecture, context, "standard", progress=lambda text: None

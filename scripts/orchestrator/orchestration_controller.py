@@ -1931,7 +1931,9 @@ def _assessment_boundary_candidates(scope, jobs, architecture, source_context, d
         "assumption and cite retrieved qualified evidence. Return provisional candidate keys, never public "
         "boundary IDs. Account for EVERY supplied signal exactly once. Signals that describe the same "
         "crossing and enforcement point may reference one shared candidate; include all corresponding "
-        "covered_signal_ids and preserve their flow coverage. Keep distinct enforcement points separate.",
+        "covered_signal_ids and preserve their flow coverage. Keep distinct enforcement points separate. "
+        "A candidate's endpoints, flows and evidence must belong to the signals it covers: cite only files of "
+        "those signals' components, or cover the signal a cited file belongs to.",
     )
     candidate_schema = analysis.contract("fragments/trust-boundary-candidates-v2.schema.json")
     context_limit = jobs.context_limit(instructions, candidate_schema)
@@ -1964,24 +1966,50 @@ def _assessment_boundary_candidates(scope, jobs, architecture, source_context, d
 
         def validate(artifact, served):
             analysis.validate_boundary_candidates(scope, projection, artifact, served, allowed)
+            # Every violation of every candidate, each with the scope it leaves: a
+            # correction that names only the first leaves the model guessing at the rest.
+            errors, reads = [], []
             for candidate in artifact["candidates"]:
+                key = candidate["candidate_key"]
+                signals = ", ".join(candidate["covered_signal_ids"])
                 sources, flow_ids = set(), set()
                 for signal_id in candidate["covered_signal_ids"]:
                     selected = signal_scopes[signal_id]
                     endpoints = {row["id"] for row in selected["components"]} | {"external"}
                     if not {candidate["from"], candidate["to"]} <= endpoints:
-                        raise Rejection(
-                            "Boundary candidate endpoints do not belong to each covered crossing",
-                            [f"{candidate['candidate_key']}: use endpoints from {signal_id}"],
+                        errors.append(
+                            f"{key}: from and to must be endpoints of {signal_id}: " + ", ".join(sorted(endpoints))
                         )
                     sources.update(crossing_sources(selected))
                     flow_ids.update(row["id"] for row in selected["data_flows"])
-                if not set(candidate["covered_flow_ids"]) <= flow_ids:
-                    raise Rejection(
-                        "Boundary candidate flows do not belong to its covered crossings",
-                        [f"{candidate['candidate_key']}: cover only flows of its declared signals"],
+                foreign = sorted(set(candidate["covered_flow_ids"]) - flow_ids)
+                if foreign:
+                    errors.append(
+                        f"{key}: flows {', '.join(foreign)} do not belong to its covered signals ({signals}); "
+                        "cover only their flows or add the signal that carries them"
                     )
-                analysis.validate_retrieved_sources(scope, candidate, served, sources)
+                try:
+                    analysis.validate_retrieved_sources(
+                        scope,
+                        candidate,
+                        served,
+                        sources,
+                        outside=(
+                            f"is outside the sources of the signals {key} covers ({signals}); cite a file of those "
+                            "signals, cover the signal this file belongs to, or mark the crossing unresolved"
+                        ),
+                    )
+                except Rejection as rejected:
+                    errors += [f"{key}: {error}" for error in rejected.errors]
+                    reads += rejected.reads
+            if errors:
+                unique = list(dict.fromkeys(errors))
+                shown = unique[:12] + ([f"{len(unique) - 12} more scope violations"] if len(unique) > 12 else [])
+                raise Rejection(
+                    "Boundary candidates leave the scope of the signals they cover",
+                    shown,
+                    reads=list(dict.fromkeys(reads)),
+                )
 
         exchange = jobs.exchange(
             role="trust_boundary_analyst",
@@ -2083,7 +2111,8 @@ def _assessment_controls(scope, jobs, architecture, *, progress, platform=None):
                 "source in one read action. Spring route signals identify exact shared enforcement sources; "
                 "inspect those sources and keep separate authentication mechanisms and credential stores. "
                 "A control must include the selected component; include supporting component IDs when its "
-                "enforcement evidence belongs there. A route signal does not establish implementation quality."
+                "enforcement evidence belongs there. Every evidence file of a control must belong to one of its "
+                "component_ids. A route signal does not establish implementation quality."
                 + (" " + _PLATFORM_RULE if platform is not None else ""),
             ),
             context=context,
