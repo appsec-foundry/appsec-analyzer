@@ -2770,6 +2770,58 @@ def test_model_components_drop_only_the_path_hashes(tmp_path):
     )
 
 
+def _many_paths(count):
+    rid = "repo-1"
+    rows = [
+        dict(repository_id=rid, path=f"app/area{i // 500}/views/group{i // 50:03d}/module_{i:05d}.py", sha256="a" * 64)
+        for i in range(count)
+    ]
+    component = dict(id="component-1", local_id="web", name="Web", tier="application", repository_ids=[rid])
+    return rid, [dict(component, paths=[dict(repository_id=rid, path="manage.py", sha256="b" * 64), *rows])]
+
+
+def _size(components):
+    return len(json.dumps({"components": components}, ensure_ascii=False).encode())
+
+
+def test_architecture_components_name_paths_of_their_repository_without_hashes():
+    rid, components = _many_paths(3)
+    components[0]["paths"].append(dict(repository_id="repo-2", path="shared.py", sha256="c" * 64))
+    original = copy.deepcopy(components)
+    (view,) = stage.architecture_components(components, rid, _size, 1_000_000)
+    assert components == original
+    assert view["paths"] == [
+        "manage.py",
+        *(row["path"] for row in original[0]["paths"][1:4]),
+        dict(repository_id="repo-2", path="shared.py"),
+    ]
+    assert {k: v for k, v in view.items() if k != "paths"} == {k: v for k, v in original[0].items() if k != "paths"}
+
+
+def test_architecture_components_fold_the_largest_deep_folders_first_within_the_budget():
+    rid, components = _many_paths(2400)
+    original = copy.deepcopy(components)
+    kept = "app/area1/views/group010/module_00500.py"
+    assert _size(stage.architecture_components(components, rid, _size, 10**9)) > 100_000
+    (view,) = stage.architecture_components(components, rid, _size, 100_000, keep=frozenset({kept}))
+    assert components == original and _size([view]) <= 100_000
+    # Only as many of the deepest folders as needed lose their file names; each keeps a count.
+    assert view["folded_paths"] == [
+        {"folder": f"app/area0/views/group00{i}/", "files": 50} for i in range(len(view["folded_paths"]))
+    ]
+    assert view["omitted_paths"] == 50 * len(view["folded_paths"]) == 2401 - len(view["paths"])
+    assert "manage.py" in view["paths"] and kept in view["paths"]
+    # A tighter budget folds shallower folders; the kept and top-level files stay listed.
+    (shallow,) = stage.architecture_components(components, rid, _size, 600, keep=frozenset({kept}))
+    assert shallow["paths"] == ["manage.py", kept]
+    assert shallow["folded_paths"][0] == {"folder": "app/area0/views/", "files": 500}
+    assert shallow["omitted_paths"] == sum(row["files"] for row in shallow["folded_paths"]) == 2399
+    # Without room even for the kept files, one count per component remains.
+    (least,) = stage.architecture_components(components, rid, _size, 100, keep=frozenset({kept}))
+    assert least["paths"] == [] and least["folded_paths"] == [{"folder": "./", "files": 2401}]
+    assert least["omitted_paths"] == 2401
+
+
 def test_owned_sources_list_each_readable_path_once_under_its_owner():
     components = [
         dict(

@@ -152,6 +152,75 @@ def model_components(components: list[dict]) -> list[dict]:
     ]
 
 
+def architecture_components(components: list[dict], repository_id: str, size, budget: int, keep=frozenset()):
+    """Components as one repository's architecture job sees them, within `budget` bytes of context.
+
+    A path of `repository_id`, which the context names once, is its relative
+    path string; a served slice carries its own hash. While the context still
+    measures more than `budget` (`size(components)`), the largest folders at the
+    deepest level are folded first: their files become one count per folder in
+    `folded_paths`, and `omitted_paths` counts a component's folded files.
+    Paths in `keep`, such as serving-unit entry files, stay listed while any
+    fold fits. The job's source selection and acceptance keep the full rows,
+    so a folded file stays readable by its exact path.
+    """
+
+    def compact(row):
+        if row["repository_id"] == repository_id:
+            return row["path"]
+        return {k: v for k, v in row.items() if k != "sha256"}
+
+    view = [{**component, "paths": [compact(row) for row in component["paths"]]} for component in components]
+    if size(view) <= budget:
+        return view
+
+    def prefix(path, depth):
+        return "/".join(path.split("/")[:depth]) + "/" if depth > 0 else "./"
+
+    def folded(depth, chosen, kept):
+        """Fold each file into its folder `depth + 1` levels down, or `depth` levels down when that is `chosen`."""
+        result = []
+        for component in view:
+            listed, counts = [], {}
+            for path in component["paths"]:
+                levels = path.count("/") if isinstance(path, str) else 0
+                if isinstance(path, str) and path not in kept and levels >= depth and prefix(path, depth) in chosen:
+                    folder = prefix(path, depth)
+                elif isinstance(path, str) and path not in kept and levels >= depth + 1:
+                    folder = prefix(path, depth + 1)
+                else:
+                    listed.append(path)
+                    continue
+                counts[folder] = counts.get(folder, 0) + 1
+            row = {**component, "paths": listed}
+            if counts:
+                row["folded_paths"] = [{"folder": folder, "files": count} for folder, count in sorted(counts.items())]
+                row["omitted_paths"] = sum(counts.values())
+            result.append(row)
+        return result
+
+    deepest = max((path.count("/") for c in view for path in c["paths"] if isinstance(path, str)), default=0)
+    for depth in range(deepest, -1, -1):
+        files: dict[str, int] = {}
+        for path in (p for c in view for p in c["paths"]):
+            if isinstance(path, str) and path not in keep and path.count("/") >= depth:
+                files[prefix(path, depth)] = files.get(prefix(path, depth), 0) + 1
+        # Largest folders first, so the fewest folders lose their file names.
+        order = sorted(files, key=lambda folder: (-files[folder], folder))
+        if size(folded(depth, frozenset(order), keep)) > budget:
+            continue
+        low, high = 1, len(order)
+        while low < high:
+            middle = (low + high) // 2
+            if size(folded(depth, frozenset(order[:middle]), keep)) <= budget:
+                high = middle
+            else:
+                low = middle + 1
+        return folded(depth, frozenset(order[:low]), keep)
+    # Even one count per component is too large with the kept files listed: count those as well.
+    return folded(0, frozenset({"./"}), frozenset())
+
+
 # Group of `owned_sources` for a readable path that no listed component owns.
 OTHER_SOURCES = "other"
 
