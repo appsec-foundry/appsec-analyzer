@@ -95,7 +95,13 @@ class Host:
             allowed = [(p["repository_id"], p["path"]) for c in ctx["components"] for p in c["paths"]]
         else:
             components = ctx.get("components", [ctx.get("component")])
-            allowed = [(p["repository_id"], p["path"]) for c in components if c for p in c.get("paths", [])]
+            # The architecture context names a path of its own repository by its relative path alone.
+            allowed = [
+                (p["repository_id"], p["path"]) if isinstance(p, dict) else (rid, p)
+                for c in components
+                if c
+                for p in c.get("paths", [])
+            ]
             # A survey context names its component's paths only by owner in readable_sources.
             own = (ctx.get("component") or {}).get("id")
             allowed += [
@@ -938,6 +944,105 @@ def test_architecture_keeps_an_outbound_flow_when_finalized_components_share_its
     calls = len(host.calls)
     assert controller._assessment_architecture(scope, jobs, progress=lambda _: None) == architecture
     assert len(host.calls) == calls
+
+
+def _large_service(tmp_path, count, stem):
+    """A repository whose finalized component owns every one of `count` nested runtime modules."""
+    root = tmp_path / "service"
+    checkout(root)
+    for i in range(count):
+        folder = root / "service" / f"domain{i // 400:02d}" / "handlers" / f"group{i // 40:03d}"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{stem}_{i:04d}.py").write_text(f"def handler_{i}(request):\n    return request.args['value']\n")
+    peer = tmp_path / "peer"
+    checkout(peer)
+    return admit([str(root), str(peer)], str(tmp_path / "out"))
+
+
+class _FewReadsHost(Host):
+    """Reads at most `reads` of the listed paths, or the first file the architecture context does not list.
+
+    Discovery reports no interface, so no connection candidate joins the two repositories.
+    """
+
+    def __init__(self, scope, reads=4, unlisted=False):
+        super().__init__(scope)
+        self.reads, self.unlisted, self.requested = reads, unlisted, []
+
+    def invoke(self, role, prompt):
+        reply = super().invoke(role, prompt)
+        if role == "recon_scanner" and reply.payload["action"] == "complete":
+            # No connection candidate: the local architecture job is the only one that sees the large component.
+            reply.payload["artifact"]["interfaces"] = []
+        if reply.payload["action"] != "read":
+            return reply
+        reply.payload["reads"] = reply.payload["reads"][: self.reads]
+        ctx = self.calls[-1][1]
+        if role == "architecture_analyst" and self.unlisted and any("folded_paths" in c for c in ctx["components"]):
+            repository = next(r for r in self.scope.repositories if r.repository_id == ctx["repository_id"])
+            listed = {p for c in ctx["components"] for p in c["paths"]}
+            path = next(p for p in sorted(repository.files) if p.endswith(".py") and p not in listed)
+            self.requested.append(path)
+            reply.payload["reads"] = [dict(repository_id=repository.repository_id, path=path, start_line=1, end_line=2)]
+        return reply
+
+
+def _architecture_run(scope, host):
+    jobs = AssessmentJobs(
+        scope,
+        scope.output / ".assessment/jobs",
+        AssessmentBudget(2, 0.05, 60, 120),
+        host.factory,
+        lambda: False,
+        lambda: None,
+    )
+    architecture = controller._assessment_architecture(scope, jobs, progress=lambda text: None)
+    rid = next(r.repository_id for r in scope.repositories if r.root.name == "service")
+    context = next(
+        ctx
+        for role, ctx in host.calls
+        if role == "architecture_analyst" and "deterministic_inventory" in ctx and ctx["repository_id"] == rid
+    )
+    rows = [row for c in architecture["components"]["components"] if c["repository_ids"] == [rid] for row in c["paths"]]
+    return architecture, context, rows
+
+
+def test_a_large_repository_architecture_context_lists_each_path_once_without_hashes(tmp_path):
+    from runtime.assessment_host import MAX_CONTEXT_BYTES
+
+    scope = _large_service(tmp_path, 2400, "module")
+    host = _FewReadsHost(scope)
+    architecture, context, rows = _architecture_run(scope, host)
+    assert len(rows) > 2400
+    # The full rows, which this job used to receive, alone exceed the packet limit.
+    assert len(json.dumps(rows).encode()) > MAX_CONTEXT_BYTES
+    # The job sees every path by its relative path, with no hash or repeated repository.
+    assert sorted(p for c in context["components"] for p in c["paths"]) == sorted(row["path"] for row in rows)
+    assert not any("folded_paths" in c or "omitted_paths" in c for c in context["components"])
+    assert len(json.dumps(context, ensure_ascii=False).encode()) <= MAX_CONTEXT_BYTES // 2
+    # Acceptance keeps the qualified, hashed inventory.
+    assert all(row["repository_id"] == context["repository_id"] and row["sha256"] for row in rows)
+
+
+def test_architecture_folds_paths_beyond_its_budget_and_still_serves_a_folded_file(tmp_path):
+    from runtime.assessment_host import MAX_CONTEXT_BYTES
+
+    scope = _large_service(tmp_path, 2400, "module_with_a_rather_long_descriptive_name_for_request_handling")
+    host = _FewReadsHost(scope, unlisted=True)
+    architecture, context, rows = _architecture_run(scope, host)
+    assert len(json.dumps(context, ensure_ascii=False).encode()) <= MAX_CONTEXT_BYTES // 2
+    listed = [p for c in context["components"] for p in c["paths"]]
+    folded = [row for c in context["components"] for row in c.get("folded_paths", [])]
+    # Entry and shallow files stay listed; every other file is counted in its folder.
+    assert "app.py" in listed and folded
+    assert sum(c.get("omitted_paths", 0) for c in context["components"]) == len(rows) - len(listed)
+    assert sum(row["files"] for row in folded) == len(rows) - len(listed)
+    unlisted = [r["path"] for r in rows if r["path"] not in listed]
+    assert all(row["files"] == sum(p.startswith(row["folder"]) for p in unlisted) for row in folded)
+    # A folded file stays in the job's source selection: the controller serves it.
+    (requested,) = host.requested
+    assert requested not in listed
+    assert any(path == requested for packet in host.packets for _, path, _, _ in packet)
 
 
 def test_architecture_receives_model_integration_leads_and_reports_unmodelled_ones(tmp_path):

@@ -428,6 +428,24 @@ def test_the_rest_of_a_value_beside_a_known_prefix_is_masked_with_it():
     secrets.require_clean(masked)
 
 
+def test_a_known_value_used_as_a_property_name_does_not_withhold_the_source():
+    from runtime.multi_repo_scope import _masked_source
+
+    # Strapi's auth test: a fixture password that is also a property name. Masking it
+    # left "internals.**** (11 chars)", whose rest "internals" a detector then flagged.
+    text = (
+        "const internals = {\n"
+        "  newPassword: 'Fixture12345',\n"
+        "};\n"
+        "send({ password: 'newPassword', passwordConfirmation: 'newPassword' });\n"
+        "send({ password: internals.newPassword, currentPassword: internals.newPassword });\n"
+    )
+    masked = _masked_source(text)
+    assert "Fixture12345" not in masked and "newPassword" not in masked
+    assert "password: ****," in masked
+    assert _masked_source(masked) == masked
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -436,6 +454,7 @@ def test_the_rest_of_a_value_beside_a_known_prefix_is_masked_with_it():
         'Authorization: Bearer key_<token>\napi_key = "key_..."\n',
         'url = "https://user:changeme@db.example/app"\npassword = "changeme"\n',
         'password = "${DB_PASSWORD}"\ntoken = "xxx"\nsecret = "***"\n',
+        "newPassword: 'Fixture12345'\npassword: internals.newPassword,\n",
     ],
 )
 def test_masking_twice_changes_nothing(text):

@@ -75,22 +75,35 @@ def _mask(raw: str, source: bool) -> str:
     return marker + "\n" * raw.count("\n")
 
 
-def _mask_remainders(text: str, source: bool) -> str:
-    """Mask a detected value that still holds a marker as one value.
+# Characters a loose detector reads as one unquoted value: secret_scan's
+# generic value class without "=", which separates a name from its value.
+_TOKEN_CHAR = r"[A-Za-z0-9_+/.!@#$%?-]"
+_MASK_RUN = re.compile(rf"(?:{_TOKEN_CHAR}*(?:{_MARKERS}))+{_TOKEN_CHAR}*")
 
-    A known value replaced inside a longer value leaves the rest beside its
-    marker: ``"umami_…"`` becomes ``"**** (6 chars)…"``, which a detector reads
-    as a new secret. Masking the whole detected value removes that rest too, so
-    a rest that is itself secret is never kept and a second pass changes
-    nothing. The original length is no longer known, so a source shows ``****``.
-    A rest that still shows after three rounds stays for the checks that
-    withhold the call.
+
+def _mask_remainders(text: str, source: bool) -> str:
+    """Mask a detected value that touches a marker together with the marker.
+
+    A known value replaced inside a longer token leaves the token's rest beside
+    its marker: ``"umami_…"`` becomes ``"**** (6 chars)…"`` and
+    ``internals.newPassword`` becomes ``internals.**** (11 chars)``. A detector
+    reads such a rest as a new secret, whether or not its match reaches into the
+    marker. Each run of token characters and markers that holds a detected value
+    is masked as one, so a rest that is itself secret is never kept and a second
+    pass changes nothing. A rest that still shows after three rounds stays for
+    the checks that withhold the call.
     """
     marker = "****" if source else REDACTED
     for _ in range(3):
-        partial = {value for value in detected_values(text) if _MARKER.search(value) and not _marker(value)}
-        if not partial:
+        found = {value for value in detected_values(text) if not _marker(value)}
+        if not found:
             break
+        runs = [m for m in _MASK_RUN.finditer(text) if any(v in m[0] for v in found)]
+        partial = {value for value in found if _MARKER.search(value)}
+        if not runs and not partial:
+            break
+        for m in reversed(runs):
+            text = text[: m.start()] + marker + "\n" * m[0].count("\n") + text[m.end() :]
         for value in sorted(partial, key=len, reverse=True):
             text = text.replace(value, marker + "\n" * value.count("\n"))
     return text

@@ -15,6 +15,7 @@ from pathlib import Path
 from runtime.multi_repo_scope import (
     MAX_FILE_BYTES,
     MAX_FILES,
+    MAX_READ_BYTES,
     MAX_TOTAL_BYTES,
     GitCommandFailed,
     OversizedBinary,
@@ -24,6 +25,7 @@ from runtime.multi_repo_scope import (
     _omission,
     _read,
     _relative,
+    captured_text,
     sensitive_name,
 )
 
@@ -96,18 +98,21 @@ def _stand_in(target: Path, prefix: bytes) -> None:
         handle.truncate(MAX_FILE_BYTES + 1)
 
 
-def _copy_file(source: Path, relative: str, target: Path) -> int:
-    """Copy one file without following links; an oversized one leaves only a stand-in."""
+def _copy_file(source: Path, relative: str, target: Path) -> tuple[int, int]:
+    """Copy one file without following links; an oversized one leaves only a stand-in.
+
+    Returns the bytes written and the bytes admission will capture of them.
+    """
     try:
         data = _read(source, relative)
     except OversizedBinary:
         _stand_in(target, b"\0")
-        return 0
+        return 0, 0
     except OversizedText:
         _stand_in(target, b" " * 8192)
-        return 0
+        return 0, 0
     target.write_bytes(data)
-    return len(data)
+    return len(data), len(data) if captured_text(data) else 0
 
 
 def copy_to_checkout(source: Path, root: Path) -> None:
@@ -116,7 +121,7 @@ def copy_to_checkout(source: Path, root: Path) -> None:
     root.mkdir(mode=0o700)
     _git(root, "init", "--quiet", "--template=")
     nested: set[tuple[str, ...]] = set()
-    remaining = MAX_TOTAL_BYTES
+    remaining, unwritten = MAX_TOTAL_BYTES, MAX_READ_BYTES
     for name in names:
         parts = _relative(name.rstrip("/"))
         reason = _omission(source, parts, None)
@@ -135,8 +140,10 @@ def copy_to_checkout(source: Path, root: Path) -> None:
         elif sensitive_name(parts[-1]):
             target.touch(mode=0o600)
         else:
-            remaining -= _copy_file(source, "/".join(parts), target)
-            if remaining < 0:
+            written, captured = _copy_file(source, "/".join(parts), target)
+            remaining -= captured
+            unwritten -= written
+            if remaining < 0 or unwritten < 0:
                 raise ScopeError(TOO_LARGE)
     _git(root, "add", "--all", overrides=COMMIT_SETTINGS)
     for parts in sorted(nested):

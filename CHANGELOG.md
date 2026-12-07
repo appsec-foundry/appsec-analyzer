@@ -15,7 +15,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - `assess` no longer stops in the first phases with "Assessment architecture violates repository evidence or ownership rules" when folder or file names contain brackets, such as Next.js routes like `app/api/[id]/route.ts`.
-- `assess` no longer stops before the first phase with "Model input still contained a known or detected secret value" when documentation shows a token placeholder such as `"umami_…"`.
+- `assess` no longer stops before the first phase with "Model input still contained a known or detected secret value" when documentation shows a token placeholder such as `"umami_…"`, or when a test password is also a name in code, such as `internals.newPassword`.
+- `assess` no longer stops in the first phase with "Component refers to uncaptured source" when a password in the repository is also part of its file paths, such as `petclinic` in Spring PetClinic.
+- `assess` no longer stops in the architecture phase with "Assessment packet exceeds its context limit" on large repositories such as Wagtail, BookStack or Saleor.
+- `assess` no longer rejects repositories with many images or fonts, such as WordPress or Ghost, with "Selected sources exceed the aggregate admission limit"; only the source the assessment reads counts toward the limit.
+- `assess` no longer stops in the architecture phase with "needs a unique component owner" because of an identity configuration in a stub or benchmark folder.
+- `assess` in the container image no longer rejects a repository that contains a symbolic link to itself, such as Kubernetes Goat, as one that "points outside the repository".
 - `assess`, `scan-sources`, `audit-requirements`, and `authnz-review` no longer refuse a repository because it contains IDE configuration such as `.devcontainer/devcontainer.json` or `.vscode/tasks.json`. When the repository check still stops a run, it lists each path with its reason and names `--trust-mode trusted` only for commands that offer it.
 
 ## 0.2.0 (2026-12-06)

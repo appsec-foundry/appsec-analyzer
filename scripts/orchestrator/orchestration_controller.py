@@ -1697,47 +1697,63 @@ def _assessment_architecture(scope, jobs, *, progress, depth="standard", constra
         progress(f"Analyzing local architecture: {labels[rid]} ({index + 1}/{len(scope.repositories)})")
         model_leads[rid] = analysis.model_integration_leads(scope, local)
         client_entries = analysis.client_entry_evidence(scope, rid, local, inventories[rid]["serving_units"]["units"])
+        instructions = _assessment_role_instructions(
+            "architecture_analyst",
+            "Describe local and external flows and protected assets for this repository. Components are "
+            "already finalized and cannot be changed. Cross-repository connections have a separate review "
+            "and cannot be added here. Cite retrieved qualified sources for every claim. Use local "
+            "asset-<slug> and ext-<slug> identifiers; the controller namespaces them. Do not infer "
+            "authentication, encryption, deployment activation, trust or identity propagation from names. "
+            "For flow authentication, cite the executable route registration, middleware, or handler that "
+            "supports the claim. Check the numbered source line itself. Comments and blank lines are "
+            "not evidence for authentication. If the code does not establish authentication, omit the claim. "
+            "The reviewed connections are already modelled; do not repeat their calls as external services. "
+            "The deterministic_inventory lists routes, role units and embedded stores, outbound destinations "
+            "and workloads found by static scanning: account for each with a flow, an external entity or an "
+            "asset after reading its cited source, or leave it out when the source does not support it. "
+            "Describe human use of a client with an interaction flow from external, identifying the "
+            "legitimate role in from_entity and the client in to. The client's API requests are separate "
+            "flows from that client component. The controller can add a missing interaction when the "
+            "client entry is evidenced and there is exactly one regular legitimate role. "
+            "Its model_integrations name source lines that use a model SDK or provider client: when the cited "
+            "source calls a model, record the model provider as an external entity with service role "
+            "llm-inference and the call as a flow from that component, citing that call rather than an "
+            "import; a configurable endpoint is still that provider. "
+            "Component paths are relative to this repository. A component too large to list in full names "
+            "its remaining files only as counts per folder in folded_paths; each of them can still be read "
+            "by its exact path, such as a module that a read source imports.",
+        )
+        context = {
+            "repository_id": rid,
+            "label": labels[rid],
+            "source_scope_sha256": components["source_scope_sha256"],
+            "component_inventory_fingerprint": receipt["component_inventory_fingerprint"],
+            "components": local,
+            "interfaces": [i for d in discovery.observations if d["repository_id"] == rid for i in d["interfaces"]],
+            "reviewed_connections": [
+                {k: flow[k] for k in ("from", "to", "label", "protocol", "evidence")} for flow in reviewed
+            ],
+            "deterministic_inventory": {
+                **{key: inventories[rid][key] for key in ("route_projection", "role_units", "egress", "topology")},
+                "model_integrations": model_leads[rid],
+            },
+        }
+        # Every runtime file belongs to a component, so a large repository's path list alone can exceed
+        # the packet. Half the limit stays for source reads and corrections, as for boundary batches.
+        keep = {f for unit in inventories[rid]["serving_units"]["units"] for f in unit["entry_files"]}
+        keep.update(r.get("handler_file") for r in context["deterministic_inventory"]["route_projection"]["routes"])
+        context["components"] = analysis.architecture_components(
+            local,
+            rid,
+            lambda view: len(json.dumps({**context, "components": view}, ensure_ascii=False).encode()),
+            jobs.context_limit(instructions, schema) // 2,
+            keep=frozenset(keep),
+        )
         artifact = jobs.execute(
             role="architecture_analyst",
             selector="local-architecture:" + rid,
-            instructions=_assessment_role_instructions(
-                "architecture_analyst",
-                "Describe local and external flows and protected assets for this repository. Components are "
-                "already finalized and cannot be changed. Cross-repository connections have a separate review "
-                "and cannot be added here. Cite retrieved qualified sources for every claim. Use local "
-                "asset-<slug> and ext-<slug> identifiers; the controller namespaces them. Do not infer "
-                "authentication, encryption, deployment activation, trust or identity propagation from names. "
-                "For flow authentication, cite the executable route registration, middleware, or handler that "
-                "supports the claim. Check the numbered source line itself. Comments and blank lines are "
-                "not evidence for authentication. If the code does not establish authentication, omit the claim. "
-                "The reviewed connections are already modelled; do not repeat their calls as external services. "
-                "The deterministic_inventory lists routes, role units and embedded stores, outbound destinations "
-                "and workloads found by static scanning: account for each with a flow, an external entity or an "
-                "asset after reading its cited source, or leave it out when the source does not support it. "
-                "Describe human use of a client with an interaction flow from external, identifying the "
-                "legitimate role in from_entity and the client in to. The client's API requests are separate "
-                "flows from that client component. The controller can add a missing interaction when the "
-                "client entry is evidenced and there is exactly one regular legitimate role. "
-                "Its model_integrations name source lines that use a model SDK or provider client: when the cited "
-                "source calls a model, record the model provider as an external entity with service role "
-                "llm-inference and the call as a flow from that component, citing that call rather than an "
-                "import; a configurable endpoint is still that provider.",
-            ),
-            context={
-                "repository_id": rid,
-                "label": labels[rid],
-                "source_scope_sha256": components["source_scope_sha256"],
-                "component_inventory_fingerprint": receipt["component_inventory_fingerprint"],
-                "components": local,
-                "interfaces": [i for d in discovery.observations if d["repository_id"] == rid for i in d["interfaces"]],
-                "reviewed_connections": [
-                    {k: flow[k] for k in ("from", "to", "label", "protocol", "evidence")} for flow in reviewed
-                ],
-                "deterministic_inventory": {
-                    **{key: inventories[rid][key] for key in ("route_projection", "role_units", "egress", "topology")},
-                    "model_integrations": model_leads[rid],
-                },
-            },
+            instructions=instructions,
+            context=context,
             schema=schema,
             allowed_sources=analysis.source_selection(local),
             validate=lambda artifact, ranges: analysis.validate_local_architecture(

@@ -115,6 +115,16 @@ def is_safe_to_read(path: Path, repo_root: Path) -> bool:
         return False
 
 
+def _link_target(link: Path) -> Path:
+    """Where ``link`` leads, resolved as far as possible.
+
+    ``os.path.realpath`` does not raise on a symlink loop, unlike ``Path.resolve``
+    before Python 3.13. A loop inside the repository, such as a link to itself,
+    reaches no file; it is not a link that leaves the repository.
+    """
+    return Path(os.path.realpath(link))
+
+
 def iter_escaping_symlinks(
     repo_root: Path,
     *,
@@ -135,7 +145,7 @@ def iter_escaping_symlinks(
         for name in list(dirnames):
             p = Path(dirpath) / name
             if p.is_symlink():
-                target = p.resolve(strict=False)
+                target = _link_target(p)
                 try:
                     target.relative_to(root_resolved)
                 except ValueError:
@@ -145,8 +155,8 @@ def iter_escaping_symlinks(
             p = Path(dirpath) / name
             if p.is_symlink():
                 try:
-                    target = p.resolve(strict=False)
-                except (OSError, RuntimeError):
+                    target = _link_target(p)
+                except OSError:
                     yield EscapingSymlink(p, Path(os.readlink(p)), "broken")
                     continue
                 try:
