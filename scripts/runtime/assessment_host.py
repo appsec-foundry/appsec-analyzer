@@ -1275,10 +1275,19 @@ def run_exchange(
                     "instruction": "Return a complete result from the supplied source_slices.",
                 }
             )
+    # The calls ran out. After a rejection the cause is the rejection, not reading:
+    # the old wording named only the source-read limit, which hid that the drafts
+    # were rejected and that correction calls had used up the rest.
+    used = f"{read_rounds} source-read round(s)" + (
+        f" and {extra} quotation or citation correction call(s)" if extra else ""
+    )
     raise ModelAnswerFailure(
-        "Assessment source-read exchange limit reached without the required complete draft; "
-        f"{read_rounds} source-read round(s), {corrections} rejected result(s); "
-        "check the private diagnostics for rejection details",
+        (
+            f"The job's {MAX_EXCHANGES} model calls ran out after {corrections} rejected result(s), "
+            f"with {used}; the attempts name each rejection"
+            if corrections
+            else f"The job's {MAX_EXCHANGES} model calls ran out before a complete draft, with {used}"
+        ),
         attempts=corrections or None,
         calls_used=min(number + extra, MAX_EXCHANGES),
         read_rounds=read_rounds,
