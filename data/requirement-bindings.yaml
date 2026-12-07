@@ -2875,6 +2875,8 @@ requirements:
       - tests/test_model_secrets.py::test_a_short_repository_password_that_names_analyzer_vocabulary_does_not_withhold_the_call
       - tests/test_model_secrets.py::test_long_learned_values_and_credentials_still_withhold_analyzer_text
       - tests/test_model_secrets.py::test_a_short_value_copied_into_framed_data_is_still_withheld
+      - tests/test_model_secrets.py::test_the_rest_of_a_value_beside_a_known_prefix_is_masked_with_it
+      - tests/test_model_secrets.py::test_masking_twice_changes_nothing
       - tests/test_provider_backends.py::test_routed_model_requests_mask_credentials_in_the_final_wire_body
       - tests/test_api_hosts.py::test_generation_handoff_keeps_credentials_out_of_the_wire_body
       - tests/test_analyst_controller.py::test_explore_and_resumed_answers_share_the_source_secret_check

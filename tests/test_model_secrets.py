@@ -408,3 +408,40 @@ def test_a_masked_source_whose_check_fails_is_withheld(monkeypatch):
     monkeypatch.setattr(ModelSecrets, "require_clean", refuse)
     with pytest.raises(ModelSecretError):
         _masked_source('password = "fixture-value-0123"\n')
+
+
+def test_a_documented_placeholder_after_a_known_prefix_does_not_withhold_the_source():
+    from runtime.multi_repo_scope import _masked_source
+
+    # The header teaches the prefix "umami_" as a value; the quoted placeholder holds it with a rest.
+    text = 'Authorization: Bearer umami_<your-api-key>\n"UMAMI_API_TOKEN": "umami_…"\n'
+    masked = _masked_source(text)
+    assert masked == 'Authorization: Bearer **** (6 chars)<your-api-key>\n"UMAMI_API_TOKEN": "****"\n'
+    assert _masked_source(masked) == masked
+
+
+def test_the_rest_of_a_value_beside_a_known_prefix_is_masked_with_it():
+    secrets = ModelSecrets()
+    text = 'Authorization: Bearer umami_<k>\n"token": "umami_Fixture0Rest9xyz"\n'
+    masked = secrets.protect(text)
+    assert "Fixture0Rest9xyz" not in masked and '"token": "[REDACTED]"' in masked
+    secrets.require_clean(masked)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'Authorization: Bearer umami_<your-api-key>\n"UMAMI_API_TOKEN": "umami_…"\n',
+        'Authorization: Bearer abc\n"token": "abc-x"\n',
+        'Authorization: Bearer key_<token>\napi_key = "key_..."\n',
+        'url = "https://user:changeme@db.example/app"\npassword = "changeme"\n',
+        'password = "${DB_PASSWORD}"\ntoken = "xxx"\nsecret = "***"\n',
+    ],
+)
+def test_masking_twice_changes_nothing(text):
+    secrets = ModelSecrets()
+    once = secrets.protect(text)
+    assert secrets.protect(once) == once
+    secrets.require_clean(once)
+    fresh = ModelSecrets()
+    assert fresh.protect(once) == once
