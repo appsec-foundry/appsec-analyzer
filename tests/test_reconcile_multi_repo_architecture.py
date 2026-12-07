@@ -420,3 +420,40 @@ def test_a_listener_without_a_route_joins_only_a_catch_all_forwarder(tmp_path, s
     assert bool(result["candidates"]) == joined
     if not joined:
         assert "no-matching-peer" in {r["reason"] for r in result["unresolved"]}
+
+
+def test_a_quote_copied_with_a_value_masked_from_another_file_matches(tmp_path):
+    """The prompt masks a value learned anywhere in the scope; the stored line keeps it in clear text."""
+    rid = "repo-0000000000000001"
+    line = "fetch(`${base}/v1/Zq9xLm4Tp7Rv2Wn8/records`)"
+    files = {"client.ts": (line + "\n").encode(), "settings.env": b'API_KEY="Zq9xLm4Tp7Rv2Wn8"\n'}
+    scope = AssessmentScope((RepositoryView(rid, tmp_path / "one", "a" * 40, "b" * 64, files),), tmp_path / "out")
+    assert scope.read(rid, "client.ts", 1, 1)["lines"][0] == line
+    shown = scope.model_secrets.text(line)
+    assert "Zq9xLm4Tp7Rv2Wn8" not in shown
+
+    def discovery(quote):
+        return {
+            "schema_version": 1,
+            "repository_id": rid,
+            "components": [
+                {"id": "web", "name": "web", "description": "Web", "tier": "application", "paths": ["client.ts"]}
+            ],
+            "interfaces": [
+                {
+                    "id": "records",
+                    "component_id": "web",
+                    "role": "request",
+                    "protocol": "HTTP",
+                    "address": None,
+                    "deployment": None,
+                    "operation": None,
+                    "evidence": [{"file": "client.ts", "line": 1, "quote": quote}],
+                }
+            ],
+        }
+
+    architecture.validate_discovery(scope, rid, discovery(shown))
+    architecture.validate_discovery(scope, rid, discovery(line))
+    with pytest.raises(architecture.QuotationRejection):
+        architecture.validate_discovery(scope, rid, discovery(line.replace("records", "[REDACTED]")))

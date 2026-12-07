@@ -17,7 +17,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from runtime.analyst_host import HostCancelled, HostTimeout, Transport, TransportError
-from runtime.model_secrets import ModelSecretError, ModelSecrets
+from runtime.model_secrets import ModelSecretError, ModelSecrets, quoted_from
 from runtime.multi_repo_scope import AssessmentScope, ScopeError, _relative
 
 MAX_EXCHANGES = 6
@@ -696,7 +696,7 @@ def _correct_quotations(
         if not window["start_line"] <= line <= window["end_line"]:
             return None, usd, True
         text = window["lines"][line - window["start_line"]].split(": ", 1)[1]
-        if answer["quote"] not in text:
+        if not quoted_from(answer["quote"], text, secrets):
             return None, usd, True
         row = patched
         for key in slots[answer["citation_id"]]:

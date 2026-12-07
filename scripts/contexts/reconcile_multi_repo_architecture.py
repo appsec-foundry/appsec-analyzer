@@ -17,6 +17,7 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 from runtime.assessment_host import Rejection
+from runtime.model_secrets import quoted_from
 from runtime.multi_repo_scope import AssessmentScope, ScopeError
 
 SCHEMA = Path(__file__).resolve().parents[2] / "schemas" / "multi-repo-discovery.schema.json"
@@ -81,7 +82,7 @@ def validate_discovery(scope: AssessmentScope, expected_repository: str, documen
                 piece = scope.read(expected_repository, reference["file"], reference["line"], reference["line"])
             except ScopeError:
                 raise ArchitectureError("Interface cites uncaptured source") from None
-            if reference["quote"] not in piece["lines"][0]:
+            if not quoted_from(reference["quote"], piece["lines"][0], getattr(scope, "model_secrets", None)):
                 mismatched_quotes.append(f"interfaces/{index}/evidence/{evidence_index}/quote")
                 quotation_corrections.append(
                     {

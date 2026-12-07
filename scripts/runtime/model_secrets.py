@@ -222,6 +222,25 @@ def _detections(text: str):
             yield from (match[0] for match in _PROVIDER_PATTERN.finditer(item))
 
 
+def quoted_from(quote: str, line: str, secrets: ModelSecrets | None) -> bool:
+    """Whether `quote` is an exact part of a source line as stored or as the model was shown it.
+
+    Stored source is masked file by file; a prompt also masks every value learned
+    anywhere in the scope. A quotation copied from the prompt then holds
+    ``[REDACTED]`` where the stored line still has the word, so a check against
+    the stored line alone rejected a faithful quote. Both views are exact: a
+    marker matches only where masking put it.
+    """
+    if quote in line:
+        return True
+    if secrets is None:
+        return False
+    try:
+        return quote in secrets.text(line)
+    except ModelSecretError:
+        return False
+
+
 class ModelSecrets:
     """An in-memory set for one source snapshot or request. Never serialize it."""
 

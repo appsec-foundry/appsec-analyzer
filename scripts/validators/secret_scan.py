@@ -523,6 +523,23 @@ def _is_camel_case_call(text: str, m: re.Match[str]) -> bool:
     return (text[start - 1].islower() or text[start - 1].isdigit()) and text[m.end("val") : m.end("val") + 1] == "("
 
 
+# A function or method name: letters, ``_`` and ``$``, dotted for a member call.
+# A digit keeps a value flagged, as for code references: ``hunter22(`` may be a password.
+_CALLED_NAME_RE = re.compile(r"[A-Za-z_$]+(?:\.[A-Za-z_$]+)*")
+
+
+def _is_function_call(text: str, m: re.Match[str]) -> bool:
+    """An unquoted value that is the name of a called function, as in ``token = authenticate("user")``.
+
+    The value names the function whose result is assigned, not a literal; the
+    regex stops at the ``(``. Learned as a secret, such a common word was masked
+    in every other file of the repository, as in ``api/authenticate``.
+    """
+    if m.group("q") or text[m.end("val") : m.end("val") + 1] != "(":
+        return False
+    return _is_camel_case_call(text, m) or bool(_CALLED_NAME_RE.fullmatch(m.group("val")))
+
+
 def _value_is_masked(value: str) -> bool:
     return any(marker in value for marker in _MASKING_MARKERS)
 
@@ -595,8 +612,9 @@ def scan_text(text: str) -> list[SecretHit]:
                 # SEC-USER-AUTH:) — an ID label, not a credential assignment.
                 if "op" in groups and _is_identifier_suffix_keyword(text, m.start(), m.start("op")):
                     continue
-                # A camelCase name assigned a call (``verifyToken = promisify(…)``).
-                if "kw" in groups and _is_camel_case_call(text, m):
+                # A name assigned a call (``verifyToken = promisify(…)``,
+                # ``token = authenticate("user")``).
+                if "kw" in groups and _is_function_call(text, m):
                     continue
                 # Keyword-echo placeholder (``password=password``) — a doc
                 # sample, not a reusable secret. Skipping it keeps the exact-value
@@ -685,8 +703,8 @@ def mask_text(text: str) -> tuple[str, list[str]]:
                 # corrupts a requirements row like "SEC-USER-AUTH: Authenticate…".
                 if "op" in groups and _is_identifier_suffix_keyword(text, m.start(), m.start("op")):
                     return m.group(0)
-                # Mirror the detector's guard for a camelCase name assigned a call.
-                if "kw" in groups and _is_camel_case_call(text, m):
+                # Mirror the detector's guard for a name assigned a call.
+                if "kw" in groups and _is_function_call(text, m):
                     return m.group(0)
                 # Mirror the detector's keyword-echo guard so masking never
                 # corrupts a doc example like "password=password".

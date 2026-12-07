@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- `assess` no longer rejects a quotation that copies the source exactly as the model was shown it. A word such as `authenticate` in `token = authenticate("…")` was taken for a credential and masked in every file, so a faithful quote of `api/authenticate` no longer matched the stored source and the run stopped with an exchange-limit error (seen on jhipster-sample-app). A called function is no longer taken for a credential, and quotations, proposed fix lines and analyst excerpts are compared with the source as stored and as shown.
 - `assess` no longer hangs in the first phase on large monorepos such as Strapi or Ghost. Such runs ended after about 17 minutes with exit code 139 and no message; a step that records no progress for 15 minutes now only notes where it was, and the run goes on.
 - `assess` no longer stops in the first phases with "Assessment architecture violates repository evidence or ownership rules" when folder or file names contain brackets, such as Next.js routes like `app/api/[id]/route.ts`.
 - `assess` no longer stops before the first phase with "Model input still contained a known or detected secret value" when documentation shows a token placeholder such as `"umami_…"`, or when a test password is also a name in code, such as `internals.newPassword`.

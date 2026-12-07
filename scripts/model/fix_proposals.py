@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import re
 
+from runtime.model_secrets import ModelSecretError, quoted_from
+
 # Findings one job proposes changes for; the reply schema allows no more.
 FINDINGS_PER_JOB = 6
 # Locations of one finding a job sees and may change (the card shows up to three excerpts).
@@ -123,8 +125,23 @@ def _source(scope, cache: dict, repository_id: str, path: str) -> list[str] | No
     return cache[key]
 
 
-def _same(proposed: str, actual: str) -> bool:
-    return proposed.rstrip() == actual.rstrip()
+def _shown(scope, line: str) -> str | None:
+    """The line as a job's prompt showed it: masked with every value learned in the scope; None if unmaskable."""
+    secrets = getattr(scope, "model_secrets", None)
+    if secrets is None:
+        return None
+    try:
+        return secrets.text(line)
+    except ModelSecretError:
+        return None
+
+
+def _same(scope, proposed: str, actual: str) -> bool:
+    """Whether a proposed line copies the source line as stored or as the prompt showed it."""
+    if proposed.rstrip() == actual.rstrip():
+        return True
+    shown = _shown(scope, actual)
+    return shown is not None and proposed.rstrip() == shown.rstrip()
 
 
 def _place_errors(scope, cache, row: dict, allowed, what: str) -> list[str]:
@@ -145,7 +162,7 @@ def _named_errors(scope, cache, row: dict, allowed, what: str) -> list[str]:
         return errors
     names = _IDENTIFIER.findall(row["name"])
     text = _source(scope, cache, row["repository_id"], row["file"])[row["line"] - 1]
-    if not names or names[-1] not in text:
+    if not names or not quoted_from(names[-1], text, getattr(scope, "model_secrets", None)):
         return [f"{what} {row['name']!r} is not written at {row['file']}:{row['line']}; cite the line that defines it"]
     return []
 
@@ -166,7 +183,7 @@ def _change_errors(scope, cache, finding: dict, change: dict, allowed) -> list[s
         if number > len(lines):
             errors.append(f"change at {where}: line {number} does not exist")
             break
-        if not _same(row["text"], lines[number - 1]):
+        if not _same(scope, row["text"], lines[number - 1]):
             errors.append(
                 f"change at {where}: the {row['op']} line {number} differs from the source line; copy removed, "
                 "vulnerable and context lines exactly from the served source"

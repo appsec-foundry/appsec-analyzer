@@ -26,6 +26,8 @@ from difflib import SequenceMatcher
 from functools import cache
 from pathlib import Path
 
+from runtime.model_secrets import ModelSecretError
+
 SCHEMA_DIR = Path(__file__).resolve().parents[2] / "schemas"
 SCHEMAS = {
     "request": "analyst-request.schema.json",
@@ -237,7 +239,8 @@ def _normalize(text: str) -> str:
     return " ".join(text.split())
 
 
-def _location_errors(location: dict, admitted: dict, source_dir: Path, label: str) -> list[str]:
+def _location_errors(location: dict, admitted: dict, source_dir: Path, label: str, secrets=None) -> list[str]:
+    """Errors of a cited place; the excerpt must stand at its lines as stored or as the prompt masked them."""
     key = (location["side"], location["path"])
     if key not in admitted:
         return [f"{label}: cites a file that is not admitted on the {location['side']} side"]
@@ -253,10 +256,33 @@ def _location_errors(location: dict, admitted: dict, source_dir: Path, label: st
         return [f"{label}: admitted source is unavailable"]
     if location["line_end"] > len(lines):
         return [f"{label}: line range exceeds the file"]
-    cited = _normalize("\n".join(lines[location["line_start"] - 1 : location["line_end"]]))
-    if not _normalize(location["excerpt"]) or _normalize(location["excerpt"]) not in cited:
+    cited = "\n".join(lines[location["line_start"] - 1 : location["line_end"]])
+    excerpt = _normalize(location["excerpt"])
+    if not excerpt or (excerpt not in _normalize(cited) and not _shown_in(excerpt, cited, secrets)):
         return [f"{label}: excerpt does not occur at the cited lines"]
     return []
+
+
+def _shown_in(excerpt: str, cited: str, secrets) -> bool:
+    """Whether a normalized excerpt occurs in the cited lines as the prompt showed them, masked with every learned value."""
+    if secrets is None:
+        return False
+    try:
+        return excerpt in _normalize(secrets.text(cited))
+    except ModelSecretError:
+        return False
+
+
+def _same_as_shown(excerpt: str, delivered: str, secrets) -> bool:
+    """Whether an excerpt equals the delivered lines as stored or as the prompt masked them."""
+    if excerpt == delivered:
+        return True
+    if secrets is None:
+        return False
+    try:
+        return excerpt == secrets.text(delivered)
+    except ModelSecretError:
+        return False
 
 
 def _is_changed_code(location: dict, admitted: dict, source_dir: Path) -> bool:
@@ -330,8 +356,13 @@ def _step_errors(assessment: dict, hypothesis: str, label: str) -> list[str]:
     return errors
 
 
-def validate_response(response: object, request: dict, snapshot: dict, context: dict, source_dir: Path) -> list[str]:
-    """Validate one untrusted model response against what the job delivered."""
+def validate_response(
+    response: object, request: dict, snapshot: dict, context: dict, source_dir: Path, secrets=None
+) -> list[str]:
+    """Validate one untrusted model response against what the job delivered.
+
+    `secrets` masked the prompt; an excerpt may copy a source line as the prompt showed it.
+    """
     errors = schema_errors("response", response)
     if errors:
         return errors
@@ -346,7 +377,9 @@ def validate_response(response: object, request: dict, snapshot: dict, context: 
             continue
         lines = document["text"].splitlines()
         start, end = ref["line_start"], ref["line_end"]
-        if not 1 <= start <= end <= len(lines) or ref["excerpt"] != "\n".join(lines[start - 1 : end]):
+        if not 1 <= start <= end <= len(lines) or not _same_as_shown(
+            ref["excerpt"], "\n".join(lines[start - 1 : end]), secrets
+        ):
             errors.append("response: document reference must exactly match its delivered lines")
     requirement_ids = {r["id"] for r in context["requirements"]}
     criteria = {c["ref"] for c in context["criteria"]}
@@ -361,14 +394,14 @@ def validate_response(response: object, request: dict, snapshot: dict, context: 
         if assessment["status"] != "unresolved" and not assessment["evidence"]:
             errors.append("response: a hypothesis conclusion requires source evidence")
         for i, location in enumerate(assessment["evidence"]):
-            errors += _location_errors(location, admitted, source_dir, f"response: hypothesis_assessment/{i}")
+            errors += _location_errors(location, admitted, source_dir, f"response: hypothesis_assessment/{i}", secrets)
         if assessment["status"] == "not_confirmed" and response["findings"]:
             errors.append("response: a not-confirmed hypothesis cannot carry findings")
         errors += _step_errors(assessment, request.get("hypothesis") or "", "response")
         for step in assessment.get("steps") or []:
             for i, location in enumerate(step["evidence"]):
                 errors += _location_errors(
-                    location, admitted, source_dir, f"response: hypothesis_assessment/step {step['step']}/{i}"
+                    location, admitted, source_dir, f"response: hypothesis_assessment/step {step['step']}/{i}", secrets
                 )
 
     if design and response["findings"]:
@@ -378,7 +411,7 @@ def validate_response(response: object, request: dict, snapshot: dict, context: 
     for i, finding in enumerate(response["findings"]):
         label = f"response: findings/{i}"
         for j, location in enumerate(finding["evidence"] + finding["comparison"]):
-            errors += _location_errors(location, admitted, source_dir, f"{label}/location {j}")
+            errors += _location_errors(location, admitted, source_dir, f"{label}/location {j}", secrets)
         if hypothesis:
             if finding["change_relationship"] != "unknown" or finding["comparison"]:
                 errors.append(f"{label}: a hypothesis check makes no change attribution")
@@ -390,11 +423,11 @@ def validate_response(response: object, request: dict, snapshot: dict, context: 
         if assumption["status"] in ("supported", "contradicted") and ((design and not explore) or not evidence):
             errors.append(f"{label}: '{assumption['status']}' needs evidence from a reviewed change")
         for j, location in enumerate(evidence):
-            errors += _location_errors(location, admitted, source_dir, f"{label}/location {j}")
+            errors += _location_errors(location, admitted, source_dir, f"{label}/location {j}", secrets)
     for i, observation in enumerate(response["requirement_observations"]):
         for j, location in enumerate(observation.get("evidence", [])):
             errors += _location_errors(
-                location, admitted, source_dir, f"response: requirement_observations/{i}/location {j}"
+                location, admitted, source_dir, f"response: requirement_observations/{i}/location {j}", secrets
             )
     recommendations = response.get("recommendations", [])
     threat_ids = {t["id"] for t in (context.get("threat_model") or {}).get("threats", [])}
