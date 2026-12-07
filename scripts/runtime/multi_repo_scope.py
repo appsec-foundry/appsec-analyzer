@@ -39,7 +39,11 @@ SCHEMA = Path(__file__).resolve().parents[2] / "schemas" / "multi-repo-scope.sch
 MAX_REPOSITORIES = 16
 MAX_FILES = 20_000
 MAX_FILE_BYTES = 1_048_576
+# Captured source of all repositories together. Binary and other undecodable
+# files stay out of the capture and do not count here.
 MAX_TOTAL_BYTES = 67_108_864
+# Everything admission reads from one repository, binary files included.
+MAX_READ_BYTES = 4 * MAX_TOTAL_BYTES
 MAX_GIT_BYTES = 4_194_304
 GIT_TIMEOUT = 30
 # MR-6: the one output location a sole repository may hold, as in a single scan.
@@ -256,6 +260,15 @@ class UnreadableSource(ScopeError):
     """A file the process may not read; it is excluded and named, not skipped silently."""
 
 
+def captured_text(data: bytes) -> bool:
+    """Whether admission captures ``data``: UTF-8 without NUL bytes."""
+    try:
+        data.decode("utf-8")
+    except UnicodeError:
+        return False
+    return b"\0" not in data
+
+
 def _undecodable_reason(data: bytes) -> str:
     """Why bytes that are not UTF-8 stay out: other text is a coverage gap, binary data is not source."""
     if data.startswith(_WIDE_TEXT_MARKS) or not _CONTROL_BYTES.search(data):
@@ -452,6 +465,7 @@ def _capture(root: Path, repository_id: str, remaining: int, output: PurePosixPa
     dirty = any(path not in artifacts and path not in empty for path in _status_paths(status))
     files: dict[str, bytes] = {}
     exclusions: list[dict[str, str]] = []
+    unread = MAX_READ_BYTES
     for listed in paths:
         path = listed[:-1] if listed.endswith("/") else listed
         parts = _relative(path)
@@ -481,9 +495,9 @@ def _capture(root: Path, repository_id: str, remaining: int, output: PurePosixPa
         except UnreadableSource:
             exclusions.append({"path": path, "reason": "unreadable"})
             continue
-        remaining -= len(data)
-        if remaining < 0:
-            raise ScopeError("Selected sources exceed the aggregate admission limit")
+        unread -= len(data)
+        if unread < 0:
+            raise ScopeError("Selected sources exceed the admission read limit")
         try:
             data.decode("utf-8")
         except UnicodeError:
@@ -492,6 +506,11 @@ def _capture(root: Path, repository_id: str, remaining: int, output: PurePosixPa
         if b"\0" in data:
             exclusions.append({"path": path, "reason": "binary"})
             continue
+        # Only captured source counts, as in admit(): an image or font that stays
+        # out must not use up the limit for the source the assessment reads.
+        remaining -= len(data)
+        if remaining < 0:
+            raise ScopeError("Selected sources exceed the aggregate admission limit")
         files[path] = data
     state = {
         "head": head,

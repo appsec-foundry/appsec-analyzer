@@ -266,6 +266,23 @@ def test_aggregate_limit_stops_the_copy_and_leaves_nothing(source, output, priva
     assert not list(private_area.rglob("app.py"))
 
 
+def test_binary_files_stay_out_of_the_aggregate_limit(source, output, private_area, monkeypatch):
+    (source / "logo.png").write_bytes(b"\x89PNG\0" * 100)
+    text = sum(len(path.read_bytes()) for path in source.rglob("*") if path.suffix in (".py", ".md"))
+    monkeypatch.setattr("runtime.plain_directory.MAX_TOTAL_BYTES", text)
+    monkeypatch.setattr("runtime.multi_repo_scope.MAX_TOTAL_BYTES", text)
+    scope, _root = capture(source, output)
+    reasons = {entry["path"]: entry["reason"] for entry in scope.inventory()["repositories"][0]["exclusions"]}
+    assert reasons == {"logo.png": "binary"}
+
+
+def test_the_read_limit_stops_a_copy_of_binary_files(source, output, private_area, monkeypatch):
+    (source / "logo.png").write_bytes(b"\x89PNG\0" * 100)
+    monkeypatch.setattr("runtime.plain_directory.MAX_READ_BYTES", 500)
+    with pytest.raises(remote.RemoteError, match="add a .gitignore"):
+        capture(source, output)
+
+
 def test_file_limit_stops_the_copy(source, output, monkeypatch):
     monkeypatch.setattr("runtime.plain_directory.MAX_FILES", 1)
     with pytest.raises(remote.RemoteError, match="add a .gitignore"):
