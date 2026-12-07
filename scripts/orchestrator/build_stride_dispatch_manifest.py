@@ -1643,24 +1643,14 @@ def _covers_embedded_store(component: dict, candidate: dict) -> bool:
 
 
 def _path_owns(paths: list, fpath: str) -> bool:
-    """Match canonical repository paths using the inventory's segment-aware globs."""
-    from model.reclassify_components import _glob_to_regex
+    """Match canonical repository paths using the inventory's segment-aware globs.
 
-    if not isinstance(fpath, str) or not fpath or "\\" in fpath or fpath.startswith("/"):
-        return False
-    if any(part in {"", ".", ".."} for part in fpath.split("/")) or ":" in fpath:
-        return False
-    for path in paths or []:
-        if not isinstance(path, str) or "\\" in path or path.startswith("/") or ":" in path:
-            continue
-        pattern = path.rstrip("/")
-        if not pattern or any(part in {"", ".", ".."} for part in pattern.split("/")):
-            continue
-        if _glob_to_regex(pattern).fullmatch(fpath):
-            return True
-        if not any(token in pattern for token in "*?") and fpath.startswith(pattern + "/"):
-            return True
-    return False
+    For many checks against the same paths, build one `shared._repo_glob.PathIndex`
+    and ask it instead: this call prepares the paths anew each time.
+    """
+    from shared._repo_glob import PathIndex
+
+    return PathIndex(paths).owns(fpath)
 
 
 def _seed_business_context(components: list, analyst_context: dict) -> list:

@@ -14,7 +14,7 @@ import pytest
 from analyzers.discover_identity_providers import _owner
 from contexts.build_trust_boundary_assessment_input import _in_paths
 from orchestrator.build_stride_dispatch_manifest import _glob_files, _owns_file
-from shared._repo_glob import is_pattern, literal_prefix, owns, stdlib_pattern
+from shared._repo_glob import PathIndex, glob_matcher, glob_to_regex, is_pattern, literal_prefix, owns, stdlib_pattern
 from validators.validate_evidence_lines import _resolve_evidence_file
 from validators.validate_fragment import _component_claims, _repository_pattern_matches
 
@@ -98,3 +98,113 @@ def test_identity_integration_goes_to_the_component_that_lists_its_bracketed_fol
 def test_evidence_basename_fallback_finds_a_bracketed_file(tmp_path):
     root = _repo(tmp_path, "pages/products/[id].vue", "pages/products/i.vue")
     assert _resolve_evidence_file(root, "[id].vue") == root / "pages/products/[id].vue"
+
+
+def _scan_owns(paths, file):
+    """Ownership as `_path_owns` decided it by scanning every path, before `PathIndex`."""
+    if not isinstance(file, str) or not file or "\\" in file or file.startswith("/"):
+        return False
+    if any(part in {"", ".", ".."} for part in file.split("/")) or ":" in file:
+        return False
+    for path in paths or []:
+        if not isinstance(path, str) or "\\" in path or path.startswith("/") or ":" in path:
+            continue
+        pattern = path.rstrip("/")
+        if not pattern or any(part in {"", ".", ".."} for part in pattern.split("/")):
+            continue
+        if glob_to_regex(pattern).fullmatch(file):
+            return True
+        if not is_pattern(pattern) and file.startswith(pattern + "/"):
+            return True
+    return False
+
+
+INDEX_PATHS = [
+    ROUTE,
+    "app/(shop)",
+    "app/(shop)/",
+    "src/routes/[[lang]]/+page.svelte",
+    "lib/a.b+c$.ts",
+    "pkg",
+    "pkg/sub/",
+    "tools/**",
+    "**/*.spec.ts",
+    "web/*/index.ts",
+    "web/?.js",
+    "docs/**/",
+    "a/**/b.ts",
+    "/abs/path.ts",
+    "C:/win.ts",
+    "back\\slash.ts",
+    "x/../y.ts",
+    "./rel.ts",
+    "dup//slash.ts",
+    "",
+    "/",
+    7,
+    None,
+]
+INDEX_FILES = [
+    ROUTE,
+    SIBLING,
+    "app/(shop)/cart/page.tsx",
+    "app/(shop)",
+    "app/(shopping)/x.ts",
+    "lib/a.b+c$.ts",
+    "lib/aXb+c$.ts",
+    "pkg",
+    "pkg/x.ts",
+    "pkg/sub/deep/y.ts",
+    "pkgs/x.ts",
+    "tools/a/b/c.sh",
+    "tools",
+    "src/a.spec.ts",
+    "a.spec.ts",
+    "web/app/index.ts",
+    "web/app/x/index.ts",
+    "web/a.js",
+    "web/ab.js",
+    "docs/x.md",
+    "a/b.ts",
+    "a/q/r/b.ts",
+    "abs/path.ts",
+    "/abs/path.ts",
+    "x/../y.ts",
+    "rel.ts",
+    "dup//slash.ts",
+    "",
+    "pkg/",
+    3,
+]
+
+
+@pytest.mark.parametrize("file", INDEX_FILES)
+def test_an_index_owns_exactly_what_a_scan_of_every_path_owns(file):
+    assert PathIndex(INDEX_PATHS).owns(file) == _scan_owns(INDEX_PATHS, file)
+    for path in INDEX_PATHS:
+        assert PathIndex([path]).owns(file) == _scan_owns([path], file), path
+
+
+def test_an_index_learns_added_paths_and_keeps_every_given_path():
+    index = PathIndex(["pkg/a.ts"])
+    assert not index.owns("lib/b.ts")
+    index.add("lib")
+    index.add("/abs.ts")
+    assert index.owns("lib/b.ts")
+    assert index.listed == {"pkg/a.ts", "lib", "/abs.ts"}
+    assert not index.owns("abs.ts")
+
+
+@pytest.mark.parametrize("file", [f for f in INDEX_FILES if isinstance(f, str)])
+def test_a_glob_matcher_matches_as_the_compiled_globs_do(file):
+    globs = [g for g in INDEX_PATHS if isinstance(g, str) and g]
+    assert glob_matcher(INDEX_PATHS)(file) == any(glob_to_regex(g).search(file) for g in globs)
+
+
+def test_an_index_of_thousands_of_files_answers_without_compiling_them():
+    files = [f"packages/p{i}/src/m{j}.ts" for i in range(60) for j in range(60)]
+    glob_to_regex.cache_clear()
+    index = PathIndex(files)
+    assert all(index.owns(f) for f in files[::97])
+    assert not index.owns("packages/p0/src/other.ts")
+    assert glob_to_regex.cache_info().currsize == 0
