@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- `assess` no longer hangs in the first phase on large monorepos such as Strapi or Ghost. Such runs ended after about 17 minutes with exit code 139 and no message; a step that records no progress for 15 minutes now only notes where it was, and the run goes on.
 - `assess` no longer stops in the first phases with "Assessment architecture violates repository evidence or ownership rules" when folder or file names contain brackets, such as Next.js routes like `app/api/[id]/route.ts`.
 - `assess` no longer stops before the first phase with "Model input still contained a known or detected secret value" when documentation shows a token placeholder such as `"umami_…"`, or when a test password is also a name in code, such as `internals.newPassword`.
 - `assess` no longer stops in the first phase with "Component refers to uncaptured source" when a password in the repository is also part of its file paths, such as `petclinic` in Spring PetClinic.

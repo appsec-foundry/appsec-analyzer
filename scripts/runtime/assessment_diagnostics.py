@@ -14,11 +14,13 @@ import io
 import json
 import os
 import re
+import signal
 import stat
 import sys
 import tempfile
 import threading
 import time
+import traceback
 from pathlib import Path
 
 from validators.secret_scan import mask_text
@@ -27,13 +29,19 @@ from runtime.analyst_host import HostCancelled, HostTimeout, TransportError
 
 MAX_REASON = 4000
 MAX_LOG_BYTES = 8 * 1024 * 1024
-# A run that records no event for this long may be stuck in one step. The Python
-# stack of every thread then goes to STALL_STACKS beside the event log, written
-# by faulthandler's own thread, so it lands even while a step blocks the
-# interpreter (a runaway regular expression, a hung read). Stacks name only
-# code locations, never prompts, answers or source text.
+# A run that records no event for this long may be stuck in one step. A timer
+# signal then interrupts the process, on Linux its main thread, and faulthandler
+# writes the interrupted thread's own stack to STALL_STACKS beside the event log
+# from inside the signal, so it lands even while a step blocks the interpreter
+# (a runaway regular expression, a hung read). The stack of every thread follows
+# once the main thread runs Python again. faulthandler is never asked for another
+# thread's stack while that thread runs: it reads the frames without the
+# interpreter lock, and a busy main thread made that crash the whole run with a
+# segmentation fault (exit 139). Stacks name only code locations, never prompts,
+# answers or source text.
 STALL_SECONDS = 15 * 60
 STALL_STACKS = "stall-stacks.txt"
+STALL_SIGNAL = getattr(signal, "SIGALRM", None)
 FAILURE_CODES = frozenset(
     {
         "transport",
@@ -320,13 +328,55 @@ class DiagnosticLog:
         self.disabled = False
         stacks = self.directory / STALL_STACKS
         self._stacks = os.fdopen(os.open(stacks, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "w")
+        self._watching = self._start_watch()
         self.emit("attempt_start")
+
+    def _start_watch(self) -> bool:
+        """Install the stall watch, which needs a timer signal and the main thread; without them there is none."""
+        if (
+            STALL_SIGNAL is None
+            or not hasattr(signal, "setitimer")
+            or threading.current_thread() is not threading.main_thread()
+        ):
+            return False
+        self._previous_handler = signal.signal(STALL_SIGNAL, self._all_stacks)
+        # chain: after the main thread's own stack, the signal reaches _all_stacks.
+        faulthandler.register(STALL_SIGNAL, file=self._stacks, all_threads=False, chain=True)
+        return True
+
+    def _stop_watch(self) -> None:
+        if not self._watching:
+            return
+        self._watching = False
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        faulthandler.unregister(STALL_SIGNAL)
+        if threading.current_thread() is threading.main_thread():
+            previous = self._previous_handler
+            signal.signal(STALL_SIGNAL, signal.SIG_DFL if previous is None else previous)
+
+    def _all_stacks(self, signum, frame) -> None:
+        """Every thread's stack, read in the main thread once it runs Python again, holding the interpreter lock."""
+        if self._stacks.closed:
+            return
+        names = {thread.ident: thread.name for thread in threading.enumerate()}
+        lines = ["", "Every thread, once the main thread ran Python again:"]
+        for ident, stack in sys._current_frames().items():
+            lines.append(f"Thread {names.get(ident, '?')} ({ident:#x}) (most recent call first):")
+            lines.extend(
+                f'  File "{place.filename}", line {place.lineno} in {place.name}'
+                for place in reversed(traceback.extract_stack(stack))
+            )
+        try:
+            self._stacks.write("\n".join(lines) + "\n")
+            self._stacks.flush()
+        except (OSError, ValueError):
+            pass
 
     def emit(self, event: str, **fields) -> None:
         with self.lock:
             # Each event restarts the wait; a stalled step gets one dump, so the file stays small.
-            if not self._stacks.closed:
-                faulthandler.dump_traceback_later(STALL_SECONDS, repeat=False, file=self._stacks)
+            if self._watching and not self._stacks.closed:
+                signal.setitimer(signal.ITIMER_REAL, STALL_SECONDS)
             if self.disabled:
                 return
             row = {
@@ -361,7 +411,7 @@ class DiagnosticLog:
         with self.lock:
             if self._stacks.closed:
                 return
-            faulthandler.cancel_dump_traceback_later()
+            self._stop_watch()
             self._stacks.close()
             stacks = self.directory / STALL_STACKS
             if stacks.stat().st_size:
