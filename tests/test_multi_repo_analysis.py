@@ -1686,8 +1686,45 @@ def test_controls_cannot_borrow_evidence_from_another_owner(tmp_path):
     )
     stage.validate_controls(scope, components, FP, artifact, ranges)
     artifact["security_controls"][0]["evidence"] = [evidence[1]]
-    with pytest.raises(ExchangeError, match="owned"):
+    with pytest.raises(Rejection) as raised:
         stage.validate_controls(scope, components, FP, artifact, ranges)
+    assert raised.value.errors == [
+        "security_controls[0] cites app.py, which none of its component_ids (component-1) owns; "
+        "add component-2 to component_ids or remove the citation"
+    ]
+
+
+def test_a_control_rejection_names_every_scope_violation(tmp_path):
+    """A correction that names only the first violation leaves the model guessing at the rest."""
+    scope, components, evidence, ranges, identity = sources(tmp_path)
+
+    def control(component_ids, rows):
+        return dict(
+            domain="Input Validation",
+            control="Request Validation",
+            effectiveness="Partial",
+            assessment="Only part of the request is validated.",
+            component_ids=component_ids,
+            evidence=rows,
+        )
+
+    artifact = dict(
+        **identity,
+        security_controls=[
+            control(["component-1"], [evidence[1]]),
+            control(["component-1", "component-9"], [evidence[0]]),
+            control(["component-2"], [evidence[0]]),
+        ],
+    )
+    with pytest.raises(Rejection) as raised:
+        stage.validate_controls(scope, components, FP, artifact, ranges)
+    errors = raised.value.errors
+    assert len(errors) == 3
+    assert errors[1] == (
+        "security_controls[1] names component-9, outside this job; use only component IDs of this job: "
+        "component-1, component-2"
+    )
+    assert "add component-1 to component_ids" in errors[2]
 
 
 def test_controls_take_the_admitted_file_hash_instead_of_the_models_copy(tmp_path):

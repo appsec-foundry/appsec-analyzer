@@ -1419,8 +1419,12 @@ def component_neighborhood(components: dict, flows: dict, component_id: str) -> 
     return scope_relays([by_id[key] for key in sorted(ids)], flows["data_flows"], connections, {component_id})
 
 
-def validate_retrieved_sources(scope, artifact, ranges, allowed_sources):
+def validate_retrieved_sources(scope, artifact, ranges, allowed_sources, outside="is outside this job's sources"):
     """Every evidence claim must cite bytes actually delivered to this job.
+
+    `outside` names the scope a citation outside `allowed_sources` falls out
+    of, when a check narrows the job's sources, so the correction names the
+    scope the model has to stay in.
 
     The rejection names each unretrieved or inadmissible citation; a stateless
     correction turn cannot otherwise tell which claim to read, correct or
@@ -1438,7 +1442,7 @@ def validate_retrieved_sources(scope, artifact, ranges, allowed_sources):
         key = (row["repository_id"], row["file"])
         location = f"{row['repository_id']}/{row['file']}:{row['line']}"
         if key not in allowed_sources:
-            missing.append(location + " is outside this job's sources; remove the claim")
+            missing.append(f"{location} {outside}; remove the claim")
         elif not any(
             (r["repository_id"], r["path"]) == key
             and r["sha256"] == row["sha256"]
@@ -1473,12 +1477,36 @@ def validate_controls(scope, components, component_fingerprint, artifact, ranges
     allowed = source_selection(components)
     validate_retrieved_sources(scope, artifact, ranges, allowed)
     by_id = {row["id"]: row for row in components}
-    for control in artifact["security_controls"]:
-        if not set(control["component_ids"]) <= set(by_id):
-            raise ExchangeError("Control refers to a component outside its authorized job")
+    owned = {row["id"]: source_selection([row]) for row in components}
+    errors = []
+    for index, control in enumerate(artifact["security_controls"]):
+        label = f"security_controls[{index}]"
+        unknown = [key for key in control["component_ids"] if key not in by_id]
+        if unknown:
+            errors.append(
+                f"{label} names {', '.join(unknown)}, outside this job; use only component IDs of this job: "
+                + ", ".join(sorted(by_id))
+            )
+            continue
         related = source_selection([by_id[key] for key in control["component_ids"]])
-        if any((row["repository_id"], row["file"]) not in related for row in control["evidence"]):
-            raise ExchangeError("Control evidence is not owned by its declared components")
+        for row in control["evidence"]:
+            key = (row["repository_id"], row["file"])
+            if key in related:
+                continue
+            owners = sorted(component for component, files in owned.items() if key in files)
+            errors.append(
+                f"{label} cites {row['file']}, which none of its component_ids "
+                f"({', '.join(control['component_ids'])}) owns; "
+                + (
+                    f"add {', '.join(owners)} to component_ids or remove the citation"
+                    if owners
+                    else "cite a file of its components or remove the citation"
+                )
+            )
+    if errors:
+        unique = list(dict.fromkeys(errors))
+        shown = unique[:12] + ([f"{len(unique) - 12} more scope violations"] if len(unique) > 12 else [])
+        raise Rejection("Control components or evidence lie outside their declared scope", shown)
     # The report gate requires a §6 place for every control. Apply the same
     # taxonomy normalization here, so an unplaceable domain becomes a
     # correction turn instead of a failed run after every model call.
