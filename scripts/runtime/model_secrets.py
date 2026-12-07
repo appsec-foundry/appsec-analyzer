@@ -68,6 +68,34 @@ _PROVIDER_TOKENS = (
 )
 
 
+def _mask(raw: str, source: bool) -> str:
+    marker = REDACTED
+    if source:
+        marker = "[PEM PRIVATE KEY — REDACTED]" if raw.startswith("-----BEGIN ") else f"**** ({len(raw)} chars)"
+    return marker + "\n" * raw.count("\n")
+
+
+def _mask_remainders(text: str, source: bool) -> str:
+    """Mask a detected value that still holds a marker as one value.
+
+    A known value replaced inside a longer value leaves the rest beside its
+    marker: ``"umami_…"`` becomes ``"**** (6 chars)…"``, which a detector reads
+    as a new secret. Masking the whole detected value removes that rest too, so
+    a rest that is itself secret is never kept and a second pass changes
+    nothing. The original length is no longer known, so a source shows ``****``.
+    A rest that still shows after three rounds stays for the checks that
+    withhold the call.
+    """
+    marker = "****" if source else REDACTED
+    for _ in range(3):
+        partial = {value for value in detected_values(text) if _MARKER.search(value) and not _marker(value)}
+        if not partial:
+            break
+        for value in sorted(partial, key=len, reverse=True):
+            text = text.replace(value, marker + "\n" * value.count("\n"))
+    return text
+
+
 def _marker(value: str) -> bool:
     return value in (REDACTED, "[REDACTED secret value]", "[PEM PRIVATE KEY — REDACTED]") or bool(
         re.fullmatch(r"\*+(?: \(\d+ chars\))?", value)
@@ -312,17 +340,19 @@ class ModelSecrets:
     def text(self, value, *, source=False):
         if self.pattern is None:
             return value
+        replaced = False
 
         def replacement(match):
+            nonlocal replaced
             raw = self._value(match)
             if raw is None:
                 return match[0]
-            marker = REDACTED
-            if source:
-                marker = "[PEM PRIVATE KEY — REDACTED]" if raw.startswith("-----BEGIN ") else f"**** ({len(raw)} chars)"
-            return marker + "\n" * raw.count("\n")
+            replaced = True
+            return _mask(raw, source)
 
         result = self.pattern.sub(replacement, value)
+        if replaced:
+            result = _mask_remainders(result, source)
         if self._found(result):
             raise ModelSecretError()
         return result

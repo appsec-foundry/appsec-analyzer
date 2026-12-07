@@ -91,6 +91,7 @@ if not __package__:
 
 import base64
 import binascii
+import glob
 import html
 import html as _html
 import json
@@ -418,7 +419,7 @@ def check_links(md_path: Path, repo_root: Path) -> tuple[Report, str]:
         basename = os.path.basename(raw_path)
         matches = [
             p
-            for p in repo_root.rglob(basename)
+            for p in repo_root.rglob(glob.escape(basename))
             if not any(part in {"node_modules", ".git", "vendor", "dist", "build"} for part in p.parts)
         ]
         if len(matches) == 1:

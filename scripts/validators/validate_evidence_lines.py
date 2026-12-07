@@ -54,6 +54,7 @@ if not __package__:
 
 import argparse
 import functools
+import glob
 import json
 import re
 import sys
@@ -192,7 +193,7 @@ def _resolve_evidence_file(repo_root: Path, file_token: str) -> Path | None:
     # fallback — but only return a hit when exactly one match exists, to
     # avoid silently mis-routing.
     base = Path(file_token).name
-    matches = list(repo_root.rglob(base))
+    matches = list(repo_root.rglob(glob.escape(base)))
     matches = [m for m in matches if m.is_file() and "/node_modules/" not in str(m) and "/.git/" not in str(m)]
     if len(matches) == 1:
         return matches[0]
