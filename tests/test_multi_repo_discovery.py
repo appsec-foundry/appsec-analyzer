@@ -388,7 +388,7 @@ def test_quotation_correction_after_two_reads_preserves_exact_evidence_and_retry
         assert len(result.connections["candidates"]) == 1
         assert all("PRIVATE" not in str(row) for row in result.observations)
     else:
-        with pytest.raises(ModelAnswerFailure, match="exchange limit"):
+        with pytest.raises(ModelAnswerFailure, match="ran out after 2 rejected result"):
             discovery.discover(scope, host_factory=model.factory, budget=limits, should_stop=lambda: False)
         assert limits.calls == 6 and len(targeted) == 2 and len(feedback_seen) == 1
         assert not scope.output.exists()

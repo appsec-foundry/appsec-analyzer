@@ -376,7 +376,7 @@ def test_repeated_reads_and_incomplete_results_are_not_silently_accepted(tmp_pat
     model = Model([read(), read(), complete()])
     assert invoke(model, tmp_path).source_slices and len(model.prompts) == 3
     assert "already in source_slices" in model.prompts[2]
-    with pytest.raises(host.ExchangeError, match="exchange limit"):
+    with pytest.raises(host.ExchangeError, match="ran out before a complete draft"):
         invoke(Model([read()] * host.MAX_EXCHANGES), tmp_path)
     with pytest.raises(host.ModelAnswerFailure, match="mixed both actions"):
         invoke(Model([{"action": "complete", "reads": [], "artifact": None}] * 3), tmp_path)
@@ -439,7 +439,7 @@ def test_a_last_exchange_read_is_not_served_when_the_host_ignores_the_schema(tmp
     final_read = read()
     final_read["reads"][0]["end_line"] = 1
     model = Model([read()] * (host.MAX_EXCHANGES - host.MAX_CORRECTIONS - 1) + [final_read])
-    with pytest.raises(host.ModelAnswerFailure, match="exchange limit"):
+    with pytest.raises(host.ModelAnswerFailure, match="ran out before a complete draft"):
         invoke(model, tmp_path)
     assert len(model.prompts) == host.MAX_EXCHANGES - host.MAX_CORRECTIONS
     assert len(served) == 1 and served[0] == (REPO, "app.py", 1, 2)
@@ -679,7 +679,7 @@ def test_reads_past_the_budget_are_refused_back_and_the_budget_is_stated(tmp_pat
     assert '"source_reads_remaining": 0' in model.prompts[2] and "limit of 2 source reads" in model.prompts[2]
     assert len(result.source_slices) == 2
     # The budget still bounds the job: a model that keeps reading never gets more source.
-    with pytest.raises(host.ExchangeError, match="exchange limit"):
+    with pytest.raises(host.ExchangeError, match="ran out before a complete draft"):
         invoke(Model([lines(1), *[lines(2, 3)] * host.MAX_EXCHANGES]), tmp_path)
 
 
@@ -1356,7 +1356,7 @@ def test_refused_proposals_consume_read_allowance_without_going_negative(tmp_pat
 def test_repeated_unlisted_proposals_exhaust_exchange_limit_without_retrieval(tmp_path, monkeypatch):
     monkeypatch.setattr(host, "read_slice", lambda *args: pytest.fail("Refused source reached retrieval"))
     model = Model([read("guessed.ts")] * host.MAX_EXCHANGES)
-    with pytest.raises(host.ModelAnswerFailure, match="exchange limit"):
+    with pytest.raises(host.ModelAnswerFailure, match="ran out before a complete draft"):
         invoke(model, tmp_path)
     assert len(model.prompts) == host.MAX_EXCHANGES - host.MAX_CORRECTIONS
 
@@ -1475,3 +1475,26 @@ def test_a_jobs_calls_repeat_its_context_and_preload_and_the_shared_count_is_che
     for count in (-1, 3, True):
         with pytest.raises(host.ExchangeError, match="shared context key count"):
             host.run_exchange(Model([complete()]), scope, shared_context_keys=count, **options)
+
+
+def test_calls_spent_on_rejected_drafts_and_their_corrections_are_named_as_such(tmp_path, monkeypatch):
+    """jhipster-sample-app: two rejected drafts, each with a quotation correction call, used up the
+    calls; the stop said only that the source-read exchange limit was reached."""
+    from appsec_analyzer.assessment.console import model_failure_rows
+
+    monkeypatch.setattr(host, "_correct_quotations", lambda *args: (None, 0.01, True))
+
+    def review(artifact, slices):
+        raise host.Rejection("Interface quotation does not match its source", [], quotations=[{"pointer": ()}])
+
+    model = Model([read(), read(), _result("a"), _result("b")])
+    with pytest.raises(host.ModelAnswerFailure) as raised:
+        _reviewed(model, tmp_path, review)
+    assert str(raised.value) == (
+        f"The job's {host.MAX_EXCHANGES} model calls ran out after 2 rejected result(s), with 2 source-read "
+        "round(s) and 2 quotation or citation correction call(s); the attempts name each rejection"
+    )
+    assert "exchange limit" not in str(raised.value)
+    assert len(model.prompts) == 4
+    rows = dict(model_failure_rows(raised.value)[:2])
+    assert rows["Detail"] == str(raised.value)
