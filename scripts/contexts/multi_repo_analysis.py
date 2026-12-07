@@ -1788,13 +1788,29 @@ def validate_local_architecture(
     allowed = source_selection(local)
     validate_retrieved_sources(scope, artifact, ranges, allowed)
     endpoint_ids = local_ids | {"external"}
+    # Every unknown ID with its field: a correction that names only the field
+    # leaves the model guessing which value was wrong and which one is right.
+    unknown = [
+        f"data_flows {flow['id']}.{field} is {flow[field]!r}"
+        for flow in artifact["data_flows"]
+        for field in ("from", "to")
+        if flow[field] not in endpoint_ids
+    ]
+    unknown += [
+        f"assets {asset.get('id', index)} component_refs[{ref_index}].component_id is {ref['component_id']!r}"
+        for index, asset in enumerate(artifact["assets"])
+        for ref_index, ref in enumerate(asset["component_refs"])
+        if ref["component_id"] not in local_ids
+    ]
+    if unknown:
+        listed = sorted(local_ids)
+        shown = ", ".join(listed[:30]) + (f" and {len(listed) - 30} more" if len(listed) > 30 else "")
+        raise Rejection(
+            "Local architecture names component IDs outside this repository's inventory. Copy each ID "
+            f"exactly from context.components: {shown}; a flow endpoint may also be external",
+            unknown[:12] + ([f"{len(unknown) - 12} more unknown IDs"] if len(unknown) > 12 else []),
+        )
     for flow in artifact["data_flows"]:
-        invalid = [field for field in ("from", "to") if flow[field] not in endpoint_ids]
-        if invalid:
-            raise ExchangeError(
-                f"Local architecture data flow {flow['id']} has unknown endpoint fields: {', '.join(invalid)}. "
-                "Use an ID from the local component inventory or external."
-            )
         if flow["from"] == flow["to"] == "external":
             raise ExchangeError("Local architecture must attach each flow to a selected component")
         if "connection_id" in flow:
@@ -1805,9 +1821,6 @@ def validate_local_architecture(
             "Local architecture models reviewed cross-repository connections again as external services: "
             + ", ".join(duplicated)
         )
-    for asset in artifact["assets"]:
-        if any(ref["component_id"] not in local_ids for ref in asset["component_refs"]):
-            raise ExchangeError("Local asset refers to a component outside its repository")
     # The model needs at least one asset. Only a sole repository must supply
     # it; in a combined assessment another repository may hold the assets.
     if not artifact["assets"] and len(scope.repositories) == 1:
