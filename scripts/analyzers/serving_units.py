@@ -28,6 +28,7 @@ from collections import Counter
 from pathlib import Path
 
 from shared._path_guard import is_safe_to_read
+from shared._repo_glob import PathIndex
 
 from analyzers.scan_excludes import is_excluded_name
 
@@ -249,14 +250,45 @@ def project(units: list[dict]) -> dict:
 _CARRIER_TIERS = {"http-api": {"application"}, "client-app": {"client", "application"}}
 
 
-def _owns(component: dict, rel: str) -> bool:
-    from orchestrator.build_stride_dispatch_manifest import _path_owns  # noqa: PLC0415
+class _Owners:
+    """The path index of each component, kept current while `adopt` gives files.
 
-    paths = [p for p in component.get("paths") or [] if isinstance(p, str)]
-    return rel in paths or _path_owns(paths, rel)
+    A component's index is built once and rebuilt only when its `paths` list was
+    replaced elsewhere; `give` adds a file to the list and the index together.
+    Checking each file against every listed path anew made adoption quadratic:
+    on Strapi or Ghost, which take thousands of files, it ran for hours.
+    """
+
+    def __init__(self) -> None:
+        # id(component) -> (component, its paths list, index, whether this object created the list)
+        self._held: dict[int, tuple[dict, list, PathIndex, bool]] = {}
+
+    def _entry(self, component: dict) -> tuple[dict, list, PathIndex, bool]:
+        paths = component.get("paths") or []
+        held = self._held.get(id(component))
+        if held is None or held[0] is not component or held[1] is not paths:
+            held = (component, paths, PathIndex(paths), False)
+            self._held[id(component)] = held
+        return held
+
+    def index(self, component: dict) -> PathIndex:
+        return self._entry(component)[2]
+
+    def owns(self, component: dict, rel: str) -> bool:
+        index = self.index(component)
+        return rel in index.listed or index.owns(rel)
+
+    def give(self, component: dict, rel: str) -> None:
+        _, paths, index, created = self._entry(component)
+        if not created:  # the caller's list stays as it was; later files join this copy
+            paths = list(paths)
+        paths.append(rel)
+        component["paths"] = paths
+        index.add(rel)
+        self._held[id(component)] = (component, paths, index, True)
 
 
-def carriers(unit: dict, components: list[dict]) -> list[dict]:
+def carriers(unit: dict, components: list[dict], owners: _Owners | None = None) -> list[dict]:
     """Components of an eligible tier that list one of the unit's entry files.
 
     A client app with its own root whose entry files no component lists is
@@ -269,7 +301,8 @@ def carriers(unit: dict, components: list[dict]) -> list[dict]:
     """
     tiers = _CARRIER_TIERS[unit["kind"]]
     eligible = [c for c in components if c.get("tier") in tiers]
-    exact = [c for c in eligible if any(_owns(c, rel) for rel in unit["entry_files"])]
+    owners = owners or _Owners()
+    exact = [c for c in eligible if any(owners.owns(c, rel) for rel in unit["entry_files"])]
     root = (unit.get("root") or "").strip("/")
     if exact or unit["kind"] != "client-app" or not root:
         return exact
@@ -364,10 +397,9 @@ def adopt_remaining(components: list[dict], repo_root: Path, limit: int) -> int:
     Returns the files added.
     """
     from contexts.multi_repo_analysis import _TEST_SOURCE_RE, is_program_source  # noqa: PLC0415
-    from orchestrator.build_stride_dispatch_manifest import _path_owns  # noqa: PLC0415
 
     listed = {p for c in components for p in c.get("paths") or [] if isinstance(p, str)}
-    patterns = [p for p in listed if not (repo_root / p).is_file()]
+    patterns = PathIndex(p for p in listed if not (repo_root / p).is_file())
     # Per component with program files, how many of them lie below each folder prefix, fixed before any file
     # joins, so the result does not depend on the order in which files join.
     owners = []
@@ -385,7 +417,7 @@ def adopt_remaining(components: list[dict], repo_root: Path, limit: int) -> int:
             break
         if not (is_program_source(rel) and is_runtime_path(rel)) or _TEST_SOURCE_RE.search(rel):
             continue
-        if is_excluded_name(rel) or rel in listed or _path_owns(patterns, rel):
+        if is_excluded_name(rel) or rel in listed or patterns.owns(rel):
             continue
         folders = tuple(rel.split("/")[:-1])
 
@@ -418,18 +450,19 @@ def adopt(units: list[dict], components: list[dict], repo_root: Path, routes: li
     from analyzers.handler_resolver import HandlerResolver  # noqa: PLC0415
 
     eligible = [c for c in components if c.get("tier") in {"client", "application"}]
+    owners = _Owners()
     added = 0
 
     def give(owner: dict, rel: str) -> None:
         nonlocal added
-        if not is_runtime_path(rel) or any(_owns(c, rel) for c in eligible):
+        if not is_runtime_path(rel) or any(owners.owns(c, rel) for c in eligible):
             return
-        owner["paths"] = [*owner.get("paths", []), rel]
+        owners.give(owner, rel)
         added += 1
 
     resolver = None
     for unit in units:
-        found = carriers(unit, components)
+        found = carriers(unit, components, owners)
         if not found:
             continue
         if unit["kind"] == "client-app":
@@ -442,13 +475,13 @@ def adopt(units: list[dict], components: list[dict], repo_root: Path, routes: li
         resolver = resolver or HandlerResolver(repo_root)
         for route in routes:
             registering = route.get("handler_file")
-            owner = next((c for c in found if registering in unit["entry_files"] and _owns(c, registering)), None)
+            owner = next((c for c in found if registering in unit["entry_files"] and owners.owns(c, registering)), None)
             if owner is None:
                 continue
             module = resolver.handler_module(route)
             if module:
                 give(owner, module)
-    _adopt_workspace_packages(units, components, repo_root, give)
+    _adopt_workspace_packages(units, components, repo_root, give, owners)
     return added
 
 
@@ -470,7 +503,9 @@ def _workspace_packages(repo_root: Path, files: list[str]) -> dict[str, str]:
     return packages
 
 
-def _adopt_workspace_packages(units: list[dict], components: list[dict], repo_root: Path, give) -> None:
+def _adopt_workspace_packages(
+    units: list[dict], components: list[dict], repo_root: Path, give, owners: _Owners
+) -> None:
     """Give a carrier the program files of the workspace packages its code imports, transitively.
 
     A monorepo's shared packages (`@acme/shared`) run inside the app that
@@ -499,12 +534,11 @@ def _adopt_workspace_packages(units: list[dict], components: list[dict], repo_ro
 
     for kind in ("http-api", "client-app"):
         for unit in (u for u in units if u["kind"] == kind):
-            found = carriers(unit, components)
+            found = carriers(unit, components, owners)
             if not found:
                 continue
             carrier = found[0]
-            owned = lambda: {p for p in carrier.get("paths") or [] if isinstance(p, str)}  # noqa: E731
-            pending = sorted(rel for rel in owned() if (repo_root / rel).is_file())
+            pending = sorted(rel for rel in owners.index(carrier).listed if (repo_root / rel).is_file())
             scanned: set[str] = set()
             reached = {unit["root"]}
             while pending:
@@ -517,4 +551,5 @@ def _adopt_workspace_packages(units: list[dict], components: list[dict], repo_ro
                     for source in sources[root]:
                         give(carrier, source)
                     # Only files the carrier now owns lead further; another owner's imports stay its own.
-                    pending.extend(source for source in sources[root] if source in owned())
+                    owned = owners.index(carrier).listed
+                    pending.extend(source for source in sources[root] if source in owned)

@@ -581,3 +581,17 @@ def test_an_api_keeps_its_own_files_that_are_named_like_a_library(tmp_path):
     serving_units.adopt([unit], [component], root, [])
     assert serving_units.carriers(unit, [component]) == [component]
     assert component["paths"] == ["bootstrap.js", "lib/moment.js"]
+
+
+def test_a_component_index_follows_the_files_adoption_gives_and_leaves_the_callers_list_alone():
+    listed = ["app/main.ts", "lib"]
+    component = {"id": "api", "tier": "application", "paths": listed}
+    owners = serving_units._Owners()
+    assert owners.owns(component, "lib/util.ts") and not owners.owns(component, "pkg/a.ts")
+    for index in range(3000):
+        owners.give(component, f"pkg/m{index}.ts")
+    assert owners.owns(component, "pkg/m2999.ts") and not owners.owns(component, "pkg/other.ts")
+    assert listed == ["app/main.ts", "lib"]
+    assert component["paths"][:2] == listed and len(component["paths"]) == 3002
+    component["paths"] = ["elsewhere/x.ts"]  # replaced outside adoption: the index follows
+    assert owners.owns(component, "elsewhere/x.ts") and not owners.owns(component, "pkg/m0.ts")

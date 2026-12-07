@@ -41,6 +41,7 @@ from model.reserve_ids import ensure_counter_at_least, reserve
 from model.sanitize_perimeter_claims import sanitize_perimeter_prose
 from shared._atomic_io import atomic_write_json
 from shared._finding_state import evidence_established, is_discredited
+from shared._repo_glob import glob_matcher
 from validators.validate_fragment import fragment_invariant_errors
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
@@ -1217,7 +1218,8 @@ def _contained_in(inner: dict, outer: dict) -> bool:
     outer_globs = [g.strip() for g in (outer.get("paths") or []) if isinstance(g, str) and g.strip()]
     if not inner_paths or not outer_globs:
         return False
-    return all(any(_rc_glob_to_regex(g).search(_glob_probe(p)) for g in outer_globs) for p in inner_paths)
+    covered = glob_matcher(outer_globs)
+    return all(covered(_glob_probe(p)) for p in inner_paths)
 
 
 def _separate_workloads(left: dict, right: dict) -> bool:
@@ -1642,7 +1644,8 @@ def _containing_component_id(cid: str, components: dict[str, dict]) -> str | Non
         globs = [g.strip() for g in (parent.get("paths") or []) if isinstance(g, str) and g.strip()]
         if not globs:
             continue
-        if all(any(_rc_glob_to_regex(g).search(_glob_probe(p)) for g in globs) for p in own):
+        covered = glob_matcher(globs)
+        if all(covered(_glob_probe(p)) for p in own):
             parents.append((max(_rc_glob_specificity(g) for g in globs), pid))
     if not parents:
         return None
@@ -2248,13 +2251,10 @@ def _paths_contained(inner: list[str], outer: list[str]) -> bool:
     """
     if not inner or not outer:
         return False
-    matchers = [_rc_glob_to_regex(p) for p in outer if isinstance(p, str) and p]
-    if not matchers:
+    if not any(isinstance(p, str) and p for p in outer):
         return False
-    return all(
-        isinstance(candidate, str) and candidate and any(m.search(_glob_probe(candidate)) for m in matchers)
-        for candidate in inner
-    )
+    covered = glob_matcher(outer)
+    return all(isinstance(candidate, str) and candidate and covered(_glob_probe(candidate)) for candidate in inner)
 
 
 def _deployable_root(component_id: Any, components: dict[str, dict]) -> Any:
