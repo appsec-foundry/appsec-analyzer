@@ -43,7 +43,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import yaml
-from model.reclassify_components import _glob_to_regex
+from shared._repo_glob import literal_prefix, owns
 
 from analyzers.recon_patterns import _walk_repo
 
@@ -998,11 +998,9 @@ def _owner(file: str, components: list[dict], *, browser: bool = False) -> str:
         if browser and component.get("tier") != "client":
             continue
         for pattern in component.get("paths") or []:
-            if _glob_to_regex(pattern).fullmatch(file) or (
-                not re.search(r"[*?\[]", pattern) and file.startswith(pattern.rstrip("/") + "/")
-            ):
+            if owns(pattern, file):
                 # Specificity is the length of the literal prefix before the first wildcard.
-                specificity = len(re.split(r"[*?\[]", pattern)[0])
+                specificity = len(literal_prefix(pattern))
                 matches.append((specificity, component["id"]))
     if matches:
         best = max(score for score, _cid in matches)

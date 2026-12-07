@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- `assess` no longer stops in the first phases with "Assessment architecture violates repository evidence or ownership rules" when folder or file names contain brackets, such as Next.js routes like `app/api/[id]/route.ts`.
 - `assess`, `scan-sources`, `audit-requirements`, and `authnz-review` no longer refuse a repository because it contains IDE configuration such as `.devcontainer/devcontainer.json` or `.vscode/tasks.json`. When the repository check still stops a run, it lists each path with its reason and names `--trust-mode trusted` only for commands that offer it.
 
 ## 0.2.0 (2026-12-06)

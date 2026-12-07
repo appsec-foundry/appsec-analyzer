@@ -43,6 +43,7 @@ import renderers._severity_rollup as _severity_rollup
 import shared._ms_component_refs as _ms_component_refs
 import yaml
 from shared._atomic_io import atomic_write_json, atomic_write_text
+from shared._repo_glob import owns, stdlib_pattern
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS_DIR = PLUGIN_ROOT / "schemas" / "fragments"
@@ -148,7 +149,7 @@ def _repository_pattern_matches(repo_root: Path, pattern: str) -> bool:
     root = repo_root.resolve()
     for candidate_pattern in patterns:
         try:
-            matches = root.glob(candidate_pattern)
+            matches = root.glob(stdlib_pattern(candidate_pattern))
             for index, candidate in enumerate(matches):
                 if index >= 10_000:
                     break
@@ -382,13 +383,8 @@ def repository_path_errors(fragment_type: str, data: Any, repo_root: Path, *, an
 
 def _component_claims(component: dict, file: str) -> bool:
     """True when a component's paths cover the file; a component without paths claims everything."""
-    from model.reclassify_components import _glob_to_regex
-
     patterns = [p.strip() for p in component.get("paths") or [] if isinstance(p, str) and p.strip()]
-    return not patterns or any(
-        _glob_to_regex(p).fullmatch(file) or (not re.search(r"[*?\[]", p) and file.startswith(p.rstrip("/") + "/"))
-        for p in patterns
-    )
+    return not patterns or any(owns(p, file) for p in patterns)
 
 
 def interaction_evidence_errors(flows: Any, components: Any) -> list[str]:

@@ -493,6 +493,7 @@ GROUPS = {
         finding_locator
         finding_state
         intermediate_json
+        repo_glob
         reserve_ids
         safe_cond
         schema_drift
@@ -3353,6 +3354,18 @@ SOURCE_TESTS = {
         threat_fixture
         validate_fragment
         build_supply_chain_view
+    """),
+    "scripts/shared/_repo_glob.py": _tests("""
+        repo_glob
+        reclassify_components
+        validate_fragment
+        dispatch_manifest
+        discover_identity_providers
+        egress_flows
+        build_trust_boundary_assessment_input
+        reconcile_privileged_roles
+        validate_evidence_lines
+        qa_checks
     """),
     "scripts/shared/_requirements_gate.py": _tests("""
         aggregate_run_issues

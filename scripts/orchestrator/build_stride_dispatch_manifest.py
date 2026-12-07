@@ -612,13 +612,11 @@ def _owns_file(pattern: str, file: str) -> bool:
 
     A catch-all pattern (``**``) is a fallback scope, not ownership evidence.
     """
-    from model.reclassify_components import _glob_to_regex
+    from shared._repo_glob import owns
 
     if pattern.strip("/") in {"**", "**/*"}:
         return False
-    if _glob_to_regex(pattern).fullmatch(file):
-        return True
-    return not re.search(r"[*?\[]", pattern) and file.startswith(pattern.rstrip("/") + "/")
+    return owns(pattern, file)
 
 
 def _enrich_from_route_inventory(all_components: list, output_dir: Path) -> None:
@@ -923,10 +921,12 @@ def _expand_recursive(patterns) -> list[str]:
 
 
 def _glob_files(repo_root: Path, patterns) -> list[str]:
+    from shared._repo_glob import stdlib_pattern
+
     hits: set[str] = set()
     for pat in patterns:
         try:
-            for p in repo_root.glob(pat):
+            for p in repo_root.glob(stdlib_pattern(pat)):
                 if p.is_file():
                     hits.add(p.relative_to(repo_root).as_posix())
         except (OSError, ValueError):

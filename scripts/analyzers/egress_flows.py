@@ -14,6 +14,8 @@ import hashlib
 import json
 from collections import defaultdict
 
+from shared._repo_glob import stdlib_pattern
+
 
 def _anchor(evidence: dict) -> tuple:
     return evidence.get("repository_id"), evidence.get("file"), evidence.get("line")
@@ -40,7 +42,9 @@ def _owners(row, evidence, components, flows, entities, anchors) -> set[str]:
         for entry in component.get("paths") or []:
             path = entry if isinstance(entry, str) else entry.get("path", "")
             repository = None if isinstance(entry, str) else entry.get("repository_id")
-            if repository == evidence.get("repository_id") and fnmatch.fnmatchcase(evidence["file"], path):
+            if repository == evidence.get("repository_id") and fnmatch.fnmatchcase(
+                evidence["file"], stdlib_pattern(path)
+            ):
                 owners.add(component["id"])
     if len(owners) > 1:
         covered = {owner for owner in owners if _covering(row, owner, [evidence], flows, entities, anchors)}
