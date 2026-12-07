@@ -130,6 +130,77 @@ def test_redacted_source_reference_round_trips_only_in_its_repository(tmp_path, 
     assert '"files": ["source-ref-1"]' in model.prompts[0]
 
 
+@pytest.mark.parametrize("owner", [REPO, "repo-aaaaaaaaaaaaaaaa"])
+def test_a_source_reference_in_a_paths_list_round_trips_in_the_repository_of_its_row(tmp_path, owner):
+    # Spring PetClinic: its database password "petclinic" is a package name, so every
+    # Java path reaches the model as source-ref-N, also in components[].paths.
+    peer = "repo-aaaaaaaaaaaaaaaa"
+    secret = "syntheticTestCredential"
+    path = f"src/{secret}/App.java"
+    scope = AssessmentScope(
+        (
+            RepositoryView(
+                REPO, tmp_path / "source", "a" * 40, "b" * 64, {path: b"class App {}\n", "pom.xml": b"<p/>\n"}
+            ),
+            RepositoryView(peer, tmp_path / "peer", "c" * 40, "d" * 64, {path: b"class Peer {}\n"}),
+        ),
+        tmp_path / "out",
+    )
+    scope.model_secrets.add([secret])
+    answer = {
+        **complete(),
+        "artifact": {
+            "repository_id": owner,
+            "components": [{"id": "app", "paths": ["source-ref-1", "pom.xml"], "file": None}],
+        },
+    }
+    model = Model([answer])
+    paths = {"type": "array", "items": {"type": "string"}}
+    component = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["id", "paths", "file"],
+        "properties": {"id": {"type": "string"}, "paths": paths, "file": {"type": ["string", "null"]}},
+    }
+    artifact_schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["repository_id", "components"],
+        "properties": {"repository_id": {"type": "string"}, "components": {"type": "array", "items": component}},
+    }
+    result = host.run_exchange(
+        model,
+        scope,
+        instructions="trusted task",
+        context={"files": [path, "pom.xml"]},
+        artifact_schema=artifact_schema,
+        allowed_sources=frozenset({(REPO, path), (REPO, "pom.xml"), (peer, path)}),
+        timeout_s=30,
+        should_stop=lambda: False,
+    )
+    [row] = result.artifact["components"]
+    # The component takes the repository of its discovery; the path exists in both.
+    assert row["paths"] == [path, "pom.xml"]
+    assert row["file"] is None
+    assert all(secret not in prompt for prompt in model.prompts)
+
+
+def test_a_source_reference_of_another_repository_stays_unresolved(tmp_path):
+    secret = "syntheticTestCredential"
+    path = f"src/{secret}.py"
+    scope = AssessmentScope(
+        (RepositoryView(REPO, tmp_path / "source", "a" * 40, "b" * 64, {path: b"print(1)\n"}),),
+        tmp_path / "out",
+    )
+    scope.model_secrets.add([secret])
+    aliases = host._SourceAliases({(REPO, path)}, {(REPO, path)}, scope.model_secrets)
+    alias = aliases.project(path, "[REDACTED]")
+    assert alias == aliases.aliases[path]
+    resolved = aliases.resolve({"repository_id": "repo-aaaaaaaaaaaaaaaa", "components": [{"paths": [alias]}]})
+    assert resolved["components"][0]["paths"] == [alias]
+    assert aliases.resolve({"components": [{"paths": [alias]}]})["components"][0]["paths"] == [path]
+
+
 @pytest.mark.parametrize(
     "path,source,start,end",
     [
