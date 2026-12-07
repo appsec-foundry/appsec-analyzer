@@ -287,3 +287,18 @@ def test_attach_gives_each_finding_its_proposal_in_workspace_paths_and_drops_sta
     assert fix["control"] == {"name": "db.query", "file": f"repo/{DB}", "line": 1}
     assert fix["requirement_ids"] == ["SEC-INJ-1"] and fix["outcome"] == "change"
     assert "proposed_fix" not in merged["threats"][1]
+
+
+def test_a_change_copied_from_the_prompt_with_a_scope_wide_masked_value_is_accepted():
+    """The prompt masks values learned in any file; the stored line still has them in clear text."""
+    from runtime.model_secrets import ModelSecrets
+
+    scope = Scope()
+    scope.model_secrets = ModelSecrets(["products"])
+    shown = scope.model_secrets.text(SOURCES[(REPO, SEARCH)][4])
+    assert shown != SOURCES[(REPO, SEARCH)][4]
+    lines = deepcopy(_change()["lines"])
+    lines[1]["text"] = shown
+    entry = _entry(changes=[_change(lines=lines)])
+    assert fix_proposals.entry_errors(scope, _finding(), entry, ALLOWED) == []
+    assert fix_proposals.entry_errors(Scope(), _finding(), entry, ALLOWED)

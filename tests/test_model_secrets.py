@@ -464,3 +464,18 @@ def test_masking_twice_changes_nothing(text):
     secrets.require_clean(once)
     fresh = ModelSecrets()
     assert fresh.protect(once) == once
+
+
+def test_a_quote_matches_the_line_as_stored_or_as_the_prompt_masked_it():
+    from runtime.model_secrets import quoted_from
+
+    line = "fetch(`/v1/Zq9xLm4Tp7Rv2Wn8/records`)"
+    secrets = ModelSecrets(["Zq9xLm4Tp7Rv2Wn8"])
+    shown = secrets.text(line)
+    assert shown != line
+    assert quoted_from(line, line, None)
+    assert quoted_from(shown, line, secrets)
+    assert quoted_from("/v1/" + shown.split("/v1/")[1][:10], line, secrets)
+    assert not quoted_from(shown, line, None)
+    # A marker counts only where masking put it.
+    assert not quoted_from(line.replace("records", "[REDACTED]"), line, secrets)

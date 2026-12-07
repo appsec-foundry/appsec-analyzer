@@ -1013,3 +1013,22 @@ def test_camel_case_and_secret_key_names_mark_a_credential(secret_scan, line):
 def test_camel_case_code_is_not_a_credential(secret_scan, line):
     assert secret_scan.scan_text(line) == []
     assert secret_scan.mask_text(line)[0] == line
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'String token = authenticate("token-password-reset");',
+        "token = jwt.sign(payload, key)",
+        "const password = bcrypt.hashSync(input)",
+    ],
+)
+def test_a_called_function_is_not_a_credential(secret_scan, line):
+    """The value names the function whose result is assigned; learned as a secret, it masked every `api/authenticate`."""
+    assert secret_scan.scan_text(line) == []
+    assert secret_scan.mask_text(line)[0] == line
+
+
+@pytest.mark.parametrize("line", ["password = hunter22hunter(x)", "token = abcdefghijkl", 'token = "authenticate"'])
+def test_a_value_that_is_no_plain_called_name_stays_a_credential(secret_scan, line):
+    assert secret_scan.scan_text(line)
