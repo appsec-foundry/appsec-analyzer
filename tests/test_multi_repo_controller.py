@@ -991,7 +991,8 @@ def _architecture_run(scope, host):
     jobs = AssessmentJobs(
         scope,
         scope.output / ".assessment/jobs",
-        AssessmentBudget(2, 0.05, 60, 120),
+        # The time limit is not under test; coverage measurement makes a large repository slow.
+        AssessmentBudget(2, 0.05, 60, 900),
         host.factory,
         lambda: False,
         lambda: None,
@@ -1549,18 +1550,22 @@ def test_crossings_that_share_a_large_context_share_a_batch(monkeypatch):
 def test_boundary_batches_run_concurrently_within_the_limit(tmp_path):
     """Each batch's candidate share is reserved before any job starts, so no batch waits for another."""
     import threading
-    import time
 
     scope, architecture, context = _many_boundary_crossings(tmp_path)
     inner, lock = BoundaryHost(), threading.Lock()
     running, peak = [0], [0]
+    overlapped = threading.Event()
 
     class Overlapping:
         def invoke(self, *args):
             with lock:
                 running[0] += 1
                 peak[0] = max(peak[0], running[0])
-            time.sleep(0.05)
+                if running[0] == 2:
+                    overlapped.set()
+            # Hold the first call until a second one runs; give up once if none ever does.
+            if not overlapped.wait(20):
+                overlapped.set()
             try:
                 return inner.invoke(*args)
             finally:
