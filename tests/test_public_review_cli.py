@@ -28,6 +28,16 @@ def test_capabilities_distinguish_external_review_from_preview():
     assert capability["qualified"] is False
 
 
+@pytest.fixture(autouse=True)
+def signed_in(monkeypatch):
+    """Claude Code counts as signed in unless a test says otherwise; the check itself is tested below."""
+    from appsec_analyzer import hosts
+
+    checks = []
+    monkeypatch.setattr(hosts, "claude_preflight", lambda: checks.append(True))
+    return checks
+
+
 def _assessment(tmp_path, adapter="claude-cli", **kwargs):
     path = _bundle(tmp_path, **kwargs)
     state_path = path / ".assessment-state.json"
@@ -108,9 +118,15 @@ def test_launch_passes_context_without_export_or_shell(tmp_path, assistant):
     executable.write_text(
         f"#!{sys.executable}\n"
         "import json, os, pathlib, sys\n"
+        # The child process runs the real sign-in check, as assess does.
+        "if sys.argv[1:3] == ['auth', 'status']:\n"
+        "    print(json.dumps({'loggedIn': True}))\n"
+        "    sys.exit(0)\n"
         f"pathlib.Path({str(record)!r}).write_text(json.dumps({{"
         "'argv':sys.argv[1:], 'cwd':os.getcwd(),"
-        "'disable_mds':os.environ.get('CLAUDE_CODE_DISABLE_CLAUDE_MDS')}))\n"
+        "'disable_mds':os.environ.get('CLAUDE_CODE_DISABLE_CLAUDE_MDS'),"
+        "'nonessential':os.environ.get('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'),"
+        "'appsec':sorted(k for k in os.environ if k.startswith('APPSEC_'))}))\n"
         "sys.exit(7)\n"
     )
     executable.chmod(0o700)
@@ -120,7 +136,13 @@ def test_launch_passes_context_without_export_or_shell(tmp_path, assistant):
             [sys.executable, "-m", "appsec_analyzer.cli", "review", str(source)],
             cwd=ROOT,
             # An empty APPSEC_CLAUDE_EXECUTABLE counts as unset: claude comes from PATH.
-            env={**os.environ, "PATH": str(binary), "PYTHONPATH": str(ROOT), "APPSEC_CLAUDE_EXECUTABLE": ""},
+            env={
+                **{k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")},
+                "PATH": str(binary),
+                "PYTHONPATH": str(ROOT),
+                "APPSEC_CLAUDE_EXECUTABLE": "",
+                "APPSEC_REVIEW_MARKER": "1",
+            },
             stdin=slave,
             stdout=slave,
             stderr=slave,
@@ -148,6 +170,8 @@ def test_launch_passes_context_without_export_or_shell(tmp_path, assistant):
         assert args[args.index("--permission-mode") + 1] == "plan"
         assert args[args.index("--setting-sources") + 1] == "user"
         assert launch["disable_mds"] == "1"
+        # The same environment rules as assess.
+        assert launch["nonessential"] == "1" and launch["appsec"] == []
     assert not (ROOT / "INJECTED").exists()
     assert {p.name: p.read_bytes() for p in source.iterdir() if p.is_file()} == before
 
@@ -417,7 +441,7 @@ def _program(directory, name):
 
 
 @pytest.mark.parametrize("by_name", [False, True])
-def test_review_starts_the_configured_claude_program(tmp_path, monkeypatch, by_name):
+def test_review_starts_the_configured_claude_program(tmp_path, monkeypatch, capsys, by_name):
     source = _assessment(tmp_path)
     program = _program(tmp_path / "gateway", "claude-gateway")
     _program(tmp_path / "bin", "claude")
@@ -426,6 +450,67 @@ def test_review_starts_the_configured_claude_program(tmp_path, monkeypatch, by_n
     launched = _launch(source, monkeypatch)
     assert [args[:2] for args in launched] == [[str(program), "claude"]]
     assert launched[0][launched[0].index("--permission-mode") + 1] == "plan"
+    shown = (
+        f'Claude command: "{program.name if by_name else program} claude" ({program}, from APPSEC_CLAUDE_EXECUTABLE)'
+    )
+    assert shown in capsys.readouterr().out
+
+
+def test_review_names_the_default_claude_program_and_that_aliases_do_not_apply(tmp_path, monkeypatch, capsys):
+    source = _assessment(tmp_path)
+    program = _program(tmp_path / "bin", "claude")
+    monkeypatch.setenv("PATH", str(program.parent))
+    monkeypatch.delenv("APPSEC_CLAUDE_EXECUTABLE")
+    assert [args[0] for args in _launch(source, monkeypatch)] == [str(program)]
+    out = capsys.readouterr().out
+    assert f'Claude command: "claude" ({program}).' in out and "Shell aliases do not apply" in out
+
+
+def test_review_ignores_a_claude_on_a_relative_path_entry_as_assess_does(tmp_path, monkeypatch, capsys):
+    source = _assessment(tmp_path)
+    _program(tmp_path / "bin", "claude")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", "bin")
+    monkeypatch.delenv("APPSEC_CLAUDE_EXECUTABLE")
+    assert _launch(source, monkeypatch) == []
+    assert "absolute PATH entry" in capsys.readouterr().err
+
+
+def test_review_checks_the_claude_sign_in_before_it_starts(tmp_path, monkeypatch, capsys):
+    from appsec_analyzer import hosts
+
+    source = _assessment(tmp_path)
+    program = _program(tmp_path / "bin", "claude")
+    monkeypatch.setenv("PATH", str(program.parent))
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", "")
+
+    def not_signed_in():
+        raise ValueError("Claude CLI is not authenticated")
+
+    monkeypatch.setattr(hosts, "claude_preflight", not_signed_in)
+    assert _launch(source, monkeypatch) == []
+    assert "Claude CLI is not authenticated; sign in" in capsys.readouterr().err
+
+
+def test_codex_review_skips_the_claude_sign_in_check(tmp_path, monkeypatch, signed_in):
+    source = _assessment(tmp_path, "codex-cli")
+    monkeypatch.setenv("PATH", str(_program(tmp_path / "bin", "codex").parent))
+    assert len(_launch(source, monkeypatch)) == 1 and signed_in == []
+
+
+@pytest.mark.parametrize("value", ["", "bin/claude"])
+def test_preview_names_the_claude_program_or_why_it_is_unusable(tmp_path, monkeypatch, capsys, value):
+    source = _assessment(tmp_path)
+    program = _program(tmp_path / "bin", "claude")
+    monkeypatch.setenv("PATH", str(program.parent))
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", value)
+    monkeypatch.setattr(review.subprocess, "run", lambda *a, **kw: pytest.fail("preview must not launch"))
+    assert cli.main(["review", str(source), "--preview"]) == 0
+    out = capsys.readouterr().out
+    if value:
+        assert "Claude command: not usable: APPSEC_CLAUDE_EXECUTABLE must start with" in out
+    else:
+        assert f'Claude command: "claude" ({program}).' in out
 
 
 def test_codex_ignores_the_claude_program_setting(tmp_path, monkeypatch):
