@@ -2393,6 +2393,11 @@ def test_evidence_review_supplies_controls_and_trace_without_changing_verdict(tm
             return HostReply(dict(action="complete", reads=[], artifact={**identity, "decisions": [answer]}), 0)
 
     class Jobs:
+        def context_limit(self, instructions, schema):
+            from runtime.assessment_host import context_capacity
+
+            return context_capacity(instructions, schema)
+
         def execute(self, **kwargs):
             assert kwargs["role"] == "evidence_verifier" and kwargs["allowed_sources"] == allowed
             assert kwargs["context"]["assessment_depth"] == depth
@@ -2480,6 +2485,11 @@ def test_verification_findings_of_their_own_get_their_components_evidence_review
 
     class View:
         halt = None
+
+        def context_limit(self, instructions, schema):
+            from runtime.assessment_host import context_capacity
+
+            return context_capacity(instructions, schema)
 
         def execute(self, **kwargs):
             calls.append(kwargs)
