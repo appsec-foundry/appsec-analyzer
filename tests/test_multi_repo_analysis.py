@@ -1590,8 +1590,15 @@ def test_architecture_endpoint_review_names_the_invalid_fields_when_host_constra
     assert constraint(schema, (), lambda candidate, values: False) == schema
     artifact["data_flows"][0]["from"] = "component-unknown-origin"
     artifact["data_flows"][0]["to"] = "component-unknown-target"
-    with pytest.raises(ExchangeError, match=r"data flow df-001 has unknown endpoint fields: from, to"):
+    with pytest.raises(Rejection) as raised:
         stage.validate_local_architecture(scope, rid, inventory, receipt, artifact, ranges)
+    # Each wrong value with its field, and the IDs to copy instead.
+    assert raised.value.errors == [
+        "data_flows df-001.from is 'component-unknown-origin'",
+        "data_flows df-001.to is 'component-unknown-target'",
+    ]
+    local = sorted(c["id"] for c in inventory["components"] if c["repository_ids"] == [rid])
+    assert all(component_id in str(raised.value) for component_id in local)
 
 
 def test_architecture_correction_reports_comment_and_missing_client_interaction_together(tmp_path):

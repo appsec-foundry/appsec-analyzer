@@ -568,6 +568,11 @@ class AssessmentScope:
     @cached_property
     def model_secrets(self) -> ModelSecrets:
         secrets = ModelSecrets.configured(self.platform_token_env)
+        # Every prompt names the repositories by their folder names; masked, they
+        # would turn the labels Analyzer uses into markers.
+        names = [repo.root.name for repo in self.repositories]
+        secrets.make_public(names)
+        self._exchange_secrets.make_public(names)
         for repo in self.repositories:
             for content in repo.files.values():
                 secrets.learn(content.decode("utf-8"))

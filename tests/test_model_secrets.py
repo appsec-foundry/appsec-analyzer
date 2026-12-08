@@ -479,3 +479,24 @@ def test_a_quote_matches_the_line_as_stored_or_as_the_prompt_masked_it():
     assert not quoted_from(shown, line, None)
     # A marker counts only where masking put it.
     assert not quoted_from(line.replace("records", "[REDACTED]"), line, secrets)
+
+
+def test_analyzer_words_and_repository_names_are_never_learned_from_source():
+    """2026-12-07 strapi: `auth = component '…'` taught `component`, and every component ID became
+    `[REDACTED]-<hash>`; the model could name no component."""
+    secrets = ModelSecrets(["provider-token-component"])
+    secrets.learn("auth = component 'Authentication and authorization' {\npassword = stratosphere1\n")
+    assert "component" not in secrets.values and "stratosphere1" in secrets.values
+    assert secrets.text("component-b49b2d104bcc350a to external") == "component-b49b2d104bcc350a to external"
+    # The prompt check does not refuse a source line whose detected value is such a word.
+    line = {"line": "auth = component 'Authentication and authorization' {"}
+    assert secrets.protect(line) == line
+    secrets.learn("token = strapiprojectname\n")
+    secrets.make_public(["strapiprojectname"])
+    assert "strapiprojectname" not in secrets.values
+    assert secrets.text("label strapiprojectname") == "label strapiprojectname"
+    # A credential given at construction stays masked, whatever it contains.
+    assert "provider-token-component" in secrets.credentials
+    merged = ModelSecrets()
+    merged.merge(secrets)
+    assert "strapiprojectname" in merged.public and "strapiprojectname" not in merged.values
