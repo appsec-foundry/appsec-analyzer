@@ -322,6 +322,22 @@ def test_client_entry_evidence_cites_the_ui_mount_in_the_carrier(tmp_path):
     assert (evidence["ui"]["file"], evidence["ui"]["line"]) == ("web/src/main.ts", 2)
 
 
+@pytest.mark.parametrize(
+    "paths,cited",
+    [(["web/src/**"], "web/src/main.ts"), (["web/src"], "web/src/main.ts"), (["web/src/app.ts"], None)],
+    ids=["glob", "folder", "below-root-without-entry"],
+)
+def test_client_entry_evidence_takes_an_entry_file_the_carrier_owns_by_folder_or_glob(tmp_path, paths, cited):
+    """2026-12-07 ghost: a carrier that owned its entry file through a pattern stopped the run with
+    StopIteration, because only a literally listed entry file was looked for."""
+    scope = admitted(tmp_path, NODE)
+    rid = scope.repositories[0].repository_id
+    root = scope.repositories[0].root
+    local = [{"id": "ui", "tier": "client", "paths": [{"repository_id": rid, "path": p} for p in paths]}]
+    evidence = analysis.client_entry_evidence(scope, rid, local, units_of(root))
+    assert (evidence["ui"]["file"] if evidence else None) == cited
+
+
 def _unit(kind="client-app", root="apps/web", entry=("apps/web/src/main.ts", "apps/web/src/index.html")):
     return {"id": "unit-1", "kind": kind, "root": root, "framework": "angular", "entry_files": list(entry)}
 

@@ -1588,6 +1588,7 @@ def client_entry_evidence(scope, repository_id: str, local_components: list[dict
     use with the model.
     """
     from analyzers.serving_units import carriers  # noqa: PLC0415
+    from shared._repo_glob import PathIndex  # noqa: PLC0415
 
     repo = next(r for r in scope.repositories if r.repository_id == repository_id)
     evidence = {}
@@ -1600,7 +1601,13 @@ def client_entry_evidence(scope, repository_id: str, local_components: list[dict
             view = {**component, "paths": [p["path"] for p in component["paths"]]}
             if not carriers(unit, [view]):
                 continue
-            path = next(rel for rel in unit["entry_files"] if rel in view["paths"])
+            # A component carries the unit when it owns an entry file through a folder
+            # or a glob too, or, below the unit's root, without owning one at all
+            # (`carriers`). Only an owned entry file that was admitted is cited.
+            owned = PathIndex(view["paths"])
+            path = next((rel for rel in unit["entry_files"] if owned.owns(rel) and rel in repo.files), None)
+            if path is None:
+                continue
             lines = scope.read(repository_id, path, 1, min(400, max(1, repo.files[path].count(b"\n") + 1)))["lines"]
             numbered = [(n, text) for n, text in enumerate(lines, 1) if text.strip()]
             line = next((n for n, text in numbered if _UI_ENTRY_LINE.search(text)), numbered[0][0] if numbered else 1)
