@@ -4423,6 +4423,8 @@ def _coloured_console_output(monkeypatch, capsys, **env):
         monkeypatch.delenv(key, raising=False)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
+    # Forced colour wraps at COLUMNS, which parallel test workers set to 80; plain output never wraps.
+    monkeypatch.setenv("COLUMNS", "140")
     # A dirty checkout lengthens the version label and would wrap the logo line.
     monkeypatch.setattr("appsec_analyzer.assessment.console.describe", lambda: "0123abcd (2026-11-04)")
     console = controller._AssessmentConsole(False, clock=_Clock(), live=False)
