@@ -1,14 +1,8 @@
 """
-Integration tests for the appsec-advisor.
-
-These tests validate the structural integrity of the plugin as a whole:
-- All components referenced in plugin.json exist
-- Hook scripts are executable and handle edge cases
-- Config files pass schema validation
-- Compact runtime and agent definitions are reachable
-- Skill definitions reference valid agents
-- The .gitignore-template covers all intermediate files mentioned in agents
-- Steering keywords config is consistent with the steering script defaults
+Repository-level checks:
+- agent and skill directories are present and the requirements audit config is valid
+- hook-era scripts do not crash on empty or malformed input
+- the .gitignore-template covers the intermediate files the agents name
 """
 
 import json
@@ -22,26 +16,14 @@ PLUGIN_DIR = Path(__file__).parent.parent
 AGENTS_DIR = PLUGIN_DIR / "agents"
 SKILLS_DIR = PLUGIN_DIR / "skills"
 SCRIPTS_DIR = PLUGIN_DIR / "scripts"
-HOOKS_DIR = PLUGIN_DIR / "hooks"
 
 
 # ---------------------------------------------------------------------------
-# Plugin manifest integrity
+# Component discovery
 # ---------------------------------------------------------------------------
 
 
 class TestPluginManifest:
-    def test_plugin_json_exists(self):
-        manifest = PLUGIN_DIR / ".claude-plugin" / "plugin.json"
-        assert manifest.exists(), "plugin.json not found"
-
-    def test_plugin_json_valid(self):
-        manifest = PLUGIN_DIR / ".claude-plugin" / "plugin.json"
-        data = json.loads(manifest.read_text())
-        assert "name" in data
-        assert "version" in data
-        assert "description" in data
-
     def test_agents_directory_discoverable(self):
         agents_dir = PLUGIN_DIR / "agents"
         assert agents_dir.is_dir(), "agents/ directory missing — required for auto-discovery"
@@ -56,32 +38,11 @@ class TestPluginManifest:
 
 
 # ---------------------------------------------------------------------------
-# Hook system integrity
+# Hook-era script robustness
 # ---------------------------------------------------------------------------
 
 
 class TestHookSystem:
-    def test_hooks_json_exists(self):
-        assert (HOOKS_DIR / "hooks.json").exists()
-
-    def test_hooks_json_valid(self):
-        data = json.loads((HOOKS_DIR / "hooks.json").read_text())
-        assert "hooks" in data
-
-    def test_all_hook_scripts_exist(self):
-        data = json.loads((HOOKS_DIR / "hooks.json").read_text())
-        for event_name, hook_list in data["hooks"].items():
-            for entry in hook_list:
-                for hook in entry.get("hooks", []):
-                    cmd = hook.get("command", "")
-                    # Extract script path from command like "python3 ${CLAUDE_PLUGIN_ROOT}/scripts/foo.py"
-                    if "scripts/" in cmd:
-                        script_name = cmd.split("scripts/")[-1].strip()
-                        script_path = SCRIPTS_DIR / script_name
-                        assert script_path.exists(), (
-                            f"Hook script not found: {script_name} (referenced by {event_name})"
-                        )
-
     def test_steering_script_handles_empty_json(self):
         """Steering script must not crash on empty JSON."""
         result = subprocess.run(
@@ -114,35 +75,11 @@ class TestHookSystem:
 
 
 # ---------------------------------------------------------------------------
-# Config schema validation
+# Requirements audit config
 # ---------------------------------------------------------------------------
 
 
 class TestConfigValidation:
-    def test_main_config_exists(self):
-        assert (PLUGIN_DIR / "config.json").exists()
-
-    def test_main_config_valid_json(self):
-        data = json.loads((PLUGIN_DIR / "config.json").read_text())
-        assert isinstance(data, dict)
-        assert "external_context" in data
-
-    def test_main_config_has_pricing(self):
-        data = json.loads((PLUGIN_DIR / "config.json").read_text())
-        assert "pricing" in data
-        pricing = data["pricing"]
-        for key in ("input_per_1m", "output_per_1m", "cache_write_per_1m", "cache_read_per_1m"):
-            assert key in pricing, f"Missing pricing key: {key}"
-            assert isinstance(pricing[key], (int, float))
-            assert pricing[key] >= 0
-
-    def test_main_config_has_logging(self):
-        data = json.loads((PLUGIN_DIR / "config.json").read_text())
-        assert "logging" in data
-        assert "max_log_bytes" in data["logging"]
-        assert isinstance(data["logging"]["max_log_bytes"], int)
-        assert data["logging"]["max_log_bytes"] >= 1024
-
     def test_requirements_config_exists(self):
         cfg = SKILLS_DIR / "audit-security-requirements" / "config.json"
         assert cfg.exists()
@@ -154,80 +91,6 @@ class TestConfigValidation:
         rs = data["requirements_source"]
         assert "enabled" in rs
         assert isinstance(rs["enabled"], bool)
-
-    def test_validate_config_script_passes(self):
-        """Run the config validator script and ensure it passes."""
-        result = subprocess.run(
-            [sys.executable, str(SCRIPTS_DIR / "validators/validate_config.py"), str(PLUGIN_DIR)],
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0, f"Config validation failed:\n{result.stdout}"
-        assert "VALID" in result.stdout
-
-
-# ---------------------------------------------------------------------------
-# Steering keywords config consistency
-# ---------------------------------------------------------------------------
-
-
-class TestSteeringKeywordsConfig:
-    @pytest.fixture(scope="class")
-    def data(self):
-        path = HOOKS_DIR / "steering_keywords.json"
-        assert path.exists(), f"steering_keywords.json not found at {path}"
-        return json.loads(path.read_text())
-
-    def test_has_required_top_level_keys(self, data):
-        required = {"baseline", "code_keywords", "action_keywords", "thresholds", "topics"}
-        missing = required - set(data)
-        assert not missing, f"missing top-level keys: {sorted(missing)}"
-
-    @pytest.mark.parametrize(
-        "tier,min_size",
-        [
-            ("code_keywords", 10),
-            ("action_keywords", 5),
-        ],
-    )
-    def test_keyword_list_has_minimum_size(self, data, tier, min_size):
-        assert len(data[tier]) >= min_size, (
-            f"keyword tier '{tier}' has {len(data[tier])} entries, expected >= {min_size}"
-        )
-
-    @pytest.mark.parametrize(
-        "key",
-        [
-            "code_min",
-            "code_action_code_min",
-            "code_action_action_min",
-        ],
-    )
-    def test_threshold_is_positive(self, data, key):
-        assert data["thresholds"][key] >= 1, f"thresholds.{key} = {data['thresholds'][key]!r}, expected >= 1"
-
-    def test_topics_cover_core_domains(self, data):
-        """Core AppSec domains must each have a topic so repo-specific overrides
-        can attach guidance and requirements to them."""
-        required_topics = {"general", "auth", "injection", "crypto", "xss_csrf", "secrets", "iac"}
-        missing = required_topics - set(data["topics"])
-        assert not missing, f"topics missing core domains: {sorted(missing)}"
-
-    def test_topic_triggers_have_minimum_size(self, data):
-        """Every declared topic must have at least one trigger keyword."""
-        for name, spec in data["topics"].items():
-            triggers = spec.get("triggers", [])
-            assert triggers, f"topic '{name}' has no triggers"
-
-    def test_flat_groups_do_not_overlap_with_topic_triggers(self, data):
-        """A word in code_keywords/action_keywords should not also be a topic
-        trigger — that would double-count it and confuse the threshold logic."""
-        flat = set(data["code_keywords"]) | set(data["action_keywords"])
-        for name, spec in data["topics"].items():
-            conflicts = flat & set(spec.get("triggers", []))
-            assert not conflicts, (
-                f"triggers in topic '{name}' also appear in code_keywords/action_keywords: {sorted(conflicts)}"
-            )
 
 
 # ---------------------------------------------------------------------------

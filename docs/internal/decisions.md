@@ -20,19 +20,19 @@ A guard marked *guard not located* may exist but was not found; *no guard writte
 
 | ID | Decision | Guard | Rationale |
 |---|---|---|---|
-| CR-1 | The catalog holds human decisions only; runtime paths, schemas, projectors and limits live in plugin-owned bindings | `test_human_catalog_contains_only_human_decisions`, `test_runtime_parameters_are_isolated_in_plugin_owned_bindings` | `docs/internal/analysis/analysis-context-routing-control-plane-2026-08-07.md` |
+| CR-1 | The catalog holds human decisions only; runtime paths, schemas, projectors and limits live in plugin-owned bindings | `test_human_catalog_contains_only_human_decisions`, `test_runtime_parameters_are_isolated_in_plugin_owned_bindings` | — |
 
 ## Orchestration
 
 | ID | Decision | Guard | Rationale |
 |---|---|---|---|
-| OR-1 | Within an assessment, the deterministic controller launches every model role itself; no agent may recurse through `Agent`, pinned by `AGENT_TOOL_OWNERS` | `tests/test_agent_definitions.py` | `docs/internal/analysis/analysis-repository-legacy-and-pipeline-ballast-2026-08-19.md` |
+| OR-1 | Within an assessment, the deterministic controller launches every model role itself; no agent may recurse through `Agent` | — *(guard not located)* | — |
 
 ## Findings and evidence
 
 | ID | Decision | Guard | Rationale |
 |---|---|---|---|
-| FE-5 | Supply-chain analysis is passive: files and git history only, no package manager, no network CVE scanner | — *(no guard written)* | `docs/internal/analysis/analysis-supply-chain-coverage-improvement.md` |
+| FE-5 | Supply-chain analysis is passive: files and git history only, no package manager, no network CVE scanner | — *(no guard written)* | — |
 
 ## Security architecture
 
@@ -44,7 +44,7 @@ A guard marked *guard not located* may exist but was not found; *no guard writte
 
 | ID | Decision | Guard | Rationale |
 |---|---|---|---|
-| MR-1 | A combined assessment gives every model role a tool-less exchange: the controller serves masked excerpts only from the selected checkouts and the task's source selection, and the host receives a structural projection of the contract while the controller validates the full contract | `test_unauthorized_proposals_fail_before_another_model_call`, `test_host_schema_drops_keywords_a_strict_host_rejects_but_keeps_structure` | `docs/internal/analysis/implplan-headless-multi-repository-2026-10-07.md` → Admission and source identity |
+| MR-1 | A combined assessment gives every model role a tool-less exchange: the controller serves masked excerpts only from the selected checkouts and the task's source selection, and the host receives a structural projection of the contract while the controller validates the full contract | `test_unauthorized_proposals_fail_before_another_model_call`, `test_host_schema_drops_keywords_a_strict_host_rejects_but_keeps_structure` | — |
 | MR-3 | After the semantic stages the existing deterministic tail runs in a private workspace whose locations are `<repository label>/<path>` over a masked combined copy when the assessment covers several repositories, and the plain repository-relative path when it covers one; publication converts the model back to the qualified version-2 contract when the assessment covers several repositories (MR-8), and fails when a location does not resolve to a captured file | `test_combined_assessment_publishes_one_qualified_model`, `test_single_repository_workspace_uses_plain_paths` | `scripts/orchestrator/assessment_workspace.py` |
 | MR-8 | A one-repository controller assessment publishes its workspace model in the version-1 contract, with plain repository-relative paths and no `source_inventory`; only an assessment of two or more repositories publishes the qualified version-2 contract. `schema_version: 2` therefore keeps meaning a combined model, and follow-on tools treat a one-repository controller model like any single-repository model | `test_one_repository_assessment_publishes_a_version_1_model`, `test_follow_on_tools_accept_a_one_repository_controller_model` | `scripts/orchestrator/orchestration_controller.py::_assessment_publish` |
 
@@ -52,14 +52,14 @@ A guard marked *guard not located* may exist but was not found; *no guard writte
 
 | ID | Decision | Guard | Rationale |
 |---|---|---|---|
-| AS-1 | Assessments are stored per application under the user data directory as `<repo-name>-<hash8>`, hashed from the normalized origin URL (or the canonical root path without a remote); `--output` overrides. Alternative: `docs/security/` in the checkout, where an ignore rule does not stop forced adds, copies or uploads. Consequence: every producer and consumer resolves the same destination through one shared resolver, and legacy results need a consented migration (`REQ-035`, `REQ-019`) | `test_without_output_the_run_writes_to_a_private_application_directory`, `test_clones_of_one_remote_share_their_directory`, `test_a_finished_docs_security_assessment_is_imported_on_request_and_its_history_continues` | `docs/proposals/application-security-assessment-concept.md` |
+| AS-1 | Assessments are stored per application under the user data directory as `<repo-name>-<hash8>`, hashed from the normalized origin URL (or the canonical root path without a remote); `--output` overrides. Alternative: `docs/security/` in the checkout, where an ignore rule does not stop forced adds, copies or uploads. Consequence: every producer and consumer resolves the same destination through one shared resolver, and legacy results need a consented migration (`REQ-035`, `REQ-019`) | `test_without_output_the_run_writes_to_a_private_application_directory`, `test_clones_of_one_remote_share_their_directory`, `test_a_finished_docs_security_assessment_is_imported_on_request_and_its_history_continues` | — |
 
 ## Extension surface
 
 | ID | Decision | Guard | Rationale |
 |---|---|---|---|
-| EX-1 | An organization extends the plugin only through its org profile and package policy | `tests/test_org_profile_schema.py`, `tests/test_package_internal_plugin.py` | `docs/internal/contracts/org-profile-invariants.md` |
-| EX-2 | Agents are core-owned; a profile cannot add or change one | `tests/test_package_internal_plugin.py` | `docs/internal/contracts/org-profile-invariants.md` |
+| EX-1 | An organization extends the plugin only through its org profile and package policy | `tests/test_org_profile_schema.py` | `docs/internal/contracts/org-profile-invariants.md` |
+| EX-2 | Agents are core-owned; a profile cannot add or change one | — *(guard not located)* | `docs/internal/contracts/org-profile-invariants.md` |
 
 ## Principles
 

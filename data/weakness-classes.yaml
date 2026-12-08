@@ -121,7 +121,7 @@ diagram_annotations:
       tie_break_order: 11
       control_family: authentication
       variant_order: 1
-      cwes: [CWE-308, CWE-521, CWE-640, CWE-1391]
+      cwes: [CWE-308, CWE-521, CWE-640, CWE-1390, CWE-1391]
     Insecure Authentication:
       tie_break_order: 12
       control_family: authentication
@@ -161,7 +161,7 @@ diagram_annotations:
       cwes: [CWE-307]
     Insecure Session Management:
       tie_break_order: 230
-      cwes: [CWE-384, CWE-613, CWE-614, CWE-1004]
+      cwes: [CWE-384, CWE-613, CWE-614, CWE-1004, CWE-1275]
       mechanisms: [browser-clients-without-bff, script-readable-sensitive-cookies]
     Insecure Secret Management:
       tie_break_order: 220
@@ -215,13 +215,13 @@ diagram_annotations:
       cwes: [CWE-312, CWE-922]
     Improper File Exposure:
       tie_break_order: 310
-      cwes: [CWE-538, CWE-548, CWE-552]
+      cwes: [CWE-538, CWE-540, CWE-548, CWE-552]
     Insecure URL Data Handling:
       tie_break_order: 311
       cwes: [CWE-598]
     Insecure Error Handling:
       tie_break_order: 110
-      cwes: [CWE-209, CWE-703]
+      cwes: [CWE-209, CWE-636, CWE-703]
     Insecure Log Handling:
       tie_break_order: 150
       cwes: [CWE-117, CWE-532]
@@ -241,6 +241,11 @@ diagram_annotations:
   exceptions:
     CWE-16: Configuration category does not identify a deficient security mechanism; use an evidenced parent mechanism.
     CWE-200: Information disclosure alone does not identify the failed protection mechanism; use an evidenced parent mechanism.
+    CWE-204: A response discrepancy alone does not identify the failed protection mechanism; use an evidenced parent mechanism.
+    CWE-208: A timing discrepancy alone does not identify the failed protection mechanism; use an evidenced parent mechanism.
+    CWE-213: Conflicting exposure policies alone do not identify the deficient control; use an evidenced parent mechanism.
+    CWE-489: Active debug code alone does not identify the exposed protection; use an evidenced parent mechanism.
+    CWE-840: Business logic errors are a category, not a deficient security mechanism; use an evidenced parent mechanism.
     CWE-358: A nonconforming security check does not identify which control is deficient; use an evidenced parent mechanism.
     CWE-359: Personal information exposure alone does not establish a storage, access, or handling defect; use an evidenced parent mechanism.
     CWE-506: Embedded malicious code alone does not establish a dependency or integrity-control defect; use an evidenced parent mechanism.

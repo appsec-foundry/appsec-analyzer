@@ -2188,7 +2188,7 @@ def test_a_schema_violation_stop_names_the_location_rule_and_check(monkeypatch, 
     monkeypatch.setattr(controller, "assess_repositories", refused)
     assert controller.assess_main(["--repo", "x", "--output", "y"]) == 1
     output = " ".join(capsys.readouterr().err.split())
-    assert "Check _prompt (scripts/runtime/assessment_host.py:" in output
+    assert "Check render (scripts/runtime/assessment_host.py:" in output
 
 
 def test_exhausted_usage_window_is_not_reported_as_rate_limit(monkeypatch, capsys, tmp_path):

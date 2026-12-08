@@ -28,6 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `assess` no longer stops in the architecture phase with "needs a unique component owner" because of an identity configuration in a stub or benchmark folder.
 - `assess` in the container image no longer rejects a repository that contains a symbolic link to itself, such as Kubernetes Goat, as one that "points outside the repository".
 - `assess`, `scan-sources`, `audit-requirements`, and `authnz-review` no longer refuse a repository because it contains IDE configuration such as `.devcontainer/devcontainer.json` or `.vscode/tasks.json`. When the repository check still stops a run, it lists each path with its reason and names `--trust-mode trusted` only for commands that offer it.
+- A new organization distribution no longer fails with "bundled organization profile is invalid". The example it is created from now accepts engine 0.2; in an existing distribution, update `compatibility.core` in `org-profile.yaml`.
 
 ## 0.2.0 (2026-12-06)
 

@@ -762,7 +762,7 @@ def test_an_exhausted_correction_names_each_rejecting_check_and_the_correction_t
     from appsec_analyzer.assessment.console import model_failure_rows
 
     def review(artifact, slices):
-        # A check inside the analyzer: an oversized packet is refused in `_prompt`.
+        # A check inside the analyzer: an oversized packet is refused while rendering the prompt.
         host._prompt({"context": {}, "source_slices": []}, max_context_bytes=1)
 
     model = Model([_result("a"), _result("b"), _result("c")])
@@ -770,11 +770,11 @@ def test_an_exhausted_correction_names_each_rejecting_check_and_the_correction_t
         _reviewed(model, tmp_path, review)
     trail = raised.value.trail
     assert [entry["corrections"] for entry in trail] == [["full correction"], ["full correction"], []]
-    assert all(entry["check"].startswith("_prompt (scripts/runtime/assessment_host.py:") for entry in trail)
+    assert all(entry["check"].startswith("render (scripts/runtime/assessment_host.py:") for entry in trail)
     assert all(entry["citation_anchors"] == 0 for entry in trail)
     attempts = [text for label, text in model_failure_rows(raised.value) if label == "Attempts"]
     assert len(attempts) == 2
-    assert attempts[0].startswith("1–2: Assessment packet exceeds its context limit [_prompt (scripts/runtime/")
+    assert attempts[0].startswith("1–2: Assessment packet exceeds its context limit [render (scripts/runtime/")
     assert attempts[0].endswith("1 violation, 0 for line-only correction → full correction")
     assert attempts[1].startswith("3: ") and attempts[1].endswith("→ no correction left")
 

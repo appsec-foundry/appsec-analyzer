@@ -24,6 +24,14 @@ from tests.test_assessment_posture import Discoverer
 from tests.test_multi_repo_controller import BoundaryHost, Host, checkout
 
 
+def _first_path_evidence(scope, packet, component, line):
+    """Cite a component's first path; the architecture packet names its own repository once."""
+    repository_id = packet["context"]["repository_id"]
+    path = component["paths"][0]
+    data = next(repo.files for repo in scope.repositories if repo.repository_id == repository_id)[path]
+    return dict(repository_id=repository_id, file=path, line=line, sha256=hashlib.sha256(data).hexdigest())
+
+
 class FullHost:
     """Contract-valid replies for every semantic role of a combined assessment."""
 
@@ -123,7 +131,7 @@ class FullHost:
         if role == "architecture_analyst" and artifact and "assets" in artifact:
             packet = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])
             component = packet["context"]["components"][0]
-            path = component["paths"][0]
+            evidence = _first_path_evidence(self.scope, packet, component, line=2)
             artifact["assets"].append(
                 dict(
                     id="asset-records",
@@ -134,14 +142,7 @@ class FullHost:
                         dict(
                             component_id=component["id"],
                             relation="processed",
-                            evidence=[
-                                dict(
-                                    repository_id=path["repository_id"],
-                                    file=path["path"],
-                                    line=2,
-                                    sha256=path["sha256"],
-                                )
-                            ],
+                            evidence=[evidence],
                         )
                     ],
                 )
@@ -2942,8 +2943,7 @@ def test_single_repository_controller_carries_oauth_provider_into_figure_1(tmp_p
                 # A client without a browser entry point returns to the analyst unless it names its users.
                 packet = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])
                 client = packet["context"]["components"][0]
-                path = client["paths"][0]
-                evidence = [dict(repository_id=path["repository_id"], file=path["path"], line=1, sha256=path["sha256"])]
+                evidence = [_first_path_evidence(self.scope, packet, client, line=1)]
                 artifact["external_entities"].append(
                     dict(
                         id="ext-portal-user",

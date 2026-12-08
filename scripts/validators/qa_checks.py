@@ -1949,7 +1949,6 @@ def _safe_eval_cond(expr: str, env: dict) -> bool:
 # not "re-write a fragment".
 CONTRACT_SECTION_FRAGMENTS: dict[str, list[str]] = {
     "infobox": [],  # from yaml
-    "changelog": [],  # from yaml
     "toc": [],  # computed
     "management_summary": [],  # container only
     "verdict": [".fragments/ms-verdict.json"],

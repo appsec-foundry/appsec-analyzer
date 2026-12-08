@@ -1,4 +1,4 @@
-"""Tests for scripts/runtime/headless_usage.py and its run-headless.sh wiring.
+"""Tests for scripts/runtime/headless_usage.py.
 
 The readout has one job: show the run's real token spend per model, or show
 nothing. Most of these tests therefore pin the *negative* path — a truncated,
@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SHELL = ROOT / "scripts" / "run-headless.sh"
 
 
 def _load_module():
@@ -314,60 +313,3 @@ class TestCli:
         r = run_plugin_script("runtime/headless_usage.py", str(f), "--result-text")
         assert r.returncode == 0
         assert r.stdout.strip() == ""
-
-
-# ---------------------------------------------------------------------------
-# run-headless.sh wiring — drift guards
-# ---------------------------------------------------------------------------
-class TestShellWiring:
-    @pytest.fixture(scope="class")
-    def body(self) -> str:
-        return SHELL.read_text(encoding="utf-8")
-
-    def test_output_format_is_pinned_to_json(self, body):
-        """`text` carries no usage data at all. The result object is the only
-        readout with total_cost_usd + modelUsage, so the format is not optional."""
-        assert 'set -- "$@" --output-format json' in body
-        assert "--output-format $OUTPUT_FORMAT" not in body
-
-    def test_stdout_is_captured_to_the_result_file(self, body):
-        assert 'RESULT_CAPTURE="$RESULT_DIR/.headless-result.json"' in body
-        assert '"$@" < /dev/null > "$RESULT_CAPTURE" &' in body
-
-    def test_capture_redirect_keeps_claude_a_direct_child(self, body):
-        """A pipe would make $! the reader's PID and break the
-        `kill -SIG -$CLAUDE_PID` process-group escalation."""
-        assert '"$@" < /dev/null |' not in body
-
-    def test_non_result_stdout_is_passed_through(self, body):
-        """Redirecting stdout must not cost diagnosability: anything the CLI
-        writes there that is not a result object still has to reach the
-        operator."""
-        assert 'case "$(head -c 1 "$RESULT_CAPTURE")" in' in body
-        assert 'cat "$RESULT_CAPTURE"' in body
-
-    def test_final_assistant_text_is_re_emitted(self, body):
-        """stdout no longer reaches the terminal, so the text that
-        `--output-format text` used to print must be printed by the wrapper."""
-        assert "--result-text" in body
-
-    def test_json_flag_still_emits_the_raw_object(self, body):
-        assert '[ "$EMIT_RAW_JSON" -eq 1 ] && cat "$RESULT_CAPTURE"' in body
-
-    def test_usage_printed_on_success_failure_and_abort(self, body):
-        """A failed or aborted run spent the tokens too."""
-        assert body.count("print_usage_summary") >= 3  # definition + abort + summary
-
-    def test_fallback_is_labelled_an_estimate(self, body):
-        """The hook-log figure is host-session-only. Presenting it unlabelled
-        next to the exact readout would make a lower bound look like the cost."""
-        assert "runtime/cost_running_total.py" in body
-        assert "ESTIMATE" in body
-        assert "lower bound" in body
-
-    def test_capture_is_discarded_after_readout(self, body):
-        """The capture holds the assistant's final text, which can quote
-        repository content — it is scratch, not an artifact."""
-        assert "discard_capture_if_consumed" in body
-        assert 'rm -f "$RESULT_CAPTURE"' in body
-        assert '[ "${KEEP_RUNTIME_FILES:-}" != "true" ] || return 0' in body

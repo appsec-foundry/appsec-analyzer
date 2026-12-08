@@ -126,6 +126,15 @@ def test_freshness_noise_only_exit2(tmp_path, monkeypatch):
     assert "2 noise-only" in res["reason"]
 
 
+def test_freshness_is_unknown_when_the_change_check_cannot_run(tmp_path, monkeypatch):
+    """A missing script exits 2 like "noise only"; without a payload that is no verdict."""
+    d = _yaml_dir(tmp_path)
+    monkeypatch.setattr(tmh, "HERE", tmp_path / "missing")
+    res = tmh.check_freshness(d, tmp_path)
+    assert res["verdict"] == "UNKNOWN"
+    assert res["recommend"] == "none"
+
+
 def test_freshness_plugin_drift_exit10(tmp_path, monkeypatch):
     d = _yaml_dir(tmp_path)
     _patch_baseline(

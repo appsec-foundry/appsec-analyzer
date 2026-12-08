@@ -755,7 +755,6 @@ def test_group_validator_cli_stops_on_inventory_drift(monkeypatch, capsys):
             {
                 "tests/test_render_completion_summary.py",
                 "tests/test_completion_relay.py",
-                "tests/test_run_headless_completion.py",
             },
         ),
         (

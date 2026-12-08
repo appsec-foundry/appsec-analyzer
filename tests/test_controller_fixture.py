@@ -27,7 +27,7 @@ from runtime.assessment_host import MARKER
 from runtime.remote_repositories import checkout_arguments
 from validators.validate_intermediate import validate_threat_model_output
 
-from tests.test_multi_repo_assessment import FullHost, _assess
+from tests.test_multi_repo_assessment import FullHost, _assess, _first_path_evidence
 
 FILES = {
     "server.js": (
@@ -100,10 +100,9 @@ class WebApplicationHost(FullHost):
             artifact["interfaces"] = []
         if role == "architecture_analyst" and artifact and "external_entities" in artifact:
             # The fixture's browser client needs its user and interaction under the current flow contract.
-            context = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])["context"]
-            for index, client in enumerate(c for c in context["components"] if c["tier"] == "client"):
-                path = client["paths"][0]
-                evidence = [dict(repository_id=path["repository_id"], file=path["path"], line=1, sha256=path["sha256"])]
+            packet = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])
+            for index, client in enumerate(c for c in packet["context"]["components"] if c["tier"] == "client"):
+                evidence = [_first_path_evidence(self.scope, packet, client, line=1)]
                 entity = f"ext-fixture-user-{index}"
                 artifact["external_entities"].append(
                     dict(
