@@ -40,4 +40,4 @@ Copy [developer.yaml](profiles/developer.yaml) or [release.yaml](profiles/releas
 
 ## Interactive workflow runner
 
-[The workflow runner](workflow-runner/README.md) shows how to chain an Analyzer assessment and an interactive Claude review with an editable Python workflow. It groups saved runs by test name and lets you choose and resume steps from the terminal.
+[The workflow runner](workflow-runner/README.md) shows how to chain an Analyzer assessment, an AppSec Verifier test in the running application, and an interactive Claude review with an editable Python workflow. It groups saved runs by test name and lets you choose and resume steps from the terminal.
