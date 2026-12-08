@@ -2866,6 +2866,29 @@ def test_architecture_components_fold_the_largest_deep_folders_first_within_the_
     assert least["omitted_paths"] == 2401
 
 
+def test_boundary_components_fold_each_repository_s_folders_only_beyond_the_budget():
+    rid, components = _many_paths(2400)
+    components[0]["paths"] += [
+        dict(repository_id="repo-2", path=f"lib/part{i // 100}/file_{i:04d}.js", sha256="c" * 64) for i in range(400)
+    ]
+    original = copy.deepcopy(components)
+    assert stage.boundary_components(components, _size, 10**9) == stage.model_components(components)
+    (view,) = stage.boundary_components(components, _size, 20_000)
+    assert components == original and _size([view]) <= 20_000
+    assert all(set(row) == {"repository_id", "path"} for row in view["paths"])
+    folders = {(row["repository_id"], row["folder"]): row["files"] for row in view["folded_paths"]}
+    assert view["omitted_paths"] == sum(folders.values()) == 2801 - len(view["paths"])
+    # Each repository's folders are counted on their own, even where two share a name.
+    assert {repository for repository, _ in folders} == {rid, "repo-2"}
+    # Without room for any listed file, one count per repository remains.
+    (least,) = stage.boundary_components(components, _size, 100)
+    assert least["paths"] == []
+    assert least["folded_paths"] == [
+        {"repository_id": rid, "folder": "./", "files": 2401},
+        {"repository_id": "repo-2", "folder": "./", "files": 400},
+    ]
+
+
 def test_owned_sources_list_each_readable_path_once_under_its_owner():
     components = [
         dict(

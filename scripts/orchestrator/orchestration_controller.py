@@ -1933,7 +1933,9 @@ def _assessment_boundary_candidates(scope, jobs, architecture, source_context, d
         "crossing and enforcement point may reference one shared candidate; include all corresponding "
         "covered_signal_ids and preserve their flow coverage. Keep distinct enforcement points separate. "
         "A candidate's endpoints, flows and evidence must belong to the signals it covers: cite only files of "
-        "those signals' components, or cover the signal a cited file belongs to.",
+        "those signals' components, or cover the signal a cited file belongs to. A component too large to list "
+        "in full names its remaining files only as counts per repository and folder in folded_paths; each of "
+        "them can still be read by its exact path.",
     )
     candidate_schema = analysis.contract("fragments/trust-boundary-candidates-v2.schema.json")
     context_limit = jobs.context_limit(instructions, candidate_schema)
@@ -1957,7 +1959,17 @@ def _assessment_boundary_candidates(scope, jobs, architecture, source_context, d
         batch_id = _id("batch", *(row["id"] for row in projection["signals"]))
         allowed = crossing_sources(projection)
         cited = list(source_rows(projection))
-        view = {**projection, "components": analysis.model_components(projection["components"])}
+        # A batch of one crossing is kept even when its components list more files than the packet holds,
+        # such as an application that owns a whole source tree: their largest folders become counts, within
+        # the half of the host's capacity a batch may fill.
+        view = {
+            **projection,
+            "components": analysis.boundary_components(
+                projection["components"],
+                lambda rows: len(json.dumps({**projection, "components": rows}, ensure_ascii=False).encode()),
+                context_limit // 2,
+            ),
+        }
         progress(f"Reviewing trust crossing batch: {len(projection['signals'])} signals ({position}/{len(batches)})")
         signal_scopes = {
             row["id"]: project_assessment_signal(assessment, row["id"], architecture["data_flows"]["data_flows"])
