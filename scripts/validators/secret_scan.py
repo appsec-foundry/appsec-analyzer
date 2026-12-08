@@ -838,6 +838,79 @@ def mask_file(path: Path) -> list[str]:
     return applied
 
 
+def scan_artifact(path: Path) -> list[SecretHit]:
+    """Scan a report artifact the way mask_file() masks it.
+
+    The gate twin of mask_file() for output the assessment wrote. A YAML
+    artifact is checked through its decoded strings, as mask_structure() masks
+    them: each string alone, then each string value in the context of its key.
+    Scanning the serialized text instead makes the verdict depend on where the
+    serializer folded a long scalar. A fold before ``#access_token=`` put the
+    keyword at a line start, so the prose sentence ``accepts any
+    #access_token= fragment.`` read as a YAML key and stopped a finished run
+    that the masker had correctly left alone (juice-shop 2026-12-08). A fold
+    between ``password=`` and its value hid a real literal from the text scan.
+
+    Repository source keeps scan_file(): its values feed exact-value redaction,
+    and source YAML may be templated or carry secrets in comments. An artifact
+    that does not decode as YAML falls back to the text scan."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    if path.suffix.lower() in {".yaml", ".yml"}:
+        hits = _scan_yaml_strings(text)
+        if hits is not None:
+            return hits
+    return scan_text(text)
+
+
+def _scan_yaml_strings(text: str) -> list[SecretHit] | None:
+    import yaml
+
+    try:
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        docs = list(yaml.load_all(text, Loader=loader))
+    except yaml.YAMLError:
+        return None
+    hits: list[SecretHit] = []
+
+    def _scan_leaf(value: str, key: Any) -> None:
+        found = scan_text(value)
+        if not found and isinstance(key, str) and key:
+            found = scan_text(f"{key}: {value}")
+        hits.extend(found)
+
+    def _walk(node: Any, key: Any = None) -> None:
+        if isinstance(node, dict):
+            for k, v in node.items():
+                # Keys are read as text too, so the decoded scan sees no less
+                # than the text scan did.
+                if isinstance(k, str):
+                    hits.extend(scan_text(k))
+                _walk(v, k)
+        elif isinstance(node, list):
+            for item in node:
+                _walk(item, key)
+        elif isinstance(node, (str, int, float)) and not isinstance(node, bool):
+            # A numeric literal decodes to a number; ``password: 12345678``
+            # must still be seen.
+            _scan_leaf(str(node), key)
+
+    for doc in docs:
+        _walk(doc)
+    # Report the line where the value stands in the file, for the reader.
+    line_of = _line_lookup(text)
+    located: list[SecretHit] = []
+    for hit in hits:
+        needle = (hit.value or hit.snippet).split("\n", 1)[0]
+        pos = text.find(needle) if needle else -1
+        located.append(
+            SecretHit(pattern=hit.pattern, snippet=hit.snippet, line=line_of(pos) if pos >= 0 else 0, value=hit.value)
+        )
+    return located
+
+
 def main(argv: list[str]) -> int:
     args = argv[1:]
     do_mask = False
