@@ -80,7 +80,27 @@ def claude_command() -> list[str]:
         raise ValueError("APPSEC_CLAUDE_EXECUTABLE is not a valid command; check its quotes") from None
     if any(word.startswith("-") for word in words):
         raise ValueError("APPSEC_CLAUDE_EXECUTABLE may name a program and its arguments, but no options")
+    if words and os.sep in words[0] and not Path(words[0]).is_absolute():
+        # A relative program path would depend on the current directory.
+        raise ValueError("APPSEC_CLAUDE_EXECUTABLE must start with a program name or an absolute path")
     return words or ["claude"]
+
+
+def claude_executable(command: Sequence[str]) -> str | None:
+    """The program of ``command`` as an absolute path, or None when it is not found.
+
+    Only absolute PATH entries are searched, so neither an analyzed repository
+    nor the current directory can supply a `claude` through a relative entry.
+    """
+    search_path = os.pathsep.join(p for p in os.get_exec_path() if Path(p).is_absolute())
+    return shutil.which(command[0], path=search_path)
+
+
+def claude_environment() -> dict[str, str]:
+    """The environment every Claude CLI start receives, interactive or not."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(_DROPPED_ENV_PREFIXES)}
+    env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+    return env
 
 
 def contains_marker(text: str, marker: str) -> bool:
@@ -573,8 +593,7 @@ class ClaudeCliTransport:
         ]
 
     def environment(self, *, blocks: bool = False) -> dict[str, str]:
-        env = {k: v for k, v in os.environ.items() if not k.startswith(_DROPPED_ENV_PREFIXES)}
-        env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+        env = claude_environment()
         env["MAX_STRUCTURED_OUTPUT_RETRIES"] = str(STRUCTURED_OUTPUT_ATTEMPTS)
         if self.short_cache:
             env["FORCE_PROMPT_CACHING_5M"] = "1"
@@ -586,7 +605,8 @@ class ClaudeCliTransport:
     def invoke(
         self, system: str, prompt: str, schema: dict, timeout_s: int, should_stop: Callable[[], bool]
     ) -> HostReply:
-        if shutil.which(self.command[0]) is None:
+        executable = claude_executable(self.command)
+        if executable is None:
             raise TransportError("host executable not found")
         self.work_dir.mkdir(mode=0o700, exist_ok=True)
         if self.read_root is not None and not self.read_root.is_dir():
@@ -602,7 +622,7 @@ class ClaudeCliTransport:
             blocks, data = (), prompt.encode("utf-8")
         try:
             proc = subprocess.Popen(
-                self.argv(system, schema, blocks=bool(blocks)),
+                [executable, *self.argv(system, schema, blocks=bool(blocks))[1:]],
                 cwd=self.read_root or self.work_dir,
                 env=self.environment(blocks=bool(blocks)),
                 stdin=subprocess.PIPE,

@@ -62,6 +62,10 @@ def test_claude_cli_credentials_decide_api_billing_without_environment_key(monke
     console._claude_cli_bills_api.cache_clear()
     for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
         monkeypatch.delenv(name, raising=False)
+    import runtime.analyst_host as analyst_host
+
+    # The status query finds its program as every Claude CLI start does.
+    monkeypatch.setattr(analyst_host, "claude_executable", lambda command: "/opt/bin/claude")
     monkeypatch.setattr(
         subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, stdout=json.dumps(status).encode())
     )
@@ -450,6 +454,10 @@ def test_host_row_names_the_gateway_or_cloud_provider_claude_cli_routes_through(
 
     for name, value in env.items():
         monkeypatch.setenv(name, value)
+    import runtime.analyst_host as analyst_host
+
+    # The status query finds its program as every Claude CLI start does.
+    monkeypatch.setattr(analyst_host, "claude_executable", lambda command: "/opt/bin/claude")
     monkeypatch.setattr(
         subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, stdout=json.dumps(status).encode())
     )

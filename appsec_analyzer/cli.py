@@ -499,6 +499,8 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
         epilog=(
             "Defaults to the recorded Claude Code or Codex CLI adapter; otherwise choose with --with. "
             "Launch needs an interactive terminal and an installed, signed-in assistant. "
+            "Claude Code starts with the same command as assess: APPSEC_CLAUDE_EXECUTABLE if set, "
+            "otherwise claude; shell aliases do not apply. "
             "Uses the assistant's own account and usage limits, not the assessment budget. "
             "No export or new scan. Example: appsec-analyzer review /path/to/assessment --with codex"
         ),

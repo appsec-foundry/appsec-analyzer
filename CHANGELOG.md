@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - `assess --pause-after controls` stops a run before the survey with exit code 4, so you can check at low cost whether a repository gets through the first phases; `--resume` finishes the run later. See [stop after a phase](docs/security-assessment.md#stop-after-a-phase).
 
+### Changed
+
+- `review` now starts Claude Code like `assess`: with the same command, environment, and sign-in check. Before starting, it shows the command, and `--preview` shows it too. All commands now find `claude` only in absolute PATH directories; if yours sits in a relative one such as `./bin`, set `APPSEC_CLAUDE_EXECUTABLE`. See [provider access](docs/configuration.md#provider-access).
+
 ### Fixed
 
 - `assess` no longer stops in the controls phase with "Assessment packet exceeds its context limit" for an application that owns a whole source tree, as Ghost's core does. The control job and the evidence review listed every file of their component; beyond half the job's packet, its largest folders now appear as file counts per repository and folder in `folded_paths`, as in the trust-boundary phase, and each folded file can still be read by its path.

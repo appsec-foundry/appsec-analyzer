@@ -110,9 +110,10 @@ def test_the_claude_command_is_split_into_words_without_a_shell(monkeypatch, val
 
 
 @pytest.mark.parametrize(
-    "value", ["claude --dangerously-skip-permissions", "litellm -c gateway.yaml claude", "claude -", "'claude"]
+    "value",
+    ["claude --dangerously-skip-permissions", "litellm -c gateway.yaml claude", "claude -", "'claude", "bin/claude x"],
 )
-def test_the_claude_command_refuses_options_and_open_quotes(monkeypatch, value):
+def test_the_claude_command_refuses_options_open_quotes_and_relative_paths(monkeypatch, value):
     monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", value)
     with pytest.raises(ValueError, match="APPSEC_CLAUDE_EXECUTABLE"):
         host.claude_command()
@@ -123,6 +124,21 @@ def test_every_word_of_the_command_reaches_the_host(tmp_path):
     with pytest.raises(host.TransportError):
         t.invoke("system", "prompt", {"type": "object"}, 30, lambda: False)
     assert log(tmp_path)["argv"][:2] == ["claude", "-p"]
+
+
+def test_a_claude_on_a_relative_path_entry_is_never_started(tmp_path, monkeypatch):
+    # The same lookup as review: the current directory cannot supply the host program.
+    (tmp_path / "bin").mkdir()
+    program = tmp_path / "bin" / "claude"
+    program.write_text("#!/bin/sh\n")
+    program.chmod(0o700)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", "bin")
+    assert host.claude_executable(["claude"]) is None
+    with pytest.raises(host.TransportError, match="not found"):
+        host.ClaudeCliTransport(tmp_path / "work", executable="claude").invoke("s", "p", {}, 5, lambda: False)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    assert host.claude_executable(["claude"]) == str(program)
 
 
 def test_a_missing_executable_is_a_transport_error(tmp_path):
@@ -816,3 +832,45 @@ def test_a_missing_or_invalid_key_without_a_result_is_an_authentication_failure(
     with pytest.raises(host.TransportError) as caught:
         transport(tmp_path, body).invoke("s", "p", {}, 30, lambda: False)
     assert caught.value.reason == "authentication_failed"
+
+
+@pytest.mark.parametrize("logged_in", [True, False])
+def test_the_sign_in_check_uses_the_same_program_and_environment_as_the_host(tmp_path, monkeypatch, logged_in):
+    from appsec_analyzer import hosts
+
+    record = tmp_path / "status.json"
+    (tmp_path / "bin").mkdir()
+    program = tmp_path / "bin" / "gateway"
+    program.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        f"open({str(record)!r}, 'w').write(json.dumps({{'argv': sys.argv[1:], "
+        "'nonessential': os.environ.get('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'), "
+        "'appsec': sorted(k for k in os.environ if k.startswith('APPSEC_'))}))\n"
+        f"print(json.dumps({{'loggedIn': {logged_in!r}}}))\n"
+    )
+    program.chmod(0o700)
+    for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PATH", str(program.parent))
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", "gateway claude")
+    if logged_in:
+        hosts.claude_preflight()
+    else:
+        with pytest.raises(ValueError, match="not authenticated"):
+            hosts.claude_preflight()
+    seen = json.loads(record.read_text())
+    assert seen == {"argv": ["claude", "auth", "status"], "nonessential": "1", "appsec": []}
+
+
+def test_the_sign_in_check_ignores_a_claude_on_a_relative_path_entry(tmp_path, monkeypatch):
+    from appsec_analyzer import hosts
+
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "claude").write_text("#!/bin/sh\n")
+    (tmp_path / "bin" / "claude").chmod(0o700)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", "bin")
+    monkeypatch.delenv("APPSEC_CLAUDE_EXECUTABLE")
+    with pytest.raises(ValueError, match="unavailable"):
+        hosts.claude_preflight()

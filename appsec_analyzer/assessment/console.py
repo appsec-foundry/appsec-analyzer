@@ -69,10 +69,20 @@ def _claude_cli_bills_api() -> bool:
     The CLI knows where its credentials come from (environment, ``settings.json``, ``apiKeyHelper``,
     Console login, Bedrock, Vertex), so ask it instead of inspecting only this process's environment.
     """
-    from runtime.analyst_host import claude_command
+    from runtime.analyst_host import claude_command, claude_environment, claude_executable
 
     try:
-        result = subprocess.run([*claude_command(), "auth", "status"], capture_output=True, timeout=10, check=False)
+        command = claude_command()
+        executable = claude_executable(command)
+        if not executable:
+            raise OSError
+        result = subprocess.run(
+            [executable, *command[1:], "auth", "status"],
+            capture_output=True,
+            env=claude_environment(),
+            timeout=10,
+            check=False,
+        )
         status = json.loads(result.stdout[:8192])
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return False
@@ -89,10 +99,20 @@ _CLAUDE_BASE_URL = re.compile(r"ANTHROPIC_(?:[A-Z0-9_]+_)?BASE_URL")
 @functools.lru_cache(maxsize=1)
 def _claude_cli_provider() -> str | None:
     """The cloud provider the Claude CLI reports for its login, or nothing for Anthropic directly."""
-    from runtime.analyst_host import claude_command
+    from runtime.analyst_host import claude_command, claude_environment, claude_executable
 
     try:
-        result = subprocess.run([*claude_command(), "auth", "status"], capture_output=True, timeout=10, check=False)
+        command = claude_command()
+        executable = claude_executable(command)
+        if not executable:
+            raise OSError
+        result = subprocess.run(
+            [executable, *command[1:], "auth", "status"],
+            capture_output=True,
+            env=claude_environment(),
+            timeout=10,
+            check=False,
+        )
         status = json.loads(result.stdout[:8192])
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
