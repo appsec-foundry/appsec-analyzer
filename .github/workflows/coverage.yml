@@ -20,6 +20,10 @@ jobs:
     timeout-minutes: 90
     env:
       APPSEC_LIVE_HOST: "0"
+      # Pull requests and pushes to dev skip coverage: it makes the suite about three times slower.
+      MEASURE_COVERAGE: >-
+        ${{ github.event_name == 'workflow_dispatch' ||
+            (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,15 +36,14 @@ jobs:
         run: >-
           python -m pip install -e '.[requirements]'
           pytest==9.0.2 pytest-cov==7.1.0 'coverage[toml]==7.13.5' pytest-xdist==3.8.0 setuptools==80.9.0 build==1.3.0
-      # Pull requests skip coverage: it makes the suite about three times slower.
       - name: Run offline suite
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ env.MEASURE_COVERAGE != 'true' }}
         run: make test-ci PYTHON=python PYTEST_ARGS="-n 4"
       - name: Run offline suite with coverage
-        if: ${{ github.event_name != 'pull_request' }}
+        if: ${{ env.MEASURE_COVERAGE == 'true' }}
         run: make coverage-ci PYTHON=python PYTEST_ARGS="-n 4"
       - name: Save coverage report even when tests fail
-        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() && env.MEASURE_COVERAGE == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report
@@ -51,13 +54,14 @@ jobs:
   codecov:
     name: Upload coverage
     needs: tests
-    # Only runs on main and dev: pull requests produce no coverage report, and
-    # forks and Dependabot have no access to the repository secret.
+    # Only runs where a report exists on main or dev: pull requests and pushes to dev
+    # produce none, and forks and Dependabot have no access to the repository secret.
     # Keep the token on a fresh runner that never installs or runs project code.
     if: >-
       ${{ !cancelled() && github.actor != 'dependabot[bot]' &&
           github.event_name != 'pull_request' &&
-          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}
+          (github.ref == 'refs/heads/main' ||
+           (github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

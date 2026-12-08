@@ -127,7 +127,7 @@ The full inherited test suite is not part of these gates; the [coverage workflow
 
 ### What CI does
 
-- **Coverage workflow**: every pull request and every push to `main` and `dev`: the full offline suite, with a Codecov upload for pushes.
+- **Coverage workflow**: every pull request and every push to `main` and `dev`: the full offline suite, with coverage and a Codecov upload for pushes to `main`.
 - **Container workflow**: pull requests and pushes to `main` and `dev` that change the image inputs, and a weekly build.
 - **Release workflow**: only on a `v*` tag. A gate job with a read-only token runs `make release-check`; a separate job with write access creates the GitHub release and never runs project code.
 
