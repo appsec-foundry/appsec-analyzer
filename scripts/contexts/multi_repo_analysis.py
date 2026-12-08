@@ -1346,10 +1346,18 @@ def component_stride_contract(jobs: int | None) -> dict:
 
 
 def evidence_review_contract(depth: str = "standard") -> dict:
-    """Every depth may record the exploitation path; only thorough requires it to confirm (see the validator)."""
+    """Every depth may record the exploitation path; only thorough requires it to confirm (see the validator).
+
+    Below thorough the path is asked after the verdict: the decision lists it last, after its evidence,
+    so the model writes the verdict before it describes the path.
+    """
     if depth not in ("quick", "standard", "thorough"):
         raise ExchangeError("Unsupported evidence review depth")
-    return contract("multi-repo-evidence-review.schema.json")
+    schema = contract("multi-repo-evidence-review.schema.json")
+    if depth != "thorough":
+        fields = schema["properties"]["decisions"]["items"]["properties"]
+        fields["exploit_conditions"] = fields.pop("exploit_conditions")
+    return schema
 
 
 def component_evidence_review_contract() -> dict:
