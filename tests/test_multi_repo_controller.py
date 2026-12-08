@@ -2495,6 +2495,56 @@ def _control_scope(tmp_path, names, count=6):
     )
 
 
+def test_a_control_job_for_a_component_that_owns_more_files_than_the_packet_holds_folds_them(tmp_path):
+    """An application that owns a whole source tree still gets its control job within the packet."""
+    roots = [tmp_path / "core", tmp_path / "other"]
+    for root in roots:
+        checkout(root)
+    names = [f"lib/area{i // 500}/group{i // 50:03d}/module_{i:05d}.py" for i in range(4_000)]
+    for name in names:
+        (roots[0] / name).parent.mkdir(parents=True, exist_ok=True)
+        (roots[0] / name).write_text("value = 1\nassert value > 0\n")
+    scope = admit([str(root) for root in roots], str(tmp_path / "out"))
+    repo = next(repo for repo in scope.repositories if repo.root == roots[0])
+    paths = [
+        dict(repository_id=repo.repository_id, path=name, sha256=hashlib.sha256(repo.files[name]).hexdigest())
+        for name in ["app.py", *names]
+    ]
+    component = dict(
+        id="component-" + "c" * 16,
+        name="Core",
+        description="An application that owns its whole source tree.",
+        tier="application",
+        repository_ids=[repo.repository_id],
+        paths=paths,
+    )
+    architecture = dict(
+        components=dict(components=[component]),
+        finalization=dict(
+            component_inventory_fingerprint="sha256:" + hashlib.sha256(json.dumps([component]).encode()).hexdigest()
+        ),
+        data_flows=dict(data_flows=[]),
+    )
+
+    class OneRead(Host):
+        def invoke(self, role, prompt):
+            reply = super().invoke(role, prompt)
+            if reply.payload["action"] == "read":
+                reply.payload["reads"] = [row for row in reply.payload["reads"] if row["path"] == "app.py"]
+            return reply
+
+    host = OneRead(scope)
+    budget = AssessmentBudget(2, 0.05, 60, 6000)
+    budget.plan_completion()
+    jobs = AssessmentJobs(scope, scope.output / ".assessment/jobs", budget, host.factory, lambda: False, lambda: None)
+    controls = controller._assessment_controls(scope, jobs, architecture, progress=lambda text: None)
+    assert [row["component_ids"] for row in controls] == [[component["id"]]]
+    shown = host.calls[0][1]["component"]
+    assert shown["omitted_paths"] == sum(row["files"] for row in shown["folded_paths"]) > 0
+    assert {row["repository_id"] for row in shown["folded_paths"]} == {repo.repository_id}
+    assert len(shown["paths"]) + shown["omitted_paths"] == len(paths)
+
+
 @pytest.mark.parametrize("names", [("edge", "service", "unit"), ("gateway", "worker", "handler")])
 @pytest.mark.parametrize("parallel", [2, 4])
 def test_controls_overlap_within_the_limit_keep_order_and_reuse_receipts(tmp_path, names, parallel):

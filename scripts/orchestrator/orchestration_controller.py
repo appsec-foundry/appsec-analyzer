@@ -1964,7 +1964,7 @@ def _assessment_boundary_candidates(scope, jobs, architecture, source_context, d
         # the half of the host's capacity a batch may fill.
         view = {
             **projection,
-            "components": analysis.boundary_components(
+            "components": analysis.bounded_components(
                 projection["components"],
                 lambda rows: len(json.dumps({**projection, "components": rows}, ensure_ascii=False).encode()),
                 context_limit // 2,
@@ -2097,13 +2097,42 @@ def _assessment_controls(scope, jobs, architecture, *, progress, platform=None):
         context = {
             "source_scope_sha256": scope.inventory()["scope_sha256"],
             "component_inventory_fingerprint": fingerprint,
-            "component": analysis.model_components([component])[0],
+            "component": None,
             "flows": [f for f in architecture["data_flows"]["data_flows"] if component["id"] in (f["from"], f["to"])],
             "spring_routes": spring_routes,
-            "supporting_components": analysis.model_components(supporting),
+            "supporting_components": None,
         }
         if platform is not None:
             context["platform_settings"] = platform
+        instructions = _assessment_role_instructions(
+            "control_analyst",
+            "Assess existing security controls for the selected component. Cite retrieved implementation "
+            "with repository_id, relative file, positive line and exact source hash. Dependency names alone "
+            "do not establish enforcement. An empty result means no source-backed control observation, "
+            "not that the system has no controls. Do not manufacture a control absence from unread files. "
+            "The controller supplies the component's cited source in source_slices; request any further "
+            "source in one read action. Spring route signals identify exact shared enforcement sources; "
+            "inspect those sources and keep separate authentication mechanisms and credential stores. "
+            "A control must include the selected component; include supporting component IDs when its "
+            "enforcement evidence belongs there. Every evidence file of a control must belong to one of its "
+            "component_ids. A route signal does not establish implementation quality. A component too large "
+            "to list in full names its remaining files only as counts per repository and folder in "
+            "folded_paths; each of them can still be read by its exact path."
+            + (" " + _PLATFORM_RULE if platform is not None else ""),
+        )
+        schema = analysis.controls_contract()
+        context_limit = jobs.context_limit(instructions, schema)
+
+        def shown(rows):
+            return {**context, "component": rows[0], "supporting_components": rows[1:]}
+
+        # An application that owns a whole source tree would list more files than the packet holds: its
+        # largest folders become counts, within the half of the host's capacity that leaves room for reads.
+        context = shown(
+            analysis.bounded_components(
+                scoped, lambda rows: len(json.dumps(shown(rows), ensure_ascii=False).encode()), context_limit // 2
+            )
+        )
         allowed = analysis.source_selection(scoped)
         cited = [
             *spring_evidence,
@@ -2113,26 +2142,17 @@ def _assessment_controls(scope, jobs, architecture, *, progress, platform=None):
         artifact = jobs.execute(
             role="control_analyst",
             selector="controls:" + component["id"],
-            instructions=_assessment_role_instructions(
-                "control_analyst",
-                "Assess existing security controls for the selected component. Cite retrieved implementation "
-                "with repository_id, relative file, positive line and exact source hash. Dependency names alone "
-                "do not establish enforcement. An empty result means no source-backed control observation, "
-                "not that the system has no controls. Do not manufacture a control absence from unread files. "
-                "The controller supplies the component's cited source in source_slices; request any further "
-                "source in one read action. Spring route signals identify exact shared enforcement sources; "
-                "inspect those sources and keep separate authentication mechanisms and credential stores. "
-                "A control must include the selected component; include supporting component IDs when its "
-                "enforcement evidence belongs there. Every evidence file of a control must belong to one of its "
-                "component_ids. A route signal does not establish implementation quality."
-                + (" " + _PLATFORM_RULE if platform is not None else ""),
-            ),
+            instructions=instructions,
             context=context,
-            schema=analysis.controls_contract(),
+            schema=schema,
             normalize=analysis.controls_normalizer(scope, context),
             allowed_sources=allowed,
             preload=analysis.evidence_preload(
-                scope, cited, allowed, room=preload_room(context), max_windows=MAX_PRELOAD_WINDOWS
+                scope,
+                cited,
+                allowed,
+                room=preload_room(context, max_context_bytes=context_limit),
+                max_windows=MAX_PRELOAD_WINDOWS,
             ),
             validate=lambda artifact, ranges: analysis.validate_controls(scope, scoped, fingerprint, artifact, ranges),
         )
@@ -3122,14 +3142,45 @@ def _assessment_evidence_review(
         if depth == "thorough"
         else ""
     )
+    instructions = _assessment_role_instructions(
+        "evidence_verifier",
+        "Independently read and decide every supplied finding. Cite retrieved qualified evidence "
+        "for each decision. Verify the actual implementation and claimed exploit conditions, not "
+        "only whether the line exists. A verified decision must cite the original anchor. "
+        + extended_instructions
+        + "Cross-repo "
+        "claims require both endpoints and demonstrated payload or identity continuity. Matching "
+        "names alone prove neither. Use ambiguous when the insecure practice is observed but the "
+        "claimed exploit is unproven; use refuted when source contradicts the finding. Decisions "
+        "cannot change source authority, architecture, finding identity, ratings or remediation. "
+        "The controller supplies source around the anchors and bounded supporting guards, inputs and "
+        "helpers in source_slices. A supplied slice proves only what its code shows; check the complete "
+        "mechanism and request any missing enforcement or caller source in one read action before "
+        "deciding that the evidence is ambiguous. A component too large to list in full names its remaining "
+        "files only as counts per repository and folder in folded_paths; each of them can still be read by "
+        "its exact path.",
+    )
+    context_limit = jobs.context_limit(instructions, schema)
     review_context = {
         **identity,
         "assessment_depth": depth,
-        "component": analysis.model_components([component])[0],
+        "component": None,
         "findings": findings,
         "incident_flows": incident,
         **({"declared_context": context["declared_context"]} if "declared_context" in context else {}),
     }
+
+    def shown(rows):
+        return {**review_context, "component": rows[0]}
+
+    # As for controls, a component that owns a whole source tree lists its largest folders as counts.
+    review_context = shown(
+        analysis.bounded_components(
+            [component],
+            lambda rows: len(json.dumps(shown(rows), ensure_ascii=False).encode()),
+            context_limit // 2,
+        )
+    )
     # Preserve the original anchors first, then add the mechanism's input,
     # controls, route guards and direct helpers within a fixed supplement.
     # The review stays independent: these are source reads, not verdicts.
@@ -3139,33 +3190,24 @@ def _assessment_evidence_review(
         scope,
         [finding["evidence"] for finding in findings],
         review_sources,
-        room=preload_room(review_context),
+        room=preload_room(review_context, max_context_bytes=context_limit),
         max_windows=MAX_PRELOAD_WINDOWS,
     )
     support = analysis.review_targets(findings, targets)
     support.extend({"evidence": row} for row in source_rows(findings))
     preload = analysis.supporting_preload(
-        scope, support, preload, review_sources, context=review_context, component_sources=component_sources
+        scope,
+        support,
+        preload,
+        review_sources,
+        context=review_context,
+        component_sources=component_sources,
+        max_context_bytes=context_limit,
     )
     return jobs.execute(
         role="evidence_verifier",
         selector=selector,
-        instructions=_assessment_role_instructions(
-            "evidence_verifier",
-            "Independently read and decide every supplied finding. Cite retrieved qualified evidence "
-            "for each decision. Verify the actual implementation and claimed exploit conditions, not "
-            "only whether the line exists. A verified decision must cite the original anchor. "
-            + extended_instructions
-            + "Cross-repo "
-            "claims require both endpoints and demonstrated payload or identity continuity. Matching "
-            "names alone prove neither. Use ambiguous when the insecure practice is observed but the "
-            "claimed exploit is unproven; use refuted when source contradicts the finding. Decisions "
-            "cannot change source authority, architecture, finding identity, ratings or remediation. "
-            "The controller supplies source around the anchors and bounded supporting guards, inputs and "
-            "helpers in source_slices. A supplied slice proves only what its code shows; check the complete "
-            "mechanism and request any missing enforcement or caller source in one read action before "
-            "deciding that the evidence is ambiguous.",
-        ),
+        instructions=instructions,
         context=review_context,
         schema=schema,
         normalize=analysis.identity_normalizer(identity),

@@ -174,8 +174,8 @@ def architecture_components(components: list[dict], repository_id: str, size, bu
     return _fold_paths(view, size, budget, keep)
 
 
-def boundary_components(components: list[dict], size, budget: int) -> list[dict]:
-    """Components as a trust-boundary job sees them, within `budget` bytes of context.
+def bounded_components(components: list[dict], size, budget: int) -> list[dict]:
+    """Components as a trust-boundary, control or evidence job sees them, within `budget` bytes of context.
 
     As `model_components`, unless the context measures more than `budget`
     (`size(components)`): then the largest folders at the deepest level are
