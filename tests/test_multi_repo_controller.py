@@ -1520,6 +1520,59 @@ def test_boundary_batches_cover_seventeen_crossings_in_two_calls_and_resume(tmp_
     assert {s["id"] for batch in batches for s in batch["signals"]} == {s["id"] for s in assessment["signals"]}
 
 
+def test_a_crossing_whose_component_owns_more_files_than_the_packet_holds_folds_them(tmp_path):
+    """One crossing to an application that owns a whole source tree still fits its packet."""
+    from model.finalize_component_inventory import component_inventory_fingerprint
+
+    from tests.test_multi_repo_boundaries import crossing_input
+
+    names = [f"lib/area{i // 500}/group{i // 50:03d}/module_{i:05d}.py" for i in range(4_000)]
+    scope, components, receipt, flows, context = crossing_input(
+        tmp_path, files={"service": {name: "x = 1\n" for name in names}}
+    )
+    service = components["components"][1]
+    repo = next(r for r in scope.repositories if r.repository_id == service["repository_ids"][0])
+    service["paths"] += [
+        dict(repository_id=repo.repository_id, path=name, sha256=hashlib.sha256(repo.files[name]).hexdigest())
+        for name in names
+    ]
+    fingerprint = component_inventory_fingerprint(components["components"])
+    receipt["component_inventory_fingerprint"] = flows["component_inventory_fingerprint"] = fingerprint
+    architecture = dict(components=components, finalization=receipt, data_flows=flows)
+
+    class Folded(BoundaryHost):
+        packets = []
+
+        def invoke(self, system, prompt, schema, timeout_s, should_stop):
+            packet = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])
+            self.packets.append(packet)
+            reply = super().invoke(system, prompt, schema, timeout_s, should_stop)
+            if reply.payload["action"] == "read":
+                reply.payload["reads"] = [row for row in reply.payload["reads"] if row["path"] == "app.py"]
+            return reply
+
+    host = Folded()
+    jobs = AssessmentJobs(
+        scope,
+        scope.output / ".assessment/jobs",
+        AssessmentBudget(1, 0.05, 20, 60),
+        lambda role, ceiling: host,
+        lambda: False,
+        lambda: None,
+    )
+    assessment, candidates = controller._assessment_boundary_candidates(
+        scope, jobs, architecture, context, "standard", progress=lambda text: None
+    )
+    assert len(assessment["signals"]) == len(candidates["dispositions"]) == 1
+    (folded,) = [c for c in host.packets[0]["context"]["components"] if c["id"] == service["id"]]
+    assert folded["omitted_paths"] == sum(row["files"] for row in folded["folded_paths"]) > 0
+    assert {row["repository_id"] for row in folded["folded_paths"]} == {repo.repository_id}
+    assert len(folded["paths"]) + folded["omitted_paths"] == len(service["paths"])
+    # The assessment input itself keeps every file of the component.
+    (full,) = [c for c in assessment["components"] if c["id"] == service["id"]]
+    assert len(full["paths"]) == len(service["paths"])
+
+
 def test_crossings_that_share_a_large_context_share_a_batch(monkeypatch):
     """A big component's context comes with each of its crossings; they share one batch, not one each."""
     from contexts import build_trust_boundary_assessment_input as inputs

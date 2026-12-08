@@ -171,8 +171,38 @@ def architecture_components(components: list[dict], repository_id: str, size, bu
         return {k: v for k, v in row.items() if k != "sha256"}
 
     view = [{**component, "paths": [compact(row) for row in component["paths"]]} for component in components]
+    return _fold_paths(view, size, budget, keep)
+
+
+def boundary_components(components: list[dict], size, budget: int) -> list[dict]:
+    """Components as a trust-boundary job sees them, within `budget` bytes of context.
+
+    As `model_components`, unless the context measures more than `budget`
+    (`size(components)`): then the largest folders at the deepest level are
+    folded first, each into one count per repository and folder in
+    `folded_paths`, as `architecture_components` does for one repository. A
+    large application otherwise lists every one of its files, more than the
+    packet holds. The job's source selection and acceptance keep the full rows.
+    """
+    return _fold_paths(model_components(components), size, budget, frozenset(), rows=True)
+
+
+def _fold_paths(view: list[dict], size, budget: int, keep, *, rows=False) -> list[dict]:
+    """`view` with the fewest folders folded into counts that brings `size(view)` within `budget`.
+
+    A path is a string, or with `rows` also a ``{repository_id, path}`` row,
+    whose folders then count per repository. Paths in `keep` stay listed while
+    any fold fits.
+    """
     if size(view) <= budget:
         return view
+
+    def place(path):
+        if isinstance(path, str):
+            return None, path
+        if rows and isinstance(path, dict):
+            return path["repository_id"], path["path"]
+        return None
 
     def prefix(path, depth):
         return "/".join(path.split("/")[:depth]) + "/" if depth > 0 else "./"
@@ -183,30 +213,39 @@ def architecture_components(components: list[dict], repository_id: str, size, bu
         for component in view:
             listed, counts = [], {}
             for path in component["paths"]:
-                levels = path.count("/") if isinstance(path, str) else 0
-                if isinstance(path, str) and path not in kept and levels >= depth and prefix(path, depth) in chosen:
-                    folder = prefix(path, depth)
-                elif isinstance(path, str) and path not in kept and levels >= depth + 1:
-                    folder = prefix(path, depth + 1)
+                where = place(path)
+                if where is None or (isinstance(path, str) and path in kept):
+                    listed.append(path)
+                    continue
+                rid, text = where
+                levels = text.count("/")
+                if levels >= depth and (rid, prefix(text, depth)) in chosen:
+                    folder = (rid, prefix(text, depth))
+                elif levels >= depth + 1:
+                    folder = (rid, prefix(text, depth + 1))
                 else:
                     listed.append(path)
                     continue
                 counts[folder] = counts.get(folder, 0) + 1
             row = {**component, "paths": listed}
             if counts:
-                row["folded_paths"] = [{"folder": folder, "files": count} for folder, count in sorted(counts.items())]
+                row["folded_paths"] = [
+                    {**({} if rid is None else {"repository_id": rid}), "folder": folder, "files": count}
+                    for (rid, folder), count in sorted(counts.items(), key=lambda item: (item[0][0] or "", item[0][1]))
+                ]
                 row["omitted_paths"] = sum(counts.values())
             result.append(row)
         return result
 
-    deepest = max((path.count("/") for c in view for path in c["paths"] if isinstance(path, str)), default=0)
+    places = [(path, where) for c in view for path in c["paths"] if (where := place(path)) is not None]
+    deepest = max((text.count("/") for _, (_, text) in places), default=0)
     for depth in range(deepest, -1, -1):
-        files: dict[str, int] = {}
-        for path in (p for c in view for p in c["paths"]):
-            if isinstance(path, str) and path not in keep and path.count("/") >= depth:
-                files[prefix(path, depth)] = files.get(prefix(path, depth), 0) + 1
+        files: dict[tuple, int] = {}
+        for path, (rid, text) in places:
+            if not (isinstance(path, str) and path in keep) and text.count("/") >= depth:
+                files[(rid, prefix(text, depth))] = files.get((rid, prefix(text, depth)), 0) + 1
         # Largest folders first, so the fewest folders lose their file names.
-        order = sorted(files, key=lambda folder: (-files[folder], folder))
+        order = sorted(files, key=lambda folder: (-files[folder], folder[0] or "", folder[1]))
         if size(folded(depth, frozenset(order), keep)) > budget:
             continue
         low, high = 1, len(order)
@@ -218,7 +257,7 @@ def architecture_components(components: list[dict], repository_id: str, size, bu
                 low = middle + 1
         return folded(depth, frozenset(order[:low]), keep)
     # Even one count per component is too large with the kept files listed: count those as well.
-    return folded(0, frozenset({"./"}), frozenset())
+    return folded(0, frozenset((rid, "./") for _, (rid, _) in places), frozenset())
 
 
 # Group of `owned_sources` for a readable path that no listed component owns.
