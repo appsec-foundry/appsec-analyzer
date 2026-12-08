@@ -9,6 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from contexts.multi_repo_analysis import contract
+from jsonschema import Draft202012Validator
 from model.build_threat_model_yaml import build_assessment_model
 from model.finalize_component_inventory import component_inventory_fingerprint
 from model.merge_threats import merge_assessment
@@ -868,3 +869,45 @@ def test_a_finding_of_one_method_is_never_rewritten(tmp_path):
     combine, requests = _rewrite(lambda r: " ".join(r["locations"]))
     merged, _ = _verification(tmp_path, lambda f: f.update(cwe="CWE-798"), combine_texts=combine)
     assert requests == [] and all(t["found_by"] in (["survey"], ["verification"]) for t in merged["threats"])
+
+
+def test_the_reviewed_exploit_path_reaches_the_assessment_without_changing_the_verdict(tmp_path, monkeypatch):
+    # POC exploit path: the review's access, effect and controls reach the published finding with qualified
+    # locations; a part the review could not show, or that cites no valid evidence, stays visibly not shown.
+    import model.merge_threats as merge_threats
+
+    real = merge_threats.merge_assessment
+
+    def with_path(scope, components, documents, reviews, **kwargs):
+        reviews = copy.deepcopy(reviews)
+        for review in reviews:
+            decision = review["decisions"][0]
+            decision["verdict"] = "ambiguous"
+            decision["exploit_conditions"] = {
+                "access": dict(reason="Any caller reaches the handler through the public route.", evidence_indices=[0]),
+                "effect": dict(
+                    reason="The value reaches the parser unchecked and alters the result.", evidence_indices=[5]
+                ),
+                "controls": dict(
+                    shown=False,
+                    reason="The gateway rule that may filter the value was not served.",
+                    evidence_indices=[],
+                ),
+            }
+        return real(scope, components, documents, reviews, **kwargs)
+
+    monkeypatch.setitem(globals(), "merge_assessment", with_path)
+    scope, kwargs = inputs(tmp_path)
+    document, _ = build_assessment_model(scope, **kwargs)
+    assert validate_threat_model_output(document)[0]
+    assert Draft202012Validator(contract("threats-merged-v2.schema.json")).is_valid(kwargs["merged"])
+    for threat in document["threats"]:
+        path = threat["exploit_path"]
+        assert path["access"]["shown"] is True
+        assert path["access"]["evidence"] == [threat["evidence"][0]]
+        assert path["effect"] == {
+            "shown": False,
+            "reason": "The value reaches the parser unchecked and alters the result.",
+        }
+        assert path["controls"]["shown"] is False and "evidence" not in path["controls"]
+        assert threat["evidence_check"] == "ambiguous"

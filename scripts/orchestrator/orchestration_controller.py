@@ -3138,9 +3138,19 @@ def _assessment_evidence_review(
             "enforcement, runtime configuration or use remains ambiguous; an evidenced effective control "
             "refutes the claimed path only. A secret literal alone does not prove its validity or access "
             "to a live service. Do not execute code or exploits to establish any condition. "
+            "Record exploit_conditions also for every other finding without mechanism_trace, with each part "
+            "the source does not establish marked shown false and the gap as its reason. "
         )
         if depth == "thorough"
-        else ""
+        # The exploitation path below thorough: recorded for readers, never a condition of the verdict.
+        else (
+            "For every finding without mechanism_trace, also return exploit_conditions with the path the "
+            "served source shows: access (which attacker reaches it, through which entry point, with which "
+            "prerequisites), effect (the concrete unauthorized disclosure, change or disruption) and controls "
+            "(the enforcement that should stop it and why it does not). Each part has a reason and "
+            "evidence_indices into this decision's evidence. A part the source does not establish has shown "
+            "false, the gap as its reason and no indices. The path never decides the verdict. "
+        )
     )
     instructions = _assessment_role_instructions(
         "evidence_verifier",
