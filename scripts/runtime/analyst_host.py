@@ -103,6 +103,56 @@ def claude_environment() -> dict[str, str]:
     return env
 
 
+class ClaudeAuthStatusError(ValueError):
+    """`claude auth status` gave no readable answer; the message says why."""
+
+
+def _auth_status_object(stdout: bytes) -> dict | None:
+    """The JSON object in ``stdout``, also when a launcher printed notice lines before it."""
+    text = stdout[:65536].decode("utf-8", errors="replace")
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"(?m)^[ \t]*\{", text):
+        try:
+            value, _ = decoder.raw_decode(text, match.end() - 1)
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return None
+
+
+def claude_auth_status(timeout_s: float = 30) -> dict:
+    """The answer of `<Claude CLI command> auth status`, started as every Claude CLI start is.
+
+    Launchers such as a LiteLLM wrapper may print a notice before the JSON answer; such lines are skipped.
+    Raises :class:`ClaudeAuthStatusError` with the reason when no answer can be read.
+    """
+    command = claude_command()
+    executable = claude_executable(command)
+    if not executable:
+        raise ClaudeAuthStatusError(f"program {command[0]!r} was not found on PATH")
+    try:
+        result = subprocess.run(
+            [executable, *command[1:], "auth", "status"],
+            capture_output=True,
+            env=claude_environment(),
+            timeout=timeout_s,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise ClaudeAuthStatusError(f"'{command[0]} auth status' did not answer within {timeout_s:g} seconds") from None
+    except OSError as exc:
+        raise ClaudeAuthStatusError(f"{executable} could not be started: {exc.strerror or exc}") from None
+    status = _auth_status_object(result.stdout or b"")
+    if status is None:
+        detail = f"exit code {result.returncode}" if result.returncode else "no JSON object on standard output"
+        raise ClaudeAuthStatusError(
+            f"'{' '.join([executable, *command[1:]])} auth status' gave no readable answer ({detail})"
+        )
+    status["_returncode"] = result.returncode
+    return status
+
+
 def contains_marker(text: str, marker: str) -> bool:
     """Whether ``text`` holds ``marker``; a number such as an HTTP status counts only as a whole number."""
     if marker.isdigit():

@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- `assess`, `review`, and the other model-backed commands no longer stop with "Claude CLI authentication status is unavailable" when a launcher such as a LiteLLM wrapper prints a notice before Claude CLI's sign-in status. If the status still cannot be read, the message now says why, for example a timeout or the exit code.
 - `assess` no longer stops at the budget question when nobody answers for hours. The run waits until you answer, and that time no longer counts against its time limit. If the time limit does end a run, the message now says so and how to continue.
 - `assess` no longer stops after the report is written with "redact_known_secrets.py failed with exit 2" and no further reason, as on Juice Shop: a sentence such as "accepts any #access_token= fragment" was taken for a secret, depending on where a line break fell in `threat-model.yaml`. If a secret-shaped value does remain, the stop now names the file and line.
 - `assess` no longer stops in the controls phase with "Assessment packet exceeds its context limit" for an application that owns a whole source tree, as Ghost's core does. The control job and the evidence review listed every file of their component; beyond half the job's packet, its largest folders now appear as file counts per repository and folder in `folded_paths`, as in the trust-boundary phase, and each folded file can still be read by its path.
