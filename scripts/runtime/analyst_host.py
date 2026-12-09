@@ -107,9 +107,10 @@ class ClaudeAuthStatusError(ValueError):
     """`claude auth status` gave no readable answer; the message says why."""
 
 
-def _auth_status_object(stdout: bytes) -> dict | None:
-    """The JSON object in ``stdout``, also when a launcher printed notice lines before it."""
-    text = stdout[:65536].decode("utf-8", errors="replace")
+def json_object_in_output(stdout: bytes) -> dict | None:
+    """The first JSON object that starts a line of ``stdout``, so notice lines a launcher prints before it
+    (such as ``litellm: routing Claude Code through proxy at …``) or after it do not hide the answer."""
+    text = stdout.decode("utf-8", errors="replace")
     decoder = json.JSONDecoder()
     for match in re.finditer(r"(?m)^[ \t]*\{", text):
         try:
@@ -143,7 +144,7 @@ def claude_auth_status(timeout_s: float = 30) -> dict:
         raise ClaudeAuthStatusError(f"'{command[0]} auth status' did not answer within {timeout_s:g} seconds") from None
     except OSError as exc:
         raise ClaudeAuthStatusError(f"{executable} could not be started: {exc.strerror or exc}") from None
-    status = _auth_status_object(result.stdout or b"")
+    status = json_object_in_output((result.stdout or b"")[:65536])
     if status is None:
         detail = f"exit code {result.returncode}" if result.returncode else "no JSON object on standard output"
         raise ClaudeAuthStatusError(
@@ -735,9 +736,14 @@ class ClaudeCliTransport:
             stderr_done.set()
             stderr_reader.join(timeout=TERMINATE_GRACE_SECONDS)
             stderr_pipe.close()
+        readable = True
         try:
             outcome = json.loads(stdout)
         except (json.JSONDecodeError, UnicodeDecodeError):
+            # A launcher may print notice lines around Claude CLI's single result object.
+            outcome = json_object_in_output(stdout or b"")
+            readable = outcome is not None
+        if not readable:
             reason, hint = (
                 ("model_refusal", refusal_hint(refused)) if refused is not None else _stderr_failure(bytes(stderr_tail))
             )
