@@ -615,6 +615,7 @@ _SKILL_FILE_TESTS = "check_target_specificity context_routing requirements_verif
 
 SOURCE_TESTS = {
     "scripts/runtime/remote_repositories.py": _tests("remote_repositories"),
+    "scripts/poc/exploit_path_report.py": _tests("finding_state"),
     "scripts/orchestrator/assessment_context.py": _tests("assessment_context check_target_specificity"),
     "scripts/orchestrator/assessment_workspace.py": _tests(
         "multi_repo_assessment single_repo_controller assessment_context assessment_review assessment_posture check_target_specificity"
