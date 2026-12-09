@@ -48,12 +48,22 @@ class BudgetPrompt:
         while True:
             if should_stop():
                 raise HostCancelled("Assessment cancelled while awaiting budget approval")
-            self.budget.remaining_seconds()
             ready, _, _ = select.select([sys.stdin], [], [], 0.5)
             if ready:
                 return sys.stdin.readline(128)
 
     def __call__(self, should_stop):
+        # The run is stopped while the question waits for an answer; that
+        # time does not count against its time limit (REQ-016).
+        wall = time.time()
+        with self.budget.operator_wait():
+            try:
+                self._ask(should_stop)
+            finally:
+                if "expires_at" in self.state.state:
+                    self.state.state["expires_at"] += round(time.time() - wall)
+
+    def _ask(self, should_stop):
         if self.declined or len(self.state.state.get("budget_authorizations", [])) >= 16:
             return
         previous = self.budget.max_usd

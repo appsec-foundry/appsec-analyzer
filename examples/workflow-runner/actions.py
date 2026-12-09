@@ -278,11 +278,11 @@ class Analyzer:
         arguments = ["assess", "--output", str(self.run.output), "--profile", settings.profile, "--console-log"]
         for repo in settings.repositories:
             arguments.extend(("--repo", repo))
+        # No --resume: the Analyzer asks how to go on and offers to continue only a run whose
+        # limits allow it; otherwise a new run reuses the finished steps.
         arguments.extend(("--assessment-depth", settings.depth, "--budget", settings.budget))
-        if resume:
-            arguments.append("--resume")
         show(f"Profile: {settings.profile} | Depth: {settings.depth} | Budget limit: USD {settings.budget}")
-        question = "Resume this assessment with its saved settings?" if resume else "Start this assessment?"
+        question = "Continue this assessment with its saved settings?" if resume else "Start this assessment?"
         if not confirm(question):
             return Outcome.SKIPPED
         try:
@@ -300,7 +300,7 @@ class Analyzer:
         if console_log.is_file() and not console_log.is_symlink():
             show(f"Analyzer console log: {console_log}")
         if state in ("interrupted", "failed"):
-            show("Fix the cause the Analyzer reported, then run the assess step again to resume.")
+            show("Fix the cause the Analyzer reported, then run the assess step again to continue.")
         if result.returncode == 130:
             return Outcome.INTERRUPTED
         return Outcome.PAUSED if state == "interrupted" else Outcome.FAILED

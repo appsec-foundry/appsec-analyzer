@@ -38,7 +38,7 @@ output = Path(args[args.index('--output') + 1])
 marker = output / 'fake-assessment-state'
 if command == 'assess':
     output.mkdir(mode=0o700, exist_ok=True)
-    if os.environ.get('PAUSE') and '--resume' not in args:
+    if os.environ.get('PAUSE') and not marker.exists():
         marker.write_text('interrupted')
         (output / 'console.log').write_text('Provider temporarily unavailable')
         sys.exit(3)
@@ -414,8 +414,10 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertEqual(resumed.returncode, 0, (resumed.stdout, resumed.stderr))
         before, after = self.calls("assess")
-        self.assertEqual(after, [*before, "--resume"])
-        self.assertEqual(after[-2], "10.5")
+        # The Analyzer decides how an unfinished run goes on; a forced --resume fails once its time is used up.
+        self.assertEqual(after, before)
+        self.assertNotIn("--resume", after)
+        self.assertEqual(after[-1], "10.5")
         self.assertEqual(self.calls("review"), [["review", str(directory / "assessment"), "--with", "claude"]])
 
     def test_declined_assessment_leaves_the_result_directory_unused(self):

@@ -188,7 +188,7 @@ In an interactive terminal outside CI, Analyzer asks before a budget shortfall s
 - Enter a higher **total budget in USD**, for example `40` to raise a limit of USD 30 to USD 40, or press Enter to keep the limit. Analyzer never raises it on its own.
 - Keys pressed before the question appears are discarded. They neither raise nor keep the limit.
 - Three invalid answers or the end of input keep the limit. After you decline, no further budget question appears in that process.
-- A run permits at most 16 approved increases. More budget does not guarantee completion, and the time spent waiting for your answer counts toward the time limit.
+- A run permits at most 16 approved increases. More budget does not guarantee completion, and the time spent waiting for your answer does not count toward the time limit.
 - An evidence review that does not fit while component analysis is still running is postponed without a question and retried afterwards. Analyzer first waits for running calls to finish and pauses new calls.
 
 There is no budget question without a terminal, in CI, with `--non-interactive`, or with `--quiet`. The approved limit is saved before more is spent. `--resume` with the original command restores it, also when it runs non-interactively. A new run uses its configured budget. Time and call limits are never raised by this question.

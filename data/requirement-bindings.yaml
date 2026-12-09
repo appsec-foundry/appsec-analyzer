@@ -2394,6 +2394,7 @@ requirements:
       - tests/test_interactive_budget.py::test_prompt_requires_a_higher_literal_usd_amount
       - tests/test_interactive_budget.py::test_prompt_records_how_it_ended_without_the_typed_text
       - tests/test_interactive_budget.py::test_budget_question_waits_for_running_calls_and_blocks_new_admission
+      - tests/test_interactive_budget.py::test_waiting_for_the_answer_does_not_count_against_the_run_time_limit
       - tests/test_assessment_state.py::test_explicit_terminal_answer_controls_admission_and_persistence
       - tests/test_assessment_state.py::test_approved_budget_is_persisted_before_use_and_restored_on_resume
       - tests/test_assessment_state.py::test_failed_approval_persistence_never_authorizes_spending
@@ -2413,6 +2414,7 @@ requirements:
       - tests/test_assessment_stage2.py::test_summary_uses_remaining_budget_after_required_report
       - tests/test_multi_repo_assessment.py::test_budget_stop_keeps_accepted_candidates_in_a_separate_incomplete_report
       - tests/test_multi_repo_assessment.py::test_budget_stop_uses_incomplete_exit_status
+      - tests/test_multi_repo_assessment.py::test_time_stop_names_the_time_limit_and_how_to_go_on
 
   REQ-024:
     applies_to:

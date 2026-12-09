@@ -858,7 +858,7 @@ class AssessmentState:
             self.state["status"] = "complete"
             self.checkpoint()
 
-    def budget_report(self, jobs):
+    def budget_report(self, jobs, *, time_limit=False):
         """Publish a separate incomplete snapshot, never a canonical threat model.
 
         Called while this session still owns its lock, after component workers
@@ -925,7 +925,7 @@ class AssessmentState:
             return re.sub(r"([\\`*{}_\[\]()#+.!|>-])", r"\\\1", html.escape(str(value)))
 
         lines = [
-            "# Incomplete assessment: budget limit",
+            f"# Incomplete assessment: {'time' if time_limit else 'budget'} limit",
             "",
             "This is an incomplete snapshot, not a completed threat model or security verdict.",
             "Required analysis or report work remains. Any normal output files are not an accepted result of this attempt.",

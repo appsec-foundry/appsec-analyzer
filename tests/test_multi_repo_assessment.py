@@ -4086,7 +4086,22 @@ def test_budget_stop_uses_incomplete_exit_status(tmp_path, monkeypatch, capsys):
     assert controller.assess_main(["--repo", "r", "--output", str(tmp_path)]) == 3
     output = capsys.readouterr()
     assert "Assessment paused" in output.err and "budget-report.md" in output.err
+    assert "raise the budget limit" in output.err and "time limit" not in output.err
     assert "✓" not in output.out
+
+
+def test_time_stop_names_the_time_limit_and_how_to_go_on(tmp_path, monkeypatch, capsys):
+    from runtime.multi_repo_discovery import TimeBudgetExhausted
+
+    def stop(argv):
+        raise TimeBudgetExhausted("job-1 fix_proposer fix:component-1: Assessment aggregate time budget exhausted")
+
+    monkeypatch.setattr(controller, "assess_repositories", stop)
+    assert controller.assess_main(["--repo", "r", "--output", str(tmp_path)]) == 3
+    err = " ".join(capsys.readouterr().err.split())
+    assert "the run's time limit was reached" in err and "--max-duration" in err
+    assert "without --resume" in err and "raise the budget limit" not in err
+    assert "fix_proposer" not in err and "job-1" not in err
 
 
 def test_tight_budget_skips_optional_jobs_and_still_publishes_a_gated_report(tmp_path, monkeypatch):

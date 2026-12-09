@@ -397,6 +397,22 @@ class AssessmentBudget(DiscoveryBudget):
             return 0.0
         return available
 
+    @contextmanager
+    def operator_wait(self):
+        """Hold the run's time limit while it waits for the operator's answer.
+
+        The run is stopped meanwhile: no model call runs or starts. Its time,
+        sleep of the machine included, does not count against the limit (REQ-016).
+        """
+        self._charge_sleep()
+        started = time.monotonic()
+        try:
+            yield
+        finally:
+            with self._lock:
+                self.deadline += time.monotonic() - started
+                self._clocks = (time.monotonic(), time.time())
+
     def _charge_sleep(self):
         """Take the time the machine slept off the deadline.
 
