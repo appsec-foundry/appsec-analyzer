@@ -103,6 +103,57 @@ def claude_environment() -> dict[str, str]:
     return env
 
 
+class ClaudeAuthStatusError(ValueError):
+    """`claude auth status` gave no readable answer; the message says why."""
+
+
+def json_object_in_output(stdout: bytes) -> dict | None:
+    """The first JSON object that starts a line of ``stdout``, so notice lines a launcher prints before it
+    (such as ``litellm: routing Claude Code through proxy at …``) or after it do not hide the answer."""
+    text = stdout.decode("utf-8", errors="replace")
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"(?m)^[ \t]*\{", text):
+        try:
+            value, _ = decoder.raw_decode(text, match.end() - 1)
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return None
+
+
+def claude_auth_status(timeout_s: float = 30) -> dict:
+    """The answer of `<Claude CLI command> auth status`, started as every Claude CLI start is.
+
+    Launchers such as a LiteLLM wrapper may print a notice before the JSON answer; such lines are skipped.
+    Raises :class:`ClaudeAuthStatusError` with the reason when no answer can be read.
+    """
+    command = claude_command()
+    executable = claude_executable(command)
+    if not executable:
+        raise ClaudeAuthStatusError(f"program {command[0]!r} was not found on PATH")
+    try:
+        result = subprocess.run(
+            [executable, *command[1:], "auth", "status"],
+            capture_output=True,
+            env=claude_environment(),
+            timeout=timeout_s,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise ClaudeAuthStatusError(f"'{command[0]} auth status' did not answer within {timeout_s:g} seconds") from None
+    except OSError as exc:
+        raise ClaudeAuthStatusError(f"{executable} could not be started: {exc.strerror or exc}") from None
+    status = json_object_in_output((result.stdout or b"")[:65536])
+    if status is None:
+        detail = f"exit code {result.returncode}" if result.returncode else "no JSON object on standard output"
+        raise ClaudeAuthStatusError(
+            f"'{' '.join([executable, *command[1:]])} auth status' gave no readable answer ({detail})"
+        )
+    status["_returncode"] = result.returncode
+    return status
+
+
 def contains_marker(text: str, marker: str) -> bool:
     """Whether ``text`` holds ``marker``; a number such as an HTTP status counts only as a whole number."""
     if marker.isdigit():
@@ -685,9 +736,14 @@ class ClaudeCliTransport:
             stderr_done.set()
             stderr_reader.join(timeout=TERMINATE_GRACE_SECONDS)
             stderr_pipe.close()
+        readable = True
         try:
             outcome = json.loads(stdout)
         except (json.JSONDecodeError, UnicodeDecodeError):
+            # A launcher may print notice lines around Claude CLI's single result object.
+            outcome = json_object_in_output(stdout or b"")
+            readable = outcome is not None
+        if not readable:
             reason, hint = (
                 ("model_refusal", refusal_hint(refused)) if refused is not None else _stderr_failure(bytes(stderr_tail))
             )

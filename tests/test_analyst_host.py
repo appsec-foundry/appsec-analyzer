@@ -850,7 +850,7 @@ def test_the_sign_in_check_uses_the_same_program_and_environment_as_the_host(tmp
         f"print(json.dumps({{'loggedIn': {logged_in!r}}}))\n"
     )
     program.chmod(0o700)
-    for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
+    for name in hosts.CLAUDE_TOKEN_VARIABLES:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PATH", str(program.parent))
     monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", "gateway claude")
@@ -874,3 +874,105 @@ def test_the_sign_in_check_ignores_a_claude_on_a_relative_path_entry(tmp_path, m
     monkeypatch.delenv("APPSEC_CLAUDE_EXECUTABLE")
     with pytest.raises(ValueError, match="unavailable"):
         hosts.claude_preflight()
+
+
+def _status_program(tmp_path, body: str):
+    (tmp_path / "bin").mkdir()
+    program = tmp_path / "bin" / "gateway"
+    program.write_text(f"#!{sys.executable}\nimport json, sys, time\n{body}")
+    program.chmod(0o700)
+    return program
+
+
+@pytest.mark.parametrize("stream", ["sys.stdout", "sys.stderr"])
+def test_the_sign_in_check_reads_the_status_after_a_launcher_notice(tmp_path, monkeypatch, stream):
+    from appsec_analyzer import hosts
+
+    # A LiteLLM launcher announces its proxy before Claude CLI prints the status as indented JSON.
+    program = _status_program(
+        tmp_path,
+        f"print('litellm: routing Claude Code through proxy at https://gateway.invalid', file={stream})\n"
+        "print(json.dumps({'loggedIn': True, 'authMethod': 'oauth_token'}, indent=2))\n",
+    )
+    for name in hosts.CLAUDE_TOKEN_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PATH", str(program.parent))
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", "gateway")
+    hosts.claude_preflight()
+
+
+def test_the_sign_in_check_names_why_the_status_is_unreadable(tmp_path, monkeypatch):
+    from appsec_analyzer import hosts
+
+    program = _status_program(tmp_path, "print('litellm: no proxy configured')\nsys.exit(3)\n")
+    for name in hosts.CLAUDE_TOKEN_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PATH", str(program.parent))
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", "gateway")
+    with pytest.raises(ValueError, match=r"status is unavailable: .*gateway auth status.*exit code 3"):
+        hosts.claude_preflight()
+
+
+def test_the_sign_in_check_names_a_status_query_that_does_not_answer(tmp_path, monkeypatch):
+    import runtime.analyst_host as analyst_host
+
+    program = _status_program(tmp_path, "time.sleep(5)\n")
+    monkeypatch.setenv("PATH", str(program.parent))
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", "gateway")
+    with pytest.raises(analyst_host.ClaudeAuthStatusError, match="did not answer within 0.5 seconds"):
+        analyst_host.claude_auth_status(timeout_s=0.5)
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_a_launcher_notice_around_the_result_does_not_fail_the_model_call(tmp_path, streaming):
+    # A LiteLLM launcher announces its proxy on standard output before Claude CLI answers.
+    result = {**REPLY, "type": "result"}
+    body = (
+        "print('litellm: routing Claude Code through proxy at https://gateway.invalid')\n"
+        f"print(json.dumps({result!r}))\n"
+        "print('litellm: done')\n"
+    )
+    events = tmp_path / "events.jsonl"
+    t = host.ClaudeCliTransport(
+        tmp_path / "work", executable=fake_host(tmp_path, body), events_path=events if streaming else None
+    )
+    reply = t.invoke("system text", "the prompt", {"type": "object"}, 30, lambda: False)
+    assert reply.payload == {"ok": True} and reply.usd == 0.01
+
+
+def test_output_without_a_result_object_still_fails_the_model_call(tmp_path):
+    t = transport(tmp_path, "print('litellm: proxy unreachable')\nsys.exit(1)\n")
+    with pytest.raises(host.TransportError, match="host call failed"):
+        t.invoke("system text", "the prompt", {"type": "object"}, 30, lambda: False)
+
+
+def test_a_gateway_token_skips_the_sign_in_status(tmp_path, monkeypatch):
+    from appsec_analyzer import hosts
+
+    # Claude CLI sends ANTHROPIC_AUTH_TOKEN to ANTHROPIC_BASE_URL; it needs no Claude login.
+    program = _status_program(tmp_path, "print('not logged in')\nsys.exit(1)\n")
+    for name in hosts.CLAUDE_TOKEN_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PATH", str(program.parent))
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", "gateway")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "synthetic-gateway-token")
+    hosts.claude_preflight()
+
+
+def test_a_failed_sign_in_check_names_aliases_only_without_a_launcher_setting(tmp_path, monkeypatch):
+    from appsec_analyzer import hosts
+
+    (tmp_path / "bin").mkdir()
+    program = tmp_path / "bin" / "claude"
+    program.write_text(f"#!{sys.executable}\nprint('{{\"loggedIn\": false}}')\n")
+    program.chmod(0o700)
+    for name in hosts.CLAUDE_TOKEN_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PATH", str(program.parent))
+    monkeypatch.delenv("APPSEC_CLAUDE_EXECUTABLE", raising=False)
+    with pytest.raises(ValueError, match="aliases and functions do not apply.*APPSEC_CLAUDE_EXECUTABLE"):
+        hosts.claude_preflight()
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", "claude")
+    with pytest.raises(ValueError) as caught:
+        hosts.claude_preflight()
+    assert "alias" not in str(caught.value)

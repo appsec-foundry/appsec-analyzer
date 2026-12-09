@@ -22,6 +22,7 @@ from appsec_analyzer import ENGINE_VERSION, INTERFACE_VERSION, resource_root
 from appsec_analyzer.artifacts import read_bounded as _bounded_file
 from appsec_analyzer.assessment.request import PAUSE_PHASES
 from appsec_analyzer.execution_limits import DEFAULT_MAX_PARALLEL, MAX_PARALLEL
+from appsec_analyzer.hosts import CLAUDE_TOKEN_VARIABLES
 from appsec_analyzer.targets import base_url as _base_url
 from appsec_analyzer.targets import pentest_target as _pentest_target
 from appsec_analyzer.terminal import field as _terminal_field
@@ -651,8 +652,7 @@ def _use_git_token_variable(ns: argparse.Namespace) -> None:
         os.environ[TOKEN_NAME_ENV] = name
 
 
-# Claude CLI reads its token from these names; a named variable replaces all of them for the run.
-CLAUDE_TOKEN_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
+# Claude CLI reads its token from CLAUDE_TOKEN_VARIABLES; a named variable replaces all of them for the run.
 _OAUTH_TOKEN_PREFIX = "sk-ant-oat"
 
 
