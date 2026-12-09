@@ -17,7 +17,12 @@ SCRIPTS = ROOT / "scripts"
 def claude_cli_reports_subscription(monkeypatch):
     """Billing detection must not depend on the developer's real Claude login."""
     from appsec_analyzer.assessment import console
+    from appsec_analyzer.engine import initialize
 
+    initialize()
+    from runtime.analyst_host import clear_claude_auth_status
+
+    clear_claude_auth_status()
     console._claude_cli_bills_api.cache_clear()
     console._claude_cli_provider.cache_clear()
     monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", "/nonexistent/claude")
@@ -25,6 +30,7 @@ def claude_cli_reports_subscription(monkeypatch):
         if console._CLAUDE_BASE_URL.fullmatch(name) or console._CLAUDE_CLOUD_SWITCH.fullmatch(name):
             monkeypatch.delenv(name)
     yield
+    clear_claude_auth_status()
     console._claude_cli_bills_api.cache_clear()
     console._claude_cli_provider.cache_clear()
 

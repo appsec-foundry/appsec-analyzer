@@ -976,3 +976,52 @@ def test_a_failed_sign_in_check_names_aliases_only_without_a_launcher_setting(tm
     with pytest.raises(ValueError) as caught:
         hosts.claude_preflight()
     assert "alias" not in str(caught.value)
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_a_launcher_json_log_record_is_not_taken_for_the_result(tmp_path, streaming):
+    result = {**REPLY, "type": "result"}
+    body = f"print(json.dumps({{'level': 'info', 'msg': 'routing through proxy'}}))\nprint(json.dumps({result!r}))\n"
+    events = tmp_path / "events.jsonl"
+    t = host.ClaudeCliTransport(
+        tmp_path / "work", executable=fake_host(tmp_path, body), events_path=events if streaming else None
+    )
+    reply = t.invoke("system text", "the prompt", {"type": "object"}, 30, lambda: False)
+    assert reply.payload == {"ok": True}
+
+
+def test_the_sign_in_status_is_asked_once_per_process(tmp_path, monkeypatch):
+    from appsec_analyzer import hosts
+    from appsec_analyzer.assessment import console
+
+    calls = tmp_path / "calls"
+    program = _status_program(
+        tmp_path,
+        f"open({str(calls)!r}, 'a').write('x')\n"
+        "print(json.dumps({'level': 'info'}))\n"
+        "print(json.dumps({'loggedIn': True, 'apiProvider': 'firstParty'}))\n",
+    )
+    for name in hosts.CLAUDE_TOKEN_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PATH", str(program.parent))
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", "gateway")
+    hosts.claude_preflight()
+    assert console._claude_cli_bills_api() is False and console._claude_cli_provider() is None
+    assert calls.read_text() == "x"
+    # Another program is asked anew.
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", f"{program} claude")
+    hosts.claude_preflight()
+    assert calls.read_text() == "xx"
+
+
+def test_a_status_query_that_does_not_answer_is_waited_for_once(tmp_path, monkeypatch):
+    import runtime.analyst_host as analyst_host
+
+    calls = tmp_path / "calls"
+    program = _status_program(tmp_path, f"open({str(calls)!r}, 'a').write('x')\ntime.sleep(5)\n")
+    monkeypatch.setenv("PATH", str(program.parent))
+    monkeypatch.setenv("APPSEC_CLAUDE_EXECUTABLE", "gateway")
+    for _ in range(2):
+        with pytest.raises(analyst_host.ClaudeAuthStatusError, match="did not answer"):
+            analyst_host.claude_auth_status(timeout_s=0.5)
+    assert calls.read_text() == "x"
