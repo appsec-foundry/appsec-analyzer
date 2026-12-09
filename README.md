@@ -134,7 +134,7 @@ appsec-analyzer update
 - Shows the installed version, the source, and asks `[Y/n]`. Enter or `y` confirms, `n` stops.
 - Runs `pipx upgrade --pip-args=--force-reinstall appsec-analyzer`, which you can also run yourself. The extra option reinstalls even if the version number is unchanged, as is usual for GitHub installations.
 - Hides the pipx output and shows it only if the update fails.
-- After the update, shows the newly installed version, in the format of `appsec-analyzer --version`: a release version, or the commit and its date. `(unchanged)` means the source had no newer version.
+- After the update, shows the newly installed version, in the format of `appsec-analyzer --version`: a release version, or the commit with its date and time. `(unchanged)` means the source had no newer version.
 - Needs an interactive terminal outside CI. No option skips the question.
 - For installations that do not use pipx, it tells you to update the way you installed Analyzer.
 - Organization commands do not have it.
@@ -143,7 +143,7 @@ To switch the source, run `pipx install --force` with the new source.
 
 ### Version
 
-- `appsec-analyzer --version` prints the release version. A build counts as a release when its commit has a tag like `v0.2.0`. Other builds print the commit and its date. A checkout also shows its branch in brackets, for example `ae2fa7e2 (2026-12-04) [dev]`; an installed copy does not.
+- `appsec-analyzer --version` prints the release version. A build counts as a release when its commit has a tag like `v0.2.0`. Other builds print the commit, its date and time in German time (CET, or CEST in summer), and the branch they were built from, for example `ae2fa7e2 (2026-12-04 14:32 CET) [dev]`. The branch is missing when no branch was checked out, for example in some CI builds. Copies installed before Analyzer recorded time and branch show only the date; reinstall such a copy to see both.
 - The assessment start message shows the same build version, including in plain terminal output.
 - A build without Git data prints `commit unknown`.
 - `appsec-analyzer version` prints the engine and interface versions as JSON.
