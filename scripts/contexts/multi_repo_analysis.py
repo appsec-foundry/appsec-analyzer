@@ -1346,13 +1346,17 @@ def component_stride_contract(jobs: int | None) -> dict:
 
 
 def evidence_review_contract(depth: str = "standard") -> dict:
-    """Only thorough asks for structured exploit conditions in the model reply."""
+    """Every depth may record the exploitation path; only thorough requires it to confirm (see the validator).
+
+    Below thorough the path is asked after the verdict: the decision lists it last, after its evidence,
+    so the model writes the verdict before it describes the path.
+    """
     if depth not in ("quick", "standard", "thorough"):
         raise ExchangeError("Unsupported evidence review depth")
     schema = contract("multi-repo-evidence-review.schema.json")
     if depth != "thorough":
-        del schema["properties"]["decisions"]["items"]["properties"]["exploit_conditions"]
-        schema.pop("$defs", None)
+        fields = schema["properties"]["decisions"]["items"]["properties"]
+        fields["exploit_conditions"] = fields.pop("exploit_conditions")
     return schema
 
 
@@ -2397,6 +2401,8 @@ def validate_evidence_review(
             tuple(row[key] for key in fields) == tuple(anchor[key] for key in fields) for row in decision["evidence"]
         ):
             raise ExchangeError("Verified finding lacks an independent reading of its anchor")
+        # Below thorough the path is optional and never rejects a review: the merge keeps only its
+        # supported parts, so a malformed path cannot cost a correction turn or change a verdict.
         if depth != "thorough":
             continue
         trace = original.get("mechanism_trace")
@@ -2407,6 +2413,21 @@ def validate_evidence_review(
                     mechanism_errors.append(
                         f"{decision['local_id']}: {role} references evidence absent from this decision"
                     )
+                if condition.get("shown", True) and not condition["evidence_indices"]:
+                    mechanism_errors.append(
+                        f"{decision['local_id']}: {role} is shown but cites no evidence; cite it or set shown false"
+                    )
+        if (
+            conditions
+            and not trace
+            and decision["verdict"] == "verified"
+            and original.get("evidence_tier") == "confirmed-exploitable"
+            and not all(condition.get("shown", True) for condition in conditions.values())
+        ):
+            mechanism_errors.append(
+                f"{decision['local_id']}: a confirmed exploit needs every exploit condition shown; "
+                "use ambiguous when one is not"
+            )
         if (
             decision["verdict"] == "verified"
             and original.get("evidence_tier") == "confirmed-exploitable"

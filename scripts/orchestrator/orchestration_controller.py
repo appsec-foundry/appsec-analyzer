@@ -3138,9 +3138,28 @@ def _assessment_evidence_review(
             "enforcement, runtime configuration or use remains ambiguous; an evidenced effective control "
             "refutes the claimed path only. A secret literal alone does not prove its validity or access "
             "to a live service. Do not execute code or exploits to establish any condition. "
+            "Record exploit_conditions also for every other finding without mechanism_trace, with each part "
+            "the source does not establish marked shown false and the gap as its reason. "
         )
         if depth == "thorough"
         else ""
+    )
+    # The exploitation path below thorough: recorded for readers after the verdict, never a condition of it.
+    # It follows the verdict rules, and the decision lists it last, so describing it cannot reopen a verdict.
+    path_instructions = (
+        ""
+        if depth == "thorough"
+        else (
+            "\n\nAfter each verdict: decide every verdict, its reason and its evidence first, by the rules "
+            "above alone, exactly as if no exploitation path were asked. Only then, for every finding without "
+            "mechanism_trace, return exploit_conditions with the path the served source shows: access (which "
+            "attacker reaches it, through which entry point, with which prerequisites), effect (the concrete "
+            "unauthorized disclosure, change or disruption) and controls (the enforcement that should stop it "
+            "and why it does not). Each part has a reason and evidence_indices into this decision's evidence. "
+            "A part the source does not establish has shown false, the gap as its reason and no indices. "
+            "A part not shown records a gap for readers; it is no reason to change the verdict, and the path "
+            "never decides it."
+        )
     )
     instructions = _assessment_role_instructions(
         "evidence_verifier",
@@ -3158,7 +3177,7 @@ def _assessment_evidence_review(
         "mechanism and request any missing enforcement or caller source in one read action before "
         "deciding that the evidence is ambiguous. A component too large to list in full names its remaining "
         "files only as counts per repository and folder in folded_paths; each of them can still be read by "
-        "its exact path.",
+        "its exact path." + path_instructions,
     )
     context_limit = jobs.context_limit(instructions, schema)
     review_context = {

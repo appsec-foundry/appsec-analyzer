@@ -2401,9 +2401,21 @@ def test_evidence_review_supplies_controls_and_trace_without_changing_verdict(tm
         def execute(self, **kwargs):
             assert kwargs["role"] == "evidence_verifier" and kwargs["allowed_sources"] == allowed
             assert kwargs["context"]["assessment_depth"] == depth
-            assert ("exploit_conditions" in kwargs["instructions"]) == (depth == "thorough")
+            # POC exploit path: every depth asks for the path; only thorough requires it to confirm.
+            assert "exploit_conditions" in kwargs["instructions"]
             fields = kwargs["schema"]["properties"]["decisions"]["items"]["properties"]
-            assert ("exploit_conditions" in fields) == (depth == "thorough")
+            assert "exploit_conditions" in fields
+            if depth != "thorough":
+                # Below thorough the path is asked after the verdict: last in the decision, and after the
+                # verdict rules in the instructions, so describing it cannot reopen the verdict.
+                assert list(fields)[-1] == "exploit_conditions"
+                text = kwargs["instructions"]
+                assert (
+                    text.index("Use ambiguous when")
+                    < text.index("After each verdict")
+                    < text.index("Role analysis policy")
+                )
+                assert "no reason to change the verdict" in text
             return run_exchange(
                 Host(),
                 scope,
@@ -2533,7 +2545,7 @@ def test_verification_findings_of_their_own_get_their_components_evidence_review
     assert call["role"] == "evidence_verifier" and call["selector"] == "evidence-verification:" + component["id"]
     assert call["allowed_sources"] == allowed
     assert call["context"]["assessment_depth"] == depth
-    assert ("exploit_conditions" in call["instructions"]) == (depth == "thorough")
+    assert "exploit_conditions" in call["instructions"]  # POC exploit path: asked at every depth
     # The reviewer gets the finding as a survey finding looks, without the IDs that join it.
     (finding,) = call["context"]["findings"]
     assert finding["local_id"] == "TCF-002" and finding["cwe"] == "CWE-639"
