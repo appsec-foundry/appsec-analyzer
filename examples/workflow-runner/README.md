@@ -41,6 +41,8 @@ The Verifier lists the findings it can test and asks before it starts. It sends 
 
 `--base-url`, `--start-target`, `--account` and `--source` are saved with a new run and cannot be changed for a saved run.
 
+Add `--yes` to run the selected steps without the workflow's questions. The Verifier then starts without questions as well: it sends only reading requests and keeps its default limits. It cannot ask for passwords then, so give each account as `USER=VARIABLE` and set the variables before the call. The Analyzer still asks how to go on when you continue an unfinished assessment.
+
 ## Open a saved run
 
 The wrapper prints the run directory and the assessment output directory at startup. It groups runs under `~/assessments/<test-name>/` and creates a separate directory for each run. You can change that base directory with `--output-root`. The overview lists only runs under the default base directory.

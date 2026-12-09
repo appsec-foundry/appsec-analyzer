@@ -547,6 +547,29 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("Continue the earlier Verifier run?", again.stdout)
         self.assertEqual(self.verifier_calls()[2][-2], "--resume")
 
+    def test_yes_answers_every_workflow_question_and_runs_the_verifier_without_questions(self):
+        port = free_port()
+        result = self.new(
+            "--base-url",
+            f"http://127.0.0.1:{port}",
+            "--start-target",
+            f"{shlex.quote(sys.executable)} -m http.server {port} --bind 127.0.0.1",
+            "--account",
+            "bender@juice-sh.op=BENDER_PASS",
+            "--step",
+            "assess",
+            "--step",
+            "verify",
+            "--step",
+            "review",
+            "--yes",
+        )
+        self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertIn("Start this assessment? [y/N] y (--yes)", result.stdout)
+        run_check = self.verifier_calls()[0]
+        self.assertEqual(run_check[-5:-1], ["--non-interactive", "--yes", "--profile", "claude"])
+        self.assertEqual(len(self.calls("review")), 1)
+
     def test_verify_uses_an_application_that_already_answers(self):
         port = free_port()
         server = subprocess.Popen(

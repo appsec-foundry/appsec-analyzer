@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import runner
 from actions import Analyzer, ReviewEvidence, assessment_digest, find_command
 from runner import Outcome, WorkflowError, confirm, show
 
@@ -314,6 +315,10 @@ class VerifierRun:
         if settings.source:
             arguments.extend(("--source", settings.source))
         arguments.extend(("--annotate", "--console-log"))
+        if runner.ASSUME_YES:
+            # The Verifier then asks nothing: it keeps to reading requests and its default limits,
+            # and an account without a password variable stops it.
+            arguments.extend(("--non-interactive", "--yes", "--profile", "claude"))
         if resume:
             arguments.append("--resume")
         show(f"Application: {settings.base_url}")

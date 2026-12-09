@@ -7,6 +7,7 @@ import shlex
 import sys
 from pathlib import Path
 
+import runner
 from actions import DEPTHS, Analyzer, Run, Settings, validate_name
 from runner import Step, WorkflowError, run, show
 from verification import VerifierReport, VerifierRun, read_export
@@ -156,6 +157,12 @@ def main(argv: list[str] | None = None) -> int:
         metavar="STEP",
         help="Step to run",
     )
+    steps.add_argument(
+        "--yes",
+        action="store_true",
+        help="Answer the workflow's questions with yes and run the Verifier without questions "
+        "(reading requests and its default limits; passwords only from USER=VAR)",
+    )
     if argv is None:
         argv = sys.argv[1:]
     if not argv:
@@ -165,6 +172,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--step verifier-report requires --verification-report.")
     if options.verification_report is not None and options.run is None:
         parser.error("--verification-report requires --run, because an export only matches an existing assessment.")
+    runner.ASSUME_YES = options.yes
     try:
         validate_name(options.name)
         if options.verification_report is not None:
