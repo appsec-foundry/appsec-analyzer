@@ -1097,7 +1097,7 @@ def _assessment_session(
         from model.assessment_scanner_findings import use_scanner_cache
         from runtime.analyst_host import HostCancelled, HostTimeout
         from runtime.assessment_state import DERIVED_NAME
-        from runtime.multi_repo_discovery import BudgetExhausted
+        from runtime.multi_repo_discovery import BudgetExhausted, TimeBudgetExhausted
 
         # A later start reuses the scanner results of an identical source and plugin. Not inside the
         # analyzed checkout: a repository could plant results there.
@@ -1108,7 +1108,7 @@ def _assessment_session(
         except BudgetExhausted as exc:
             if diagnostics:
                 diagnostics.emit("attempt_interrupted", reason="budget_exhausted")
-            exc.report = state.budget_report(jobs)
+            exc.report = state.budget_report(jobs, time_limit=isinstance(exc, TimeBudgetExhausted))
             name_debug_file()
             raise
         except Exception as exc:
@@ -6737,7 +6737,7 @@ def _assess_main(argv: list[str], *, api_profile=None, run_profile=None) -> int:
     from runtime.analyst_host import HostCancelled, HostTimeout, TransportError
     from runtime.assessment_host import ExchangeError
     from runtime.assessment_state import AssessmentPaused
-    from runtime.multi_repo_discovery import NETWORK_FAILURES, SHARED_FAILURES, BudgetExhausted
+    from runtime.multi_repo_discovery import NETWORK_FAILURES, SHARED_FAILURES, BudgetExhausted, TimeBudgetExhausted
 
     before = _draft_stamp(argv)
     started = time.monotonic()
@@ -6767,15 +6767,27 @@ def _assess_main(argv: list[str], *, api_profile=None, run_profile=None) -> int:
         )
         return ASSESS_PLANNED_PAUSE_EXIT
     except BudgetExhausted as exc:
-        rows = [
-            ("Reason", _cap_reason(str(exc))),
-            KEPT,
-            (
-                "Continue",
-                "raise the limit and run the same command again without --resume; "
-                "the reused steps count toward the new limit",
-            ),
-        ]
+        # The operator needs to know which limit ended the run and how to go on, not the job that hit it.
+        if isinstance(exc, TimeBudgetExhausted):
+            rows = [
+                ("Reason", "the run's time limit was reached"),
+                KEPT,
+                (
+                    "Continue",
+                    "run the same command again without --resume; it gets a new time limit "
+                    "(--max-duration) and reuses the finished steps, whose cost counts toward the budget",
+                ),
+            ]
+        else:
+            rows = [
+                ("Reason", _cap_reason(str(exc))),
+                KEPT,
+                (
+                    "Continue",
+                    "raise the budget limit and run the same command again without --resume; "
+                    "the reused steps count toward the new limit",
+                ),
+            ]
         if getattr(exc, "report", None):
             rows.append(("Report", str(exc.report)))
         _stop("⏸ Assessment paused", *rows)

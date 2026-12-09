@@ -114,7 +114,7 @@ from shared._register_titles import HEADING_HARD_MAX, HEADING_SOFT_MAX
 
 from validators.check_reference_format import lint_text as _reference_format_lint
 from validators.secret_scan import PUBLISHED_ARTIFACTS as _PUBLISHED_ARTIFACTS
-from validators.secret_scan import scan_file as _scan_file_for_secrets
+from validators.secret_scan import scan_artifact as _scan_file_for_secrets
 
 VSCODE_LINK_RE = re.compile(r"vscode://file/([^)\s]+?)(?::(\d+))?(?=[)\s])")
 T_ID_RE = re.compile(r"\bT-(\d{3,4})\b")

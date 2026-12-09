@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -37,11 +38,12 @@ output = Path(args[args.index('--output') + 1])
 marker = output / 'fake-assessment-state'
 if command == 'assess':
     output.mkdir(mode=0o700, exist_ok=True)
-    if os.environ.get('PAUSE') and '--resume' not in args:
+    if os.environ.get('PAUSE') and not marker.exists():
         marker.write_text('interrupted')
         (output / 'console.log').write_text('Provider temporarily unavailable')
         sys.exit(3)
     marker.write_text('complete')
+    (output / 'appsec-assessment.yaml').write_text('findings: []')
     sys.exit(int(os.environ.get('ASSESS_EXIT', '0')))
 if not marker.exists():
     sys.exit(2)
@@ -56,6 +58,52 @@ digest = changed.read_text() if changed.exists() else 'a' * 64
 print(json.dumps({'assessment_status': state, 'deliverables': {'appsec-assessment.yaml': digest}}))
 """
 
+FAKE_VERIFIER = """
+import json
+import os
+import sys
+import urllib.request
+from pathlib import Path
+
+args = sys.argv[1:]
+url = args[args.index('--url') + 1] if '--url' in args else None
+answered = False
+if url:
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        opener.open(url, timeout=2).close()
+        answered = True
+    except OSError:
+        pass
+with open(os.environ['TRACE'], 'a', encoding='utf-8') as trace:
+    trace.write(json.dumps(['verifier', *args, f'answered={answered}']) + '\\n')
+if args[0] == 'export':
+    Path(args[args.index('--output') + 1]).write_text(json.dumps({
+        'meta': {'schema_version': 1, 'source_assessment_sha256': 'a' * 64,
+                 'target': {'base_url': url or 'http://127.0.0.1', 'build_match': 'match'}},
+        'annotations': [{'finding_id': 'T-001', 'verdict': 'confirmed'}],
+    }))
+    sys.exit(0)
+if os.environ.get('VERIFY_EXIT') == '2':
+    sys.exit(2)
+output = Path(args[args.index('--output') + 1])
+output.mkdir(mode=0o700, exist_ok=True)
+(output / 'verification.yaml').write_text('results: []')
+sys.exit(int(os.environ.get('VERIFY_EXIT', '0')))
+"""
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def answers(port):
+    with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), timeout=1):
+        return True
+    return False
+
 
 class WorkflowTest(unittest.TestCase):
     def setUp(self):
@@ -65,6 +113,9 @@ class WorkflowTest(unittest.TestCase):
         analyzer = self.root / "appsec-analyzer"
         analyzer.write_text(f"#!{sys.executable}\n{FAKE_ANALYZER}", encoding="utf-8")
         analyzer.chmod(0o700)
+        verifier = self.root / "appsec-verifier"
+        verifier.write_text(f"#!{sys.executable}\n{FAKE_VERIFIER}", encoding="utf-8")
+        verifier.chmod(0o700)
         self.trace = self.root / "trace.jsonl"
         self.output = self.root / "runs"
         self.environment = dict(os.environ, PATH=str(self.root), TRACE=str(self.trace))
@@ -363,8 +414,10 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertEqual(resumed.returncode, 0, (resumed.stdout, resumed.stderr))
         before, after = self.calls("assess")
-        self.assertEqual(after, [*before, "--resume"])
-        self.assertEqual(after[-2], "10.5")
+        # The Analyzer decides how an unfinished run goes on; a forced --resume fails once its time is used up.
+        self.assertEqual(after, before)
+        self.assertNotIn("--resume", after)
+        self.assertEqual(after[-1], "10.5")
         self.assertEqual(self.calls("review"), [["review", str(directory / "assessment"), "--with", "claude"]])
 
     def test_declined_assessment_leaves_the_result_directory_unused(self):
@@ -386,8 +439,12 @@ class WorkflowTest(unittest.TestCase):
     def test_menu_updates_when_assessment_becomes_available(self):
         result = self.new(answers="1\ny\n0\n")
         self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
-        review_rows = [line for line in result.stdout.splitlines() if line.strip().startswith("2  Open Claude review")]
+        review_rows = [line for line in result.stdout.splitlines() if line.strip().startswith("3  Open Claude review")]
         self.assertEqual(len(review_rows), 2)
+        verify_rows = [line for line in result.stdout.splitlines() if line.strip().startswith("2  Verify findings")]
+        self.assertEqual(len(verify_rows), 2)
+        self.assertIn("Waiting for results", verify_rows[0])
+        self.assertIn("Needs --base-url", verify_rows[1])
         assess_rows = [line for line in result.stdout.splitlines() if line.strip().startswith("1  Run assessment")]
         self.assertEqual([row.split()[3] for row in assess_rows], ["Ready", "Complete"])
         self.assertIn("Waiting for results", review_rows[0])
@@ -416,6 +473,158 @@ class WorkflowTest(unittest.TestCase):
         result = self.launch("service-api", "--run", str(directory), "--step", "assess", answers="y\n")
         self.assertEqual(result.returncode, 2)
         self.assertEqual(self.calls("assess"), [])
+
+    def verifier_calls(self):
+        return [call[1:] for call in self.calls("verifier")]
+
+    def test_one_call_assesses_starts_the_application_verifies_and_reviews(self):
+        port = free_port()
+        url = f"http://127.0.0.1:{port}"
+        source = self.root / "shop-source"
+        source.mkdir()
+        result = self.new(
+            "--base-url",
+            url,
+            "--start-target",
+            f"{shlex.quote(sys.executable)} -m http.server {port} --bind 127.0.0.1",
+            "--account",
+            "jim@juice-sh.op",
+            "--account",
+            "bender@juice-sh.op=BENDER_PASS",
+            "--source",
+            str(source),
+            "--step",
+            "assess",
+            "--step",
+            "verify",
+            "--step",
+            "review",
+            answers="y\ny\ny\n",
+        )
+        self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+        directory = self.run_dir()
+        run_check, export = self.verifier_calls()
+        self.assertEqual(
+            run_check,
+            [
+                str(directory / "assessment" / "appsec-assessment.yaml"),
+                "--url",
+                url,
+                "--output",
+                str(directory / "verification"),
+                "--account",
+                "jim@juice-sh.op",
+                "--account",
+                "bender@juice-sh.op=BENDER_PASS",
+                "--source",
+                str(source),
+                "--annotate",
+                "--console-log",
+                "answered=True",
+            ],
+        )
+        self.assertEqual(
+            export[:5],
+            [
+                "export",
+                "--verification",
+                str(directory / "verification" / "verification.yaml"),
+                "--output",
+                str(directory / "analyzer-verification.json"),
+            ],
+        )
+        # The application runs only for the Verifier and is stopped before the review.
+        self.assertEqual(export[-1], "answered=False")
+        self.assertFalse(answers(port))
+        self.assertEqual(stat.S_IMODE((directory / "target.log").stat().st_mode), 0o600)
+        (context,) = directory.glob("review-evidence-*.json")
+        self.assertIn(f"Verifier context: {context}", result.stdout)
+        self.assertEqual(json.loads(context.read_text())["annotations"][0]["verdict"], "confirmed")
+        self.assertEqual(len(self.calls("review")), 1)
+
+        again = self.launch("service-api", "--run", str(directory), "--step", "verify", answers="y\n")
+        self.assertEqual(again.returncode, 0, (again.stdout, again.stderr))
+        self.assertIn("Continue the earlier Verifier run?", again.stdout)
+        self.assertEqual(self.verifier_calls()[2][-2], "--resume")
+
+    def test_verify_uses_an_application_that_already_answers(self):
+        port = free_port()
+        server = subprocess.Popen(
+            [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"],
+            cwd=self.root,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(server.wait)
+        self.addCleanup(server.terminate)
+        while not answers(port):
+            self.assertIsNone(server.poll())
+        result = self.new(
+            "--base-url",
+            f"http://127.0.0.1:{port}",
+            "--start-target",
+            f"{shlex.quote(sys.executable)} -c 'raise SystemExit(1)'",
+            "--step",
+            "assess",
+            "--step",
+            "verify",
+            answers="y\ny\n",
+        )
+        self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertIn("already answers", result.stdout)
+        self.assertFalse((self.run_dir() / "target.log").exists())
+        self.assertTrue(answers(port))
+
+    def test_verify_stops_before_the_verifier_when_it_cannot_run(self):
+        cases = (
+            ((), {}, "needs the application URL"),
+            (
+                (
+                    "--base-url",
+                    f"http://127.0.0.1:{free_port()}",
+                    "--start-target",
+                    f"{shlex.quote(sys.executable)} -c 'raise SystemExit(1)'",
+                ),
+                {},
+                "stopped before it answered",
+            ),
+            (("--base-url", "http://127.0.0.1:9"), {"VERIFY_EXIT": "2"}, "without results to import (exit 2)"),
+        )
+        for arguments, environment, message in cases:
+            with self.subTest(message=message):
+                shutil.rmtree(self.output, ignore_errors=True)
+                self.trace.unlink(missing_ok=True)
+                result = self.new(
+                    *arguments,
+                    "--step",
+                    "assess",
+                    "--step",
+                    "verify",
+                    "--step",
+                    "review",
+                    answers="y\ny\ny\n",
+                    **environment,
+                )
+                self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+                self.assertIn(message, result.stdout + result.stderr)
+                self.assertEqual(self.calls("review"), [])
+                if not environment:
+                    self.assertEqual(self.verifier_calls(), [])
+
+    def test_verifier_settings_belong_to_a_new_run(self):
+        completed = self.new("--step", "assess", answers="y\n")
+        self.assertEqual(completed.returncode, 0, (completed.stdout, completed.stderr))
+        for arguments in (("--account", "jim"), ("--start-target", "true"), ("--source", ".")):
+            with self.subTest(arguments=arguments):
+                result = self.launch("service-api", "--run", str(self.run_dir()), *arguments, "--step", "verify")
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("Verifier settings saved with the run", result.stderr)
+        for arguments in (("--account", "jim smith"), ("--start-target", "docker run 'unclosed")):
+            with self.subTest(arguments=arguments):
+                result = self.launch("other", "--output-root", str(self.output), "--repo", "./src", *arguments)
+                self.assertEqual(result.returncode, 2)
+                self.assertFalse((self.output / "other").exists())
+        self.assertEqual(self.verifier_calls(), [])
 
     def test_overview_explains_calls_and_lists_only_valid_saved_runs(self):
         home = self.root / "my home"

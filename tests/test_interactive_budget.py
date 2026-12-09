@@ -270,3 +270,34 @@ def test_time_spent_answering_does_not_extend_or_charge_the_job(monkeypatch):
     with pytest.raises(discovery.AdmissionTimeout):
         budget.invoke(lambda ceiling: pytest.fail("expired job must not start"), "s", "p", {}, 1, lambda: False)
     assert budget.calls == 0 and budget.spent_usd == 0.05 and not budget.retries
+
+
+@pytest.mark.parametrize("slept", [0, 3 * 3600])
+def test_waiting_for_the_answer_does_not_count_against_the_run_time_limit(monkeypatch, terminal, slept):
+    # REQ-016: the run is stopped while the question waits, also for hours
+    # and while the machine sleeps; the answer still counts afterwards.
+    from runtime import multi_repo_discovery as discovery
+
+    clock = {"monotonic": 100.0, "wall": 1_000_000.0}
+    monkeypatch.setattr(discovery.time, "monotonic", lambda: clock["monotonic"])
+    monkeypatch.setattr(discovery.time, "time", lambda: clock["wall"])
+    budget = AssessmentBudget(1, 0.05, 10, 4 * 3600)
+    clock["monotonic"] += 3600
+    clock["wall"] += 3600
+    left = budget.remaining_seconds()
+    amounts = []
+    state = SimpleNamespace(budget=budget, state={"expires_at": 1_014_400}, approve_budget_increase=amounts.append)
+    prompt = interactive.BudgetPrompt(state, report=lambda text: None, pause=lambda value: None, role_labels={})
+    flush = termios.tcflush
+
+    def answer_hours_later(fd, queue):
+        flush(fd, queue)
+        clock["monotonic"] += 4 * 3600 - slept
+        clock["wall"] += 4 * 3600
+        os.write(terminal, b"2.50\n")
+
+    monkeypatch.setattr(termios, "tcflush", answer_hours_later)
+    prompt(lambda: False)
+    assert amounts == [2.5]
+    assert budget.remaining_seconds() == left
+    assert state.state["expires_at"] == 1_014_400 + 4 * 3600

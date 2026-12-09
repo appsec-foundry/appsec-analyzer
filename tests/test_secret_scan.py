@@ -1032,3 +1032,71 @@ def test_a_called_function_is_not_a_credential(secret_scan, line):
 @pytest.mark.parametrize("line", ["password = hunter22hunter(x)", "token = abcdefghijkl", 'token = "authenticate"'])
 def test_a_value_that_is_no_plain_called_name_stays_a_credential(secret_scan, line):
     assert secret_scan.scan_text(line)
+
+
+# --- Report artifacts are scanned the way mask_file() masks them -------------
+
+_FOLDED_PROSE = (
+    "googleLogin builds an authorization redirect with response_type=token and no state, nonce or PKCE "
+    "parameters. The access token returns in the URL fragment, and the callback route accepts any "
+    "#access_token= fragment. An attacker can have a victim's browser open a callback URL."
+)
+
+
+def _folded_yaml(text: str, width: int) -> str:
+    import yaml
+
+    return yaml.safe_dump({"threats": [{"scenario": text}]}, sort_keys=False, width=width)
+
+
+def test_artifact_verdict_does_not_depend_on_the_yaml_fold(secret_scan, tmp_path):
+    """juice-shop 2026-12-08: a fold before ``#access_token=`` stopped a finished
+    run at the gate although the masker had correctly left the prose alone."""
+    widths = range(40, 140)
+    folded_before_keyword = [w for w in widths if "\n    #access_token=" in _folded_yaml(_FOLDED_PROSE, w)]
+    assert folded_before_keyword, "the fixture must reproduce the fold that stopped the run"
+    for width in widths:
+        p = tmp_path / "threat-model.yaml"
+        p.write_text(_folded_yaml(_FOLDED_PROSE, width))
+        assert secret_scan.scan_artifact(p) == [], f"width {width}"
+
+
+def test_artifact_scan_sees_a_value_folded_away_from_its_keyword(secret_scan, tmp_path):
+    value = "Xk9qLm2vT7wR4zP8"
+    prose = "x " * 42 + f"the service sets password= {value} in its config file and nothing else happens here"
+    text = _folded_yaml(prose, 120)
+    assert "password=\n" in text, "the fixture must put the value on the next line"
+    p = tmp_path / "threat-model.yaml"
+    p.write_text(text)
+    assert secret_scan.scan_text(text) == [], "the text scan misses it, which is the gap"
+    hits = secret_scan.scan_artifact(p)
+    assert [h.value for h in hits] == [value]
+    assert hits[0].line == text[: text.index(value)].count("\n") + 1
+
+
+@pytest.mark.parametrize(
+    "doc",
+    ["api_key: aB3xK9mQ7zR2pL5w\n", "cfg:\n  password: 73915824\n", "items:\n- password: aB3xK9mQ7zR2pL5w\n"],
+)
+def test_artifact_scan_keeps_the_key_context(secret_scan, tmp_path, doc):
+    p = tmp_path / "pentest-tasks.yaml"
+    p.write_text(doc)
+    assert secret_scan.scan_artifact(p)
+
+
+def test_artifact_scan_reads_an_undecodable_yaml_as_text(secret_scan, tmp_path):
+    p = tmp_path / "threat-model.yaml"
+    p.write_text("key: [unclosed\npassword: hunter2longer\n")
+    assert secret_scan.scan_artifact(p)
+
+
+def test_artifact_scan_rejects_executable_yaml_tags(secret_scan, tmp_path):
+    p = tmp_path / "threat-model.yaml"
+    p.write_text("x: !!python/object/apply:os.system ['true']\npassword: hunter2longer\n")
+    assert secret_scan.scan_artifact(p), "falls back to the text scan instead of constructing objects"
+
+
+def test_artifact_scan_treats_markdown_as_text(secret_scan, tmp_path):
+    p = tmp_path / "threat-model.md"
+    p.write_text("Config uses `password = hunter2longer` in prod.\n")
+    assert secret_scan.scan_artifact(p) == secret_scan.scan_file(p) != []

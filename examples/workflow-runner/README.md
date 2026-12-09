@@ -15,9 +15,31 @@ python3 workflow.py service-api \
   --step assess --step review
 ```
 
-The example URL identifies a placeholder repository. Use your own repository URL or checkout. Repeat `--repo` to assess several sources together. Use `--depth` or `--budget` to override the defaults. `--base-url` is optional and appears as a reference in the terminal.
+The example URL identifies a placeholder repository. Use your own repository URL or checkout. Repeat `--repo` to assess several sources together. Use `--depth` or `--budget` to override the defaults. `--base-url` names the running application. The `verify` step tests the findings there, and the review shows the URL as a reference.
 
 Omit `--step` to choose steps from the terminal menu. Repeat `--step` to choose the execution order. Each model-backed step asks for confirmation before launching. The assessment shows its own live progress and handles its own budget prompts. Your Claude review account and usage limits apply to the review session. [Review an assessment with AI](../../docs/security-assessment.md#review-an-assessment-with-ai)
+
+## Assess, verify and review in one call
+
+The `verify` step tests the published findings in the running application with [AppSec Verifier](https://github.com/appsec-foundry/appsec-verifier). It needs an installed `appsec-verifier` command and `--base-url`. This call assesses OWASP Juice Shop, tests the findings in a local container, and opens the review with the results:
+
+```sh
+python3 workflow.py juice-shop \
+  --repo https://github.com/juice-shop/juice-shop.git \
+  --depth standard --budget 20 \
+  --base-url http://localhost:3000 \
+  --start-target "docker run --rm --init -p 127.0.0.1:3000:3000 bkimminich/juice-shop" \
+  --account jim@juice-sh.op --account bender@juice-sh.op \
+  --step assess --step verify --step review
+```
+
+With `--start-target`, the step runs that command when nothing answers at `--base-url` yet, waits up to five minutes for an answer, and stops the application after the Verifier. The command runs without a shell, and its output goes to `target.log` in the run directory. If the application already answers, the step uses it and starts nothing. For a Docker container, keep `--rm --init` so the container stops and is removed with its command. Pull the image beforehand if the download takes longer than five minutes.
+
+`--account` names a test account for access-control tests. The Verifier asks for its password without showing it, or reads it from the variable in `USER=VARIABLE`. The workflow never sees the password. Juice Shop lists the passwords of its customers in `data/static/users.yml`. `--source` with a local checkout lets the Verifier read the code to plan its tests.
+
+The Verifier lists the findings it can test and asks before it starts. It sends only reading requests to the host and port of `--base-url` and asks before a write request or larger model costs. It writes its report to `verification/` in the run directory, including `verification.html` and an annotated copy of the assessment report. The step then exports and imports the results, so the review in the same call receives them. Run `--run RUN_DIRECTORY --step verify` again to continue an interrupted verification. Findings that already have a verdict keep it.
+
+`--base-url`, `--start-target`, `--account` and `--source` are saved with a new run and cannot be changed for a saved run.
 
 ## Open a saved run
 
