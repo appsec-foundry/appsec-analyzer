@@ -3559,7 +3559,7 @@ def _unscored(threat: dict) -> None:
 
 
 def _exploit_path(decision: dict, cite) -> dict | None:
-    """The exploitation path an evidence review recorded, kept with the finding for readers (POC).
+    """The exploitation path an evidence review recorded, kept with the finding for readers (REQ-054).
 
     Each of access, effect and controls is shown with the review's evidence rows it cites, or not shown with the
     gap as its reason. A part that claims to be shown but cites no valid row is kept as not shown. ``cite`` turns

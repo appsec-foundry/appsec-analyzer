@@ -828,7 +828,7 @@ properties:
         verification_context:
           $ref: https://appsec-advisor/schemas/verification-context.schema.json
         exploit_path:
-          description: The exploitation path the independent evidence review established in source (POC); each part shown with its evidence or not shown with the gap. It never decides the verdict.
+          description: The exploitation path the independent evidence review established in source (REQ-054); each part shown with its evidence or not shown with the gap. It never decides the verdict.
           type: object
           additionalProperties: false
           minProperties: 1

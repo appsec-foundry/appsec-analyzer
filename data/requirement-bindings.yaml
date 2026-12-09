@@ -1027,7 +1027,7 @@ requirements:
     guards:
       - tests/test_compose_threat_model.py::test_verdict_bullet_names_a_cited_finding_the_evidence_review_left_open
       - tests/test_compose_threat_model.py::test_verdict_names_findings_and_risks_when_folding_changes_the_tally
-      - tests/test_evidence_exploit_conditions.py::test_lighter_depths_keep_the_existing_review_contract
+      - tests/test_evidence_exploit_conditions.py::test_lighter_depths_record_the_path_without_requiring_it
       - tests/test_evidence_exploit_conditions.py::test_unknown_review_depth_fails_closed
       - tests/test_profiles.py::test_builtins_have_complete_roles_without_output_caps
       - tests/test_profiles.py::test_operator_can_override_thorough_evidence_verifier
@@ -3150,6 +3150,26 @@ requirements:
       - tests/test_promote_verified_abuse_cases.py::test_a_step_does_not_verify_a_finding_with_further_locations
       - tests/test_promote_verified_abuse_cases.py::test_a_step_that_verifies_a_finding_clears_the_open_review_reason
       - tests/test_promote_verified_abuse_cases.py::test_a_step_that_settles_an_open_review_restores_the_tier_that_review_lowered
+
+  REQ-054:
+    applies_to:
+      - scripts/orchestrator/orchestration_controller.py
+      - scripts/contexts/multi_repo_analysis.py
+      - scripts/model/merge_threats.py
+      - schemas/multi-repo-evidence-review.schema.json
+      - schemas/threats-merged-v2.schema.json
+      - schemas/threat-model.output-v2.schema.yaml
+    decisions: []
+    documents:
+      - docs/internal/contracts/requirement-acceptance.md
+    coverage: partial
+    guards:
+      - tests/test_multi_repo_builder.py::test_the_reviewed_exploit_path_reaches_the_assessment_without_changing_the_verdict
+      - tests/test_evidence_exploit_conditions.py::test_below_thorough_the_review_lists_the_exploit_path_after_its_verdict_and_evidence
+      - tests/test_evidence_exploit_conditions.py::test_lighter_depths_record_the_path_without_requiring_it
+      - tests/test_evidence_exploit_conditions.py::test_a_confirmed_exploit_needs_every_part_of_its_path_shown
+      - tests/test_evidence_exploit_conditions.py::test_a_part_shown_at_thorough_depth_cites_evidence
+      - tests/test_multi_repo_assessment.py::test_evidence_review_supplies_controls_and_trace_without_changing_verdict
 
   REQ-048:
     applies_to:
