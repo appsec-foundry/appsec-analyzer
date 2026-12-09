@@ -358,6 +358,12 @@ Every finding card has a **Reliability** line. It says how sure the report is th
 
 The level is a judgement, not a probability. High is not proof: the same model family reviews what it found, and even a review can confirm a false claim. Check low findings before you act on them, and check high ones before you rely on them for a release decision.
 
+### How a finding could be exploited
+
+A finding without a traced data flow can have a **How it could be exploited** list. The evidence review fills it in after deciding the finding, in three parts: who can reach the weakness and how (access), what an attacker gains (effect), and which control should stop it and why it does not (controls). A part the review could show cites its source lines. A part it could not show says *not shown in the reviewed source* and names what was missing, such as middleware whose registration the review did not see.
+
+The list never changes the finding's reliability or verdict. It is only as complete as the source the review received, and it does not prove that the attack works in the running system. The YAML result holds the same path as `exploit_path`.
+
 ### Where to find the results
 
 With verification on:

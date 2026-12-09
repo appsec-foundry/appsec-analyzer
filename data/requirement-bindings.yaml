@@ -3159,11 +3159,15 @@ requirements:
       - schemas/multi-repo-evidence-review.schema.json
       - schemas/threats-merged-v2.schema.json
       - schemas/threat-model.output-v2.schema.yaml
+      - scripts/renderers/compose_threat_model.py
     decisions: []
     documents:
+      - docs/security-assessment.md
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_case_outcomes.py::test_a_finding_card_shows_the_reviewed_exploit_path
+      - tests/test_case_outcomes.py::test_a_finding_without_an_exploit_path_has_no_exploit_card
       - tests/test_multi_repo_builder.py::test_the_reviewed_exploit_path_reaches_the_assessment_without_changing_the_verdict
       - tests/test_evidence_exploit_conditions.py::test_below_thorough_the_review_lists_the_exploit_path_after_its_verdict_and_evidence
       - tests/test_evidence_exploit_conditions.py::test_lighter_depths_record_the_path_without_requiring_it

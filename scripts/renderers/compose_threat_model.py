@@ -15359,6 +15359,8 @@ def _build_threat_card(
         fields.append(instances_card)
     if issue_card:
         fields.append(issue_card)
+    if exploit_path_card := _exploit_path_card(t):
+        fields.append(exploit_path_card)
     if evidence_card:
         fields.append(evidence_card)
     if snippet_block:
@@ -16747,6 +16749,35 @@ def _reliability_card(t: dict) -> str:
     else:
         reason = "not confirmed, this may be a false positive"
     return f"**Reliability:** {level.capitalize()} · {reason}" + (f" · found by {found}" if found else "")
+
+
+_EXPLOIT_PATH_PARTS = (("access", "Access"), ("effect", "Effect"), ("controls", "Controls"))
+
+
+def _exploit_path_card(t: dict) -> str:
+    """REQ-054: the exploitation path the evidence review established, part by part.
+
+    A shown part names its cited locations; a part not shown names the gap the review left open. The reasons
+    and paths are model and repository text, so they stay plain text. The path never changes the verdict.
+    """
+    path = t.get("exploit_path")
+    if not isinstance(path, dict):
+        return ""
+    lines = []
+    for role, label in _EXPLOIT_PATH_PARTS:
+        part = path.get(role)
+        if not isinstance(part, dict):
+            continue
+        reason = _safe_boundary_text(part.get("reason")).rstrip(".")
+        rows = [row for row in part.get("evidence") or [] if isinstance(row, dict) and row.get("file")]
+        if part.get("shown") is True and rows:
+            spots = ", ".join(f"{_safe_boundary_text(row['file'])}:{row.get('line')}" for row in rows)
+            lines.append(f"- {label}: {reason} ({spots})")
+        else:
+            lines.append(f"- {label}: not shown in the reviewed source: {reason}")
+    if not lines:
+        return ""
+    return "**How it could be exploited:**\n\n" + "\n".join(lines)
 
 
 def _contradiction_cards(t: dict) -> str:

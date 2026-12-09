@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Findings without a traced data flow now show how they could be exploited: who can reach the weakness, what an attacker gains, and which control should stop it, each with its source lines or the gap the review could not close. The path never changes a finding's verdict, and runs take somewhat longer. See [how a finding could be exploited](docs/security-assessment.md#how-a-finding-could-be-exploited).
 - `assess --pause-after controls` stops a run before the survey with exit code 4, so you can check at low cost whether a repository gets through the first phases; `--resume` finishes the run later. See [stop after a phase](docs/security-assessment.md#stop-after-a-phase).
 
 ### Changed

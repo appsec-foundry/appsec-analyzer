@@ -1272,3 +1272,37 @@ def test_the_reason_of_an_open_review_stays_text_on_the_card():
     # An escaped bracket renders as text, so "\\](https" is no link.
     assert "<img" not in card and "&lt;img" in card and "\\[here\\](https" in card and "\n" not in card
     assert card.startswith("**Reliability:** Low · not confirmed, this may be a false positive: See \\[here\\]")
+
+
+def test_a_finding_card_shows_the_reviewed_exploit_path():
+    """REQ-054: shown parts cite their locations, a part not shown names the gap, and a part that claims to be
+    shown without a location reads as not shown. Model and repository text stays text."""
+    from renderers import compose_threat_model as compose
+
+    card = compose._exploit_path_card(
+        {
+            "exploit_path": {
+                "controls": {"shown": False, "reason": "The middleware registration was not served."},
+                "access": {
+                    "shown": True,
+                    "reason": "Any signed-in user posts a chosen UserId.",
+                    "evidence": [{"file": "routes/export.ts", "line": 18}, {"file": "routes/export.ts", "line": 26}],
+                },
+                "effect": {"shown": True, "reason": "See [here](https://evil.example) <img src=x>", "evidence": []},
+            }
+        }
+    )
+    assert card.splitlines() == [
+        "**How it could be exploited:**",
+        "",
+        "- Access: Any signed-in user posts a chosen UserId (routes/export.ts:18, routes/export.ts:26)",
+        "- Effect: not shown in the reviewed source: See \\[here\\](https://evil.example) &lt;img src=x&gt;",
+        "- Controls: not shown in the reviewed source: The middleware registration was not served",
+    ]
+
+
+@pytest.mark.parametrize("threat", [{}, {"exploit_path": None}, {"exploit_path": {}}, {"exploit_path": {"x": {}}}])
+def test_a_finding_without_an_exploit_path_has_no_exploit_card(threat):
+    from renderers import compose_threat_model as compose
+
+    assert compose._exploit_path_card(threat) == ""
