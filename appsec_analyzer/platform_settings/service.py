@@ -17,7 +17,15 @@ LIMITS = (
 
 
 class PlatformSettingsError(ValueError):
-    """The check could not run for this repository."""
+    """The check could not run for this repository.
+
+    ``denied`` marks an unauthorized, forbidden, or not-found answer: the repository is
+    missing or not readable with the access used.
+    """
+
+    def __init__(self, message: str, *, denied: bool = False):
+        super().__init__(message)
+        self.denied = denied
 
 
 def _inferred_gitlab(repo: Repository, token: str | None, make: Callable) -> tuple[checks.GitLab, checks.Context]:
@@ -66,10 +74,12 @@ def check_platform_settings(
         outcomes = runner.evaluate(context)
     except LookupError as exc:
         status = exc.args[0].status if exc.args else 0
+        denied = status in (401, 403, 404)
         raise PlatformSettingsError(
             "the repository was not found or is not readable with this access"
-            if status in (401, 403, 404)
-            else "the platform did not return the repository"
+            if denied
+            else "the platform did not return the repository",
+            denied=denied,
         ) from None
     except TransportError as exc:
         raise PlatformSettingsError(str(exc)) from None

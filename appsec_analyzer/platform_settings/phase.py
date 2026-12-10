@@ -27,6 +27,30 @@ UNSUPPORTED = (
 FAILED = "the platform check could not finish"
 # The start-check line of a skipped repository; the stored reason keeps the full text.
 _SKIPPED = {"local_repository": "local checkout", "unsupported_platform": UNSUPPORTED}
+# The start-check reason of a denied read, by whether the user gave a platform token.
+DENIED_ANONYMOUS = (
+    "not found or not readable without a token (Git tokens are not used here); "
+    "start a new run with --platform-token-env NAME and a read-only token"
+)
+DENIED_TOKEN = "not found or not readable with your read-only token"
+
+
+def _failure(exc: PlatformSettingsError, token: str | None) -> str:
+    """Why the check failed and what helps, for the start check only; the stored row keeps a fixed reason."""
+    if exc.denied:
+        return DENIED_TOKEN if token else DENIED_ANONYMOUS
+    return field(str(exc))
+
+
+def _anonymous(document: dict) -> bool:
+    """Whether a saved result was checked, or failed, without a token."""
+    for row in document["repositories"]:
+        if not isinstance(row, dict):
+            continue
+        result = row.get("result") if row.get("status") == "checked" else row
+        if isinstance(result, dict) and result.get("access") == "anonymous":
+            return True
+    return False
 
 
 def _display(source: str) -> str:
@@ -95,10 +119,13 @@ def run_phase(
     ``say(symbol, text)`` reports each step as a start check of the run.
     """
     target = directory / ARTIFACT
-    if resume and (document := _reusable(target, sources)) is not None:
-        say("·", "reusing the result of the interrupted run")
-        return document
     token = os.environ.get(token_env, "").strip() if token_env else None
+    if resume and (document := _reusable(target, sources)) is not None:
+        note = "reusing the result of the interrupted run"
+        if token and _anonymous(document):
+            note += "; it was checked without a token, so the token you gave now applies only to a new run"
+        say("·", note)
+        return document
     rows = []
     for source in sources:
         label = _display(source)
@@ -115,9 +142,17 @@ def run_phase(
         say("·", f"sending read requests to {repo.host} {access}; no source code")
         try:
             result = check_platform_settings(source, token)
-        except PlatformSettingsError:
-            say("⚠", f"{field(repo.path)} could not be checked; treated as unknown")
-            rows.append({"source": label, "status": "failed", "reason": FAILED, "code": "check_failed"})
+        except PlatformSettingsError as exc:
+            say("⚠", f"{field(repo.path)} could not be checked: {_failure(exc, token)}; treated as unknown")
+            rows.append(
+                {
+                    "source": label,
+                    "status": "failed",
+                    "reason": FAILED,
+                    "code": "check_failed",
+                    "access": "token" if token else "anonymous",
+                }
+            )
             continue
         say(*_checked(field(repo.path), result))
         rows.append({"source": label, "status": "checked", "result": result})

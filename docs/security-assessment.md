@@ -460,7 +460,7 @@ The report shows confirmed and partially blocked attack scenarios in detail. Cas
 
 With `--base-url URL`, `assess` also checks the TLS settings, certificate, and security headers of the deployed application at that address, and `--expected-exposure` states who should reach it. With an `http://` address, it shows whether the deployment leads to HTTPS. The check follows the rules of the [`check-https` command](../README.md#check-https-https-settings-of-a-deployment).
 
-- It runs once per run, after the sources are admitted and before the first model call. The Scope group of the startup header names the address without its query and what the check covers. The start checks show the response, TLS version, remaining certificate days, and how many headers are weak or missing.
+- It runs once per run, after the sources are admitted and before the first model call. The Scope group of the startup header names the address without its query and what the check covers. The start checks show first whether the address answered this machine, then the response, TLS version, remaining certificate days, and how many headers are weak or missing. Without `--base-url`, the start checks show the HTTPS check as skipped and send nothing.
 - It sends one anonymous GET to the given path and follows no redirect.
 - The report shows the result in the section HTTPS Check of the Deployment under System Overview, in Markdown, HTML, and YAML (`meta.deployment`). The result describes the deployment, not a commit or one repository of a combined assessment.
 - No model sees the result. It changes no finding, severity, ranking, or score.

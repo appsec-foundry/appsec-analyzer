@@ -690,7 +690,7 @@ def test_console_output_counts_states_wraps_and_names_open_headers():
     symbol, line = start_check(document)
     assert symbol == "⚠"
     assert line == (
-        "HTTP 200, TLSv1.3, certificate valid for 26 more days; headers: 1 observed, "
+        "reachable from this machine: HTTP 200, TLSv1.3, certificate valid for 26 more days; headers: 1 observed, "
         "2 weak (Content-Security-Policy, Server and framework versions), "
         "3 missing (X-Content-Type-Options, Referrer-Policy, Framing protection), 1 not checkable. "
         "Details in the report."
@@ -699,8 +699,42 @@ def test_console_output_counts_states_wraps_and_names_open_headers():
     assert start_check(_completed(headers=clean))[0] == "✓"
     assert start_check(_failed()) == (
         "⚠",
-        "From this machine, the check failed at the TLS stage: the certificate has expired.",
+        "reached from this machine, but the TLS check failed: the certificate has expired.",
     )
+
+
+@pytest.mark.parametrize(
+    ("stage", "detail", "line"),
+    [
+        (
+            "dns",
+            "the host name could not be resolved",
+            "not reachable from this machine: the name resolution failed: the host name could not be resolved.",
+        ),
+        (
+            "connect",
+            "the host refused the connection on port 443",
+            "not reachable from this machine: the connection failed: the host refused the connection on port 443.",
+        ),
+        (
+            "proxy",
+            "the proxy proxy.test could not be reached",
+            "not reachable from this machine: the proxy failed: the proxy proxy.test could not be reached.",
+        ),
+        (
+            "http",
+            "the server did not answer with HTTP/1.x",
+            "reached from this machine, but the HTTP check failed: the server did not answer with HTTP/1.x.",
+        ),
+        (
+            "address",
+            "the address is not allowed",
+            "From this machine, the check failed at the destination check stage: the address is not allowed.",
+        ),
+    ],
+)
+def test_the_start_check_says_first_whether_the_target_answered_this_machine(stage, detail, line):
+    assert start_check(_failed(stage, "x", detail)) == ("⚠", line)
 
 
 def _completed(**changes):
@@ -747,12 +781,12 @@ def test_the_assess_phase_checks_once_records_failures_and_reuses_a_completed_re
     monkeypatch.setattr(phase, "check", lambda url, exposure: calls.append(url) or next(results))
     url = "https://app.test/login?k=MARKQUERY"
     assert phase.run_phase(url, "internal", tmp_path, resume=False, say=say)["outcome"] == "failed"
-    assert lines[-1] == ("⚠", "From this machine, the check failed at the TLS stage: the certificate has expired.")
+    assert lines[-1] == ("⚠", "reached from this machine, but the TLS check failed: the certificate has expired.")
     # A failed result is checked once more on resume; a completed one is reused.
     assert phase.run_phase(url, "internal", tmp_path, resume=True, say=say)["outcome"] == "completed"
     assert lines[-1] == (
         "⚠",
-        "HTTP 302, a redirect to sso.test, TLSv1.3, certificate valid for 26 more days; headers: "
+        "reachable from this machine: HTTP 302, a redirect to sso.test, TLSv1.3, certificate valid for 26 more days; headers: "
         "1 missing (Strict-Transport-Security). Details in the report.",
     )
     assert phase.run_phase(url, "internal", tmp_path, resume=True, say=say)["outcome"] == "completed"
