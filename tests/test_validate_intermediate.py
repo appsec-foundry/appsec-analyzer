@@ -543,7 +543,7 @@ def test_input_to_sink_trace_rejects_noncode_or_missing_locations(tmp_path):
     (tmp_path / "query.py").unlink()
     ok, errors = vi.validate_stride(data, repo_root=tmp_path)
     assert not ok
-    assert any("mechanism_trace.sink" in error and "missing or unsafe" in error for error in errors)
+    assert any("mechanism_trace.sink" in error and "does not exist" in error for error in errors)
 
 
 def test_stride_owasp_ai_ids_are_schema_validated():
@@ -2050,7 +2050,7 @@ _ROUTE_SOURCE = "// route\nconst wallets = new Set()\n\nrouter.post('/w', (req) 
         ({"file": "route.ts", "line": None}, None),
         (None, None),
         ({"file": "route.ts", "line": 144}, "line 144 exceeds"),
-        ({"file": "gone.ts", "line": 2}, "missing or unsafe"),
+        ({"file": "gone.ts", "line": 2}, "a file that does not exist"),
         ({"file": "route.ts", "line": 1}, "a comment"),
         ({"file": "route.ts", "line": 3}, "a blank line"),
     ],

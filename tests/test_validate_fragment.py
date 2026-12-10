@@ -351,7 +351,7 @@ def test_data_flow_repo_gate_rejects_missing_file_and_line(tmp_path: Path):
     result = _run(["data-flows", str(frag), "--repo-root", str(repo)])
 
     assert result.returncode == 1
-    assert "missing or unsafe file" in result.stderr
+    assert "a file that does not exist in this repository: 'routes/invented.ts'" in result.stderr
     assert "line 2 exceeds" in result.stderr
 
 

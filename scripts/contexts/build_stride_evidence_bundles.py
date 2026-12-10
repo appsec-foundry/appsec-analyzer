@@ -24,6 +24,7 @@ from typing import Any, NamedTuple
 
 from model.reclassify_components import _glob_to_regex
 from shared._atomic_io import atomic_write_text
+from shared._repo_glob import is_pattern
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = PLUGIN_ROOT / "schemas" / "stride-evidence-bundle.schema.json"
@@ -946,7 +947,7 @@ def _owned_routing_path(component_paths: list[str], relative: str, *, is_directo
         literal_parts: list[str] = []
         has_glob = False
         for part in pattern.split("/"):
-            if any(char in part for char in "*?["):
+            if is_pattern(part):
                 has_glob = True
                 break
             literal_parts.append(part)
@@ -1016,7 +1017,8 @@ def _normalize_routing_values(
                 raise BundleError(f"{name} for {component_id} contains an empty or oversized path")
             if re.match(r"^(?:[A-Za-z]:[\\/]|[A-Za-z][A-Za-z0-9+.-]*://)", value):
                 raise BundleError(f"{name} for {component_id} contains an absolute path or URL")
-            if any(char in value for char in "*?[]{}!"):
+            # Literal paths: brackets and braces are part of names such as Nuxt `pages/[slug]`.
+            if is_pattern(value):
                 raise BundleError(f"{name} for {component_id} must contain literal repository-relative paths")
             resolved = _canonical_under(repo_root, value)
             if not resolved.exists():
