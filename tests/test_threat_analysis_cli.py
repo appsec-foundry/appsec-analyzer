@@ -342,6 +342,7 @@ def test_header_values_a_subscription_ceiling_at_api_prices(monkeypatch, capsys,
     from appsec_analyzer.analyze_threats import cli as threats_cli
 
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-oauth-token")  # A subscription sign-in.
     if api_key:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-api-key")
     threats_cli._display(SimpleNamespace(model="sonnet", max_budget_usd=1.0), "design", {"kind": "design"}, [], {})

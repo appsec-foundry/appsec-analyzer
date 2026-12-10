@@ -61,22 +61,31 @@ def _tokens(count: int) -> str:
     return f"{count / 1000:.0f}k" if count < 1_000_000 else f"{count / 1_000_000:.1f}M"
 
 
+# The sign-ins that `claude auth status` names for a Claude subscription: a claude.ai login, or a
+# `claude setup-token` token in CLAUDE_CODE_OAUTH_TOKEN.
+_SUBSCRIPTION_SIGN_INS = ("claude.ai", "oauth_token")
+
+
 @functools.lru_cache(maxsize=1)
 def _claude_cli_bills_api() -> bool:
-    """Whether the Claude CLI authenticates with an API key or a cloud provider, not a subscription login.
+    """Whether the Claude CLI's usage is billed by the API rather than taken from a Claude subscription.
 
     The CLI knows where its credentials come from (environment, ``settings.json``, ``apiKeyHelper``,
     Console login, Bedrock, Vertex), so ask it instead of inspecting only this process's environment.
+    Only a sign-in it names as a subscription login counts as one. Any other answer, or none, means API
+    billing, so credentials it does not describe, such as a gateway token, show their costs instead of
+    hiding them as subscription usage.
     """
     from runtime.analyst_host import claude_auth_status
 
     try:
         status = claude_auth_status()
     except ValueError:
-        return False
-    if not isinstance(status, dict):
-        return False
-    return bool(status.get("apiKeySource")) or status.get("apiProvider") not in (None, "firstParty")
+        # The sign-in check is skipped for a token in the environment; this one is a subscription's.
+        return not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")
+    if status.get("apiKeySource") or status.get("apiProvider") not in (None, "firstParty"):
+        return True
+    return status.get("authMethod") not in _SUBSCRIPTION_SIGN_INS and not status.get("subscriptionType")
 
 
 _CLAUDE_CLOUD_PROVIDERS = {"bedrock": "Amazon Bedrock", "vertex": "Google Vertex", "foundry": "Microsoft Foundry"}
@@ -97,6 +106,22 @@ def _claude_cli_provider() -> str | None:
     return provider if isinstance(provider, str) and provider != "firstParty" else None
 
 
+def claude_cli_gateway() -> str | None:
+    """The host of the gateway that an ``ANTHROPIC_*BASE_URL`` variable sends Claude CLI to, if any."""
+    from urllib.parse import urlsplit
+
+    for name, value in sorted(os.environ.items()):
+        if not _CLAUDE_BASE_URL.fullmatch(name):
+            continue
+        try:
+            host = urlsplit(value.strip()).hostname
+        except ValueError:
+            continue
+        if host and host != "api.anthropic.com":
+            return host
+    return None
+
+
 def claude_cli_route() -> str:
     """Where Claude CLI sends its requests, for the header's Host row: ``Claude CLI``, plus ``via …`` when it
     does not talk to Anthropic directly.
@@ -105,8 +130,6 @@ def claude_cli_route() -> str:
     gateway from any ``ANTHROPIC_*BASE_URL`` variable. A gateway is shown as
     its host name only, so a path, port or credential in the operator's URL never reaches the terminal.
     """
-    from urllib.parse import urlsplit
-
     from appsec_analyzer.terminal import field
 
     environment = sorted(os.environ.items())
@@ -118,17 +141,7 @@ def claude_cli_route() -> str:
         ),
         None,
     )
-    gateway = None
-    for name, value in environment:
-        if not _CLAUDE_BASE_URL.fullmatch(name):
-            continue
-        try:
-            host = urlsplit(value.strip()).hostname
-        except ValueError:
-            continue
-        if host and host != "api.anthropic.com":
-            gateway = host
-            break
+    gateway = claude_cli_gateway()
     via = []
     if provider:
         via.append(_CLAUDE_CLOUD_PROVIDERS.get(provider) or field(provider))
@@ -145,7 +158,8 @@ def api_billing(adapter: str | None = None) -> bool:
         return True
     if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
         return True
-    return _claude_cli_bills_api()
+    # A gateway bills by API usage; a subscription login does not reach Anthropic through one.
+    return claude_cli_gateway() is not None or _claude_cli_bills_api()
 
 
 def usd_at_api_prices(adapter: str | None = None) -> bool:

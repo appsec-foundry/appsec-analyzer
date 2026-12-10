@@ -50,7 +50,13 @@ def test_billing_defaults_and_explicit_override(monkeypatch, adapter, api_key):
             True,
         ),
         ({"loggedIn": True, "authMethod": "third_party", "apiProvider": "bedrock"}, True),
-        ([], False),
+        ({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty"}, False),
+        ({"loggedIn": True, "apiProvider": "firstParty", "subscriptionType": "max"}, False),
+        # Credentials the CLI does not name as a subscription login, such as a gateway token.
+        ({"loggedIn": True, "apiProvider": "firstParty"}, True),
+        ({"loggedIn": True, "authMethod": "api_key", "apiProvider": "firstParty"}, True),
+        ({"loggedIn": False, "authMethod": "none", "apiProvider": "firstParty"}, True),
+        ([], True),
     ],
 )
 def test_claude_cli_credentials_decide_api_billing_without_environment_key(monkeypatch, status, expected):
@@ -60,7 +66,7 @@ def test_claude_cli_credentials_decide_api_billing_without_environment_key(monke
     from appsec_analyzer.assessment import console
 
     console._claude_cli_bills_api.cache_clear()
-    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     import runtime.analyst_host as analyst_host
 
@@ -78,12 +84,6 @@ def test_auth_token_in_the_environment_means_api_billing(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "synthetic-token")
     assert api_billing("claude-cli") is True
     assert usd_at_api_prices("claude-cli") is False
-
-
-def test_unavailable_claude_cli_status_means_subscription(monkeypatch):
-    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
-        monkeypatch.delenv(name, raising=False)
-    assert api_billing("claude-cli") is False
 
 
 @pytest.mark.parametrize("api_prices", [False, True])
@@ -384,6 +384,7 @@ def test_offline_assessment_applies_visibility_and_keeps_real_accounting(
     from tests.test_multi_repo_assessment import _assess
 
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-oauth-token")  # A subscription sign-in.
     if api_key:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-api-key")
     extra = ("--no-pdf", "--non-interactive", *(["--show-costs"] if override else []))
@@ -514,3 +515,50 @@ def test_stop_before_first_call_reports_no_cost(stopped_run):
     stopped_run.budget = _budget(calls=0, spent_usd=0.0)
     assert stopped_run.cost_row() is None
     assert all(row[0] != "Used" for row in controller._resume_rows())
+
+
+@pytest.mark.parametrize(
+    ("base_url", "expected"),
+    [
+        ("https://aigateway.example.internal/anthropic", True),
+        ("https://api.anthropic.com", False),
+        (None, False),
+    ],
+)
+def test_claude_cli_gateway_means_api_billing_when_the_cli_reports_a_first_party_login(monkeypatch, base_url, expected):
+    """A gateway token is often invisible to 'auth status', which then reports a first-party login."""
+    import json
+    import subprocess
+
+    import runtime.analyst_host as analyst_host
+
+    from appsec_analyzer.assessment import console
+
+    console._claude_cli_bills_api.cache_clear()
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    if base_url:
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", base_url)
+    status = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty"}
+    monkeypatch.setattr(analyst_host, "claude_executable", lambda command: "/opt/bin/claude")
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, stdout=json.dumps(status).encode())
+    )
+    assert console.api_billing("claude-cli") is expected
+    assert console.usd_at_api_prices("claude-cli") is (not expected)
+
+
+@pytest.mark.parametrize(("oauth_token", "expected"), [(True, False), (False, True)])
+def test_unreadable_sign_in_status_means_api_billing_unless_a_subscription_token_is_set(
+    monkeypatch, oauth_token, expected
+):
+    from appsec_analyzer.assessment import console
+
+    console._claude_cli_bills_api.cache_clear()
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    if oauth_token:
+        monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-oauth-token")
+    # The conftest points Claude CLI at a program that does not exist, so no status can be read.
+    assert console.api_billing("claude-cli") is expected
+    assert console.usd_at_api_prices("claude-cli") is (not expected)
