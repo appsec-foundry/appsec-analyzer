@@ -278,7 +278,6 @@ GROUPS = {
         render_run_diagnosis
         run_defect_fixes_2026_07_24
         run_diagnostics_recovery_2026_07_20
-        run_headless_completion
         run_interruptible
         run_issues_pipeline
         run_ownership
@@ -338,8 +337,6 @@ GROUPS = {
         qa_checks_cov_band4
         qa_depth_profile
         recommend_fixes
-        repair_eligibility
-        repair_proof_gate
         repair_self_verification
         review_threat_model
         validate_evidence_lines
@@ -493,6 +490,7 @@ GROUPS = {
         finding_locator
         finding_state
         intermediate_json
+        repo_glob
         reserve_ids
         safe_cond
         schema_drift
@@ -617,6 +615,7 @@ _SKILL_FILE_TESTS = "check_target_specificity context_routing requirements_verif
 
 SOURCE_TESTS = {
     "scripts/runtime/remote_repositories.py": _tests("remote_repositories"),
+    "scripts/poc/exploit_path_report.py": _tests("finding_state"),
     "scripts/orchestrator/assessment_context.py": _tests("assessment_context check_target_specificity"),
     "scripts/orchestrator/assessment_workspace.py": _tests(
         "multi_repo_assessment single_repo_controller assessment_context assessment_review assessment_posture check_target_specificity"
@@ -1234,7 +1233,6 @@ SOURCE_TESTS = {
         model_lineup
         render_completion_summary
         render_progress
-        run_headless_completion
         run_ownership
     """),
     "agents/appsec-secarch-renderer.md": _tests("""
@@ -2189,7 +2187,6 @@ SOURCE_TESTS = {
         render_integrity
         requirements_verification
         run_diagnostics_recovery_2026_07_20
-        run_headless_completion
         run_issues_pipeline
         run_path_guard
         runtime_doc_cli_contract
@@ -2275,7 +2272,6 @@ SOURCE_TESTS = {
         recommend_fixes
         requirements_verification
         run_diagnostics_recovery_2026_07_20
-        run_headless_completion
         run_issues_pipeline
         run_path_guard
         runtime_doc_cli_contract
@@ -2295,7 +2291,6 @@ SOURCE_TESTS = {
         render_completion_summary_verdict
         render_integrity
         requirements_verification
-        run_headless_completion
         run_path_guard
         runtime_doc_cli_contract
         stride_outputs
@@ -2315,7 +2310,6 @@ SOURCE_TESTS = {
         render_completion_summary
         requirements_verification
         run_diagnostics_recovery_2026_07_20
-        run_headless_completion
         run_issues_pipeline
         run_path_guard
         runtime_doc_cli_contract
@@ -2344,7 +2338,6 @@ SOURCE_TESTS = {
         render_integrity
         render_progress
         requirements_verification
-        run_headless_completion
         shared_paths
         stride_outputs
         team_questions
@@ -2355,7 +2348,6 @@ SOURCE_TESTS = {
         gate_preconditions
         render_progress
         requirements_verification
-        run_headless_completion
         run_path_guard
         stride_outputs
     """),
@@ -2432,7 +2424,6 @@ SOURCE_TESTS = {
         render_properties
         requirements_mapping
         requirements_verification
-        run_headless_completion
         run_path_guard
         runtime_doc_cli_contract
         stride_outputs
@@ -2499,7 +2490,6 @@ SOURCE_TESTS = {
         render_completion_summary_config
         requirements_verification
         run_diagnostics_recovery_2026_07_20
-        run_headless_completion
         run_ownership
         run_path_guard
         runtime_doc_cli_contract
@@ -3043,7 +3033,6 @@ SOURCE_TESTS = {
         requirements_trace
         requirements_verification
         resolve_actors
-        run_headless_completion
         run_path_guard
         security_score
         severity_policy
@@ -3247,7 +3236,6 @@ SOURCE_TESTS = {
         resolve_actors
         route_inventory
         run_diagnostics_recovery_2026_07_20
-        run_headless_completion
         run_issues_pipeline
         run_path_guard
         runtime_cleanup
@@ -3354,6 +3342,18 @@ SOURCE_TESTS = {
         validate_fragment
         build_supply_chain_view
     """),
+    "scripts/shared/_repo_glob.py": _tests("""
+        repo_glob
+        reclassify_components
+        validate_fragment
+        dispatch_manifest
+        discover_identity_providers
+        egress_flows
+        build_trust_boundary_assessment_input
+        reconcile_privileged_roles
+        validate_evidence_lines
+        qa_checks
+    """),
     "scripts/shared/_requirements_gate.py": _tests("""
         aggregate_run_issues
         check_target_specificity
@@ -3454,7 +3454,6 @@ SOURCE_TESTS = {
         review_threat_model
         run_defect_fixes_2026_07_24
         run_diagnostics_recovery_2026_07_20
-        run_headless_completion
         run_ownership
         run_path_guard
         runtime_doc_cli_contract
@@ -3625,7 +3624,6 @@ SOURCE_TESTS = {
         render_completion_summary_config
         render_completion_summary_verdict
         requirements_verification
-        run_headless_completion
         run_ownership
         run_path_guard
         stride_outputs
@@ -3665,7 +3663,6 @@ SOURCE_TESTS = {
         requirements_verification
         run_defect_fixes_2026_07_24
         run_diagnostics_recovery_2026_07_20
-        run_headless_completion
         run_path_guard
         stage1_coverage_recovery_2026_08_02
         stride_attempt_writer
@@ -3694,7 +3691,6 @@ SOURCE_TESTS = {
         requirements_verification
         run_defect_fixes_2026_07_24
         run_diagnostics_recovery_2026_07_20
-        run_headless_completion
         run_path_guard
         stage1_coverage_recovery_2026_08_02
         stride_outputs
@@ -4114,7 +4110,6 @@ SOURCE_TESTS = {
         persist_run_baseline
         render_completion_summary
         requirements_verification
-        run_headless_completion
         run_path_guard
         stride_outputs
     """),
@@ -4127,7 +4122,6 @@ SOURCE_TESTS = {
         gate_preconditions
         orchestration_controller
         requirements_verification
-        run_headless_completion
         run_path_guard
         stride_outputs
         terminate_run
@@ -4514,7 +4508,6 @@ SOURCE_TESTS = {
         reconcile_role_access
         requirements_verification
         run_diagnostics_recovery_2026_07_20
-        run_headless_completion
         run_path_guard
         runtime_cleanup
         stride_attempt_writer
@@ -4647,7 +4640,6 @@ SOURCE_TESTS = {
         measure_run
         persist_run_baseline
         requirements_verification
-        run_headless_completion
         run_path_guard
         stride_outputs
     """),
@@ -4668,7 +4660,6 @@ SOURCE_TESTS = {
         requirements_verification
         run_defect_fixes_2026_07_24
         run_diagnostics_recovery_2026_07_20
-        run_headless_completion
         run_path_guard
         stage1_coverage_recovery_2026_08_02
         stride_outputs
@@ -4775,7 +4766,6 @@ SOURCE_TESTS = {
         gate_preconditions
         model_lineup
         requirements_verification
-        run_headless_completion
         run_path_guard
         stride_outputs
     """),
@@ -4871,7 +4861,6 @@ SOURCE_TESTS = {
         render_integrity
         requirements_verification
         run_diagnostics_recovery_2026_07_20
-        run_headless_completion
         run_issues_pipeline
         run_ownership
         run_path_guard
@@ -4890,7 +4879,6 @@ SOURCE_TESTS = {
         gate_preconditions
         preflight_untrusted
         requirements_verification
-        run_headless_completion
         run_path_guard
         stride_outputs
     """),
@@ -5286,7 +5274,6 @@ SOURCE_TESTS = {
         resolve_config
         resolve_config_org_profile
         resolve_config_slug
-        run_headless_completion
         run_path_guard
         stride_outputs
         stride_quick_profile
@@ -5302,7 +5289,6 @@ SOURCE_TESTS = {
         resolve_config_org_profile
         resolve_config_slug
         resolve_org_profile
-        run_headless_completion
         run_path_guard
         runtime_doc_cli_contract
         stride_outputs
@@ -5744,7 +5730,6 @@ SOURCE_TESTS = {
         check_target_specificity
         gate_preconditions
         requirements_verification
-        run_headless_completion
         run_path_guard
         stride_outputs
         terminate_run
@@ -6148,7 +6133,6 @@ SOURCE_TESTS = {
         render_completion_summary_config
         requirements_verification
         run_diagnostics_recovery_2026_07_20
-        run_headless_completion
         run_ownership
         run_path_guard
         runtime_doc_cli_contract

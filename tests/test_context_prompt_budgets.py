@@ -11,19 +11,22 @@ BUDGETS = yaml.safe_load((ROOT / "data" / "context-budgets.yaml").read_text(enco
 # file, so budget growth cannot hide inside a prompt edit. Lower ceilings pass
 # without updating the ratchet; new surfaces must be admitted explicitly.
 SURFACE_MAX_BYTES_RATCHET = {
-    "contributor_instruction_loader": 256,
     "contributor_instructions": 18500,
     # 8500 -> 12000 (2026-10-17): the router is now the appsec-analyzer skill,
     # which carries the launch, trust and progress steps the legacy router
     # delegated to its runtime files.
-    "skill_router": 12000,
+    # 12000 -> 28000 (2026-12-08): accepts the growth from commands and options
+    # added since, such as the repository check and the HTTPS check.
+    "skill_router": 28000,
     "shared_threat_analysis_kernel": 16000,
     # 12000 -> 13000 (2026-09-17): role units, capability labels, and concrete
     # access-group and `none` rules. See the note in data/context-budgets.yaml.
     "architecture_analyst_role": 13000,
     "control_analyst_role": 12000,
     "post_stride_synthesizer_role": 12000,
-    "stride_analyzer_role": 9000,
+    # 9000 -> 11200 (2026-12-08): accepts the added route-reference and
+    # runtime-context rules.
+    "stride_analyzer_role": 11200,
     "stride_lens_llm": 7000,
     "stride_lens_agentic": 8000,
     "stride_lens_rag": 2600,

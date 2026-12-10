@@ -1,17 +1,29 @@
 """Import outcomes from an existing Verifier export for a single review."""
 
+import contextlib
 import json
 import os
 import re
+import shlex
+import signal
+import ssl
 import stat
+import subprocess
 import tempfile
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from actions import Analyzer, ReviewEvidence, assessment_digest
+import runner
+from actions import Analyzer, ReviewEvidence, assessment_digest, find_command
 from runner import Outcome, WorkflowError, confirm, show
 
 MAX_REPORT = 4 * 1024 * 1024
+# Seconds the application may take to answer after its start command; a first image download can take longer.
+TARGET_WAIT = 300
+MODEL_FILES = ("appsec-assessment.yaml", "threat-model.yaml")
 VERDICTS = (
     "confirmed",
     "shown-without-exploit",
@@ -146,7 +158,7 @@ def summarize(analyzer: Analyzer, path: Path, digest: str) -> dict:
 class VerifierReport:
     """Keep the report selection local to the current workflow invocation."""
 
-    def __init__(self, analyzer: Analyzer, path: Path) -> None:
+    def __init__(self, analyzer: Analyzer, path: Path | None) -> None:
         self.analyzer = analyzer
         self.path = path
         self.evidence: ReviewEvidence | None = None
@@ -177,8 +189,185 @@ class VerifierReport:
         return Outcome.DONE
 
     def review(self, skill: str) -> Outcome:
-        if self.evidence is None:
+        if self.evidence is None and self.path is not None:
             show("Import the selected Verifier report first to use its results in review.")
             if not confirm("Continue to review without Verifier results?"):
                 return Outcome.WAITING
         return self.analyzer.review(skill, self.evidence)
+
+
+def responds(url: str) -> bool:
+    """Return whether the application answers at url, without proxies or redirects."""
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    try:
+        with opener.open(url, timeout=2):
+            return True
+    except urllib.error.HTTPError:
+        return True
+    except urllib.error.URLError as error:
+        # A TLS error still means a server is listening, for example with a self-signed certificate.
+        return isinstance(error.reason, ssl.SSLError)
+    except (OSError, ValueError):
+        return False
+
+
+class TargetApplication:
+    """Start the application for one Verifier run and stop it afterwards."""
+
+    def __init__(self, command: str | None, url: str, directory: Path) -> None:
+        self.command = command
+        self.url = url
+        self.log = directory / "target.log"
+        self.process: subprocess.Popen | None = None
+
+    def __enter__(self) -> "TargetApplication":
+        if responds(self.url):
+            show(f"The application already answers at {self.url}; the workflow uses it as it is.")
+            return self
+        if self.command is None:
+            return self
+        show(f"Starting the application; its output goes to {self.log}")
+        fd = os.open(self.log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as log:
+            # Without a shell, and in its own session, so Ctrl-C reaches the workflow and not the application.
+            self.process = subprocess.Popen(
+                shlex.split(self.command),
+                cwd=self.log.parent,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        show(f"Waiting up to {TARGET_WAIT} seconds for {self.url} ...")
+        deadline = time.monotonic() + TARGET_WAIT
+        while not responds(self.url):
+            if self.process.poll() is not None:
+                self.stop()
+                raise WorkflowError(f"The application stopped before it answered. See {self.log}")
+            if time.monotonic() > deadline:
+                self.stop()
+                raise WorkflowError(f"The application did not answer at {self.url}. See {self.log}")
+            time.sleep(1)
+        show("The application answers.")
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.stop()
+
+    def stop(self) -> None:
+        if self.process is None:
+            return
+        process, self.process = self.process, None
+        if process.poll() is not None:
+            return
+        show("Stopping the application ...")
+        for sig, wait in ((signal.SIGTERM, 20), (signal.SIGKILL, 5)):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, sig)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=wait)
+                return
+        show("The application's start command did not stop. Check whether the application still runs.")
+
+
+class VerifierRun:
+    """Test the published findings with AppSec Verifier and import the results for review."""
+
+    def __init__(self, analyzer: Analyzer, report: VerifierReport) -> None:
+        self.analyzer = analyzer
+        self.report = report
+        self.output = analyzer.run.directory / "verification"
+        self.export = analyzer.run.directory / "analyzer-verification.json"
+
+    def status(self) -> str:
+        if self.analyzer.status() != "complete":
+            return "Waiting for results"
+        if not self.analyzer.run.settings.base_url:
+            return "Needs --base-url"
+        return "Verified" if (self.output / "verification.yaml").is_file() else "Ready"
+
+    def verify(self) -> Outcome:
+        results = self.analyzer.results()
+        digest = assessment_digest(results)
+        if digest is None:
+            show("Verification is waiting for verified assessment results.")
+            return Outcome.WAITING
+        settings = self.analyzer.run.settings
+        if not settings.base_url:
+            raise WorkflowError("The Verifier needs the application URL. Start a new run with --base-url.")
+        if settings.source and not Path(settings.source).is_dir():
+            raise WorkflowError(f"The source checkout {settings.source} is missing.")
+        (name,) = (name for name in MODEL_FILES if name in results["deliverables"])
+        assessment = self.analyzer.run.output / name
+        if assessment.is_symlink() or not assessment.is_file():
+            raise WorkflowError(f"The published assessment {assessment} is missing.")
+        executable = find_command("appsec-verifier", self.analyzer.run)
+
+        resume = (self.output / "verification.yaml").exists()
+        arguments = [str(assessment), "--url", settings.base_url, "--output", str(self.output)]
+        for account in settings.accounts:
+            arguments.extend(("--account", account))
+        if settings.source:
+            arguments.extend(("--source", settings.source))
+        arguments.extend(("--annotate", "--console-log"))
+        if runner.ASSUME_YES:
+            # The Verifier then asks nothing: it keeps to reading requests and its default limits,
+            # and an account without a password variable stops it.
+            arguments.extend(("--non-interactive", "--yes", "--profile", "claude"))
+        if resume:
+            arguments.append("--resume")
+        show(f"Application: {settings.base_url}")
+        if settings.start_target:
+            show(f"Start command: {settings.start_target}")
+        if settings.accounts:
+            show(f"Test accounts: {', '.join(settings.accounts)}")
+        show("The Verifier lists the findings it can test and asks before it starts and before larger model costs.")
+        if resume:
+            question = "Continue the earlier Verifier run?"
+        else:
+            question = "Start the application and the Verifier?" if settings.start_target else "Start the Verifier?"
+        if not confirm(question):
+            return Outcome.SKIPPED
+
+        try:
+            with TargetApplication(settings.start_target, settings.base_url, self.analyzer.run.directory):
+                process = subprocess.Popen([executable, *arguments], cwd=self.analyzer.run.directory)
+                try:
+                    returncode = process.wait()
+                except KeyboardInterrupt:
+                    # Ctrl-C also reaches the Verifier, which stops and still writes its report.
+                    returncode = process.wait()
+        except KeyboardInterrupt:
+            returncode = 130
+        if returncode == 130:
+            show(
+                f"The verification was interrupted. Continue it with --run {self.analyzer.run.directory} --step verify"
+            )
+            return Outcome.INTERRUPTED
+        verification = self.output / "verification.yaml"
+        if returncode not in (0, 3) or verification.is_symlink() or not verification.is_file():
+            show(f"The Verifier finished without results to import (exit {returncode}).")
+            return Outcome.FAILED
+        if returncode == 3:
+            show("A Verifier limit stopped at least one finding; the report names them.")
+
+        with contextlib.suppress(FileNotFoundError):
+            self.export.unlink()
+        exported = subprocess.run(
+            [executable, "export", "--verification", str(verification), "--output", str(self.export)],
+            cwd=self.analyzer.run.directory,
+            stdin=subprocess.DEVNULL,
+            check=False,
+            timeout=60,
+        )
+        if exported.returncode != 0:
+            show(f"The Verifier could not export its results (exit {exported.returncode}).")
+            return Outcome.FAILED
+        show(f"Verifier report: {self.output}")
+        self.report.path = self.export
+        return self.report.import_report()

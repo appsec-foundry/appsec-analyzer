@@ -341,3 +341,16 @@ def test_a_clean_report_passes_the_secret_gate(tmp_path: Path) -> None:
     (out / "threat-model.yaml").write_text("threats:\n- description: an unchecked parameter\n", encoding="utf-8")
     (tmp_path / "repo").mkdir()
     assert R.main(["--repo-root", str(tmp_path / "repo"), "--output-dir", str(out)]) == 0
+
+
+def test_a_blocked_publication_names_the_place_but_not_the_value(tmp_path: Path, capsys) -> None:
+    leak = "ghp_" + "Z" * 36
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "threat-model.md").write_text("# Report\n\nNothing sensitive.\n", encoding="utf-8")
+    (out / "threat-model.yaml").write_text(f"threats:\n- description: a token {leak} in the config\n", encoding="utf-8")
+    (tmp_path / "repo").mkdir()
+    assert R.main(["--repo-root", str(tmp_path / "repo"), "--output-dir", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert "threat-model.yaml line 2" in err
+    assert leak not in err and leak[:12] not in err

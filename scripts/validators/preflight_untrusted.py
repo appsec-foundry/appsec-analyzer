@@ -107,12 +107,14 @@ def _is_null_device(st: os.stat_result) -> bool:
 
 
 def _scan_repo_owned_hooks(repo_root: Path, *, isolated_host: bool = False) -> list[dict[str, Any]]:
+    # TR-10: an isolated host never loads Claude Code configuration from the
+    # checkout, and Analyzer opens no IDE or dev container on it: it reads
+    # these files as data only. They matter only to someone who opens the
+    # checkout in such a tool, which a direct call without --isolated-host covers.
+    if isolated_host:
+        return []
     findings: list[dict[str, Any]] = []
     for rel in _REPO_OWNED_CLAUDE_PATHS:
-        # TR-10: an isolated host never loads Claude Code configuration from
-        # the checkout; IDE-loaded files stay findings.
-        if isolated_host and (rel.startswith(".claude/") or rel.startswith("CLAUDE")):
-            continue
         p = repo_root / rel
         try:
             st = p.lstat()
@@ -124,10 +126,7 @@ def _scan_repo_owned_hooks(repo_root: Path, *, isolated_host: bool = False) -> l
                     "kind": "repo-owned-hook",
                     "path": rel,
                     "severity": "Critical" if rel.endswith(("settings.json", "hooks.json", "tasks.json")) else "High",
-                    "note": (
-                        "loaded by the host tool before the plugin runs; "
-                        "remove, rename, or move outside the repo before scanning"
-                    ),
+                    "note": "configuration that Claude Code or an IDE loads when it opens the repository",
                 }
             )
     return findings
@@ -144,7 +143,7 @@ def _scan_symlinks(repo_root: Path) -> list[dict[str, Any]]:
                 "target": str(esc.target),
                 "symlink_kind": esc.kind,
                 "severity": "High",
-                "note": "would read or traverse a path outside the repository root",
+                "note": "symbolic link points outside the repository",
             }
         )
     return findings
@@ -248,8 +247,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument(
         "--isolated-host",
         action="store_true",
-        help="the caller's model host runs outside the checkout with --safe-mode --restricted (TR-10); "
-        "skip repository-owned Claude Code configuration",
+        help="the caller's model host runs outside the checkout with --safe-mode --restricted (TR-10) "
+        "and no IDE opens it; skip repository-owned Claude Code and IDE configuration",
     )
     p.add_argument(
         "--format",

@@ -753,6 +753,8 @@ def test_controller_keeps_llm_decisions_in_the_existing_stride_exchange(tmp_path
     [
         ("routes/chat.ts", b"import { createOpenAICompatible } from '@ai-sdk/openai-compatible'\n"),
         ("svc/assistant/reply.py", b"from anthropic import Anthropic\nclient = Anthropic()\n"),
+        ("src/components/Ask.vue", b'<script setup>\nimport OpenAI from "openai"\nconst c = new OpenAI()\n</script>\n'),
+        ("src/routes/+page.svelte", b'<script>\nimport Anthropic from "@anthropic-ai/sdk"\n</script>\n'),
     ],
 )
 def test_owned_llm_source_selects_the_llm_lens_for_a_generic_component(tmp_path, path, source):
@@ -1035,8 +1037,12 @@ def test_stride_cites_only_requirements_of_its_supplied_catalog(tmp_path, cited,
         run()
         assert artifact == original
     else:
-        with pytest.raises(ExchangeError, match="requirements absent"):
+        with pytest.raises(Rejection, match="requirements absent") as rejected:
             run()
+        absent = ", ".join(sorted(set(cited) - set(allowed)))
+        assert rejected.value.errors == [
+            f"{artifact['threats'][0]['local_id']}: remove {absent} from violated_requirements"
+        ]
 
 
 def test_peer_neighborhood_does_not_expand_through_a_shared_broker(tmp_path):
@@ -1082,8 +1088,15 @@ def test_cross_repository_trace_requires_a_directional_reviewed_flow(tmp_path, c
     if connected:
         stage.validate_stride(scope, components[1], components, flows, artifact, ranges)
     else:
-        with pytest.raises(ExchangeError, match="directional"):
+        with pytest.raises(Rejection, match="directional") as rejected:
             stage.validate_stride(scope, components[1], components, flows, artifact, ranges)
+        # The correction names the finding whose trace has no reviewed path.
+        assert len(rejected.value.errors) == 1
+        assert rejected.value.errors[0].startswith(f"{finding['local_id']}: mechanism_trace.input lies in")
+        # A test case job lists it with the other findings' violations.
+        with pytest.raises(Rejection) as collected:
+            stage.validate_stride(scope, components[1], components, flows, artifact, ranges, findings_label="cases")
+        assert any(error.startswith("cases[0] mechanism_trace.input lies in") for error in collected.value.errors)
 
 
 def test_comment_cannot_substitute_for_implementation_evidence(tmp_path):
@@ -1590,8 +1603,15 @@ def test_architecture_endpoint_review_names_the_invalid_fields_when_host_constra
     assert constraint(schema, (), lambda candidate, values: False) == schema
     artifact["data_flows"][0]["from"] = "component-unknown-origin"
     artifact["data_flows"][0]["to"] = "component-unknown-target"
-    with pytest.raises(ExchangeError, match=r"data flow df-001 has unknown endpoint fields: from, to"):
+    with pytest.raises(Rejection) as raised:
         stage.validate_local_architecture(scope, rid, inventory, receipt, artifact, ranges)
+    # Each wrong value with its field, and the IDs to copy instead.
+    assert raised.value.errors == [
+        "data_flows df-001.from is 'component-unknown-origin'",
+        "data_flows df-001.to is 'component-unknown-target'",
+    ]
+    local = sorted(c["id"] for c in inventory["components"] if c["repository_ids"] == [rid])
+    assert all(component_id in str(raised.value) for component_id in local)
 
 
 def test_architecture_correction_reports_comment_and_missing_client_interaction_together(tmp_path):
@@ -1686,8 +1706,45 @@ def test_controls_cannot_borrow_evidence_from_another_owner(tmp_path):
     )
     stage.validate_controls(scope, components, FP, artifact, ranges)
     artifact["security_controls"][0]["evidence"] = [evidence[1]]
-    with pytest.raises(ExchangeError, match="owned"):
+    with pytest.raises(Rejection) as raised:
         stage.validate_controls(scope, components, FP, artifact, ranges)
+    assert raised.value.errors == [
+        "security_controls[0] cites app.py, which none of its component_ids (component-1) owns; "
+        "add component-2 to component_ids or remove the citation"
+    ]
+
+
+def test_a_control_rejection_names_every_scope_violation(tmp_path):
+    """A correction that names only the first violation leaves the model guessing at the rest."""
+    scope, components, evidence, ranges, identity = sources(tmp_path)
+
+    def control(component_ids, rows):
+        return dict(
+            domain="Input Validation",
+            control="Request Validation",
+            effectiveness="Partial",
+            assessment="Only part of the request is validated.",
+            component_ids=component_ids,
+            evidence=rows,
+        )
+
+    artifact = dict(
+        **identity,
+        security_controls=[
+            control(["component-1"], [evidence[1]]),
+            control(["component-1", "component-9"], [evidence[0]]),
+            control(["component-2"], [evidence[0]]),
+        ],
+    )
+    with pytest.raises(Rejection) as raised:
+        stage.validate_controls(scope, components, FP, artifact, ranges)
+    errors = raised.value.errors
+    assert len(errors) == 3
+    assert errors[1] == (
+        "security_controls[1] names component-9, outside this job; use only component IDs of this job: "
+        "component-1, component-2"
+    )
+    assert "add component-1 to component_ids" in errors[2]
 
 
 def test_controls_take_the_admitted_file_hash_instead_of_the_models_copy(tmp_path):
@@ -1847,8 +1904,13 @@ def test_an_absence_is_verified_by_any_retrieved_range_of_its_anchor_file(tmp_pa
     if accepted:
         check()
     else:
-        with pytest.raises(ExchangeError, match="independent reading"):
+        with pytest.raises(Rejection, match="independent reading") as rejected:
             check()
+        # The correction names the decision and its anchor, and the host serves that line with it.
+        assert rejected.value.errors == [
+            "cfg-1: cite the anchor Dockerfile:1 in this decision's evidence after reading it, or change the verdict"
+        ]
+        assert list(rejected.value.reads) == [(repo.repository_id, "Dockerfile", 1)]
 
 
 def test_local_architecture_returns_every_combined_flow_invariant_to_its_author(tmp_path):
@@ -2051,8 +2113,33 @@ def test_local_group_names_of_two_repositories_never_join_their_flows():
 def test_a_local_flow_cannot_claim_a_reviewed_connection(tmp_path):
     scope, components, evidence, ranges, identity = sources(tmp_path)
     artifact = _role_architecture(evidence[0], identity, ["none"], via_client=False, access="internet-anon")
+    check = (
+        lambda: stage.validate_local_architecture(  # noqa: E731
+            scope,
+            evidence[0]["repository_id"],
+            dict(
+                components=[dict(components[0], id="component-api")] + components[1:],
+                source_scope_sha256=identity["source_scope_sha256"],
+            ),
+            dict(component_inventory_fingerprint=FP),
+            artifact,
+            ranges[:1],
+        )
+    )
+    check()
     artifact["data_flows"][0]["connection_id"] = "connection-" + "a" * 16
-    with pytest.raises(ExchangeError, match="reviewed cross-repository connection"):
+    with pytest.raises(Rejection, match="reviewed cross-repository connection") as rejected:
+        check()
+    # The correction names the flow and says what to do with it.
+    assert len(rejected.value.errors) == 1
+    assert rejected.value.errors[0].startswith("data_flows df-001: remove connection_id")
+
+
+def test_a_flow_between_two_external_entities_is_named_in_its_rejection(tmp_path):
+    scope, components, evidence, ranges, identity = sources(tmp_path)
+    artifact = _role_architecture(evidence[0], identity, ["none"], via_client=False, access="internet-anon")
+    artifact["data_flows"][0]["to"] = "external"
+    with pytest.raises(Rejection, match="attach each flow") as rejected:
         stage.validate_local_architecture(
             scope,
             evidence[0]["repository_id"],
@@ -2064,6 +2151,43 @@ def test_a_local_flow_cannot_claim_a_reviewed_connection(tmp_path):
             artifact,
             ranges[:1],
         )
+    assert rejected.value.errors == ["data_flows df-001: set from or to to a component of context.components"]
+
+
+def test_the_local_architecture_job_is_not_offered_a_field_only_the_controller_writes(tmp_path):
+    scope, components, evidence, ranges, identity = sources(tmp_path)
+    artifact = _role_architecture(evidence[0], identity, ["none"], via_client=False, access="internet-anon")
+    artifact["data_flows"][0]["connection_id"] = "connection-" + "a" * 16
+    # The combined contract keeps the field for flows of the connection review ...
+    assert Draft202012Validator(stage.contract("multi-repo-architecture.schema.json")).is_valid(artifact)
+    # ... but the job's own schema refuses it at the flow, so the host names where it is.
+    schema = stage.local_architecture_contract(jobs=2)
+    errors = list(Draft202012Validator(schema).iter_errors(artifact))
+    assert [list(error.absolute_path) for error in errors] == [["data_flows", 0]]
+    assert "connection_id" in errors[0].message
+    for field in stage.CONTROLLER_LOCAL_FLOW_FIELDS:
+        assert field not in schema["properties"]["data_flows"]["items"]["properties"]
+    # The share of the combined list limits is unchanged.
+    shared = stage.job_share(
+        stage.contract("multi-repo-architecture.schema.json"), "fragments/data-flows-v2.schema.json", jobs=2
+    )
+    assert schema["properties"]["data_flows"]["maxItems"] == shared["properties"]["data_flows"]["maxItems"]
+
+
+def test_the_local_architecture_normalizer_sets_the_job_identity(tmp_path):
+    scope, components, evidence, ranges, identity = sources(tmp_path)
+    artifact = _role_architecture(evidence[0], identity, ["none"], via_client=False, access="internet-anon")
+    expected = dict(
+        repository_id=artifact["repository_id"],
+        source_scope_sha256=identity["source_scope_sha256"],
+        component_inventory_fingerprint=FP,
+    )
+    artifact.update(source_scope_sha256="0" * 64, component_inventory_fingerprint="sha256:" + "b" * 64)
+    normalized = stage.local_architecture_normalizer(components, expected)(copy.deepcopy(artifact))
+    assert {key: normalized[key] for key in expected} == expected
+    # Without an identity the normalizer keeps the model's values, as before.
+    kept = stage.local_architecture_normalizer(components)(copy.deepcopy(artifact))
+    assert kept["source_scope_sha256"] == "0" * 64
 
 
 @pytest.mark.parametrize(("kind", "rejected"), [("external-service", True), ("legitimate-role", False)])
@@ -2097,8 +2221,12 @@ def test_local_architecture_cannot_repeat_a_reviewed_call_as_an_external_service
         ranges,
     )
     if rejected:
-        with pytest.raises(ExchangeError, match="connection-a"):
+        with pytest.raises(Rejection, match="already models these calls") as rejection:
             stage.validate_local_architecture(*arguments, reviewed)
+        assert rejection.value.errors == [
+            f"data_flows df-001 repeats connection-{'a' * 16}: remove this flow, and its external entity "
+            "when no other flow uses it"
+        ]
     # Without a reviewed connection the same external call stays a valid local flow.
     assert stage._reviewed_call_flows(rid, artifact, []) == []
     assert stage._reviewed_call_flows(rid, artifact, reviewed) == (["connection-" + "a" * 16] if rejected else [])
@@ -2770,6 +2898,81 @@ def test_model_components_drop_only_the_path_hashes(tmp_path):
     )
 
 
+def _many_paths(count):
+    rid = "repo-1"
+    rows = [
+        dict(repository_id=rid, path=f"app/area{i // 500}/views/group{i // 50:03d}/module_{i:05d}.py", sha256="a" * 64)
+        for i in range(count)
+    ]
+    component = dict(id="component-1", local_id="web", name="Web", tier="application", repository_ids=[rid])
+    return rid, [dict(component, paths=[dict(repository_id=rid, path="manage.py", sha256="b" * 64), *rows])]
+
+
+def _size(components):
+    return len(json.dumps({"components": components}, ensure_ascii=False).encode())
+
+
+def test_architecture_components_name_paths_of_their_repository_without_hashes():
+    rid, components = _many_paths(3)
+    components[0]["paths"].append(dict(repository_id="repo-2", path="shared.py", sha256="c" * 64))
+    original = copy.deepcopy(components)
+    (view,) = stage.architecture_components(components, rid, _size, 1_000_000)
+    assert components == original
+    assert view["paths"] == [
+        "manage.py",
+        *(row["path"] for row in original[0]["paths"][1:4]),
+        dict(repository_id="repo-2", path="shared.py"),
+    ]
+    assert {k: v for k, v in view.items() if k != "paths"} == {k: v for k, v in original[0].items() if k != "paths"}
+
+
+def test_architecture_components_fold_the_largest_deep_folders_first_within_the_budget():
+    rid, components = _many_paths(2400)
+    original = copy.deepcopy(components)
+    kept = "app/area1/views/group010/module_00500.py"
+    assert _size(stage.architecture_components(components, rid, _size, 10**9)) > 100_000
+    (view,) = stage.architecture_components(components, rid, _size, 100_000, keep=frozenset({kept}))
+    assert components == original and _size([view]) <= 100_000
+    # Only as many of the deepest folders as needed lose their file names; each keeps a count.
+    assert view["folded_paths"] == [
+        {"folder": f"app/area0/views/group00{i}/", "files": 50} for i in range(len(view["folded_paths"]))
+    ]
+    assert view["omitted_paths"] == 50 * len(view["folded_paths"]) == 2401 - len(view["paths"])
+    assert "manage.py" in view["paths"] and kept in view["paths"]
+    # A tighter budget folds shallower folders; the kept and top-level files stay listed.
+    (shallow,) = stage.architecture_components(components, rid, _size, 600, keep=frozenset({kept}))
+    assert shallow["paths"] == ["manage.py", kept]
+    assert shallow["folded_paths"][0] == {"folder": "app/area0/views/", "files": 500}
+    assert shallow["omitted_paths"] == sum(row["files"] for row in shallow["folded_paths"]) == 2399
+    # Without room even for the kept files, one count per component remains.
+    (least,) = stage.architecture_components(components, rid, _size, 100, keep=frozenset({kept}))
+    assert least["paths"] == [] and least["folded_paths"] == [{"folder": "./", "files": 2401}]
+    assert least["omitted_paths"] == 2401
+
+
+def test_bounded_components_fold_each_repository_s_folders_only_beyond_the_budget():
+    rid, components = _many_paths(2400)
+    components[0]["paths"] += [
+        dict(repository_id="repo-2", path=f"lib/part{i // 100}/file_{i:04d}.js", sha256="c" * 64) for i in range(400)
+    ]
+    original = copy.deepcopy(components)
+    assert stage.bounded_components(components, _size, 10**9) == stage.model_components(components)
+    (view,) = stage.bounded_components(components, _size, 20_000)
+    assert components == original and _size([view]) <= 20_000
+    assert all(set(row) == {"repository_id", "path"} for row in view["paths"])
+    folders = {(row["repository_id"], row["folder"]): row["files"] for row in view["folded_paths"]}
+    assert view["omitted_paths"] == sum(folders.values()) == 2801 - len(view["paths"])
+    # Each repository's folders are counted on their own, even where two share a name.
+    assert {repository for repository, _ in folders} == {rid, "repo-2"}
+    # Without room for any listed file, one count per repository remains.
+    (least,) = stage.bounded_components(components, _size, 100)
+    assert least["paths"] == []
+    assert least["folded_paths"] == [
+        {"repository_id": rid, "folder": "./", "files": 2401},
+        {"repository_id": "repo-2", "folder": "./", "files": 400},
+    ]
+
+
 def test_owned_sources_list_each_readable_path_once_under_its_owner():
     components = [
         dict(
@@ -3107,3 +3310,24 @@ def test_client_code_has_its_own_security_signals(source):
 
 def test_plain_client_markup_has_no_security_signal():
     assert not stage.has_security_signal(b'<button class="primary" (click)="next()">Next</button>\n')
+
+
+def test_a_boundary_batch_takes_its_identity_from_its_crossing_input():
+    projection = dict(
+        source_scope_sha256="1" * 64,
+        component_inventory_fingerprint=FP,
+        assessment_input_fingerprint="sha256:" + "2" * 64,
+        signals=[],
+    )
+    answer = dict(
+        schema_version=2,
+        source_scope_sha256="0" * 64,
+        component_inventory_fingerprint="sha256:" + "b" * 64,
+        assessment_input_fingerprint="sha256:" + "c" * 64,
+        candidates=[],
+        dispositions=[],
+    )
+    normalized = stage.boundary_identity_normalizer(projection)(answer)
+    identity = ("source_scope_sha256", "component_inventory_fingerprint", "assessment_input_fingerprint")
+    assert {key: normalized[key] for key in identity} == {key: projection[key] for key in identity}
+    assert normalized["candidates"] == [] and normalized["dispositions"] == []

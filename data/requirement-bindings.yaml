@@ -253,6 +253,10 @@ requirements:
       - tests/test_platform_security_settings.py::test_phase_checks_a_named_host_and_keeps_it_from_models_and_the_report
       - tests/test_platform_security_settings.py::test_phase_checks_a_host_from_the_uri_without_a_host_variable
       - tests/test_platform_security_settings.py::test_assess_stops_when_one_token_would_reach_several_hosts
+      - tests/test_platform_security_settings.py::test_a_named_git_token_is_used_for_one_host
+      - tests/test_platform_security_settings.py::test_a_platform_token_wins_over_a_named_git_token
+      - tests/test_platform_security_settings.py::test_an_ambient_git_token_is_never_used_by_the_phase
+      - tests/test_platform_security_settings.py::test_a_named_git_token_is_not_used_for_several_hosts
       - tests/test_platform_security_settings.py::test_projection_passes_only_allow_listed_values
       - tests/test_platform_security_settings.py::test_projection_is_absent_when_nothing_was_checked
       - tests/test_platform_settings_controller.py::test_controls_and_stride_receive_only_the_allow_listed_projection
@@ -403,7 +407,6 @@ requirements:
       - tests/test_multi_repo_assessment.py::test_combined_assessment_publishes_one_qualified_model
       - tests/test_multi_repo_assessment.py::test_selection_order_does_not_change_the_combined_model
       - tests/test_multi_repo_scope.py::test_all_selected_roots_have_distinct_portable_identity_and_order_is_irrelevant
-      - tests/test_run_headless_completion.py::test_repeated_repository_selection_reaches_the_combined_assessment_before_output_or_claude
       - tests/test_resolve_config.py::TestCLI::test_quick_shortcut_maps_to_assessment_depth
       - tests/test_resolve_config.py::TestCLI::test_thorough_shortcut_maps_to_assessment_depth
       - tests/test_multi_repo_assessment.py::test_unsupported_modes_stop_before_admission
@@ -1028,7 +1031,7 @@ requirements:
     guards:
       - tests/test_compose_threat_model.py::test_verdict_bullet_names_a_cited_finding_the_evidence_review_left_open
       - tests/test_compose_threat_model.py::test_verdict_names_findings_and_risks_when_folding_changes_the_tally
-      - tests/test_evidence_exploit_conditions.py::test_lighter_depths_keep_the_existing_review_contract
+      - tests/test_evidence_exploit_conditions.py::test_lighter_depths_record_the_path_without_requiring_it
       - tests/test_evidence_exploit_conditions.py::test_unknown_review_depth_fails_closed
       - tests/test_profiles.py::test_builtins_have_complete_roles_without_output_caps
       - tests/test_profiles.py::test_operator_can_override_thorough_evidence_verifier
@@ -1762,6 +1765,7 @@ requirements:
     documents:
       - specs/changes/concise-completion-coverage/proposal.md
       - specs/changes/https-check-in-startup-scope/proposal.md
+      - specs/changes/pause-after-phase/proposal.md
       - specs/changes/shared-provider-outage-pause/proposal.md
       - docs/internal/contracts/orchestration-actions.md
       - docs/providers.md
@@ -1773,6 +1777,11 @@ requirements:
     coverage: partial
     guards:
       - tests/test_public_assessment_operations.py::test_resume_without_a_depth_keeps_the_depth_of_the_saved_run
+      - tests/test_public_assessment_operations.py::test_assess_forwards_the_pause_phase_by_name_outside_the_run_settings
+      - tests/test_public_assessment_operations.py::test_assess_refuses_an_unknown_pause_phase_before_the_run
+      - tests/test_single_repo_controller.py::test_pause_after_stops_at_the_phase_boundary_and_resume_reuses_its_jobs
+      - tests/test_single_repo_controller.py::test_pause_after_a_named_phase_stops_at_the_next_phase
+      - tests/test_multi_repo_assessment.py::test_a_requested_pause_has_its_own_exit_code_and_says_how_to_continue
       - tests/test_multi_repo_assessment.py::test_failed_jobs_are_summarised_by_role_and_cause_with_details_only_when_verbose
       - tests/test_multi_repo_assessment.py::test_failure_summaries_keep_distinct_errors_and_sanitise_names
       - tests/test_multi_repo_assessment.py::test_a_recorded_error_closes_with_the_local_diagnostic_file
@@ -2250,7 +2259,6 @@ requirements:
       - tests/test_interactive_budget.py::test_only_an_interactive_non_ci_terminal_can_prompt
       - tests/test_public_scan_cli.py::test_non_interactive_reaches_the_controller_and_is_documented
       - tests/test_remote_repositories.py::test_sigterm_during_an_assessment_removes_checkouts
-      - tests/test_run_headless_completion.py::test_headless_has_no_generation_escape_hatch
       - tests/test_multi_repo_assessment.py::test_budget_stop_uses_incomplete_exit_status
       - tests/test_multi_repo_assessment.py::test_a_failure_up_to_stride_still_stops_the_run
       - tests/test_analyst_controller.py::test_complete_review_publishes_a_validated_result
@@ -2386,12 +2394,11 @@ requirements:
       - tests/test_public_scan_cli.py::test_public_budget_reaches_requirements_audit
       - tests/test_public_scan_cli.py::test_public_budget_rejects_invalid_values_before_host
       - tests/test_public_scan_cli.py::test_public_budget_help_documents_default_and_alias
-      - tests/test_run_headless_completion.py::test_the_hard_cut_is_derived_from_the_soft_budget
-      - tests/test_run_headless_completion.py::test_an_explicit_hard_budget_wins_over_the_derived_one
       - tests/test_assessment_jobs.py::test_optional_work_preserves_the_report_budget
       - tests/test_interactive_budget.py::test_prompt_requires_a_higher_literal_usd_amount
       - tests/test_interactive_budget.py::test_prompt_records_how_it_ended_without_the_typed_text
       - tests/test_interactive_budget.py::test_budget_question_waits_for_running_calls_and_blocks_new_admission
+      - tests/test_interactive_budget.py::test_waiting_for_the_answer_does_not_count_against_the_run_time_limit
       - tests/test_assessment_state.py::test_explicit_terminal_answer_controls_admission_and_persistence
       - tests/test_assessment_state.py::test_approved_budget_is_persisted_before_use_and_restored_on_resume
       - tests/test_assessment_state.py::test_failed_approval_persistence_never_authorizes_spending
@@ -2411,6 +2418,7 @@ requirements:
       - tests/test_assessment_stage2.py::test_summary_uses_remaining_budget_after_required_report
       - tests/test_multi_repo_assessment.py::test_budget_stop_keeps_accepted_candidates_in_a_separate_incomplete_report
       - tests/test_multi_repo_assessment.py::test_budget_stop_uses_incomplete_exit_status
+      - tests/test_multi_repo_assessment.py::test_time_stop_names_the_time_limit_and_how_to_go_on
 
   REQ-024:
     applies_to:
@@ -2776,10 +2784,9 @@ requirements:
       - tests/test_preflight_untrusted.py::test_repo_owned_claude_settings_flagged
       - tests/test_preflight_untrusted.py::test_repo_root_claude_memory_is_flagged
       - tests/test_preflight_untrusted.py::test_escaping_symlink_flagged
-      - tests/test_run_headless_completion.py::test_preflight_abort_names_the_trust_mode_escape_hatch
-      - tests/test_multi_repo_assessment.py::test_untrusted_preflight_rejects_redirection_but_not_unloaded_agent_configuration
+      - tests/test_multi_repo_assessment.py::test_untrusted_preflight_rejects_redirection_but_not_unloaded_tool_configuration
       - tests/test_multi_repo_assessment.py::test_model_host_directory_must_lie_outside_every_checkout
-      - tests/test_preflight_untrusted.py::test_isolated_host_omits_only_claude_code_configuration
+      - tests/test_preflight_untrusted.py::test_isolated_host_omits_tool_configuration_but_not_escaping_links
       - tests/test_multi_repo_scope.py::test_untrusted_references_cannot_escape_the_admitted_view
       - tests/test_multi_repo_scope.py::test_tracked_symlink_is_recorded_as_omitted_not_followed
       - tests/test_assessment_host.py::test_unauthorized_proposals_fail_before_another_model_call
@@ -2869,6 +2876,8 @@ requirements:
       - tests/test_model_secrets.py::test_a_short_repository_password_that_names_analyzer_vocabulary_does_not_withhold_the_call
       - tests/test_model_secrets.py::test_long_learned_values_and_credentials_still_withhold_analyzer_text
       - tests/test_model_secrets.py::test_a_short_value_copied_into_framed_data_is_still_withheld
+      - tests/test_model_secrets.py::test_the_rest_of_a_value_beside_a_known_prefix_is_masked_with_it
+      - tests/test_model_secrets.py::test_masking_twice_changes_nothing
       - tests/test_provider_backends.py::test_routed_model_requests_mask_credentials_in_the_final_wire_body
       - tests/test_api_hosts.py::test_generation_handoff_keeps_credentials_out_of_the_wire_body
       - tests/test_analyst_controller.py::test_explore_and_resumed_answers_share_the_source_secret_check
@@ -3145,6 +3154,30 @@ requirements:
       - tests/test_promote_verified_abuse_cases.py::test_a_step_does_not_verify_a_finding_with_further_locations
       - tests/test_promote_verified_abuse_cases.py::test_a_step_that_verifies_a_finding_clears_the_open_review_reason
       - tests/test_promote_verified_abuse_cases.py::test_a_step_that_settles_an_open_review_restores_the_tier_that_review_lowered
+
+  REQ-054:
+    applies_to:
+      - scripts/orchestrator/orchestration_controller.py
+      - scripts/contexts/multi_repo_analysis.py
+      - scripts/model/merge_threats.py
+      - schemas/multi-repo-evidence-review.schema.json
+      - schemas/threats-merged-v2.schema.json
+      - schemas/threat-model.output-v2.schema.yaml
+      - scripts/renderers/compose_threat_model.py
+    decisions: []
+    documents:
+      - docs/security-assessment.md
+      - docs/internal/contracts/requirement-acceptance.md
+    coverage: partial
+    guards:
+      - tests/test_case_outcomes.py::test_a_finding_card_shows_the_reviewed_exploit_path
+      - tests/test_case_outcomes.py::test_a_finding_without_an_exploit_path_has_no_exploit_card
+      - tests/test_multi_repo_builder.py::test_the_reviewed_exploit_path_reaches_the_assessment_without_changing_the_verdict
+      - tests/test_evidence_exploit_conditions.py::test_below_thorough_the_review_lists_the_exploit_path_after_its_verdict_and_evidence
+      - tests/test_evidence_exploit_conditions.py::test_lighter_depths_record_the_path_without_requiring_it
+      - tests/test_evidence_exploit_conditions.py::test_a_confirmed_exploit_needs_every_part_of_its_path_shown
+      - tests/test_evidence_exploit_conditions.py::test_a_part_shown_at_thorough_depth_cites_evidence
+      - tests/test_multi_repo_assessment.py::test_evidence_review_supplies_controls_and_trace_without_changing_verdict
 
   REQ-048:
     applies_to:

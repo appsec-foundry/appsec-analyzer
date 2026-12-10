@@ -68,6 +68,47 @@ _PROVIDER_TOKENS = (
 )
 
 
+def _mask(raw: str, source: bool) -> str:
+    marker = REDACTED
+    if source:
+        marker = "[PEM PRIVATE KEY — REDACTED]" if raw.startswith("-----BEGIN ") else f"**** ({len(raw)} chars)"
+    return marker + "\n" * raw.count("\n")
+
+
+# Characters a loose detector reads as one unquoted value: secret_scan's
+# generic value class without "=", which separates a name from its value.
+_TOKEN_CHAR = r"[A-Za-z0-9_+/.!@#$%?-]"
+_MASK_RUN = re.compile(rf"(?:{_TOKEN_CHAR}*(?:{_MARKERS}))+{_TOKEN_CHAR}*")
+
+
+def _mask_remainders(text: str, source: bool, public: frozenset[str] | set[str] = frozenset()) -> str:
+    """Mask a detected value that touches a marker together with the marker.
+
+    A known value replaced inside a longer token leaves the token's rest beside
+    its marker: ``"umami_…"`` becomes ``"**** (6 chars)…"`` and
+    ``internals.newPassword`` becomes ``internals.**** (11 chars)``. A detector
+    reads such a rest as a new secret, whether or not its match reaches into the
+    marker. Each run of token characters and markers that holds a detected value
+    is masked as one, so a rest that is itself secret is never kept and a second
+    pass changes nothing. A rest that still shows after three rounds stays for
+    the checks that withhold the call.
+    """
+    marker = "****" if source else REDACTED
+    for _ in range(3):
+        found = {value for value in detected_values(text) if not _marker(value) and value not in public}
+        if not found:
+            break
+        runs = [m for m in _MASK_RUN.finditer(text) if any(v in m[0] for v in found)]
+        partial = {value for value in found if _MARKER.search(value)}
+        if not runs and not partial:
+            break
+        for m in reversed(runs):
+            text = text[: m.start()] + marker + "\n" * m[0].count("\n") + text[m.end() :]
+        for value in sorted(partial, key=len, reverse=True):
+            text = text.replace(value, marker + "\n" * value.count("\n"))
+    return text
+
+
 def _marker(value: str) -> bool:
     return value in (REDACTED, "[REDACTED secret value]", "[PEM PRIVATE KEY — REDACTED]") or bool(
         re.fullmatch(r"\*+(?: \(\d+ chars\))?", value)
@@ -181,6 +222,49 @@ def _detections(text: str):
             yield from (match[0] for match in _PROVIDER_PATTERN.finditer(item))
 
 
+# Words Analyzer builds its own identifiers from: `_id(kind, …)` gives
+# `component-<hash>`, `interface-<hash>` and so on, and `external` is the
+# endpoint outside the inventory. A value learned from source that equals one
+# was masked inside every such ID, so the model could not name a component
+# (2026-12-07 strapi: `auth = component 'Authentication' {` in a LikeC4 model).
+# The word stands in every prompt anyway, so masking it protects nothing.
+ANALYZER_WORDS = frozenset(
+    {
+        "asset",
+        "batch",
+        "build-and-deployment",
+        "candidate",
+        "component",
+        "connection",
+        "ext",
+        "external",
+        "external-ingress",
+        "group",
+        "identity-or-privilege-transition",
+        "interface",
+    }
+)
+
+
+def quoted_from(quote: str, line: str, secrets: ModelSecrets | None) -> bool:
+    """Whether `quote` is an exact part of a source line as stored or as the model was shown it.
+
+    Stored source is masked file by file; a prompt also masks every value learned
+    anywhere in the scope. A quotation copied from the prompt then holds
+    ``[REDACTED]`` where the stored line still has the word, so a check against
+    the stored line alone rejected a faithful quote. Both views are exact: a
+    marker matches only where masking put it.
+    """
+    if quote in line:
+        return True
+    if secrets is None:
+        return False
+    try:
+        return quote in secrets.text(line)
+    except ModelSecretError:
+        return False
+
+
 class ModelSecrets:
     """An in-memory set for one source snapshot or request. Never serialize it."""
 
@@ -193,7 +277,22 @@ class ModelSecrets:
         self._anywhere: set[str] = set()
         self._bytes = 0
         self._uncheckable = False
+        # Values never learned from source: words of Analyzer's own structure, and
+        # the names of the repositories, which every prompt names. A credential given
+        # at construction is still masked.
+        self.public: set[str] = set(ANALYZER_WORDS)
         self.add(values, credentials=True)
+
+    def make_public(self, values: Iterable[str]) -> None:
+        """Never learn these values from source; a learned one is dropped again."""
+        with self._lock:
+            values = {value for value in values if value and value.strip()}
+            self.public |= values
+            dropped = (self.values & values) - self.credentials
+            if dropped:
+                self.values -= dropped
+                self._anywhere -= dropped
+                self._invalidate()
 
     @classmethod
     def configured(cls, extra_env: str | None = None):
@@ -210,8 +309,9 @@ class ModelSecrets:
             credentials, learned = set(other.credentials), other.values - other.credentials
             anywhere = set(other._anywhere)
         with self._lock:
+            self.public |= other.public
             self._add(sorted(credentials), True)
-            self._add(sorted(learned), False)
+            self._add(sorted(learned - self.public), False)
             if anywhere - self._anywhere:
                 self._anywhere |= anywhere & self.values
                 self._invalidate()
@@ -223,6 +323,8 @@ class ModelSecrets:
             # A blank value, such as a test's password ' ', is no secret. Masked, it
             # would replace every space or tab of every model input.
             if not value or not value.strip():
+                continue
+            if not credentials and value in self.public:
                 continue
             if value in self.values:
                 if credentials and value not in self.credentials:
@@ -296,6 +398,7 @@ class ModelSecrets:
         """
         with self._lock:
             guard = ModelSecrets(self.credentials)
+            guard.public |= self.public
             guard._add(sorted(v for v in self.values if len(v) >= WHOLE_TOKEN_BELOW))
         return guard
 
@@ -312,17 +415,19 @@ class ModelSecrets:
     def text(self, value, *, source=False):
         if self.pattern is None:
             return value
+        replaced = False
 
         def replacement(match):
+            nonlocal replaced
             raw = self._value(match)
             if raw is None:
                 return match[0]
-            marker = REDACTED
-            if source:
-                marker = "[PEM PRIVATE KEY — REDACTED]" if raw.startswith("-----BEGIN ") else f"**** ({len(raw)} chars)"
-            return marker + "\n" * raw.count("\n")
+            replaced = True
+            return _mask(raw, source)
 
         result = self.pattern.sub(replacement, value)
+        if replaced:
+            result = _mask_remainders(result, source, self.public)
         if self._found(result):
             raise ModelSecretError()
         return result
@@ -342,7 +447,7 @@ class ModelSecrets:
         """
         if self._strong is not None and self._strong.search(key):
             return True
-        return any(not _marker(value) for value in detected_values(key))
+        return any(not _marker(value) and value not in self.public for value in detected_values(key))
 
     def clean(self, data):
         if isinstance(data, str):
@@ -369,7 +474,7 @@ class ModelSecrets:
             # literal made an exact replacement impossible.
             left = set()
             for value in _strings(clean):
-                left.update(v for v in detected_values(value) if v != REDACTED)
+                left.update(v for v in detected_values(value) if v != REDACTED and v not in self.public)
                 if "\\" in value and value.lstrip().startswith(("{", "[")):
                     try:
                         document = json.loads(value)

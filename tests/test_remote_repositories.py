@@ -181,6 +181,67 @@ def test_concurrent_output_is_refused_and_existing_checkout_preserved(transport,
         assert (Path(result[1]) / "source.txt").is_file()
 
 
+def test_url_without_output_uses_the_directory_of_a_local_clone(transport, tmp_path, monkeypatch):
+    """Decision AS-1: a URL run and a run in a local clone of that remote continue one assessment."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr(sys, "platform", "linux")
+    from shared.assessment_location import application_directory
+
+    local = tmp_path / "clone"
+    git("init", "-q", str(local))
+    git("remote", "add", "origin", "https://git.example/team/storefront", cwd=local)
+    for url in ("git@git.example:team/storefront.git", "ssh://git@git.example/team/storefront.git"):
+        args = ["--repo", url, "--quiet"]
+        with remote.checkout_arguments(args, default_output=True) as result:
+            assert result[:3] == ["--repo", result[1], "--quiet"] and Path(result[1]).is_dir()
+            assert result[3:] == ["--output", str(application_directory(local))]
+        assert args == ["--repo", url, "--quiet"]
+    # Without the option, callers that write elsewhere keep requiring a destination.
+    with pytest.raises(remote.RemoteError, match="explicit --output"):
+        with remote.checkout_arguments(["--repo", "git@git.example:team/storefront.git"]):
+            pass
+
+
+def test_url_and_local_checkout_without_output_share_the_combined_directory(transport, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr(sys, "platform", "linux")
+    from shared.assessment_location import (
+        application_name,
+        assessment_directory,
+        combined_application_name,
+        remote_of,
+    )
+
+    local = tmp_path / "local"
+    git("init", "-q", str(local))
+    url = "git@git.example:team/ledger.git"
+    expected = []
+    for order in ([url, str(local)], [str(local), url]):
+        args = [part for repo in order for part in ("--repo", repo)]
+        with remote.checkout_arguments(args, default_output=True) as result:
+            expected.append(result[-1])
+            clone = Path(result[1 if order[0] == url else 3])
+            names = [application_name(clone, remote_of(clone)), application_name(local, None)]
+            assert result[-2:] == ["--output", str(assessment_directory(combined_application_name(names)))]
+    assert expected[0] == expected[1]
+
+
+def test_default_output_keeps_the_lock_and_an_explicit_output(transport, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr(sys, "platform", "linux")
+    args = ["--repo", "git@git.example:team/storefront.git"]
+    with remote.checkout_arguments(args, default_output=True) as result:
+        with pytest.raises(remote.RemoteError, match="Another assessment"):
+            with remote.checkout_arguments(args, default_output=True):
+                pass
+        with pytest.raises(remote.RemoteError, match="Another assessment"):
+            with remote.checkout_arguments([*args, "--output", result[-1]]):
+                pass
+    explicit = [*args, "--output", str(tmp_path / "chosen")]
+    with remote.checkout_arguments(explicit, default_output=True) as result:
+        assert result.count("--output") == 1 and result[-1] == str(tmp_path / "chosen")
+
+
 def test_local_only_does_not_clone_or_require_output(tmp_path, monkeypatch):
     monkeypatch.setattr(remote, "clone", lambda *_: pytest.fail("local checkout must not be cloned"))
     args = ["--repo", str(tmp_path / "local")]

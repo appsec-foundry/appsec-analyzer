@@ -159,9 +159,11 @@ def test_missing_path_and_file_are_no_directory(source):
     assert no_git_directory(str(source / "README.md")) is None
 
 
-def test_output_must_be_named(source):
-    with pytest.raises(remote.RemoteError, match="explicit --output"):
-        with remote.checkout_arguments(["--repo", str(source)]):
+@pytest.mark.parametrize("default_output", [False, True])
+def test_output_must_be_named(source, default_output):
+    # A directory without Git has no stable identity, so assess gives it no default destination.
+    with pytest.raises(remote.RemoteError, match="Directories without Git require an explicit --output"):
+        with remote.checkout_arguments(["--repo", str(source)], default_output=default_output):
             pass
 
 
@@ -264,6 +266,23 @@ def test_aggregate_limit_stops_the_copy_and_leaves_nothing(source, output, priva
     with pytest.raises(remote.RemoteError, match="add a .gitignore"):
         capture(source, output)
     assert not list(private_area.rglob("app.py"))
+
+
+def test_binary_files_stay_out_of_the_aggregate_limit(source, output, private_area, monkeypatch):
+    (source / "logo.png").write_bytes(b"\x89PNG\0" * 100)
+    text = sum(len(path.read_bytes()) for path in source.rglob("*") if path.suffix in (".py", ".md"))
+    monkeypatch.setattr("runtime.plain_directory.MAX_TOTAL_BYTES", text)
+    monkeypatch.setattr("runtime.multi_repo_scope.MAX_TOTAL_BYTES", text)
+    scope, _root = capture(source, output)
+    reasons = {entry["path"]: entry["reason"] for entry in scope.inventory()["repositories"][0]["exclusions"]}
+    assert reasons == {"logo.png": "binary"}
+
+
+def test_the_read_limit_stops_a_copy_of_binary_files(source, output, private_area, monkeypatch):
+    (source / "logo.png").write_bytes(b"\x89PNG\0" * 100)
+    monkeypatch.setattr("runtime.plain_directory.MAX_READ_BYTES", 500)
+    with pytest.raises(remote.RemoteError, match="add a .gitignore"):
+        capture(source, output)
 
 
 def test_file_limit_stops_the_copy(source, output, monkeypatch):

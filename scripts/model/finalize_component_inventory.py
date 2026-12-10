@@ -322,7 +322,7 @@ def finalize_assessment(
     from analyzers import serving_units
     from analyzers.route_inventory import build_inventory as route_inventory
     from contexts.reconcile_multi_repo_architecture import _id, reconcile
-    from orchestrator.build_stride_dispatch_manifest import _path_owns
+    from shared._repo_glob import PathIndex
     from validators.validate_assessment_architecture import (
         COMPONENT_SCHEMA as V2_COMPONENT_SCHEMA,
     )
@@ -379,8 +379,8 @@ def finalize_assessment(
             taken = 0
             for original in local["components"]:
                 literal = {p for p in original["paths"] if p in repo.files}
-                patterns = [p for p in original["paths"] if p not in repo.files]
-                taken += sum(1 for path in repo.files if path in literal or _path_owns(patterns, path))
+                patterns = PathIndex(p for p in original["paths"] if p not in repo.files)
+                taken += sum(1 for path in repo.files if path in literal or patterns.owns(path))
             serving_units.adopt_remaining(local["components"], root, MAX_SOURCE_REFERENCES - reference_count - taken)
         collapsed += receipt["collapsed_duplicate_count"]
         injected_ids.extend(_id("component", repo.repository_id, cid) for cid in receipt["injected_component_ids"])
@@ -388,9 +388,9 @@ def finalize_assessment(
         for original in local["components"]:
             qualified_paths = []
             literal_paths = {p for p in original["paths"] if p in repo.files}
-            injected_patterns = [p for p in original["paths"] if p not in repo.files]
+            injected_patterns = PathIndex(p for p in original["paths"] if p not in repo.files)
             for path in sorted(repo.files):
-                if path not in literal_paths and not _path_owns(injected_patterns, path):
+                if path not in literal_paths and not injected_patterns.owns(path):
                     continue
                 reference_count += 1
                 if reference_count > MAX_SOURCE_REFERENCES:

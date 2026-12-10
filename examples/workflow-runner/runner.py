@@ -47,7 +47,14 @@ def ask(question: str) -> str:
         return ""
 
 
+# Set by --yes: the workflow's own questions are answered with yes.
+ASSUME_YES = False
+
+
 def confirm(question: str) -> bool:
+    if ASSUME_YES:
+        show(f"{question} [y/N] y (--yes)")
+        return True
     return ask(f"{question} [y/N] ").lower() in ("y", "yes")
 
 

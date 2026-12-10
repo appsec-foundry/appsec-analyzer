@@ -362,3 +362,37 @@ def test_a_design_snapshot_reads_source_only_for_an_exploring_request():
     assert not any(
         "without exploration" in e for e in va._snapshot_against_request(snapshot, dict(request, explore=True))
     )
+
+
+def test_an_excerpt_copied_with_a_value_the_prompt_masked_matches_its_lines(tmp_path):
+    """The prompt masks values learned in any delivered file; the file on disk keeps them in clear text."""
+    from runtime.model_secrets import ModelSecrets
+    from validators.validate_analyst import _location_errors
+
+    line = "  return fetch(`/v1/Zq9xLm4Tp7Rv2Wn8/records`)"
+    (tmp_path / "proposed").mkdir()
+    (tmp_path / "proposed" / "client.ts").write_text(line + "\n", encoding="utf-8")
+    admitted = {("proposed", "client.ts"): {}}
+    secrets = ModelSecrets(["Zq9xLm4Tp7Rv2Wn8"])
+    shown = secrets.text(line)
+
+    def errors(excerpt, with_secrets):
+        location = {"side": "proposed", "path": "client.ts", "line_start": 1, "line_end": 1, "excerpt": excerpt}
+        return _location_errors(location, admitted, tmp_path, "x", secrets if with_secrets else None)
+
+    assert errors(line, False) == []
+    assert errors(shown, True) == []
+    assert errors(shown, False) == ["x: excerpt does not occur at the cited lines"]
+    assert errors(line.replace("records", "[REDACTED]"), True) == ["x: excerpt does not occur at the cited lines"]
+
+
+def test_a_document_excerpt_equals_its_lines_as_stored_or_as_the_prompt_masked_them():
+    from runtime.model_secrets import ModelSecrets
+    from validators.validate_analyst import _same_as_shown
+
+    delivered = "Partners call /v1/Zq9xLm4Tp7Rv2Wn8/records"
+    secrets = ModelSecrets(["Zq9xLm4Tp7Rv2Wn8"])
+    assert _same_as_shown(delivered, delivered, None)
+    assert _same_as_shown(secrets.text(delivered), delivered, secrets)
+    assert not _same_as_shown(secrets.text(delivered), delivered, None)
+    assert not _same_as_shown(delivered[:-1], delivered, secrets)

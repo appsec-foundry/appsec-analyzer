@@ -755,7 +755,6 @@ def test_group_validator_cli_stops_on_inventory_drift(monkeypatch, capsys):
             {
                 "tests/test_render_completion_summary.py",
                 "tests/test_completion_relay.py",
-                "tests/test_run_headless_completion.py",
             },
         ),
         (
@@ -983,19 +982,20 @@ def test_ci_coverage_make_preserves_test_and_engine_failures(tmp_path, test_stat
         assert result.returncode == 0, result.stderr
 
 
-def test_pull_requests_run_the_suite_without_coverage_and_publish_no_report(ci_coverage_workflow):
-    steps = ci_coverage_workflow["jobs"]["tests"]["steps"]
-    on_pull_request = [step for step in steps if "github.event_name == 'pull_request'" in step.get("if", "")]
-    other_events = [step for step in steps if "github.event_name != 'pull_request'" in step.get("if", "")]
-    assert [step["run"] for step in on_pull_request] == ['make test-ci PYTHON=python PYTEST_ARGS="-n 4"']
-    assert any(step.get("run", "").startswith("make coverage-ci") for step in other_events)
-    assert any(step.get("uses", "").startswith("actions/upload-artifact@") for step in other_events)
-    assert not any("coverage" in step.get("run", "") for step in on_pull_request)
-    assert all(
-        "github.event_name != 'pull_request'" in step["if"]
-        for step in steps
-        if step.get("uses", "").startswith("actions/upload-artifact@")
+def test_only_main_pushes_and_manual_runs_measure_coverage(ci_coverage_workflow):
+    tests = ci_coverage_workflow["jobs"]["tests"]
+    assert " ".join(tests["env"]["MEASURE_COVERAGE"].split()) == (
+        "${{ github.event_name == 'workflow_dispatch' || "
+        "(github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
     )
+    steps = tests["steps"]
+    without = [step for step in steps if "env.MEASURE_COVERAGE != 'true'" in step.get("if", "")]
+    measured = [step for step in steps if "env.MEASURE_COVERAGE == 'true'" in step.get("if", "")]
+    assert [step["run"] for step in without] == ['make test-ci PYTHON=python PYTEST_ARGS="-n 4"']
+    assert any(step.get("run", "").startswith("make coverage-ci") for step in measured)
+    assert all(step in measured for step in steps if step.get("uses", "").startswith("actions/upload-artifact@"))
+    upload = " ".join(ci_coverage_workflow["jobs"]["codecov"]["if"].split())
+    assert "(github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch')" in upload
 
 
 @pytest.mark.parametrize("status", [0, 1, 5])

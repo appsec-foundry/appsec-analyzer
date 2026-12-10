@@ -45,7 +45,7 @@ def test_bundled_defaults_apply_before_assessment_without_environment_or_cwd_loo
     assert organization.main("nordlicht_appsec", ["assess", "--repo", str(tmp_path / "application")]) == 0
     assert seen[0].org_profile == str(bundle / "org-profile.yaml")
     assert seen[0].run_profile["settings"]["budget"] == 20
-    assert seen[0].run_profile["settings"]["outputs"] == ["markdown", "yaml", "sarif"]
+    assert seen[0].run_profile["settings"]["outputs"] == ["markdown", "yaml", "html", "sarif"]
     assert seen[0].run_profile["models"]["stride_analyzer"]["model"] == "sonnet"
 
 

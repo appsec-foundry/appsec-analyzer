@@ -256,6 +256,22 @@ def test_reuses_authored_provider_with_unique_source_evidence(tmp_path):
     assert result["data_flows"][0]["to_entity"] == "ext-staff"
 
 
+@pytest.mark.parametrize("folder", ["oryx/configx/stub/benchmark", "driver/config/stubs", "x/testdata", "benchmarks"])
+def test_stub_benchmark_and_testdata_configuration_is_no_deployed_integration(tmp_path, folder):
+    # Ory Kratos embeds a benchmark stub of an Oathkeeper configuration with a placeholder token URL.
+    config = (
+        "authenticators:\n"
+        "  oauth2_client_credentials:\n"
+        "    enabled: true\n"
+        "    config:\n"
+        "      token_url: https://my-website.com/oauth2/token\n"
+    )
+    _write(tmp_path, f"{folder}/benchmark.yaml", config)
+    assert discovery.discover(tmp_path) == []
+    _write(tmp_path, "config/server.yaml", config)
+    assert [i.file for i in discovery.discover(tmp_path)] == ["config/server.yaml"]
+
+
 def test_ambiguous_owner_is_not_arbitrarily_chosen(tmp_path):
     _write(tmp_path, "src/auth.ts", 'fetch("https://id.example/oauth/token");')
     with pytest.raises(ValueError, match="unique component owner"):

@@ -40,7 +40,6 @@ def test_completed_cleanup_preserves_both_architecture_diagrams(tmp_path):
 
 CLEANUP_WHITELIST_MD = PLUGIN_ROOT / "docs" / "internal" / "contracts" / "cleanup-whitelist.md"
 # The launcher's usage text documents the assessment flags.
-HEADLESS_SH = PLUGIN_ROOT / "scripts" / "run-headless.sh"
 RUNTIME_CLEANUP_PY = PLUGIN_ROOT / "scripts" / "runtime/runtime_cleanup.py"
 
 # ---------------------------------------------------------------------------
@@ -194,11 +193,6 @@ NEVER_CLEANUP = {
 @pytest.fixture(scope="module")
 def whitelist_text() -> str:
     return CLEANUP_WHITELIST_MD.read_text()
-
-
-@pytest.fixture(scope="module")
-def skill_text() -> str:
-    return HEADLESS_SH.read_text()
 
 
 @pytest.fixture(scope="module")
@@ -479,11 +473,6 @@ class TestCleanupWhitelistDoc:
 # ---------------------------------------------------------------------------
 # SKILL.md flag wiring
 # ---------------------------------------------------------------------------
-
-
-class TestSkillMdFlag:
-    def test_flag_in_argument_table(self, skill_text):
-        assert "--keep-runtime-files" in skill_text, "run-headless.sh usage must document --keep-runtime-files"
 
 
 # ---------------------------------------------------------------------------

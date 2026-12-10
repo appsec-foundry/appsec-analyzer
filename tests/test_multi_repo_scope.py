@@ -457,6 +457,51 @@ def test_source_and_slice_limits_fail_closed(tmp_path, monkeypatch):
     assert {"path": "app.py", "reason": "oversized"} in admitted.repositories[0].exclusions
 
 
+def committed(root: Path, files: dict[str, bytes]) -> None:
+    for name, data in files.items():
+        (root / name).write_bytes(data)
+    subprocess.run(["git", "-C", str(root), "add", "--all"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "add",
+        ],
+        check=True,
+    )
+
+
+def test_binary_files_stay_out_of_the_aggregate_limit(tmp_path, monkeypatch):
+    # WordPress and Ghost carry tens of MiB of images and fonts that admission
+    # excludes; they used to count against the limit before their exclusion.
+    root = repository(tmp_path / "site")
+    committed(root, {"logo.png": b"\x89PNG\r\n\x1a\n\0" + bytes(range(256)) * 4, "font.woff": b"wOFF\0" * 200})
+    captured = sum(len(path.read_bytes()) for path in root.glob("*.py"))
+    monkeypatch.setattr(scope, "MAX_TOTAL_BYTES", captured)
+    admitted = scope.admit([str(root)], str(tmp_path / "out"), minimum=1)
+    reasons = {entry["path"]: entry["reason"] for entry in admitted.repositories[0].exclusions}
+    assert reasons == {"logo.png": "binary", "font.woff": "binary"}
+    monkeypatch.setattr(scope, "MAX_TOTAL_BYTES", captured - 1)
+    with pytest.raises(scope.ScopeError, match="aggregate"):
+        scope.admit([str(root)], str(tmp_path / "out"), minimum=1)
+
+
+def test_the_read_limit_bounds_what_admission_reads_binary_files_included(tmp_path, monkeypatch):
+    root = repository(tmp_path / "site")
+    committed(root, {"logo.png": b"\x89PNG\0" * 100})
+    monkeypatch.setattr(scope, "MAX_READ_BYTES", 500)
+    with pytest.raises(scope.ScopeError, match="read limit"):
+        scope.admit([str(root)], str(tmp_path / "out"), minimum=1)
+
+
 @pytest.mark.parametrize("payload", [b"GIF89a\x10\x00\x10\x00" * 8, b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" * 8])
 def test_an_oversized_file_is_excluded_by_its_kind_not_rejecting_its_repository(tmp_path, monkeypatch, payload):
     """MR-10: an oversized text file, such as a lockfile, is excluded as not analysed."""

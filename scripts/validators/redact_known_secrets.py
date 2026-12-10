@@ -69,9 +69,10 @@ from validators.secret_scan import (  # noqa: E402
     _PROSE_WORD_RE,
     CREDENTIAL_KEYWORDS,
     PUBLISHED_ARTIFACTS,
+    SecretHit,
     _value_is_masked,
+    scan_artifact,
     scan_file,
-    scan_text,
 )
 
 # Output artifacts a copied secret can reach. Globs are resolved under the
@@ -373,20 +374,16 @@ def redact_artifacts(output_dir: Path, secrets: dict[str, str]) -> dict:
     }
 
 
-def _residual_scan(output_dir: Path) -> list[str]:
+def _residual_scan(output_dir: Path) -> list[tuple[str, SecretHit]]:
     """Final pattern scan over the published artifacts — confirms the redaction
-    left nothing the unmasked-secrets gate would still catch."""
-    issues: list[str] = []
+    left nothing the unmasked-secrets gate would still catch. Uses the gate's
+    own scan_artifact(), so the two cannot disagree about a file."""
+    hits: list[tuple[str, SecretHit]] = []
     for rel in ("threat-model.md", *PUBLISHED_ARTIFACTS):
         p = output_dir / rel
-        if not p.is_file():
-            continue
-        try:
-            for hit in scan_text(p.read_text(encoding="utf-8", errors="replace")):
-                issues.append(f"{p.name}: {hit.render()}")
-        except OSError:
-            continue
-    return issues
+        if p.is_file():
+            hits.extend((p.name, hit) for hit in scan_artifact(p))
+    return hits
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -419,7 +416,7 @@ def main(argv: list[str] | None = None) -> int:
                     "check": "unmasked_secrets",
                     "ok": 1 if not residual else 0,
                     "issue_count": len(residual),
-                    "issues": residual,
+                    "issues": [f"{name}: {hit.render()}" for name, hit in residual],
                     "redaction": report,
                 },
                 indent=2,
@@ -435,7 +432,13 @@ def main(argv: list[str] | None = None) -> int:
         )
     # Fail closed only if a residual raw secret survived (should never happen
     # after exact-value redaction, but the gate must not pass a leak silently).
-    return 2 if residual else 0
+    # The reason names where the hit is, never the value: the controller copies
+    # it into the console and its log.
+    if residual:
+        places = "; ".join(f"{name} line {hit.line} [{hit.pattern}]" for name, hit in residual)
+        sys.stderr.write(f"unmasked secret-shaped value remains after redaction: {places}\n")
+        return 2
+    return 0
 
 
 if __name__ == "__main__":

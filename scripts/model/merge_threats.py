@@ -3558,6 +3558,32 @@ def _unscored(threat: dict) -> None:
     threat.pop("cvss_v4", None)
 
 
+def _exploit_path(decision: dict, cite) -> dict | None:
+    """The exploitation path an evidence review recorded, kept with the finding for readers (REQ-054).
+
+    Each of access, effect and controls is shown with the review's evidence rows it cites, or not shown with the
+    gap as its reason. A part that claims to be shown but cites no valid row is kept as not shown. ``cite`` turns
+    one of the decision's evidence rows into a source location of the merge. The path never changes a verdict.
+    """
+    conditions = decision.get("exploit_conditions")
+    if not isinstance(conditions, dict):
+        return None
+    evidence = decision.get("evidence") or []
+    path = {}
+    for role in ("access", "effect", "controls"):
+        condition = conditions.get(role)
+        if not isinstance(condition, dict):
+            continue
+        indices = [i for i in condition.get("evidence_indices") or [] if type(i) is int and 0 <= i < len(evidence)]
+        shown = condition.get("shown", True) is not False and bool(indices)
+        path[role] = {
+            "shown": shown,
+            "reason": " ".join(str(condition.get("reason") or "").split())[:500],
+            **({"evidence": [cite(evidence[i]) for i in dict.fromkeys(indices)]} if shown else {}),
+        }
+    return path or None
+
+
 def _review_reason(decision: dict) -> str:
     """The evidence review's reason as one bounded line of model text."""
     return " ".join(str(decision.get("reason") or "").split())[:300]
@@ -3665,7 +3691,7 @@ def _unique_verification(findings: list[dict]) -> list[dict]:
     return result
 
 
-def _join_verification(threats: list[dict], verification: list[dict], review=None) -> list[dict]:
+def _join_verification(threats: list[dict], verification: list[dict], review=None, path=None) -> list[dict]:
     """Make each verification finding part of the survey or scanner finding it repeats (REQ-040).
 
     A verification finding repeats a finding when one of that finding's
@@ -3760,6 +3786,8 @@ def _join_verification(threats: list[dict], verification: list[dict], review=Non
     decisions = review([_verification_id(f) for f in unreviewed]) if unreviewed and review is not None else {}
     for finding in unreviewed:
         decision = decisions.get(_verification_id(finding)) or {}
+        if path is not None and (exploit_path := path(decision)):
+            finding["exploit_path"] = exploit_path
         if decision.get("verdict") == "verified":
             record_evidence(finding, "verified", _REVIEW_BASIS["verified"])
             continue
@@ -3937,6 +3965,16 @@ def merge_assessment(
     if not set(verification_threats) <= expected:
         raise ValueError("Assessment merge received verification findings for an unknown component")
     pairs, scanned_threats, locations = [], [], {}
+
+    def cite(row: dict) -> dict:
+        """A review's evidence row as a qualified source location of this merge."""
+        row = {key: row[key] for key in ("repository_id", "file", "line", "sha256")}
+        validate_source(scope, row, path_key="file")
+        key = source_key(row)
+        locations[key] = {k: row[k] for k in ("repository_id", "sha256")}
+        row["file"] = key
+        return row
+
     boundary_view = copy.deepcopy(boundaries)
     for row in source_rows(boundary_view):
         validate_source(scope, row, path_key="file")
@@ -3977,6 +4015,8 @@ def merge_assessment(
             decision = decisions[threat["local_id"]]
             # An independent review is the basis of a verified verdict.
             record_evidence(threat, decision["verdict"], _REVIEW_BASIS.get(decision["verdict"]))
+            if exploit_path := _exploit_path(decision, cite):
+                threat["exploit_path"] = exploit_path
             if decision["verdict"] == "ambiguous":
                 threat["evidence_tier"] = "insecure-practice"
                 threat.pop("cvss_v4", None)
@@ -4044,7 +4084,7 @@ def merge_assessment(
                 decisions += review_groups(verdict, pending)
             normalize_risks(rows)
             threats += _apply_decisions(rows, decisions)
-        threats = _join_verification(threats, verified, review_verification)
+        threats = _join_verification(threats, verified, review_verification, lambda d: _exploit_path(d, cite))
     finally:
         _COMBINING.reset(combining)
     _combine_texts(threats, combine_texts)

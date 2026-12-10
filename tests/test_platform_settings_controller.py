@@ -46,10 +46,18 @@ class Recording(_Host):
 
 def test_controls_and_stride_receive_only_the_allow_listed_projection(tmp_path, monkeypatch):
     monkeypatch.setenv("APPSEC_SINGLE_REPO_CONTROLLER", "1")
-    monkeypatch.setattr("appsec_analyzer.platform_settings.phase.run_phase", lambda *args, **kwargs: DOCUMENT)
+    # The Git token the user named reaches the phase by its variable name, never by value.
+    monkeypatch.setenv("TEAM_GIT_TOKEN", "named-git-token-value")
+    monkeypatch.setenv("APPSEC_GIT_TOKEN_ENV", "TEAM_GIT_TOKEN")
+    calls = []
+    monkeypatch.setattr(
+        "appsec_analyzer.platform_settings.phase.run_phase",
+        lambda *args, **kwargs: calls.append(kwargs) or DOCUMENT,
+    )
     host = Recording()
     outcome, _, out = _assess(tmp_path, monkeypatch, ("shop",), ("--no-pdf",), seed=_seed, host=host)
     assert outcome["status"] == "complete"
+    assert [(call["token_env"], call["git_token_env"]) for call in calls] == [(None, "TEAM_GIT_TOKEN")]
     for role in ("control_analyst", "stride_analyzer"):
         assert host.prompts[role], role
         for prompt in host.prompts[role]:

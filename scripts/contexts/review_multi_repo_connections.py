@@ -17,6 +17,7 @@ from jsonschema import Draft202012Validator
 from model.finalize_component_inventory import component_inventory_fingerprint
 from runtime.analyst_host import HostCancelled
 from runtime.assessment_host import ExchangeError, Rejection, run_exchange
+from runtime.model_secrets import quoted_from
 from runtime.multi_repo_discovery import BudgetedHost
 from runtime.multi_repo_scope import ScopeError
 from validators.validate_assessment_architecture import validate_finalization, validate_flows
@@ -79,7 +80,7 @@ def validate_review(scope, candidates: dict, receipt: dict, review: dict) -> Non
                 piece = scope.read(rid, evidence["file"], evidence["line"], evidence["line"])
             except ScopeError:
                 raise ExchangeError("Connection review cites unavailable source") from None
-            if evidence["quote"] not in piece["lines"][0]:
+            if not quoted_from(evidence["quote"], piece["lines"][0], getattr(scope, "model_secrets", None)):
                 raise ExchangeError("Connection review quotation does not match its source")
             cited_repositories.add(rid)
         if decision["disposition"] == "resolved" and cited_repositories != peer_repositories:

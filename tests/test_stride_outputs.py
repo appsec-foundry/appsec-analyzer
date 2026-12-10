@@ -80,13 +80,6 @@ def test_merge_loader_yields_only_component_ids(tmp_path):
     assert [cid for cid, _ in merge_threats._load_stride_outputs(out)] == ["auth", "data-layer"]
 
 
-def test_baseline_hashes_only_components(tmp_path):
-    import baseline.baseline_state as baseline_state
-
-    out = _make_run(tmp_path, ["auth"])
-    assert list(baseline_state._hash_stride_files(out)) == ["auth"]
-
-
 # ---------------------------------------------------------------------------
 # Drift guard — new consumers must use the helper
 # ---------------------------------------------------------------------------

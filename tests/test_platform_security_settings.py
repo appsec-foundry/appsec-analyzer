@@ -641,6 +641,133 @@ def test_phase_records_a_failed_check_and_does_not_stop_the_scan(tmp_path, monke
     assert any("treated as unknown" in line for line in said)
 
 
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_a_denied_anonymous_check_names_the_platform_token_option(tmp_path, monkeypatch, status):
+    document, said, _ = _phase([GH], tmp_path / "work", monkeypatch, routes={"/repos/o/r": Response(status)})
+    from appsec_analyzer.platform_settings import phase
+
+    assert said[-1] == f"⚠ o/r {phase.DENIED_ANONYMOUS}"
+    assert "--platform-token-env NAME" in said[-1] and "Git token not used" in said[-1]
+    assert "treated as unknown" in said[-1]
+    # The stored row keeps its fixed reason and records the access; the report shows neither text.
+    row = document["repositories"][0]
+    assert (row["reason"], row["code"], row["access"]) == (phase.FAILED, "check_failed", "anonymous")
+    assert report_block(document)["repositories"][0] == {"selection": 1, "status": "failed", "reason": "check_failed"}
+
+
+def test_a_denied_check_with_a_token_does_not_suggest_a_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("PLATSEC_TEST_TOKEN", "secret-token-value")
+    document, said, _ = _phase(
+        [GH], tmp_path / "work", monkeypatch, routes={"/repos/o/r": Response(404)}, token_env="PLATSEC_TEST_TOKEN"
+    )
+    assert said[-1] == "⚠ o/r not readable with your token, treated as unknown"
+    assert "--platform-token-env" not in said[-1]
+    assert document["repositories"][0]["access"] == "token"
+    assert "secret-token-value" not in (tmp_path / "work" / "platform-settings.json").read_text()
+
+
+def _phase_with_tokens(sources, directory, monkeypatch, *, token_env=None, git_token_env=None, routes=None):
+    """Run the phase and record the token each GitHub or GitLab client received."""
+    from appsec_analyzer.platform_settings import phase
+
+    fake, tokens = Fake(gh_routes() if routes is None else routes), []
+    monkeypatch.setattr(
+        "appsec_analyzer.platform_settings.service.github_client", lambda token: tokens.append(token) or fake
+    )
+    monkeypatch.setattr(
+        "appsec_analyzer.platform_settings.service.gitlab_client", lambda token, host: tokens.append(token) or fake
+    )
+    said: list[str] = []
+    document = phase.run_phase(
+        sources,
+        directory,
+        token_env=token_env,
+        git_token_env=git_token_env,
+        resume=False,
+        say=lambda symbol, text: said.append(f"{symbol} {text}"),
+    )
+    return document, said, tokens
+
+
+def test_a_named_git_token_is_used_for_one_host(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEAM_GIT_TOKEN", "named-git-token-value")
+    document, said, tokens = _phase_with_tokens(
+        [GH, "https://github.com/o/other"], tmp_path / "work", monkeypatch, git_token_env="TEAM_GIT_TOKEN"
+    )
+    assert set(tokens) == {"named-git-token-value"}
+    assert any("github.com with the Git token you named (TEAM_GIT_TOKEN)" in line for line in said)
+    assert document["repositories"][0]["result"]["access"] == "token"
+    assert "named-git-token-value" not in (tmp_path / "work" / "platform-settings.json").read_text()
+    assert not any("named-git-token-value" in line for line in said)
+
+
+def test_a_platform_token_wins_over_a_named_git_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEAM_GIT_TOKEN", "named-git-token-value")
+    monkeypatch.setenv("PLATSEC_TEST_TOKEN", "platform-token-value")
+    _, said, tokens = _phase_with_tokens(
+        [GH], tmp_path / "work", monkeypatch, token_env="PLATSEC_TEST_TOKEN", git_token_env="TEAM_GIT_TOKEN"
+    )
+    assert set(tokens) == {"platform-token-value"}
+    assert any("with your read-only token" in line for line in said)
+    assert not any("Git token" in line for line in said)
+
+
+@pytest.mark.parametrize("variable", ["GITLAB_TOKEN", "GIT_TOKEN", "APPSEC_GIT_TOKEN"])
+def test_an_ambient_git_token_is_never_used_by_the_phase(tmp_path, monkeypatch, variable):
+    monkeypatch.setenv(variable, "ambient-git-token-value")
+    monkeypatch.delenv("APPSEC_GIT_TOKEN_ENV", raising=False)
+    document, said, tokens = _phase_with_tokens(
+        [GL], tmp_path / "work", monkeypatch, routes={"/projects/g%2Fs%2Fp": Response(404)}
+    )
+    from appsec_analyzer.platform_settings import phase
+
+    assert set(tokens) == {None}
+    assert any("gitlab.com anonymously (public data only)" in line for line in said)
+    assert said[-1] == f"⚠ g/s/p {phase.DENIED_ANONYMOUS}" and "--platform-token-env NAME" in said[-1]
+    assert document["repositories"][0]["access"] == "anonymous"
+
+
+def test_a_named_git_token_is_not_used_for_several_hosts(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEAM_GIT_TOKEN", "named-git-token-value")
+    routes = {**gh_routes(), **gl_routes()}
+    document, said, tokens = _phase_with_tokens(
+        [GH, GL], tmp_path / "work", monkeypatch, git_token_env="TEAM_GIT_TOKEN", routes=routes
+    )
+    assert set(tokens) == {None}
+    assert said[0] == "· Git token TEAM_GIT_TOKEN not used here: the repositories are on several hosts"
+    assert [row["status"] for row in document["repositories"]] == ["checked", "checked"]
+    assert not any("named-git-token-value" in line for line in said)
+
+
+def test_a_failed_check_names_its_cause(tmp_path, monkeypatch):
+    def unreachable(token):
+        raise TransportError("the platform could not be reached")
+
+    from appsec_analyzer.platform_settings import service
+
+    monkeypatch.setattr(service, "github_client", lambda token: unreachable(token))
+    from appsec_analyzer.platform_settings import phase
+
+    said = []
+    phase.run_phase([GH], tmp_path / "work", token_env=None, resume=False, say=lambda s, t: said.append(f"{s} {t}"))
+    assert said[-1] == "⚠ o/r could not be checked: the platform could not be reached; treated as unknown"
+
+
+def test_resume_says_that_a_new_token_does_not_apply_to_an_anonymous_result(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    _phase([GH], work, monkeypatch, routes={"/repos/o/r": Response(404)})
+    monkeypatch.setenv("PLATSEC_TEST_TOKEN", "secret-token-value")
+    document, said, fake = _phase([GH], work, monkeypatch, resume=True, token_env="PLATSEC_TEST_TOKEN")
+    assert fake.requests == [] and document["repositories"][0]["status"] == "failed"
+    assert said == [
+        "· reusing the result of the interrupted run; it was checked without a token, "
+        "so the token you gave now applies only to a new run"
+    ]
+    # Without a new token the note stays short.
+    _, said, _ = _phase([GH], work, monkeypatch, resume=True)
+    assert said == ["· reusing the result of the interrupted run"]
+
+
 def test_phase_never_stores_credentials_from_a_url_or_the_token(tmp_path, monkeypatch):
     monkeypatch.setenv("PLATSEC_TEST_TOKEN", "secret-token-value")
     _phase(["https://user:hunter2@example.com/o/r", GH], tmp_path / "work", monkeypatch, token_env="PLATSEC_TEST_TOKEN")

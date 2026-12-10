@@ -35,6 +35,7 @@ from pathlib import Path
 import yaml
 from requirements.catalog_formats import FORMAT_OSCAL, MAX_RAW_BYTES, CatalogFormatError, normalize
 from requirements.requirements_state import validate_catalog
+from shared._repo_glob import stdlib_pattern
 from validators.secret_scan import scan_text
 from validators.validate_analyst import schema_errors
 from validators.validate_intermediate import validate_threat_model_output
@@ -186,7 +187,10 @@ def _matches(path: str, pattern: str) -> bool:
     pattern = str(pattern)
     if pattern.endswith("/"):
         return path.startswith(pattern)
-    return path == pattern or fnmatch.fnmatch(path, pattern) or path.startswith(pattern.rstrip("/") + "/")
+    # Brackets are literal, as in Nuxt `pages/[id].vue`; only `*` and `?` are wildcards.
+    return (
+        path == pattern or fnmatch.fnmatch(path, stdlib_pattern(pattern)) or path.startswith(pattern.rstrip("/") + "/")
+    )
 
 
 def _clip(item: dict, fields: tuple[str, ...]) -> dict:

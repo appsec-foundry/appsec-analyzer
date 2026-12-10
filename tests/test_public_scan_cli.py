@@ -399,6 +399,7 @@ def test_claude_budget_line_values_a_subscription_limit_at_api_prices(monkeypatc
     from appsec_analyzer import cli
 
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-oauth-token")  # A subscription sign-in.
     if api_key:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-api-key")
     unit = "" if api_key else " of subscription usage at API prices"

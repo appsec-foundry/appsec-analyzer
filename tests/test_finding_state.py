@@ -217,6 +217,7 @@ _ALLOWED = {
     "model/promote_verified_abuse_cases.py": 2,  # producer writes evidence_check and evidence_basis
     "orchestrator/stride_dispatch_waves.py": 1,  # demotes an unanchored self-stamped verified-prior
     "validators/guard_evidence_verification.py": 1,  # verifier-state guard
+    "poc/exploit_path_report.py": 1,  # offline report counts the raw review verdict of saved results
 }
 
 

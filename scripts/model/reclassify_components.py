@@ -57,6 +57,8 @@ from model.enrichment_pass import EnrichmentContinuation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from shared._atomic_io import atomic_write_json, atomic_write_text  # noqa: E402
+from shared._repo_glob import glob_to_regex as _glob_to_regex  # noqa: E402
+from shared._repo_glob import stdlib_pattern  # noqa: E402
 
 _ORM_SUFFIXES = {".js", ".ts", ".mjs", ".cjs"}
 _ORM_EXCLUDED_DIRECTORIES = {".git", "node_modules", "dist", "build", "vendor", "coverage"}
@@ -123,7 +125,7 @@ def orm_source_files(components: list, repo_root: Path, *, whole_repository: boo
                 if not isinstance(pattern, str) or Path(pattern).is_absolute() or ".." in Path(pattern).parts:
                     continue
                 expanded = pattern + "/*" if pattern.endswith("**") else pattern
-                candidates.extend(path for _, path in zip(range(1000), root.glob(expanded)))
+                candidates.extend(path for _, path in zip(range(1000), root.glob(stdlib_pattern(expanded))))
     inspected = set()
     for path in candidates:
         relative = path.relative_to(root).as_posix()
@@ -134,34 +136,6 @@ def orm_source_files(components: list, repo_root: Path, *, whole_repository: boo
         if framework:
             found[relative] = framework
     return found
-
-
-def _glob_to_regex(glob: str) -> re.Pattern[str]:
-    """Convert a gitignore-style glob to a regex. `**` matches any depth."""
-    parts: list[str] = []
-    i = 0
-    while i < len(glob):
-        ch = glob[i]
-        if ch == "*":
-            if i + 1 < len(glob) and glob[i + 1] == "*":
-                parts.append(".*")
-                i += 2
-                # Skip a trailing slash so `routes/**` matches `routes/foo`.
-                if i < len(glob) and glob[i] == "/":
-                    i += 1
-            else:
-                parts.append("[^/]*")
-                i += 1
-        elif ch == "?":
-            parts.append("[^/]")
-            i += 1
-        elif ch in r".+()[]{}|^$\\":
-            parts.append(re.escape(ch))
-            i += 1
-        else:
-            parts.append(ch)
-            i += 1
-    return re.compile(r"\A" + "".join(parts) + r"\Z")
 
 
 def _build_matcher(component: dict) -> tuple[str, list[re.Pattern[str]]]:

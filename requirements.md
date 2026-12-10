@@ -14,7 +14,7 @@ Each requirement keeps its `REQ-NNN` ID when it moves or is reworded. Retired ID
 
 - **REQ-036:** **Get a quick security indication.** A repository can receive a deterministic security score without model calls. The result explains its coverage and limits, still shows its findings when it cannot compute a score, and identifies when scores can be compared across commits of the same repository.
 
-- **REQ-038:** **Check platform security settings.** Analyzer checks security settings of a repository on GitHub, GitLab, or a self-hosted GitLab instance the user has named, such as branch protection and secret scanning, without model calls. The check runs on its own or as part of an assessment, which uses the results. Each setting is reported as set, not set, or not checkable, with the reason. A setting Analyzer cannot read never counts as set, and the analysis treats it as unknown. Without a read-only token supplied by the user, only public data is checked.
+- **REQ-038:** **Check platform security settings.** Analyzer checks security settings of a repository on GitHub, GitLab, or a self-hosted GitLab instance the user has named, such as branch protection and secret scanning, without model calls. The check runs on its own or as part of an assessment, which uses the results. Each setting is reported as set, not set, or not checkable, with the reason. A setting Analyzer cannot read never counts as set, and the analysis treats it as unknown. The check uses a token the user supplied for it, or else the Git token the user explicitly named for the run when all checked repositories are on one host. Without such a token, only public data is checked.
 
 - **REQ-053:** **Check a deployment's HTTPS settings.** Users can explicitly check one HTTPS URL on its own or alongside a source assessment to see the negotiated TLS settings, the certificate validation result, and the security headers returned to an anonymous request. For an HTTP URL, the check shows whether the deployment answers without encryption or leads to HTTPS.
 
@@ -40,6 +40,8 @@ Each requirement keeps its `REQ-NNN` ID when it moves or is reworded. Retired ID
 
 - **REQ-047:** **Show how reliable a finding is.** Every finding states how sure the report is that the weakness is real and not a false positive, as high, medium, or low, and why. This is separate from its severity.
 
+- **REQ-054:** **See how a finding could be exploited.** For each finding without a traced data flow, the report states the exploitation path the evidence review could establish: which attacker can reach it and how, the concrete unauthorized effect, and the controls that should stop it and why they do not. Each part cites the reviewed source or names what the review could not establish. Recording the path never changes a finding's verdict.
+
 - **REQ-009:** **Explain severity.** A finding's severity is justified by evidence of the harm it could cause. A configuration rule hit is an insecure practice, not a confirmed exploitable weakness, unless evidence shows how it can be exploited where the system runs. Configuration that serves only local development is labelled as such and does not raise the verdict. The report states what is uncertain or unknown. Business context can inform the assessment, and an explicit absence of business harm can lower business impact. It cannot change priority tiers, hide technical findings, or override the severity rules.
 
 - **REQ-010:** **Include business context.** Teams can supply information about their business and organization, or ask Analyzer to skip stored business context. The report explains how that information affected the analysis and what relevant facts are still missing.
@@ -62,7 +64,7 @@ Each requirement keeps its `REQ-NNN` ID when it moves or is reworded. Retired ID
 
 ## Run and maintain assessments
 
-- **REQ-016:** **Follow, stop, and resume a run.** Progress is visible while an assessment runs. A run can be stopped and later resumed in its result directory. Time while a run is stopped does not count against its time limit. Resuming reuses accepted steps that are still valid and says what changed since the stop. If something fails, Analyzer explains the cause and how to recover. Interrupted or unfinished work is never reported as complete.
+- **REQ-016:** **Follow, stop, and resume a run.** Progress is visible while an assessment runs. A run can be stopped and later resumed in its result directory. Before a run starts, users can choose a phase after which it stops; the run then ends as paused at that phase, in a way automation can tell apart from a failure, a budget stop, or an interruption, and it can be resumed later. Time while a run is stopped does not count against its time limit. Resuming reuses accepted steps that are still valid and says what changed since the stop. If something fails, Analyzer explains the cause and how to recover. Interrupted or unfinished work is never reported as complete.
 
 - **REQ-050:** **Find the cause of a failed run.** When model work fails, Analyzer writes one private debug file that lets a person or a model find the root cause and test a fix.
 

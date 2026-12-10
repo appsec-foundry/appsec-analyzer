@@ -408,3 +408,95 @@ def test_a_masked_source_whose_check_fails_is_withheld(monkeypatch):
     monkeypatch.setattr(ModelSecrets, "require_clean", refuse)
     with pytest.raises(ModelSecretError):
         _masked_source('password = "fixture-value-0123"\n')
+
+
+def test_a_documented_placeholder_after_a_known_prefix_does_not_withhold_the_source():
+    from runtime.multi_repo_scope import _masked_source
+
+    # The header teaches the prefix "umami_" as a value; the quoted placeholder holds it with a rest.
+    text = 'Authorization: Bearer umami_<your-api-key>\n"UMAMI_API_TOKEN": "umami_…"\n'
+    masked = _masked_source(text)
+    assert masked == 'Authorization: Bearer **** (6 chars)<your-api-key>\n"UMAMI_API_TOKEN": "****"\n'
+    assert _masked_source(masked) == masked
+
+
+def test_the_rest_of_a_value_beside_a_known_prefix_is_masked_with_it():
+    secrets = ModelSecrets()
+    text = 'Authorization: Bearer umami_<k>\n"token": "umami_Fixture0Rest9xyz"\n'
+    masked = secrets.protect(text)
+    assert "Fixture0Rest9xyz" not in masked and '"token": "[REDACTED]"' in masked
+    secrets.require_clean(masked)
+
+
+def test_a_known_value_used_as_a_property_name_does_not_withhold_the_source():
+    from runtime.multi_repo_scope import _masked_source
+
+    # Strapi's auth test: a fixture password that is also a property name. Masking it
+    # left "internals.**** (11 chars)", whose rest "internals" a detector then flagged.
+    text = (
+        "const internals = {\n"
+        "  newPassword: 'Fixture12345',\n"
+        "};\n"
+        "send({ password: 'newPassword', passwordConfirmation: 'newPassword' });\n"
+        "send({ password: internals.newPassword, currentPassword: internals.newPassword });\n"
+    )
+    masked = _masked_source(text)
+    assert "Fixture12345" not in masked and "newPassword" not in masked
+    assert "password: ****," in masked
+    assert _masked_source(masked) == masked
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'Authorization: Bearer umami_<your-api-key>\n"UMAMI_API_TOKEN": "umami_…"\n',
+        'Authorization: Bearer abc\n"token": "abc-x"\n',
+        'Authorization: Bearer key_<token>\napi_key = "key_..."\n',
+        'url = "https://user:changeme@db.example/app"\npassword = "changeme"\n',
+        'password = "${DB_PASSWORD}"\ntoken = "xxx"\nsecret = "***"\n',
+        "newPassword: 'Fixture12345'\npassword: internals.newPassword,\n",
+    ],
+)
+def test_masking_twice_changes_nothing(text):
+    secrets = ModelSecrets()
+    once = secrets.protect(text)
+    assert secrets.protect(once) == once
+    secrets.require_clean(once)
+    fresh = ModelSecrets()
+    assert fresh.protect(once) == once
+
+
+def test_a_quote_matches_the_line_as_stored_or_as_the_prompt_masked_it():
+    from runtime.model_secrets import quoted_from
+
+    line = "fetch(`/v1/Zq9xLm4Tp7Rv2Wn8/records`)"
+    secrets = ModelSecrets(["Zq9xLm4Tp7Rv2Wn8"])
+    shown = secrets.text(line)
+    assert shown != line
+    assert quoted_from(line, line, None)
+    assert quoted_from(shown, line, secrets)
+    assert quoted_from("/v1/" + shown.split("/v1/")[1][:10], line, secrets)
+    assert not quoted_from(shown, line, None)
+    # A marker counts only where masking put it.
+    assert not quoted_from(line.replace("records", "[REDACTED]"), line, secrets)
+
+
+def test_analyzer_words_and_repository_names_are_never_learned_from_source():
+    """2026-12-07 strapi: `auth = component '…'` taught `component`, and every component ID became
+    `[REDACTED]-<hash>`; the model could name no component."""
+    secrets = ModelSecrets(["provider-token-component"])
+    secrets.learn("auth = component 'Authentication and authorization' {\npassword = stratosphere1\n")
+    assert "component" not in secrets.values and "stratosphere1" in secrets.values
+    assert secrets.text("component-b49b2d104bcc350a to external") == "component-b49b2d104bcc350a to external"
+    # The prompt check does not refuse a source line whose detected value is such a word.
+    line = {"line": "auth = component 'Authentication and authorization' {"}
+    assert secrets.protect(line) == line
+    secrets.learn("token = strapiprojectname\n")
+    secrets.make_public(["strapiprojectname"])
+    assert "strapiprojectname" not in secrets.values
+    assert secrets.text("label strapiprojectname") == "label strapiprojectname"
+    # A credential given at construction stays masked, whatever it contains.
+    assert "provider-token-component" in secrets.credentials
+    merged = ModelSecrets()
+    merged.merge(secrets)
+    assert "strapiprojectname" in merged.public and "strapiprojectname" not in merged.values

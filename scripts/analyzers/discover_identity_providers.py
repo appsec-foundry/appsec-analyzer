@@ -43,7 +43,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import yaml
-from model.reclassify_components import _glob_to_regex
+from shared._repo_glob import literal_prefix, owns
 
 from analyzers.recon_patterns import _walk_repo
 
@@ -61,9 +61,11 @@ _ENTITY_DESCRIPTION_MAX = 240
 
 _SOURCE_EXT = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".kt", ".cs", ".go", ".rb", ".php"}
 _CONFIG_EXT = {".json", ".yaml", ".yml", ".properties"}
-# Test, fixture, example and documentation files describe no deployed integration.
+# Test, fixture, stub, benchmark, example and documentation files describe no deployed integration.
 _NON_RUNTIME = re.compile(
-    r"(?:^|/)(?:tests?|__tests__|fixtures?|examples?|docs?|samples?|mocks?)(?:/|$)|(?:\.test|\.spec|_test|Test)\.", re.I
+    r"(?:^|/)(?:tests?|__tests__|testdata|fixtures?|examples?|docs?|samples?|mocks?|stubs?|benchmarks?)(?:/|$)"
+    r"|(?:\.test|\.spec|_test|Test)\.",
+    re.I,
 )
 # String literals and comments of the supported languages, so code can be searched with them blanked out.
 _LEX = re.compile(
@@ -998,11 +1000,9 @@ def _owner(file: str, components: list[dict], *, browser: bool = False) -> str:
         if browser and component.get("tier") != "client":
             continue
         for pattern in component.get("paths") or []:
-            if _glob_to_regex(pattern).fullmatch(file) or (
-                not re.search(r"[*?\[]", pattern) and file.startswith(pattern.rstrip("/") + "/")
-            ):
+            if owns(pattern, file):
                 # Specificity is the length of the literal prefix before the first wildcard.
-                specificity = len(re.split(r"[*?\[]", pattern)[0])
+                specificity = len(literal_prefix(pattern))
                 matches.append((specificity, component["id"]))
     if matches:
         best = max(score for score, _cid in matches)

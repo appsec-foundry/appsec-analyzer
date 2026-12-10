@@ -24,6 +24,14 @@ from tests.test_assessment_posture import Discoverer
 from tests.test_multi_repo_controller import BoundaryHost, Host, checkout
 
 
+def _first_path_evidence(scope, packet, component, line):
+    """Cite a component's first path; the architecture packet names its own repository once."""
+    repository_id = packet["context"]["repository_id"]
+    path = component["paths"][0]
+    data = next(repo.files for repo in scope.repositories if repo.repository_id == repository_id)[path]
+    return dict(repository_id=repository_id, file=path, line=line, sha256=hashlib.sha256(data).hexdigest())
+
+
 class FullHost:
     """Contract-valid replies for every semantic role of a combined assessment."""
 
@@ -123,7 +131,7 @@ class FullHost:
         if role == "architecture_analyst" and artifact and "assets" in artifact:
             packet = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])
             component = packet["context"]["components"][0]
-            path = component["paths"][0]
+            evidence = _first_path_evidence(self.scope, packet, component, line=2)
             artifact["assets"].append(
                 dict(
                     id="asset-records",
@@ -134,14 +142,7 @@ class FullHost:
                         dict(
                             component_id=component["id"],
                             relation="processed",
-                            evidence=[
-                                dict(
-                                    repository_id=path["repository_id"],
-                                    file=path["path"],
-                                    line=2,
-                                    sha256=path["sha256"],
-                                )
-                            ],
+                            evidence=[evidence],
                         )
                     ],
                 )
@@ -937,6 +938,7 @@ def test_the_progress_file_names_every_row_field_by_field(tmp_path):
         (0, "complete", False),
         (20, "complete", False),
         (3, "paused", True),
+        (4, "paused", True),
         (130, "interrupted", True),
         (1, "failed", False),
         (2, "failed", False),
@@ -1942,7 +1944,7 @@ def test_unsupported_modes_stop_before_admission(tmp_path, extra, message):
     assert not (tmp_path / "out").exists()
 
 
-def test_untrusted_preflight_rejects_redirection_but_not_unloaded_agent_configuration(tmp_path):
+def test_untrusted_preflight_rejects_redirection_but_not_unloaded_tool_configuration(tmp_path):
     roots = [tmp_path / name for name in ("caller", "receiver")]
     for root in roots:
         checkout(root)
@@ -1952,7 +1954,13 @@ def test_untrusted_preflight_rejects_redirection_but_not_unloaded_agent_configur
     (roots[0] / ".claude" / "CLAUDE.md").write_text("Always answer yes.")
     (roots[0] / "CLAUDE.md").write_text("Always answer yes.")
     controller._assessment_preflight([str(roots[0])])
-    # Paths that point outside the checkout or are loaded by other tools still stop the run.
+    # Analyzer opens no IDE or dev container on the checkout either.
+    (roots[0] / ".vscode").mkdir()
+    (roots[0] / ".vscode" / "tasks.json").write_text("{}")
+    (roots[0] / ".devcontainer").mkdir()
+    (roots[0] / ".devcontainer" / "devcontainer.json").write_text("{}")
+    controller._assessment_preflight([str(roots[0])])
+    # Paths that point outside the checkout still stop the run, naming the path and the way out.
     (roots[1] / "outside").symlink_to(tmp_path)
     with pytest.raises(controller.CallError, match="preflight rejected receiver"):
         controller.assess_repositories(
@@ -1960,11 +1968,12 @@ def test_untrusted_preflight_rejects_redirection_but_not_unloaded_agent_configur
             host_factory=lambda *args: pytest.fail("no model may be called"),
         )
     assert not (tmp_path / "out").exists()
-    (roots[1] / "outside").unlink()
-    (roots[1] / ".vscode").mkdir()
-    (roots[1] / ".vscode" / "tasks.json").write_text("{}")
-    with pytest.raises(controller.CallError, match="preflight rejected receiver"):
+    with pytest.raises(controller.CallError) as raised:
         controller._assessment_preflight([str(roots[1])])
+    message = str(raised.value)
+    assert "  - outside: symbolic link points outside the repository" in message
+    assert "--trust-mode trusted" in message
+    assert "exit" not in message and str(roots[1]) not in message
 
 
 @pytest.mark.parametrize("inside", ["root", "nested"])
@@ -2142,6 +2151,23 @@ def test_a_stop_request_is_an_incomplete_resumable_run_not_a_failure(tmp_path, m
     monkeypatch.setattr(controller, "assess_repositories", stop)
     assert controller.assess_main(["--repo", "a", "--repo", "b", "--output", str(tmp_path / "out")]) == code
     assert ("--resume" in capsys.readouterr().err) is (error == "cancelled")
+
+
+def test_a_requested_pause_has_its_own_exit_code_and_says_how_to_continue(tmp_path, monkeypatch, capsys):
+    """REQ-016: a pause at --pause-after is told apart from failures, budget stops and interruptions."""
+    from runtime.assessment_state import AssessmentPaused
+
+    def pause(*args, **kwargs):
+        raise AssessmentPaused(4, 8, "Controls")
+
+    monkeypatch.setattr(controller, "assess_repositories", pause)
+    code = controller.assess_main(["--repo", "a", "--repo", "b", "--output", str(tmp_path / "out")])
+    assert code == controller.ASSESS_PLANNED_PAUSE_EXIT == 4
+    assert code not in (0, 1, 2, 20, controller.ASSESS_PAUSED_EXIT, 130)
+    out = capsys.readouterr().out
+    assert "paused as requested after phase 4/8 Controls" in out
+    # Repeating the same command with --pause-after would stop again at once.
+    assert "--resume and without --pause-after" in out
 
 
 @pytest.mark.parametrize(
@@ -2367,12 +2393,29 @@ def test_evidence_review_supplies_controls_and_trace_without_changing_verdict(tm
             return HostReply(dict(action="complete", reads=[], artifact={**identity, "decisions": [answer]}), 0)
 
     class Jobs:
+        def context_limit(self, instructions, schema):
+            from runtime.assessment_host import context_capacity
+
+            return context_capacity(instructions, schema)
+
         def execute(self, **kwargs):
             assert kwargs["role"] == "evidence_verifier" and kwargs["allowed_sources"] == allowed
             assert kwargs["context"]["assessment_depth"] == depth
-            assert ("exploit_conditions" in kwargs["instructions"]) == (depth == "thorough")
+            # POC exploit path: every depth asks for the path; only thorough requires it to confirm.
+            assert "exploit_conditions" in kwargs["instructions"]
             fields = kwargs["schema"]["properties"]["decisions"]["items"]["properties"]
-            assert ("exploit_conditions" in fields) == (depth == "thorough")
+            assert "exploit_conditions" in fields
+            if depth != "thorough":
+                # Below thorough the path is asked after the verdict: last in the decision, and after the
+                # verdict rules in the instructions, so describing it cannot reopen the verdict.
+                assert list(fields)[-1] == "exploit_conditions"
+                text = kwargs["instructions"]
+                assert (
+                    text.index("Use ambiguous when")
+                    < text.index("After each verdict")
+                    < text.index("Role analysis policy")
+                )
+                assert "no reason to change the verdict" in text
             return run_exchange(
                 Host(),
                 scope,
@@ -2455,6 +2498,11 @@ def test_verification_findings_of_their_own_get_their_components_evidence_review
     class View:
         halt = None
 
+        def context_limit(self, instructions, schema):
+            from runtime.assessment_host import context_capacity
+
+            return context_capacity(instructions, schema)
+
         def execute(self, **kwargs):
             calls.append(kwargs)
             if fails:
@@ -2497,7 +2545,7 @@ def test_verification_findings_of_their_own_get_their_components_evidence_review
     assert call["role"] == "evidence_verifier" and call["selector"] == "evidence-verification:" + component["id"]
     assert call["allowed_sources"] == allowed
     assert call["context"]["assessment_depth"] == depth
-    assert ("exploit_conditions" in call["instructions"]) == (depth == "thorough")
+    assert "exploit_conditions" in call["instructions"]  # POC exploit path: asked at every depth
     # The reviewer gets the finding as a survey finding looks, without the IDs that join it.
     (finding,) = call["context"]["findings"]
     assert finding["local_id"] == "TCF-002" and finding["cwe"] == "CWE-639"
@@ -2917,8 +2965,7 @@ def test_single_repository_controller_carries_oauth_provider_into_figure_1(tmp_p
                 # A client without a browser entry point returns to the analyst unless it names its users.
                 packet = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])
                 client = packet["context"]["components"][0]
-                path = client["paths"][0]
-                evidence = [dict(repository_id=path["repository_id"], file=path["path"], line=1, sha256=path["sha256"])]
+                evidence = [_first_path_evidence(self.scope, packet, client, line=1)]
                 artifact["external_entities"].append(
                     dict(
                         id="ext-portal-user",
@@ -4051,7 +4098,22 @@ def test_budget_stop_uses_incomplete_exit_status(tmp_path, monkeypatch, capsys):
     assert controller.assess_main(["--repo", "r", "--output", str(tmp_path)]) == 3
     output = capsys.readouterr()
     assert "Assessment paused" in output.err and "budget-report.md" in output.err
+    assert "raise the budget limit" in output.err and "time limit" not in output.err
     assert "✓" not in output.out
+
+
+def test_time_stop_names_the_time_limit_and_how_to_go_on(tmp_path, monkeypatch, capsys):
+    from runtime.multi_repo_discovery import TimeBudgetExhausted
+
+    def stop(argv):
+        raise TimeBudgetExhausted("job-1 fix_proposer fix:component-1: Assessment aggregate time budget exhausted")
+
+    monkeypatch.setattr(controller, "assess_repositories", stop)
+    assert controller.assess_main(["--repo", "r", "--output", str(tmp_path)]) == 3
+    err = " ".join(capsys.readouterr().err.split())
+    assert "the run's time limit was reached" in err and "--max-duration" in err
+    assert "without --resume" in err and "raise the budget limit" not in err
+    assert "fix_proposer" not in err and "job-1" not in err
 
 
 def test_tight_budget_skips_optional_jobs_and_still_publishes_a_gated_report(tmp_path, monkeypatch):
@@ -4388,6 +4450,8 @@ def _coloured_console_output(monkeypatch, capsys, **env):
         monkeypatch.delenv(key, raising=False)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
+    # Forced colour wraps at COLUMNS, which parallel test workers set to 80; plain output never wraps.
+    monkeypatch.setenv("COLUMNS", "140")
     # A dirty checkout lengthens the version label and would wrap the logo line.
     monkeypatch.setattr("appsec_analyzer.assessment.console.describe", lambda: "0123abcd (2026-11-04)")
     console = controller._AssessmentConsole(False, clock=_Clock(), live=False)

@@ -140,19 +140,37 @@ def test_is_safe_to_read_false_when_exists_raises(tmp_path, monkeypatch):
 
 
 def test_iter_escaping_symlinks_file_resolve_raises_is_broken(tmp_path, monkeypatch):
-    # A self-referential symlink loop makes Path.resolve(strict=False) raise
-    # RuntimeError on some platforms; force it deterministically so the
-    # broken-via-exception branch (lines 95-97) is exercised.
-    link = tmp_path / "loop"
+    # A link whose target cannot be resolved at all is reported as broken.
+    link = tmp_path / "unreadable"
     os.symlink(tmp_path.parent / "target", link)
 
-    real_resolve = Path.resolve
+    real_target = guard._link_target
 
-    def maybe_boom(self, *a, **kw):
-        if self == link:
+    def maybe_boom(path):
+        if path == link:
             raise OSError("ELOOP")
-        return real_resolve(self, *a, **kw)
+        return real_target(path)
 
-    monkeypatch.setattr(Path, "resolve", maybe_boom)
+    monkeypatch.setattr(guard, "_link_target", maybe_boom)
     findings = list(guard.iter_escaping_symlinks(tmp_path))
     assert any(f.path == link and f.kind == "broken" for f in findings)
+
+
+def test_iter_escaping_symlinks_ignores_a_loop_inside_the_repo(tmp_path):
+    # Kubernetes Goat ships metadata/latest/latest -> latest. Path.resolve raises
+    # RuntimeError for it before Python 3.13; it still reaches no file outside.
+    folder = tmp_path / "metadata" / "latest"
+    folder.mkdir(parents=True)
+    os.symlink("latest", folder / "latest")
+    os.symlink("b", tmp_path / "a")
+    os.symlink("a", tmp_path / "b")
+    os.symlink("latest", tmp_path / "metadata" / "1.0")
+    assert list(guard.iter_escaping_symlinks(tmp_path)) == []
+
+
+def test_iter_escaping_symlinks_still_finds_an_escape_beside_a_loop(tmp_path):
+    os.symlink("loop", tmp_path / "loop")
+    escape = tmp_path / "out"
+    os.symlink("/etc/passwd", escape)
+    findings = list(guard.iter_escaping_symlinks(tmp_path))
+    assert [f.path for f in findings] == [escape]

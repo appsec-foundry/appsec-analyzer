@@ -91,6 +91,7 @@ if not __package__:
 
 import base64
 import binascii
+import glob
 import html
 import html as _html
 import json
@@ -104,6 +105,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+import renderers._severity_rollup as _severity_rollup
 import renderers.team_questions as _team_questions
 import shared._safe_cond as _safe_cond
 from analyzers.perimeter_patterns import PERIMETER_ABSENCE_PATTERNS as _PERIMETER_ABSENCE_PATTERNS
@@ -113,7 +115,7 @@ from shared._register_titles import HEADING_HARD_MAX, HEADING_SOFT_MAX
 
 from validators.check_reference_format import lint_text as _reference_format_lint
 from validators.secret_scan import PUBLISHED_ARTIFACTS as _PUBLISHED_ARTIFACTS
-from validators.secret_scan import scan_file as _scan_file_for_secrets
+from validators.secret_scan import scan_artifact as _scan_file_for_secrets
 
 VSCODE_LINK_RE = re.compile(r"vscode://file/([^)\s]+?)(?::(\d+))?(?=[)\s])")
 T_ID_RE = re.compile(r"\bT-(\d{3,4})\b")
@@ -418,7 +420,7 @@ def check_links(md_path: Path, repo_root: Path) -> tuple[Report, str]:
         basename = os.path.basename(raw_path)
         matches = [
             p
-            for p in repo_root.rglob(basename)
+            for p in repo_root.rglob(glob.escape(basename))
             if not any(part in {"node_modules", ".git", "vendor", "dist", "build"} for part in p.parts)
         ]
         if len(matches) == 1:
@@ -703,6 +705,18 @@ def linkify_anchors(md_path: Path) -> tuple[Report, str]:
     if anchor_count:
         report.fixes.append(f"injected {anchor_count} row/heading anchors")
 
+    # Link an ID only to an anchor the document has: a register ID without a
+    # card or heading (a duplicate, a placeholder, a stale citation) stays
+    # plain text instead of becoming a dead link that fails toc_closure.
+    reachable = {a.lower() for a in _document_anchors(_strip_code_and_comments("".join(lines)))}
+    unreachable: set[str] = set()
+
+    def _reachable(full: str, anchor: str) -> bool:
+        if anchor.lower() in reachable:
+            return True
+        unreachable.add(full.upper())
+        return False
+
     # Pass 2: linkify bare T-NNN / M-NNN references
     in_fence = False
     in_section_8 = False
@@ -766,6 +780,8 @@ def linkify_anchors(md_path: Path) -> tuple[Report, str]:
             skipped the T-alias.
             """
             entry = label_idx.get(full.upper())
+            if not _reachable(full, entry[1] if entry else fallback_anchor):
+                return full
             if entry:
                 label, anchor = entry
                 if in_section_7b or (offset is not None and _is_inline_finding_citation(new_line, offset)):
@@ -795,7 +811,8 @@ def linkify_anchors(md_path: Path) -> tuple[Report, str]:
             # don't inject YAML title.
             tail = new_line[match.end() : match.end() + 5]
             if tail.startswith(" — "):
-                return f"[{full}](#{_lowercase_anchor('T', match.group(1))})"
+                anchor = _lowercase_anchor("T", match.group(1))
+                return f"[{full}](#{anchor})" if _reachable(full, anchor) else full
             return _labelled(full, _lowercase_anchor("T", match.group(1)), start)
 
         def sub_m(match: re.Match[str]) -> str:
@@ -811,7 +828,8 @@ def linkify_anchors(md_path: Path) -> tuple[Report, str]:
                 return full
             tail = new_line[match.end() : match.end() + 5]
             if tail.startswith(" — "):
-                return f"[{full}](#{_lowercase_anchor('M', match.group(1))})"
+                anchor = _lowercase_anchor("M", match.group(1))
+                return f"[{full}](#{anchor})" if _reachable(full, anchor) else full
             return _labelled(full, _lowercase_anchor("M", match.group(1)))
 
         def sub_f(match: re.Match[str]) -> str:
@@ -833,7 +851,8 @@ def linkify_anchors(md_path: Path) -> tuple[Report, str]:
                 return full
             tail = new_line[match.end() : match.end() + 5]
             if tail.startswith(" — "):
-                return f"[{full}](#{_lowercase_anchor('F', match.group(1))})"
+                anchor = _lowercase_anchor("F", match.group(1))
+                return f"[{full}](#{anchor})" if _reachable(full, anchor) else full
             return _labelled(full, _lowercase_anchor("F", match.group(1)), start)
 
         def sub_th(match: re.Match[str]) -> str:
@@ -856,7 +875,7 @@ def linkify_anchors(md_path: Path) -> tuple[Report, str]:
             tail = new_line[match.end() : match.end() + 5]
             anchor = f"th-{match.group(1).zfill(2)}"
             if tail.startswith(" — "):
-                return f"[{full}](#{anchor})"
+                return f"[{full}](#{anchor})" if _reachable(full, anchor) else full
             return _labelled(full, anchor)
 
         # A hyphen-joined prefix makes a different ID (the abuse case AC-T-002).
@@ -978,6 +997,8 @@ def linkify_anchors(md_path: Path) -> tuple[Report, str]:
             if parts:
                 report.fixes.append(f"line {i + 1}: " + ", ".join(parts))
         lines[i] = new_line
+    if unreachable:
+        report.warnings.append("left unlinked, no anchor in the document: " + ", ".join(sorted(unreachable)))
     new_text = "".join(lines)
     return report, new_text
 
@@ -1948,7 +1969,6 @@ def _safe_eval_cond(expr: str, env: dict) -> bool:
 # not "re-write a fragment".
 CONTRACT_SECTION_FRAGMENTS: dict[str, list[str]] = {
     "infobox": [],  # from yaml
-    "changelog": [],  # from yaml
     "toc": [],  # computed
     "management_summary": [],  # container only
     "verdict": [".fragments/ms-verdict.json"],
@@ -5371,6 +5391,15 @@ def check_actor_names(md_path: Path) -> Report:
     return report
 
 
+def _document_anchors(text: str) -> set[str]:
+    """Anchors a link can reach: heading slugs as github.com renders them, and ``<a id>`` targets.
+
+    ``text`` must already be stripped of code and comments.
+    """
+    heading_slugs = {_github_render_slug(m.group("text")) for m in _HEADING_RE.finditer(text)}
+    return heading_slugs | set(re.findall(r'<a\s+id="([^"]+)"', text))
+
+
 def check_toc_closure(md_path: Path) -> Report:
     """Every `[..](#xyz)` link must resolve to something inside the doc.
 
@@ -5385,13 +5414,7 @@ def check_toc_closure(md_path: Path) -> Report:
     report = Report(check="toc_closure")
     raw = md_path.read_text(encoding="utf-8")
     text = _strip_code_and_comments(raw)
-
-    # Build the anchor universe — heading anchors as github.com renders them.
-    heading_slugs: set[str] = set()
-    for m in _HEADING_RE.finditer(text):
-        heading_slugs.add(_github_render_slug(m.group("text")))
-    a_ids: set[str] = set(re.findall(r'<a\s+id="([^"]+)"', text))
-    anchors = heading_slugs | a_ids
+    anchors = _document_anchors(text)
     anchors_lower = {a.lower() for a in anchors}
 
     # Find every in-doc link `](#...)`.
@@ -10312,14 +10335,9 @@ def check_yaml_md_consistency(md_path: Path, yaml_path: Path) -> Report:
         report.issues.append("yaml top-level is not a mapping")
         return report
 
-    yaml_threats_all = yaml_data.get("threats") or []
-    # Weakness-Register redesign (2026-07-14, Phase 1): insecure-practice threats
-    # are now FIRST-CLASS §8 cards (no longer suppressed), so the yaml count and
-    # the md count both include them — no exclusion here. (Coverage-gap /
-    # architectural-anti-pattern placeholders are still excluded below, matching
-    # _render_threat_register.)
-    _COVERAGE_GAP_SOURCES = {"coverage-gap", "architectural-anti-pattern"}
-    yaml_threats_all = [t for t in yaml_threats_all if t.get("source") not in _COVERAGE_GAP_SOURCES]
+    # The findings with a §8 card: insecure-practice sites included, placeholders,
+    # self-declared duplicates and refuted findings not.
+    yaml_threats_all = _severity_rollup.register_threats(yaml_data)
     yaml_threat_count = len(yaml_threats_all)
     yaml_threat_ids: set[str] = set()
     all_yaml_ids_numeric = True

@@ -39,6 +39,21 @@ def _info(**changes):
         ({"tag": "v0.2.0"}, "0.2.0"),
         ({"tag": "v0.2.0", "dirty": True}, "0.2.0"),
         ({"tag": "v1.0.0-rc.1"}, "1.0.0-rc.1"),
+        ({"branch": "dev"}, "17f22aa9 (2026-10-26) [dev]"),
+        ({"branch": "feature/x"}, "17f22aa9 (2026-10-26) [feature/x]"),
+        ({"branch": None}, "17f22aa9 (2026-10-26)"),
+        ({"branch": "dev\x1b[2J"}, "17f22aa9 (2026-10-26)"),
+        ({"branch": 5}, "17f22aa9 (2026-10-26)"),
+        ({"tag": "v0.2.0", "branch": "dev"}, "0.2.0"),
+        ({"timestamp": "2026-10-26T09:15:00+00:00", "branch": "dev"}, "17f22aa9 (2026-10-26 10:15 CET) [dev]"),
+        ({"timestamp": "2026-07-01T09:15:00+00:00"}, "17f22aa9 (2026-07-01 11:15 CEST)"),
+        ({"timestamp": "2026-12-31T23:30:00Z"}, "17f22aa9 (2027-01-01 00:30 CET)"),
+        ({"timestamp": "2026-12-08T09:00:00-05:00"}, "17f22aa9 (2026-12-08 15:00 CET)"),
+        ({"timestamp": "2026-12-08 09:00"}, "17f22aa9 (2026-10-26)"),
+        ({"timestamp": "2026-12-08T09:00:00+01:00\x1b[2J"}, "17f22aa9 (2026-10-26)"),
+        ({"timestamp": "2026-13-45T99:00:00+01:00"}, "17f22aa9 (2026-10-26)"),
+        ({"timestamp": 5}, "17f22aa9 (2026-10-26)"),
+        ({"timestamp": "2026-10-26T09:15:00+00:00", "tag": "v0.2.0"}, "0.2.0"),
     ],
 )
 def test_stamp_gives_release_or_commit_and_date(tmp_path, monkeypatch, changes, expected):
@@ -89,14 +104,33 @@ def _repository(path):
 
 def test_read_git_reports_commit_date_tag_and_local_changes(tmp_path):
     git = _repository(tmp_path / "repo")
+    git("checkout", "-q", "-B", "dev")
     clean = version_info.read_git(tmp_path / "repo")
     assert clean["commit"] == git("rev-parse", "HEAD").stdout.strip()
-    assert (clean["date"], clean["tag"], clean["dirty"]) == ("2026-03-04", None, False)
+    assert (clean["date"], clean["tag"], clean["branch"], clean["dirty"]) == ("2026-03-04", None, "dev", False)
+    assert clean["timestamp"] == "2026-03-04T12:00:00+00:00"
 
     git("tag", "v0.3.0")
     (tmp_path / "repo" / "file.txt").write_text("two")
     changed = version_info.read_git(tmp_path / "repo")
     assert (changed["tag"], changed["dirty"]) == ("v0.3.0", True)
+
+
+def test_without_time_zone_data_the_time_is_shown_in_plain_cet(tmp_path, monkeypatch):
+    import zoneinfo
+
+    def missing(key):
+        raise zoneinfo.ZoneInfoNotFoundError(key)
+
+    monkeypatch.setattr(zoneinfo, "ZoneInfo", missing)
+    _stamp(tmp_path, monkeypatch, _info(timestamp="2026-07-01T09:15:00+00:00"))
+    assert version_info.describe() == "17f22aa9 (2026-07-01 10:15 CET)"
+
+
+def test_read_git_has_no_branch_for_a_detached_checkout(tmp_path):
+    git = _repository(tmp_path / "repo")
+    git("checkout", "-q", "--detach")
+    assert version_info.read_git(tmp_path / "repo")["branch"] is None
 
 
 def test_other_tags_are_not_releases(tmp_path):
@@ -120,13 +154,13 @@ def _checkout(tmp_path, monkeypatch):
 def test_a_checkout_without_stamp_is_read_from_git_and_shows_its_branch_in_brackets(tmp_path, monkeypatch):
     git = _checkout(tmp_path, monkeypatch)
     git("checkout", "-q", "-B", "dev")
-    assert version_info.describe().endswith(" (2026-03-04) [dev]")
+    assert version_info.describe().endswith(" (2026-03-04 13:00 CET) [dev]")
 
 
 def test_a_checkout_without_a_branch_or_on_a_release_shows_no_branch(tmp_path, monkeypatch):
     git = _checkout(tmp_path, monkeypatch)
     git("checkout", "-q", "--detach")
-    assert version_info.describe().endswith(" (2026-03-04)")
+    assert version_info.describe().endswith(" (2026-03-04 13:00 CET)")
     git("checkout", "-q", "-B", "dev")
     git("tag", "v0.3.0")
     assert version_info.describe() == "0.3.0"
@@ -135,14 +169,13 @@ def test_a_checkout_without_a_branch_or_on_a_release_shows_no_branch(tmp_path, m
 def test_a_branch_name_with_control_characters_is_not_printed(tmp_path, monkeypatch):
     git = _checkout(tmp_path, monkeypatch)
     git("checkout", "-q", "-B", "dev")
-    monkeypatch.setattr(version_info, "_git", lambda root, *a: "dev\x1b[2J" if a[0] == "branch" else None)
-    monkeypatch.setattr(version_info, "read_git", lambda root: _info())
+    monkeypatch.setattr(version_info, "read_git", lambda root: _info(branch="dev\x1b[2J"))
     assert version_info.describe() == "17f22aa9 (2026-10-26)"
 
 
-def test_an_installed_stamp_never_names_a_branch(tmp_path, monkeypatch):
+def test_an_installed_stamp_names_the_branch_it_was_built_from(tmp_path, monkeypatch):
     _stamp(tmp_path, monkeypatch, _info(branch="dev"))
-    assert version_info.describe() == "17f22aa9 (2026-10-26)"
+    assert version_info.describe() == "17f22aa9 (2026-10-26) [dev]"
 
 
 @pytest.mark.parametrize("coloured", [False, True])
@@ -239,7 +272,12 @@ def test_built_package_reports_the_stamp_or_that_the_commit_is_unknown(tmp_path)
     assert not (lib / "appsec_analyzer" / "build-info.json").exists()
 
     git = _repository(source)
-    assert build_and_ask().startswith("appsec-analyzer ") and build_and_ask().endswith(" (2026-03-04)")
+    git("checkout", "-q", "-B", "dev")
+    built = build_and_ask()
+    assert built.startswith("appsec-analyzer ") and built.endswith(" (2026-03-04 13:00 CET) [dev]")
+    assert json.loads((lib / "appsec_analyzer" / "build-info.json").read_text())["branch"] == "dev"
+    git("checkout", "-q", "--detach")
+    assert build_and_ask().endswith(" (2026-03-04 13:00 CET)")
     git("tag", "v0.5.0")
     assert build_and_ask() == "appsec-analyzer 0.5.0"
 

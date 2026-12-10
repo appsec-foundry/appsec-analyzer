@@ -95,7 +95,7 @@ def test_recon_signal_evidence_rejects_missing_and_out_of_range_files(tmp_path: 
 
     assert not valid
     assert any("line 2 exceeds" in error for error in errors)
-    assert any("missing or unsafe file" in error for error in errors)
+    assert any("a file that does not exist in this repository" in error for error in errors)
 
 
 def test_recon_signal_status_must_match_boolean() -> None:

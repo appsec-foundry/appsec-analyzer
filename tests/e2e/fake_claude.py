@@ -149,7 +149,7 @@ def _result(role: str, kind: str | None, payload: dict | None) -> tuple[dict, st
 
 def main(argv: list[str]) -> int:
     if argv[:2] == ["auth", "status"]:
-        print(json.dumps({"loggedIn": True, "authMethod": "fake"}, indent=2))
+        print(json.dumps({"loggedIn": True, "authMethod": "claude.ai"}, indent=2))
         return 0
     if "-p" not in argv:
         print("fake claude: only -p and auth status are supported", file=sys.stderr)

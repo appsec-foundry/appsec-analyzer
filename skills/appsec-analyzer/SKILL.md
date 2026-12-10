@@ -67,7 +67,7 @@ For a full assessment, obtain an explicit scan profile (or legacy host) and auth
 appsec-analyzer assess --repo <absolute-local-path> --profile claude --assessment-depth standard --budget <usd>
 ```
 
-For a Git URL or a directory without Git, also pass `--output` with a directory outside the selected sources.
+For a directory without Git, also pass `--output` with a directory outside the selected sources. A Git URL without `--output` writes to the same private directory as a local clone of that repository.
 
 Before you start `assess` with several repositories, name each repository to the operator and say that the run writes one combined report. Start only after an explicit yes. A run with `--non-interactive` never asks: when it finds no link between the repositories, it only warns.
 

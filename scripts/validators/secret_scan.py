@@ -523,6 +523,23 @@ def _is_camel_case_call(text: str, m: re.Match[str]) -> bool:
     return (text[start - 1].islower() or text[start - 1].isdigit()) and text[m.end("val") : m.end("val") + 1] == "("
 
 
+# A function or method name: letters, ``_`` and ``$``, dotted for a member call.
+# A digit keeps a value flagged, as for code references: ``hunter22(`` may be a password.
+_CALLED_NAME_RE = re.compile(r"[A-Za-z_$]+(?:\.[A-Za-z_$]+)*")
+
+
+def _is_function_call(text: str, m: re.Match[str]) -> bool:
+    """An unquoted value that is the name of a called function, as in ``token = authenticate("user")``.
+
+    The value names the function whose result is assigned, not a literal; the
+    regex stops at the ``(``. Learned as a secret, such a common word was masked
+    in every other file of the repository, as in ``api/authenticate``.
+    """
+    if m.group("q") or text[m.end("val") : m.end("val") + 1] != "(":
+        return False
+    return _is_camel_case_call(text, m) or bool(_CALLED_NAME_RE.fullmatch(m.group("val")))
+
+
 def _value_is_masked(value: str) -> bool:
     return any(marker in value for marker in _MASKING_MARKERS)
 
@@ -595,8 +612,9 @@ def scan_text(text: str) -> list[SecretHit]:
                 # SEC-USER-AUTH:) — an ID label, not a credential assignment.
                 if "op" in groups and _is_identifier_suffix_keyword(text, m.start(), m.start("op")):
                     continue
-                # A camelCase name assigned a call (``verifyToken = promisify(…)``).
-                if "kw" in groups and _is_camel_case_call(text, m):
+                # A name assigned a call (``verifyToken = promisify(…)``,
+                # ``token = authenticate("user")``).
+                if "kw" in groups and _is_function_call(text, m):
                     continue
                 # Keyword-echo placeholder (``password=password``) — a doc
                 # sample, not a reusable secret. Skipping it keeps the exact-value
@@ -685,8 +703,8 @@ def mask_text(text: str) -> tuple[str, list[str]]:
                 # corrupts a requirements row like "SEC-USER-AUTH: Authenticate…".
                 if "op" in groups and _is_identifier_suffix_keyword(text, m.start(), m.start("op")):
                     return m.group(0)
-                # Mirror the detector's guard for a camelCase name assigned a call.
-                if "kw" in groups and _is_camel_case_call(text, m):
+                # Mirror the detector's guard for a name assigned a call.
+                if "kw" in groups and _is_function_call(text, m):
                     return m.group(0)
                 # Mirror the detector's keyword-echo guard so masking never
                 # corrupts a doc example like "password=password".
@@ -818,6 +836,79 @@ def mask_file(path: Path) -> list[str]:
         tmp.write_text(masked, encoding="utf-8")
         tmp.replace(path)
     return applied
+
+
+def scan_artifact(path: Path) -> list[SecretHit]:
+    """Scan a report artifact the way mask_file() masks it.
+
+    The gate twin of mask_file() for output the assessment wrote. A YAML
+    artifact is checked through its decoded strings, as mask_structure() masks
+    them: each string alone, then each string value in the context of its key.
+    Scanning the serialized text instead makes the verdict depend on where the
+    serializer folded a long scalar. A fold before ``#access_token=`` put the
+    keyword at a line start, so the prose sentence ``accepts any
+    #access_token= fragment.`` read as a YAML key and stopped a finished run
+    that the masker had correctly left alone (juice-shop 2026-12-08). A fold
+    between ``password=`` and its value hid a real literal from the text scan.
+
+    Repository source keeps scan_file(): its values feed exact-value redaction,
+    and source YAML may be templated or carry secrets in comments. An artifact
+    that does not decode as YAML falls back to the text scan."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    if path.suffix.lower() in {".yaml", ".yml"}:
+        hits = _scan_yaml_strings(text)
+        if hits is not None:
+            return hits
+    return scan_text(text)
+
+
+def _scan_yaml_strings(text: str) -> list[SecretHit] | None:
+    import yaml
+
+    try:
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        docs = list(yaml.load_all(text, Loader=loader))
+    except yaml.YAMLError:
+        return None
+    hits: list[SecretHit] = []
+
+    def _scan_leaf(value: str, key: Any) -> None:
+        found = scan_text(value)
+        if not found and isinstance(key, str) and key:
+            found = scan_text(f"{key}: {value}")
+        hits.extend(found)
+
+    def _walk(node: Any, key: Any = None) -> None:
+        if isinstance(node, dict):
+            for k, v in node.items():
+                # Keys are read as text too, so the decoded scan sees no less
+                # than the text scan did.
+                if isinstance(k, str):
+                    hits.extend(scan_text(k))
+                _walk(v, k)
+        elif isinstance(node, list):
+            for item in node:
+                _walk(item, key)
+        elif isinstance(node, (str, int, float)) and not isinstance(node, bool):
+            # A numeric literal decodes to a number; ``password: 12345678``
+            # must still be seen.
+            _scan_leaf(str(node), key)
+
+    for doc in docs:
+        _walk(doc)
+    # Report the line where the value stands in the file, for the reader.
+    line_of = _line_lookup(text)
+    located: list[SecretHit] = []
+    for hit in hits:
+        needle = (hit.value or hit.snippet).split("\n", 1)[0]
+        pos = text.find(needle) if needle else -1
+        located.append(
+            SecretHit(pattern=hit.pattern, snippet=hit.snippet, line=line_of(pos) if pos >= 0 else 0, value=hit.value)
+        )
+    return located
 
 
 def main(argv: list[str]) -> int:

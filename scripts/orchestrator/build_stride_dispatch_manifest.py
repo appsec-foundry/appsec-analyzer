@@ -51,6 +51,8 @@ _AI_SOURCE_SUFFIXES = {
     ".tsx",
     ".mjs",
     ".cjs",
+    ".vue",
+    ".svelte",
     ".java",
     ".kt",
     ".scala",
@@ -612,13 +614,11 @@ def _owns_file(pattern: str, file: str) -> bool:
 
     A catch-all pattern (``**``) is a fallback scope, not ownership evidence.
     """
-    from model.reclassify_components import _glob_to_regex
+    from shared._repo_glob import owns
 
     if pattern.strip("/") in {"**", "**/*"}:
         return False
-    if _glob_to_regex(pattern).fullmatch(file):
-        return True
-    return not re.search(r"[*?\[]", pattern) and file.startswith(pattern.rstrip("/") + "/")
+    return owns(pattern, file)
 
 
 def _enrich_from_route_inventory(all_components: list, output_dir: Path) -> None:
@@ -923,10 +923,12 @@ def _expand_recursive(patterns) -> list[str]:
 
 
 def _glob_files(repo_root: Path, patterns) -> list[str]:
+    from shared._repo_glob import stdlib_pattern
+
     hits: set[str] = set()
     for pat in patterns:
         try:
-            for p in repo_root.glob(pat):
+            for p in repo_root.glob(stdlib_pattern(pat)):
                 if p.is_file():
                     hits.add(p.relative_to(repo_root).as_posix())
         except (OSError, ValueError):
@@ -1643,24 +1645,14 @@ def _covers_embedded_store(component: dict, candidate: dict) -> bool:
 
 
 def _path_owns(paths: list, fpath: str) -> bool:
-    """Match canonical repository paths using the inventory's segment-aware globs."""
-    from model.reclassify_components import _glob_to_regex
+    """Match canonical repository paths using the inventory's segment-aware globs.
 
-    if not isinstance(fpath, str) or not fpath or "\\" in fpath or fpath.startswith("/"):
-        return False
-    if any(part in {"", ".", ".."} for part in fpath.split("/")) or ":" in fpath:
-        return False
-    for path in paths or []:
-        if not isinstance(path, str) or "\\" in path or path.startswith("/") or ":" in path:
-            continue
-        pattern = path.rstrip("/")
-        if not pattern or any(part in {"", ".", ".."} for part in pattern.split("/")):
-            continue
-        if _glob_to_regex(pattern).fullmatch(fpath):
-            return True
-        if not any(token in pattern for token in "*?") and fpath.startswith(pattern + "/"):
-            return True
-    return False
+    For many checks against the same paths, build one `shared._repo_glob.PathIndex`
+    and ask it instead: this call prepares the paths anew each time.
+    """
+    from shared._repo_glob import PathIndex
+
+    return PathIndex(paths).owns(fpath)
 
 
 def _seed_business_context(components: list, analyst_context: dict) -> list:

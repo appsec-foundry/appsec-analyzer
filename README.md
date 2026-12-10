@@ -1,6 +1,6 @@
 # appsec-analyzer
 
-[![Version](https://img.shields.io/badge/version-0.2.0-orange.svg)](engine.json)
+[![Version](https://img.shields.io/badge/version-0.2.1-orange.svg)](engine.json)
 [![Status](https://img.shields.io/badge/status-alpha-orange.svg)](#appsec-analyzer)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](setup.py)
 [![Codecov](https://codecov.io/gh/appsec-foundry/appsec-analyzer/branch/main/graph/badge.svg)](https://app.codecov.io/gh/appsec-foundry/appsec-analyzer)
@@ -134,7 +134,7 @@ appsec-analyzer update
 - Shows the installed version, the source, and asks `[Y/n]`. Enter or `y` confirms, `n` stops.
 - Runs `pipx upgrade --pip-args=--force-reinstall appsec-analyzer`, which you can also run yourself. The extra option reinstalls even if the version number is unchanged, as is usual for GitHub installations.
 - Hides the pipx output and shows it only if the update fails.
-- After the update, shows the newly installed version, in the format of `appsec-analyzer --version`: a release version, or the commit and its date. `(unchanged)` means the source had no newer version.
+- After the update, shows the newly installed version, in the format of `appsec-analyzer --version`: a release version, or the commit with its date and time. `(unchanged)` means the source had no newer version.
 - Needs an interactive terminal outside CI. No option skips the question.
 - For installations that do not use pipx, it tells you to update the way you installed Analyzer.
 - Organization commands do not have it.
@@ -143,7 +143,7 @@ To switch the source, run `pipx install --force` with the new source.
 
 ### Version
 
-- `appsec-analyzer --version` prints the release version. A build counts as a release when its commit has a tag like `v0.2.0`. Other builds print the commit and its date. A checkout also shows its branch in brackets, for example `ae2fa7e2 (2026-12-04) [dev]`; an installed copy does not.
+- `appsec-analyzer --version` prints the release version. A build counts as a release when its commit has a tag like `v0.2.0`. Other builds print the commit, its date and time in German time (CET, or CEST in summer), and the branch they were built from, for example `ae2fa7e2 (2026-12-04 14:32 CET) [dev]`. The branch is missing when no branch was checked out, for example in some CI builds. Copies installed before Analyzer recorded time and branch show only the date; reinstall such a copy to see both.
 - The assessment start message shows the same build version, including in plain terminal output.
 - A build without Git data prints `commit unknown`.
 - `appsec-analyzer version` prints the engine and interface versions as JSON.
@@ -251,6 +251,8 @@ After an interruption at Management Summary, repeat the command with `--resume`.
 
 Provider connection failures, server errors and rate limits pause new model calls together. If bounded recovery attempts fail, the run pauses with exit code 3 and retains accepted results, including when an optional check was affected. Check the connection or wait for the provider to recover, then repeat the command with `--resume`. See [connection failures and recovery](docs/security-assessment.md#rate-limits-and-connection-failures).
 
+To check at low cost whether a repository gets through the first phases, add `--pause-after controls`. The run stops before the survey with exit code 4 and can be finished later with `--resume`. See [stop after a phase](docs/security-assessment.md#stop-after-a-phase).
+
 A finished report can still lack some optional checks. The closing status then lists the failures by cause. Use `--verbose` or the private `.run-issues.json` file to see individual jobs.
 
 If an analysis job fails, the run names a private debug file with the model requests and answers. See [progress and diagnostics](docs/security-assessment.md#progress-and-diagnostics).
@@ -262,7 +264,7 @@ Before you run a finished assessment again, read its diagnostics, because a new 
 appsec-analyzer assess --repo /path/to/project
 
 # Assess a remote repository; Analyzer clones it into a temporary directory
-appsec-analyzer assess --repo https://github.com/your-org/your-project.git --output ~/assessments/project
+appsec-analyzer assess --repo https://github.com/your-org/your-project.git
 
 # Assess a backend and its web frontend together as one system
 appsec-analyzer assess --repo /path/to/backend --repo /path/to/frontend
@@ -495,7 +497,7 @@ appsec-analyzer platform-settings https://github.com/your-org/your-project \
   --token-env GITHUB_READ_TOKEN --json
 ```
 
-`assess` runs the same checks for repositories selected as a URL (add `--platform-token-env NAME` for a read-only token); local checkouts are skipped. Control analysis and the survey use the result as context, and the report shows it in a Platform Security Settings section.
+`assess` runs the same checks for repositories selected as a URL (with the token from `--platform-token-env NAME`, else the one from `--git-token-env NAME` when all repositories are on one host); local checkouts are skipped. Control analysis and the survey use the result as context, and the report shows it in a Platform Security Settings section.
 
 ### `distribution`: start your organization's own command
 
@@ -606,7 +608,7 @@ appsec-analyzer assess --repo /path/to/project --profile bedrock --budget 20
 
 ### Cost limits
 
-Each model-backed command stops at a spending limit. The values are default upper limits, not expected costs. With a Claude subscription, that is Claude CLI without `ANTHROPIC_API_KEY`, the limit counts subscription usage at the API prices that Claude CLI reports.
+Each model-backed command stops at a spending limit. The values are default upper limits, not expected costs. With a Claude subscription, the limit counts subscription usage at the API prices that Claude CLI reports. Analyzer treats Claude CLI as a subscription only when `claude auth status` reports a Claude subscription login and no API key, cloud provider, or gateway is set; otherwise it shows API billing.
 
 | Command | Default limit | Change with |
 | --- | --- | --- |

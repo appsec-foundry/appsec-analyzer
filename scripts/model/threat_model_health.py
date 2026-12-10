@@ -147,7 +147,7 @@ def check_freshness(output_dir: Path, repo_root: Path) -> dict:
             "dirty_set": None,
             "recommend": "noop",
         }
-    if cc_exit == 2:
+    if cc_exit == 2 and cc_payload:
         n = len(cc_payload.get("noise_only_changes", []) or [])
         return {
             "verdict": "FRESH",

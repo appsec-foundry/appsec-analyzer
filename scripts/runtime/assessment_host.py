@@ -17,7 +17,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from runtime.analyst_host import HostCancelled, HostTimeout, Transport, TransportError
-from runtime.model_secrets import ModelSecretError, ModelSecrets
+from runtime.model_secrets import ModelSecretError, ModelSecrets, quoted_from
 from runtime.multi_repo_scope import AssessmentScope, ScopeError, _relative
 
 MAX_EXCHANGES = 6
@@ -396,22 +396,34 @@ class _SourceAliases:
             return [self.project(value, clean) for value, clean in zip(original, protected, strict=True)]
         return protected
 
-    def resolve(self, value):
+    def resolve(self, value, repository_id=None):
+        """Map the aliases a model cited back to their paths, in ``file`` and ``path`` and in
+        each entry of a ``paths`` list. A row without its own ``repository_id`` takes the
+        one of the row it sits in, such as a component in a repository's discovery."""
         if isinstance(value, dict):
-            row = {key: self.resolve(child) for key, child in value.items()}
-            repository_id = row.get("repository_id")
+            own = value.get("repository_id")
+            inside = own if isinstance(own, str) else repository_id
+            row = {key: self.resolve(child, inside) for key, child in value.items()}
             for key in ("file", "path"):
-                name = row.get(key)
-                path = self.paths_by_alias.get(name) if isinstance(name, str) else None
-                if path is not None and (
-                    (isinstance(repository_id, str) and repository_id in self.paths[path])
-                    or (repository_id is None and len(self.paths[path]) == 1)
-                ):
-                    row[key] = path
+                if key in row:
+                    row[key] = self._path(row[key], own, repository_id)
+            if isinstance(row.get("paths"), list):
+                row["paths"] = [self._path(name, own, repository_id) for name in row["paths"]]
             return row
         if isinstance(value, list):
-            return [self.resolve(row) for row in value]
+            return [self.resolve(row, repository_id) for row in value]
         return value
+
+    def _path(self, name, own, inherited):
+        """The path behind alias ``name`` if it belongs to the row's repository, else ``name``."""
+        path = self.paths_by_alias.get(name) if isinstance(name, str) else None
+        if path is None:
+            return name
+        repositories = self.paths[path]
+        owner = own if own is not None else inherited
+        if isinstance(owner, str):
+            return path if owner in repositories else name
+        return path if owner is None and len(repositories) == 1 else name
 
 
 def _prompt(
@@ -684,7 +696,7 @@ def _correct_quotations(
         if not window["start_line"] <= line <= window["end_line"]:
             return None, usd, True
         text = window["lines"][line - window["start_line"]].split(": ", 1)[1]
-        if answer["quote"] not in text:
+        if not quoted_from(answer["quote"], text, secrets):
             return None, usd, True
         row = patched
         for key in slots[answer["citation_id"]]:
@@ -1263,10 +1275,19 @@ def run_exchange(
                     "instruction": "Return a complete result from the supplied source_slices.",
                 }
             )
+    # The calls ran out. After a rejection the cause is the rejection, not reading:
+    # the old wording named only the source-read limit, which hid that the drafts
+    # were rejected and that correction calls had used up the rest.
+    used = f"{read_rounds} source-read round(s)" + (
+        f" and {extra} quotation or citation correction call(s)" if extra else ""
+    )
     raise ModelAnswerFailure(
-        "Assessment source-read exchange limit reached without the required complete draft; "
-        f"{read_rounds} source-read round(s), {corrections} rejected result(s); "
-        "check the private diagnostics for rejection details",
+        (
+            f"The job's {MAX_EXCHANGES} model calls ran out after {corrections} rejected result(s), "
+            f"with {used}; the attempts name each rejection"
+            if corrections
+            else f"The job's {MAX_EXCHANGES} model calls ran out before a complete draft, with {used}"
+        ),
         attempts=corrections or None,
         calls_used=min(number + extra, MAX_EXCHANGES),
         read_rounds=read_rounds,

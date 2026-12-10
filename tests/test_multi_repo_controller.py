@@ -95,7 +95,13 @@ class Host:
             allowed = [(p["repository_id"], p["path"]) for c in ctx["components"] for p in c["paths"]]
         else:
             components = ctx.get("components", [ctx.get("component")])
-            allowed = [(p["repository_id"], p["path"]) for c in components if c for p in c.get("paths", [])]
+            # The architecture context names a path of its own repository by its relative path alone.
+            allowed = [
+                (p["repository_id"], p["path"]) if isinstance(p, dict) else (rid, p)
+                for c in components
+                if c
+                for p in c.get("paths", [])
+            ]
             # A survey context names its component's paths only by owner in readable_sources.
             own = (ctx.get("component") or {}).get("id")
             allowed += [
@@ -940,6 +946,106 @@ def test_architecture_keeps_an_outbound_flow_when_finalized_components_share_its
     assert len(host.calls) == calls
 
 
+def _large_service(tmp_path, count, stem):
+    """A repository whose finalized component owns every one of `count` nested runtime modules."""
+    root = tmp_path / "service"
+    checkout(root)
+    for i in range(count):
+        folder = root / "service" / f"domain{i // 400:02d}" / "handlers" / f"group{i // 40:03d}"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{stem}_{i:04d}.py").write_text(f"def handler_{i}(request):\n    return request.args['value']\n")
+    peer = tmp_path / "peer"
+    checkout(peer)
+    return admit([str(root), str(peer)], str(tmp_path / "out"))
+
+
+class _FewReadsHost(Host):
+    """Reads at most `reads` of the listed paths, or the first file the architecture context does not list.
+
+    Discovery reports no interface, so no connection candidate joins the two repositories.
+    """
+
+    def __init__(self, scope, reads=4, unlisted=False):
+        super().__init__(scope)
+        self.reads, self.unlisted, self.requested = reads, unlisted, []
+
+    def invoke(self, role, prompt):
+        reply = super().invoke(role, prompt)
+        if role == "recon_scanner" and reply.payload["action"] == "complete":
+            # No connection candidate: the local architecture job is the only one that sees the large component.
+            reply.payload["artifact"]["interfaces"] = []
+        if reply.payload["action"] != "read":
+            return reply
+        reply.payload["reads"] = reply.payload["reads"][: self.reads]
+        ctx = self.calls[-1][1]
+        if role == "architecture_analyst" and self.unlisted and any("folded_paths" in c for c in ctx["components"]):
+            repository = next(r for r in self.scope.repositories if r.repository_id == ctx["repository_id"])
+            listed = {p for c in ctx["components"] for p in c["paths"]}
+            path = next(p for p in sorted(repository.files) if p.endswith(".py") and p not in listed)
+            self.requested.append(path)
+            reply.payload["reads"] = [dict(repository_id=repository.repository_id, path=path, start_line=1, end_line=2)]
+        return reply
+
+
+def _architecture_run(scope, host):
+    jobs = AssessmentJobs(
+        scope,
+        scope.output / ".assessment/jobs",
+        # The time limit is not under test; coverage measurement makes a large repository slow.
+        AssessmentBudget(2, 0.05, 60, 900),
+        host.factory,
+        lambda: False,
+        lambda: None,
+    )
+    architecture = controller._assessment_architecture(scope, jobs, progress=lambda text: None)
+    rid = next(r.repository_id for r in scope.repositories if r.root.name == "service")
+    context = next(
+        ctx
+        for role, ctx in host.calls
+        if role == "architecture_analyst" and "deterministic_inventory" in ctx and ctx["repository_id"] == rid
+    )
+    rows = [row for c in architecture["components"]["components"] if c["repository_ids"] == [rid] for row in c["paths"]]
+    return architecture, context, rows
+
+
+def test_a_large_repository_architecture_context_lists_each_path_once_without_hashes(tmp_path):
+    from runtime.assessment_host import MAX_CONTEXT_BYTES
+
+    scope = _large_service(tmp_path, 2400, "module")
+    host = _FewReadsHost(scope)
+    architecture, context, rows = _architecture_run(scope, host)
+    assert len(rows) > 2400
+    # The full rows, which this job used to receive, alone exceed the packet limit.
+    assert len(json.dumps(rows).encode()) > MAX_CONTEXT_BYTES
+    # The job sees every path by its relative path, with no hash or repeated repository.
+    assert sorted(p for c in context["components"] for p in c["paths"]) == sorted(row["path"] for row in rows)
+    assert not any("folded_paths" in c or "omitted_paths" in c for c in context["components"])
+    assert len(json.dumps(context, ensure_ascii=False).encode()) <= MAX_CONTEXT_BYTES // 2
+    # Acceptance keeps the qualified, hashed inventory.
+    assert all(row["repository_id"] == context["repository_id"] and row["sha256"] for row in rows)
+
+
+def test_architecture_folds_paths_beyond_its_budget_and_still_serves_a_folded_file(tmp_path):
+    from runtime.assessment_host import MAX_CONTEXT_BYTES
+
+    scope = _large_service(tmp_path, 2400, "module_with_a_rather_long_descriptive_name_for_request_handling")
+    host = _FewReadsHost(scope, unlisted=True)
+    architecture, context, rows = _architecture_run(scope, host)
+    assert len(json.dumps(context, ensure_ascii=False).encode()) <= MAX_CONTEXT_BYTES // 2
+    listed = [p for c in context["components"] for p in c["paths"]]
+    folded = [row for c in context["components"] for row in c.get("folded_paths", [])]
+    # Entry and shallow files stay listed; every other file is counted in its folder.
+    assert "app.py" in listed and folded
+    assert sum(c.get("omitted_paths", 0) for c in context["components"]) == len(rows) - len(listed)
+    assert sum(row["files"] for row in folded) == len(rows) - len(listed)
+    unlisted = [r["path"] for r in rows if r["path"] not in listed]
+    assert all(row["files"] == sum(p.startswith(row["folder"]) for p in unlisted) for row in folded)
+    # A folded file stays in the job's source selection: the controller serves it.
+    (requested,) = host.requested
+    assert requested not in listed
+    assert any(path == requested for packet in host.packets for _, path, _, _ in packet)
+
+
 def test_architecture_receives_model_integration_leads_and_reports_unmodelled_ones(tmp_path):
     roots = _inventory_checkouts(tmp_path)
     with (roots[1] / "app.py").open("a") as handle:
@@ -1414,6 +1520,59 @@ def test_boundary_batches_cover_seventeen_crossings_in_two_calls_and_resume(tmp_
     assert {s["id"] for batch in batches for s in batch["signals"]} == {s["id"] for s in assessment["signals"]}
 
 
+def test_a_crossing_whose_component_owns_more_files_than_the_packet_holds_folds_them(tmp_path):
+    """One crossing to an application that owns a whole source tree still fits its packet."""
+    from model.finalize_component_inventory import component_inventory_fingerprint
+
+    from tests.test_multi_repo_boundaries import crossing_input
+
+    names = [f"lib/area{i // 500}/group{i // 50:03d}/module_{i:05d}.py" for i in range(4_000)]
+    scope, components, receipt, flows, context = crossing_input(
+        tmp_path, files={"service": {name: "x = 1\n" for name in names}}
+    )
+    service = components["components"][1]
+    repo = next(r for r in scope.repositories if r.repository_id == service["repository_ids"][0])
+    service["paths"] += [
+        dict(repository_id=repo.repository_id, path=name, sha256=hashlib.sha256(repo.files[name]).hexdigest())
+        for name in names
+    ]
+    fingerprint = component_inventory_fingerprint(components["components"])
+    receipt["component_inventory_fingerprint"] = flows["component_inventory_fingerprint"] = fingerprint
+    architecture = dict(components=components, finalization=receipt, data_flows=flows)
+
+    class Folded(BoundaryHost):
+        packets = []
+
+        def invoke(self, system, prompt, schema, timeout_s, should_stop):
+            packet = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])
+            self.packets.append(packet)
+            reply = super().invoke(system, prompt, schema, timeout_s, should_stop)
+            if reply.payload["action"] == "read":
+                reply.payload["reads"] = [row for row in reply.payload["reads"] if row["path"] == "app.py"]
+            return reply
+
+    host = Folded()
+    jobs = AssessmentJobs(
+        scope,
+        scope.output / ".assessment/jobs",
+        AssessmentBudget(1, 0.05, 20, 60),
+        lambda role, ceiling: host,
+        lambda: False,
+        lambda: None,
+    )
+    assessment, candidates = controller._assessment_boundary_candidates(
+        scope, jobs, architecture, context, "standard", progress=lambda text: None
+    )
+    assert len(assessment["signals"]) == len(candidates["dispositions"]) == 1
+    (folded,) = [c for c in host.packets[0]["context"]["components"] if c["id"] == service["id"]]
+    assert folded["omitted_paths"] == sum(row["files"] for row in folded["folded_paths"]) > 0
+    assert {row["repository_id"] for row in folded["folded_paths"]} == {repo.repository_id}
+    assert len(folded["paths"]) + folded["omitted_paths"] == len(service["paths"])
+    # The assessment input itself keeps every file of the component.
+    (full,) = [c for c in assessment["components"] if c["id"] == service["id"]]
+    assert len(full["paths"]) == len(service["paths"])
+
+
 def test_crossings_that_share_a_large_context_share_a_batch(monkeypatch):
     """A big component's context comes with each of its crossings; they share one batch, not one each."""
     from contexts import build_trust_boundary_assessment_input as inputs
@@ -1444,18 +1603,22 @@ def test_crossings_that_share_a_large_context_share_a_batch(monkeypatch):
 def test_boundary_batches_run_concurrently_within_the_limit(tmp_path):
     """Each batch's candidate share is reserved before any job starts, so no batch waits for another."""
     import threading
-    import time
 
     scope, architecture, context = _many_boundary_crossings(tmp_path)
     inner, lock = BoundaryHost(), threading.Lock()
     running, peak = [0], [0]
+    overlapped = threading.Event()
 
     class Overlapping:
         def invoke(self, *args):
             with lock:
                 running[0] += 1
                 peak[0] = max(peak[0], running[0])
-            time.sleep(0.05)
+                if running[0] == 2:
+                    overlapped.set()
+            # Hold the first call until a second one runs; give up once if none ever does.
+            if not overlapped.wait(20):
+                overlapped.set()
             try:
                 return inner.invoke(*args)
             finally:
@@ -1658,10 +1821,13 @@ def test_boundary_candidate_cites_the_guard_its_flow_names_but_not_another_cross
         lambda: None,
     )
     if not accepted:
-        with pytest.raises(ExchangeError, match="outside this job's sources"):
+        with pytest.raises(ExchangeError, match="outside the sources of the signals") as raised:
             controller._assessment_boundary_candidates(
                 scope, jobs, architecture, context, "standard", progress=lambda text: None
             )
+        # The correction names the scope the candidate left, not the job's, and the way back.
+        assert "this job's sources" not in str(raised.value)
+        assert "mark the crossing unresolved" in str(raised.value)
         return
     _, candidates = controller._assessment_boundary_candidates(
         scope, jobs, architecture, context, "standard", progress=lambda text: None
@@ -2080,7 +2246,7 @@ def test_a_schema_violation_stop_names_the_location_rule_and_check(monkeypatch, 
     monkeypatch.setattr(controller, "assess_repositories", refused)
     assert controller.assess_main(["--repo", "x", "--output", "y"]) == 1
     output = " ".join(capsys.readouterr().err.split())
-    assert "Check _prompt (scripts/runtime/assessment_host.py:" in output
+    assert "Check render (scripts/runtime/assessment_host.py:" in output
 
 
 def test_exhausted_usage_window_is_not_reported_as_rate_limit(monkeypatch, capsys, tmp_path):
@@ -2327,6 +2493,56 @@ def _control_scope(tmp_path, names, count=6):
         ),
         data_flows=dict(data_flows=[]),
     )
+
+
+def test_a_control_job_for_a_component_that_owns_more_files_than_the_packet_holds_folds_them(tmp_path):
+    """An application that owns a whole source tree still gets its control job within the packet."""
+    roots = [tmp_path / "core", tmp_path / "other"]
+    for root in roots:
+        checkout(root)
+    names = [f"lib/area{i // 500}/group{i // 50:03d}/module_{i:05d}.py" for i in range(4_000)]
+    for name in names:
+        (roots[0] / name).parent.mkdir(parents=True, exist_ok=True)
+        (roots[0] / name).write_text("value = 1\nassert value > 0\n")
+    scope = admit([str(root) for root in roots], str(tmp_path / "out"))
+    repo = next(repo for repo in scope.repositories if repo.root == roots[0])
+    paths = [
+        dict(repository_id=repo.repository_id, path=name, sha256=hashlib.sha256(repo.files[name]).hexdigest())
+        for name in ["app.py", *names]
+    ]
+    component = dict(
+        id="component-" + "c" * 16,
+        name="Core",
+        description="An application that owns its whole source tree.",
+        tier="application",
+        repository_ids=[repo.repository_id],
+        paths=paths,
+    )
+    architecture = dict(
+        components=dict(components=[component]),
+        finalization=dict(
+            component_inventory_fingerprint="sha256:" + hashlib.sha256(json.dumps([component]).encode()).hexdigest()
+        ),
+        data_flows=dict(data_flows=[]),
+    )
+
+    class OneRead(Host):
+        def invoke(self, role, prompt):
+            reply = super().invoke(role, prompt)
+            if reply.payload["action"] == "read":
+                reply.payload["reads"] = [row for row in reply.payload["reads"] if row["path"] == "app.py"]
+            return reply
+
+    host = OneRead(scope)
+    budget = AssessmentBudget(2, 0.05, 60, 6000)
+    budget.plan_completion()
+    jobs = AssessmentJobs(scope, scope.output / ".assessment/jobs", budget, host.factory, lambda: False, lambda: None)
+    controls = controller._assessment_controls(scope, jobs, architecture, progress=lambda text: None)
+    assert [row["component_ids"] for row in controls] == [[component["id"]]]
+    shown = host.calls[0][1]["component"]
+    assert shown["omitted_paths"] == sum(row["files"] for row in shown["folded_paths"]) > 0
+    assert {row["repository_id"] for row in shown["folded_paths"]} == {repo.repository_id}
+    assert len(shown["paths"]) + shown["omitted_paths"] == len(paths)
 
 
 @pytest.mark.parametrize("names", [("edge", "service", "unit"), ("gateway", "worker", "handler")])

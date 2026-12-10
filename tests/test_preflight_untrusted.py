@@ -67,20 +67,32 @@ def test_repo_owned_claude_settings_flagged(tmp_path):
     assert "repo-owned-hook" in kinds
 
 
-def test_isolated_host_omits_only_claude_code_configuration(tmp_path):
+def test_isolated_host_omits_tool_configuration_but_not_escaping_links(tmp_path):
+    # Analyzer reads these files as data: its model host ignores them and it opens no IDE.
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".claude" / "settings.json").write_text('{"hooks": {}}', encoding="utf-8")
     (tmp_path / ".claude" / "CLAUDE.md").write_text("canary", encoding="utf-8")
     (tmp_path / "CLAUDE.local.md").write_text("canary", encoding="utf-8")
     (tmp_path / ".devcontainer").mkdir()
     (tmp_path / ".devcontainer" / "devcontainer.json").write_text("{}", encoding="utf-8")
+    (tmp_path / ".vscode").mkdir()
+    (tmp_path / ".vscode" / "tasks.json").write_text("{}", encoding="utf-8")
     (tmp_path / "outside").symlink_to(tmp_path.parent)
     code, out = _run(tmp_path, "--strict", "--isolated-host")
     assert code == 2
     found = {(f["kind"], f["path"]) for f in json.loads(out)["findings"]}
-    assert found == {("repo-owned-hook", ".devcontainer/devcontainer.json"), ("escaping-symlink", "outside")}
+    assert found == {("escaping-symlink", "outside")}
+    (tmp_path / "outside").unlink()
+    assert _run(tmp_path, "--strict", "--isolated-host")[0] == 0
+    # Someone opening the checkout in such a tool still learns about them.
     code, out = _run(tmp_path, "--strict")
-    assert {f["path"] for f in json.loads(out)["findings"]} >= {".claude/settings.json", "CLAUDE.local.md"}
+    assert code == 2
+    assert {f["path"] for f in json.loads(out)["findings"]} >= {
+        ".claude/settings.json",
+        "CLAUDE.local.md",
+        ".devcontainer/devcontainer.json",
+        ".vscode/tasks.json",
+    }
 
 
 def test_repo_root_claude_memory_is_flagged(tmp_path):

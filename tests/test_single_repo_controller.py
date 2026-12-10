@@ -370,7 +370,14 @@ def test_pause_after_stops_at_the_phase_boundary_and_resume_reuses_its_jobs(tmp_
     monkeypatch.setenv("APPSEC_SINGLE_REPO_CONTROLLER", "1")
     steps, host = [], FullHost()
     with pytest.raises(AssessmentPaused) as paused:
-        _assess(tmp_path, monkeypatch, ("solo",), ("--no-pdf", "--pause-after", "2"), progress=steps.append, host=host)
+        _assess(
+            tmp_path,
+            monkeypatch,
+            ("solo",),
+            ("--no-pdf", "--pause-after", "architecture"),
+            progress=steps.append,
+            host=host,
+        )
     assert (paused.value.number, paused.value.phase) == (2, "Architecture")
     assert not any(step.startswith("Measuring the boundary source context") for step in steps)
     out = tmp_path / "out"
@@ -384,6 +391,27 @@ def test_pause_after_stops_at_the_phase_boundary_and_resume_reuses_its_jobs(tmp_
     # Accepted jobs of the paused phases are reused, not requested again.
     assert "architecture_analyst" in host.roles[:calls]
     assert "architecture_analyst" not in host.roles[calls:]
+
+
+@pytest.mark.parametrize(
+    ("after", "skip_abuse_cases", "passes", "stops", "expected"),
+    [
+        ("controls", False, "Assessing controls", "Surveying component api", (4, 8, "Controls")),
+        # A phase the run skips: the pause names the last phase that ran.
+        ("abuse-cases", True, "Reviewing merge candidates", "Synthesizing cross-finding", (6, 7, "Consolidation")),
+    ],
+)
+def test_pause_after_a_named_phase_stops_at_the_next_phase(after, skip_abuse_cases, passes, stops, expected):
+    from runtime.assessment_state import AssessmentPaused
+
+    plan = [name for name in controller._AssessmentConsole.WEIGHTS if not skip_abuse_cases or name != "Abuse cases"]
+    steps = []
+    say = controller._pausing_progress(steps.append, after, plan, None)
+    say(passes)
+    with pytest.raises(AssessmentPaused) as paused:
+        say(stops)
+    assert steps == [passes]
+    assert (paused.value.number, paused.value.total, paused.value.phase) == expected
 
 
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])

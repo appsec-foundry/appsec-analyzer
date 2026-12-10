@@ -7,9 +7,10 @@ import shlex
 import sys
 from pathlib import Path
 
+import runner
 from actions import DEPTHS, Analyzer, Run, Settings, validate_name
 from runner import Step, WorkflowError, run, show
-from verification import VerifierReport, read_export
+from verification import VerifierReport, VerifierRun, read_export
 
 OUTPUT_ROOT = Path.home() / "assessments"
 DEFAULT_DEPTH = "quick"
@@ -27,12 +28,20 @@ STEPS = """\
 Repeat --step to run several steps in the given order. Without --step, a menu opens.
 Steps with model use ask before they start.
   assess           runs the assessment; model calls up to the budget
+  verify           starts the application if needed and tests the findings in it with AppSec Verifier;
+                   requests to --base-url and model calls, the Verifier asks before it starts
   verifier-report  imports a Verifier export for the review of a saved run; local only
   review           opens Claude with the results; uses your Claude account"""
 EXAMPLES = """\
 examples:
   Assess a new repository and review the results:
     python3 workflow.py service-api --repo https://git.example.org/team/service-api.git --step assess --step review
+  Assess OWASP Juice Shop, test the findings in a local container, and review:
+    python3 workflow.py juice-shop --repo https://github.com/juice-shop/juice-shop.git \\
+      --base-url http://localhost:3000 \\
+      --start-target "docker run --rm --init -p 127.0.0.1:3000:3000 bkimminich/juice-shop" \\
+      --account jim@juice-sh.op --account bender@juice-sh.op \\
+      --step assess --step verify --step review
   Assess two local sources together at standard depth:
     python3 workflow.py shop --repo ~/src/shop-web --repo ~/src/shop-api --depth standard --budget 20
   Continue an interrupted assessment:
@@ -50,17 +59,19 @@ def steps_for(analyzer: Analyzer, verification_report: Path | None) -> list[Step
     def review_status() -> str:
         return "Ready" if analyzer.status() == "complete" else "Waiting for results"
 
-    steps = [Step("assess", "Run assessment", analyzer.assess, assessment_status)]
-    review = analyzer.review
+    report = VerifierReport(analyzer, verification_report)
+    verifier = VerifierRun(analyzer, report)
+    steps = [
+        Step("assess", "Run assessment", analyzer.assess, assessment_status),
+        Step("verify", "Verify findings", verifier.verify, verifier.status),
+    ]
     if verification_report is not None:
-        verifier = VerifierReport(analyzer, verification_report)
 
         def import_status() -> str:
-            return "Imported" if verifier.evidence else review_status()
+            return "Imported" if report.evidence else review_status()
 
-        steps.append(Step("verifier-report", "Import Verifier report", verifier.import_report, import_status))
-        review = verifier.review
-    steps.append(Step("review", "Open Claude review", lambda: review(REVIEW_SKILL), review_status))
+        steps.append(Step("verifier-report", "Import Verifier report", report.import_report, import_status))
+    steps.append(Step("review", "Open Claude review", lambda: report.review(REVIEW_SKILL), review_status))
     return steps
 
 
@@ -105,7 +116,19 @@ def main(argv: list[str] | None = None) -> int:
     new.add_argument(
         "--repo", action="append", metavar="SOURCE", help="Local checkout or Git URL (HTTPS or SSH), repeatable"
     )
-    new.add_argument("--base-url", metavar="URL", help="Optional application URL shown during review")
+    new.add_argument("--base-url", metavar="URL", help="Application URL; the verify step tests the findings there")
+    new.add_argument(
+        "--start-target",
+        metavar="COMMAND",
+        help="Command that starts the application for the verify step, unless --base-url already answers",
+    )
+    new.add_argument(
+        "--account",
+        action="append",
+        metavar="USER[=VAR]",
+        help="Test account for the verify step, repeatable; the Verifier asks for its password",
+    )
+    new.add_argument("--source", metavar="DIRECTORY", help="Source checkout the Verifier reads to plan its tests")
     new.add_argument(
         "--depth",
         choices=DEPTHS,
@@ -128,7 +151,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     steps = parser.add_argument_group("steps", STEPS)
     steps.add_argument(
-        "--step", action="append", choices=("assess", "verifier-report", "review"), metavar="STEP", help="Step to run"
+        "--step",
+        action="append",
+        choices=("assess", "verify", "verifier-report", "review"),
+        metavar="STEP",
+        help="Step to run",
+    )
+    steps.add_argument(
+        "--yes",
+        action="store_true",
+        help="Answer the workflow's questions with yes and run the Verifier without questions "
+        "(reading requests and its default limits; passwords only from USER=VAR)",
     )
     if argv is None:
         argv = sys.argv[1:]
@@ -139,17 +172,25 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--step verifier-report requires --verification-report.")
     if options.verification_report is not None and options.run is None:
         parser.error("--verification-report requires --run, because an export only matches an existing assessment.")
+    runner.ASSUME_YES = options.yes
     try:
         validate_name(options.name)
         if options.verification_report is not None:
             # Find an unreadable or invalid export before any step runs.
             read_export(options.verification_report)
         if options.run:
-            if any(
-                value is not None
-                for value in (options.repo, options.base_url, options.output_root, options.depth, options.budget)
-            ):
-                parser.error("--run uses the repository, output and assessment settings saved with the run.")
+            new_run_options = (
+                options.repo,
+                options.base_url,
+                options.output_root,
+                options.depth,
+                options.budget,
+                options.start_target,
+                options.account,
+                options.source,
+            )
+            if any(value is not None for value in new_run_options):
+                parser.error("--run uses the repository, output, assessment and Verifier settings saved with the run.")
             current = Run.open(options.run, options.name)
         else:
             settings = Settings(
@@ -159,6 +200,9 @@ def main(argv: list[str] | None = None) -> int:
                 options.budget if options.budget is not None else DEFAULT_BUDGET,
                 options.base_url,
                 DEFAULT_PROFILE,
+                accounts=options.account or (),
+                source=options.source,
+                start_target=options.start_target,
             )
             current = Run.create(options.output_root or OUTPUT_ROOT, settings)
         analyzer = Analyzer(current)

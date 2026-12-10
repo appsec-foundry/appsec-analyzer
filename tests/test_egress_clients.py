@@ -51,6 +51,14 @@ def test_fixed_hosts_and_request_chosen_urls_are_destinations(tmp_path, files, e
     assert _summary(scan(_repo(tmp_path, files))) == expected
 
 
+@pytest.mark.parametrize("path", ["src/Rates.vue", "src/routes/+page.svelte"])
+def test_call_in_single_file_component_is_a_destination(tmp_path, path):
+    source = '<script>\nconst r = await fetch("https://rates.feedco.example2.org/today")\n</script>\n'
+    assert _summary(scan(_repo(tmp_path, {path: source}))) == [
+        ("fixed-host", "rates.feedco.example2.org", "http", [(path, 2)])
+    ]
+
+
 def test_one_host_called_from_two_files_is_one_destination(tmp_path):
     repo = _repo(
         tmp_path,

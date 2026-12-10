@@ -6,6 +6,18 @@ import argparse
 from collections.abc import Sequence
 from dataclasses import dataclass, fields
 
+# REQ-016: the phases after which --pause-after can stop a run, in run order.
+# They are the console phases without Finalization, written in lowercase with hyphens.
+PAUSE_PHASES = (
+    "reconnaissance",
+    "architecture",
+    "trust-boundaries",
+    "controls",
+    "threat-analysis",
+    "consolidation",
+    "abuse-cases",
+)
+
 
 @dataclass(frozen=True)
 class AssessmentOptions:
@@ -24,7 +36,7 @@ class AssessmentOptions:
     max_parallel: int | None = None
     test_cases: bool = False
     test_case_aspects: tuple[str, ...] = ()
-    pause_after: int | None = None
+    pause_after: str | None = None
     model: str | None = None
     project: str | None = None
     trust_mode: str = "untrusted"
@@ -61,6 +73,8 @@ class AssessmentOptions:
             validate_max_parallel(self.max_parallel)
         if self.fail_on not in (None, "critical", "high", "medium"):
             raise ValueError("invalid assessment gate severity")
+        if self.pause_after not in (None, *PAUSE_PHASES):
+            raise ValueError("invalid pause phase")
 
 
 # The retained resolver still receives its own configuration arguments. The

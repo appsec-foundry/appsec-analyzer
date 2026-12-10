@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -73,6 +74,23 @@ def repository_value(value: str) -> str:
     return str(path.resolve())
 
 
+def account_value(value: str) -> str:
+    # The Verifier's form USER[=VAR]: VAR names the environment variable holding the password.
+    if not isinstance(value, str) or not re.fullmatch(r"[^\s=]{1,254}(=[A-Za-z_][A-Za-z0-9_]{0,63})?", value):
+        raise WorkflowError("Use a test account as USER or USER=VARIABLE, without spaces.")
+    return value
+
+
+def start_command(value: str) -> str:
+    try:
+        words = shlex.split(value) if isinstance(value, str) and value.isprintable() and len(value) <= 1024 else []
+    except ValueError:
+        words = []
+    if not words:
+        raise WorkflowError("Enter the command that starts the application, at most 1024 characters.")
+    return value
+
+
 @dataclass(frozen=True)
 class Settings:
     name: str
@@ -81,6 +99,9 @@ class Settings:
     budget: str
     base_url: str | None
     profile: str
+    accounts: tuple[str, ...] = ()
+    source: str | None = None
+    start_target: str | None = None
 
     def __post_init__(self) -> None:
         validate_name(self.name)
@@ -98,6 +119,15 @@ class Settings:
             if not isinstance(self.base_url, str) or not self.base_url.isprintable():
                 raise WorkflowError("Enter a valid application base URL.")
             url_value(self.base_url, repository=False)
+        if not isinstance(self.accounts, (list, tuple)):
+            raise WorkflowError("Use a list of test accounts.")
+        object.__setattr__(self, "accounts", tuple(account_value(account) for account in self.accounts))
+        if self.source is not None:
+            if not isinstance(self.source, str) or not self.source.strip() or not self.source.isprintable():
+                raise WorkflowError("Enter the application's source checkout as a local directory.")
+            object.__setattr__(self, "source", str(Path(self.source).expanduser().resolve()))
+        if self.start_target is not None:
+            start_command(self.start_target)
 
 
 def check_output_location(path: Path, settings: Settings) -> None:
@@ -177,18 +207,25 @@ def assessment_digest(results: dict) -> str | None:
     return models[0]
 
 
+def find_command(name: str, run: Run) -> str:
+    """Find an installed command outside the analyzed sources and the run directory."""
+    search_path = os.pathsep.join(path for path in os.get_exec_path() if Path(path).is_absolute())
+    path = shutil.which(name, path=search_path)
+    if path is None:
+        raise WorkflowError(f"Install {name} and make it available on PATH.")
+    executable = Path(path).resolve()
+    sources = [Path(repo) for repo in run.settings.repositories if Path(repo).is_absolute()]
+    if run.settings.source:
+        sources.append(Path(run.settings.source))
+    if executable.is_relative_to(run.directory) or any(executable.is_relative_to(source) for source in sources):
+        raise WorkflowError(f"Use a {name} installation outside the sources and run directory.")
+    return str(executable)
+
+
 class Analyzer:
     def __init__(self, run: Run) -> None:
         self.run = run
-        search_path = os.pathsep.join(path for path in os.get_exec_path() if Path(path).is_absolute())
-        path = shutil.which("appsec-analyzer", path=search_path)
-        if path is None:
-            raise WorkflowError("Install appsec-analyzer and make it available on PATH.")
-        executable = Path(path).resolve()
-        local_sources = (Path(repo) for repo in run.settings.repositories if Path(repo).is_absolute())
-        if executable.is_relative_to(run.directory) or any(executable.is_relative_to(repo) for repo in local_sources):
-            raise WorkflowError("Use an Analyzer installation outside the sources and run directory.")
-        self.executable = str(executable)
+        self.executable = find_command("appsec-analyzer", run)
 
     def _query(self, command: str, *, max_bytes: int = MAX_METADATA) -> dict:
         try:
@@ -241,11 +278,11 @@ class Analyzer:
         arguments = ["assess", "--output", str(self.run.output), "--profile", settings.profile, "--console-log"]
         for repo in settings.repositories:
             arguments.extend(("--repo", repo))
+        # No --resume: the Analyzer asks how to go on and offers to continue only a run whose
+        # limits allow it; otherwise a new run reuses the finished steps.
         arguments.extend(("--assessment-depth", settings.depth, "--budget", settings.budget))
-        if resume:
-            arguments.append("--resume")
         show(f"Profile: {settings.profile} | Depth: {settings.depth} | Budget limit: USD {settings.budget}")
-        question = "Resume this assessment with its saved settings?" if resume else "Start this assessment?"
+        question = "Continue this assessment with its saved settings?" if resume else "Start this assessment?"
         if not confirm(question):
             return Outcome.SKIPPED
         try:
@@ -263,7 +300,7 @@ class Analyzer:
         if console_log.is_file() and not console_log.is_symlink():
             show(f"Analyzer console log: {console_log}")
         if state in ("interrupted", "failed"):
-            show("Fix the cause the Analyzer reported, then run the assess step again to resume.")
+            show("Fix the cause the Analyzer reported, then run the assess step again to continue.")
         if result.returncode == 130:
             return Outcome.INTERRUPTED
         return Outcome.PAUSED if state == "interrupted" else Outcome.FAILED

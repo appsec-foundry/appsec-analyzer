@@ -8,6 +8,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+## 0.2.1 (2026-12-10)
+
+### Added
+
+- Findings without a traced data flow now show how they could be exploited: who can reach the weakness, what an attacker gains, and which control should stop it. Runs take somewhat longer. See [how a finding could be exploited](docs/security-assessment.md#how-a-finding-could-be-exploited).
+- Scans now cover Vue and Svelte files (`.vue`, `.svelte`) and recognize current AI model and provider names. Results for such code can contain more findings, and assessments can make more model calls.
+- `assess --pause-after controls` stops a run before the survey, so you can check at low cost whether a repository gets through the first phases; `--resume` finishes it later. See [stop after a phase](docs/security-assessment.md#stop-after-a-phase).
+
+### Changed
+
+- `assess` with a Git URL no longer needs `--output`; results go to the same directory as for a local clone of that repository. See [Git URLs](docs/security-assessment.md#git-urls).
+- `assess` also uses the token from `--git-token-env` for the platform settings check when all repositories are on one host, so `--platform-token-env` is no longer needed there. See [platform security settings](docs/platform-security-settings.md#in-a-scan).
+- `review` now starts Claude Code the same way as `assess` and shows the command first. All commands now look for `claude` only in absolute PATH directories; otherwise set `APPSEC_CLAUDE_EXECUTABLE`. See [provider access](docs/configuration.md#provider-access).
+
+### Fixed
+
+- Model-backed commands work again with a Claude gateway such as LiteLLM and no longer stop with "Claude CLI authentication status is unavailable". Such runs now show API billing instead of "Subscription". See [provider access](docs/configuration.md#provider-access).
+- `assess` now completes on large repositories and monorepos such as Ghost, Strapi, Wagtail, BookStack, Saleor and WordPress. Before, runs stopped with "Assessment packet exceeds its context limit" or "Selected sources exceed the aggregate admission limit", or ended after about 17 minutes with exit code 139.
+- `assess` no longer stops when ordinary text, code names or paths in a repository look like a secret, such as a token placeholder in documentation, a function called `authenticate`, or a password that is also part of a path. Such runs stopped with errors about secret values, uncaptured source, rejected quotations, or `redact_known_secrets.py`.
+- `assess` no longer stops in the architecture phase on certain repository layouts: paths with brackets such as Next.js or Nuxt routes, client apps whose entry file is covered by a folder, identity configuration in stub folders, and calls between repositories in a multi-repository run.
+- `assess` corrects more rejected model results instead of stopping, for example citations outside a job's scope. If a job still runs out of model calls, the message says why its results were rejected.
+- `assess` no longer stops at the budget question when nobody answers for hours; waiting time no longer counts against the time limit.
+- `assess` no longer stops at the end with "unresolved TOC/link anchor" when the report mentions a finding without its own entry, such as a duplicate.
+- The repository check no longer refuses repositories with IDE configuration such as `.vscode/tasks.json`, or, in the container image, with a symbolic link to themselves. When it still refuses, it lists each path with its reason.
+- A new organization distribution no longer fails with "bundled organization profile is invalid". In an existing one, update `compatibility.core` in `org-profile.yaml`.
+
 ## 0.2.0 (2026-12-06)
 
 ### Added

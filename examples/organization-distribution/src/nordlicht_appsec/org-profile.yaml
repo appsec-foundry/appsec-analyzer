@@ -5,7 +5,7 @@ organization:
   profile_version: 1.0.0
   owner: Application Security
 compatibility:
-  core: ">=0.1.0 <0.2.0"
+  core: ">=0.2.0 <0.3.0"
 default_preset: standard
 branding:
   report_title: Security assessment

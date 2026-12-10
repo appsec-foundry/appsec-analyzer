@@ -135,9 +135,9 @@ A directory counts as without Git when it lies in no Git repository and has no `
 
 `assess` also accepts HTTPS and SSH Git URLs. Analyzer clones the repository and analyzes only that copy. For private repositories, see [Git repository access](configuration.md#git-repository-access).
 
-- **Result directory:** `--output` is required.
+- **Result directory:** Without `--output`, results go to the same private directory as a local clone of that repository would use. An HTTPS URL and an SSH URL of one repository share it. A run on the URL and a run in your own clone therefore continue the same assessment. Pass `--output` to keep them apart.
 - **What is cloned:** Only the latest commit of the default branch, without Git history. You cannot choose another branch, tag, or commit. To assess one, clone it yourself and pass the local checkout to `--repo`.
-- **Temporary copy:** The clone goes into a private temporary directory and is removed after the run. After a hard stop the clone stays. The next run with the same URL and output directory then stops and names the directory to remove.
+- **Temporary copy:** The clone goes into a private temporary directory and is removed after the run. After a hard stop the clone stays. The next run with the same URL and result directory then stops and names the directory to remove.
 - **Which commit:** In the console, the `Checkout` row under `Pre-run checks` shows the cloned commit. The report names the commit and the URL.
 - **Continuing a run:** `--resume` clones the repository again. If the default branch has changed by then, the run starts over and repeats every model step. For a repository that changes often, clone it yourself and assess the local checkout, so that a paused run can continue.
 
@@ -188,7 +188,7 @@ In an interactive terminal outside CI, Analyzer asks before a budget shortfall s
 - Enter a higher **total budget in USD**, for example `40` to raise a limit of USD 30 to USD 40, or press Enter to keep the limit. Analyzer never raises it on its own.
 - Keys pressed before the question appears are discarded. They neither raise nor keep the limit.
 - Three invalid answers or the end of input keep the limit. After you decline, no further budget question appears in that process.
-- A run permits at most 16 approved increases. More budget does not guarantee completion, and the time spent waiting for your answer counts toward the time limit.
+- A run permits at most 16 approved increases. More budget does not guarantee completion, and the time spent waiting for your answer does not count toward the time limit.
 - An evidence review that does not fit while component analysis is still running is postponed without a question and retried afterwards. Analyzer first waits for running calls to finish and pauses new calls.
 
 There is no budget question without a terminal, in CI, with `--non-interactive`, or with `--quiet`. The approved limit is saved before more is spent. `--resume` with the original command restores it, also when it runs non-interactively. A new run uses its configured budget. Time and call limits are never raised by this question.
@@ -197,7 +197,7 @@ Report writing completes the required Security Architecture section first. It th
 
 ### Output and continuation
 
-Git URLs and directories without Git require `--output`. For local Git checkouts without `--output`, results go to the private user-data directory under `appsec-analyzer/assessments`. An explicit output directory must be outside the selected checkouts and private (mode 0700). A missing directory is created that way, unless its path leads through a link or into a source checkout. The main files are `appsec-assessment.html`, `appsec-assessment.md`, and `appsec-assessment.yaml`; the completion message names the HTML report first. The HTML report needs Pandoc. Without it, the run still completes and names the [`export`](#exports-and-compatibility) command that creates the HTML report later. `--no-html` skips the HTML report for one run. `--no-markdown` leaves out `appsec-assessment.md` and its figure files for one run; the HTML report embeds the figures. If the HTML report cannot be written, the run keeps the Markdown report and says so. `--no-markdown` cannot be combined with `--no-html`. Optional exports run after model and report validation. Missing tools are reported.
+Directories without Git require `--output`. For local Git checkouts and Git URLs without `--output`, results go to the private user-data directory under `appsec-analyzer/assessments`. An explicit output directory must be outside the selected checkouts and private (mode 0700). A missing directory is created that way, unless its path leads through a link or into a source checkout. The main files are `appsec-assessment.html`, `appsec-assessment.md`, and `appsec-assessment.yaml`; the completion message names the HTML report first. The HTML report needs Pandoc. Without it, the run still completes and names the [`export`](#exports-and-compatibility) command that creates the HTML report later. `--no-html` skips the HTML report for one run. `--no-markdown` leaves out `appsec-assessment.md` and its figure files for one run; the HTML report embeds the figures. If the HTML report cannot be written, the run keeps the Markdown report and says so. `--no-markdown` cannot be combined with `--no-html`. Optional exports run after model and report validation. Missing tools are reported.
 
 Recognized tool metadata may already exist in the output directory: directories named `.git`, `.claude`, `.codex`, `.cursor`, `.vscode`, or `.idea`, and regular files named `.git`, `.gitignore`, `.gitattributes`, `.editorconfig`, `AGENTS.md`, or `CLAUDE.md`. Analyzer leaves these entries untouched and does not use their contents as analysis input. The `.git` file form supports Git worktrees. Links and entries of the wrong type do not qualify. This applies to a first run, a new scan, and `--rebuild`. Other unrelated files and edited reports still block a new scan; move the named conflicts or choose another `--output`.
 
@@ -215,7 +215,7 @@ During normal replay, every phase runs again, but only steps without a matching 
 
 Use `status` or `progress` with the output directory to inspect a run, `stop` to cancel it, and `results` to verify the published files. The deterministic `scan-sources` command has its [own result schema](../schemas/deterministic-scan-result.schema.json) and no assessment status.
 
-Monetary costs appear by default only with API billing. Subscription runs, including Claude CLI without `ANTHROPIC_API_KEY`, show call and token counts without costs. `--show-costs` shows the available costs in every billing mode. Unknown amounts are labelled unavailable, never estimated or shown as zero. When a run shows costs, the lines of finished phases, of the survey and verification, and of each of their components also show the run's total against its limit, such as `USD 9.18 of 20.00 spent`, with the amount in color on a terminal. A model call still running is not counted yet. For subscription usage valued at API prices, the closing cost and retry usage say so; retry usage is already included in the total. The flag changes no accounting, limits, or model use. Spending limits and budget questions stay visible, and `--quiet` still hides live progress. Run Statistics in the report follow the same rule and list calls and tokens per stage and per model.
+Monetary costs appear by default only with API billing. Subscription runs, including Claude CLI signed in with a Claude subscription, show call and token counts without costs. Claude CLI with an API key, a cloud provider, a gateway, or a sign-in that `claude auth status` does not report as a subscription counts as API billing. `--show-costs` shows the available costs in every billing mode. Unknown amounts are labelled unavailable, never estimated or shown as zero. When a run shows costs, the lines of finished phases, of the survey and verification, and of each of their components also show the run's total against its limit, such as `USD 9.18 of 20.00 spent`, with the amount in color on a terminal. A model call still running is not counted yet. For subscription usage valued at API prices, the closing cost and retry usage say so; retry usage is already included in the total. The flag changes no accounting, limits, or model use. Spending limits and budget questions stay visible, and `--quiet` still hides live progress. Run Statistics in the report follow the same rule and list calls and tokens per stage and per model.
 
 To use your ChatGPT plan allowance, install Codex CLI 0.163.0 or newer on Linux or macOS, sign in with `codex login`, and run:
 
@@ -224,6 +224,20 @@ appsec-analyzer assess --repo /path/to/project --profile codex-cli --max-calls 1
 ```
 
 This experimental profile runs at most two components at a time, rejects USD budgets, and reports monetary cost as unavailable. A plan limit stops the run and keeps accepted work. Wait for allowance, then resume with the same output. See [Codex CLI setup and recovery](profiles.md#use-your-chatgpt-plan-with-codex-cli) for model access, data use, local limits, and qualification status.
+
+### Stop after a phase
+
+`--pause-after PHASE` stops the run before the phase that follows PHASE. Use it to check at low cost whether a repository gets through the first phases, for example before you assess many repositories in a row:
+
+```sh
+appsec-analyzer assess --repo /path/to/project --output ~/assessments/project --pause-after controls
+```
+
+PHASE is one of `reconnaissance`, `architecture`, `trust-boundaries`, `controls`, `threat-analysis`, `consolidation`, or `abuse-cases`. `controls` is the last phase that runs once for the whole system. From `threat-analysis` on, work and cost grow with the number of components. In Juice Shop standard runs, the phases up to `controls` cost about a tenth of the complete run.
+
+The run stops between two phases, never inside a model call. It writes no report and exits with code 4. The start checks run as for a complete run. Accepted steps stay in the output directory. To continue, run the same command with `--resume` and without `--pause-after`, or with a later phase. The finished phases are not paid again. If the run skips the named phase, for example abuse cases when they are not checked, the message names the last phase that ran.
+
+A run that pauses has passed the phases up to PHASE. That does not show that the rest will finish: the survey, verification, rate limits, and the report can still stop it.
 
 ### Source-read failures
 
@@ -344,6 +358,12 @@ Every finding card has a **Reliability** line. It says how sure the report is th
 
 The level is a judgement, not a probability. High is not proof: the same model family reviews what it found, and even a review can confirm a false claim. Check low findings before you act on them, and check high ones before you rely on them for a release decision.
 
+### How a finding could be exploited
+
+A finding without a traced data flow can have a **How it could be exploited** list. The evidence review fills it in after deciding the finding, in three parts: who can reach the weakness and how (access), what an attacker gains (effect), and which control should stop it and why it does not (controls). A part the review could show cites its source lines. A part it could not show says *not shown in the reviewed source* and names what was missing, such as middleware whose registration the review did not see.
+
+The list never changes the finding's reliability or verdict. It is only as complete as the source the review received, and it does not prove that the attack works in the running system. The YAML result holds the same path as `exploit_path`.
+
 ### Where to find the results
 
 With verification on:
@@ -440,7 +460,7 @@ The report shows confirmed and partially blocked attack scenarios in detail. Cas
 
 With `--base-url URL`, `assess` also checks the TLS settings, certificate, and security headers of the deployed application at that address, and `--expected-exposure` states who should reach it. With an `http://` address, it shows whether the deployment leads to HTTPS. The check follows the rules of the [`check-https` command](../README.md#check-https-https-settings-of-a-deployment).
 
-- It runs once per run, after the sources are admitted and before the first model call. The Scope group of the startup header names the address without its query and what the check covers. The start checks show the response, TLS version, remaining certificate days, and how many headers are weak or missing.
+- It runs once per run, after the sources are admitted and before the first model call. The Scope group of the startup header names the address without its query and what the check covers. The start checks show first whether the address answered this machine, then the response, TLS version, remaining certificate days, and how many headers are weak or missing. Without `--base-url`, the start checks show the HTTPS check as skipped and send nothing.
 - It sends one anonymous GET to the given path and follows no redirect.
 - The report shows the result in the section HTTPS Check of the Deployment under System Overview, in Markdown, HTML, and YAML (`meta.deployment`). The result describes the deployment, not a commit or one repository of a combined assessment.
 - No model sees the result. It changes no finding, severity, ranking, or score.
@@ -461,7 +481,7 @@ appsec-analyzer review /path/to/assessment --with claude
 appsec-analyzer review /path/to/assessment --with codex --preview
 ```
 
-Install and sign in to the chosen assistant first. Analyzer uses `claude` or `codex` from an absolute directory on your PATH. For Claude Code, `APPSEC_CLAUDE_EXECUTABLE` sets another command, as for `assess`; see [provider access](configuration.md#provider-access). Shell aliases do not apply, because Analyzer starts the command without a shell. To send Claude Code through a gateway such as LiteLLM, you can also set the gateway's variables under `env` in `~/.claude/settings.json`. A saved `claude-cli` adapter defaults to Claude Code; `codex-cli` defaults to Codex. API providers, including the `codex` API profile, and older results without adapter metadata require `--with` or an interactive selection. The assistant uses its own configured model and account, independently of the assessment's role models and budget. Further usage can incur charges or consume subscription allowance, and native session-history settings apply.
+Install and sign in to the chosen assistant first. Analyzer uses `claude` or `codex` from an absolute directory on your PATH. Claude Code starts with the same command, environment and sign-in check as for `assess`: `APPSEC_CLAUDE_EXECUTABLE` sets another command; see [provider access](configuration.md#provider-access). Shell aliases do not apply, because Analyzer starts the command without a shell. Before it starts Claude Code, and with `--preview`, `review` shows the command and the program it found. To send Claude Code through a gateway such as LiteLLM, you can also set the gateway's variables under `env` in `~/.claude/settings.json`. A saved `claude-cli` adapter defaults to Claude Code; `codex-cli` defaults to Codex. API providers, including the `codex` API profile, and older results without adapter metadata require `--with` or an interactive selection. The assistant uses its own configured model and account, independently of the assessment's role models and budget. Further usage can incur charges or consume subscription allowance, and native session-history settings apply.
 
 The result must be a private completed assessment with unchanged recorded artifacts, just as for export. Modified, incomplete, incompatible, linked, or secret-containing results are refused. Preview validates the result and shows the skill and context without launching an assistant; use `--with` if no coding assistant was recorded. Launch requires an interactive terminal and has a four-hour limit. Ctrl+C uses the native assistant's cancellation behavior; exit the assistant to return to Analyzer. Analyzer propagates its exit status; preparation errors return 2.
 

@@ -88,6 +88,7 @@ from shared.artifact_names import (  # noqa: E402
 )
 
 from appsec_analyzer.assessment.console import (
+    ASSESS_PLANNED_PAUSE_EXIT,
     KEPT,
     RESUME,
     ConsoleLog,
@@ -97,6 +98,7 @@ from appsec_analyzer.assessment.console import (
     _elapsed,
     stop_message,
 )
+from appsec_analyzer.assessment.request import PAUSE_PHASES
 from appsec_analyzer.model_roles import (
     PROFILE_ROLE_ALIASES,
     SEMANTIC_ROLE_MODEL_KEYS,
@@ -1095,7 +1097,7 @@ def _assessment_session(
         from model.assessment_scanner_findings import use_scanner_cache
         from runtime.analyst_host import HostCancelled, HostTimeout
         from runtime.assessment_state import DERIVED_NAME
-        from runtime.multi_repo_discovery import BudgetExhausted
+        from runtime.multi_repo_discovery import BudgetExhausted, TimeBudgetExhausted
 
         # A later start reuses the scanner results of an identical source and plugin. Not inside the
         # analyzed checkout: a repository could plant results there.
@@ -1106,7 +1108,7 @@ def _assessment_session(
         except BudgetExhausted as exc:
             if diagnostics:
                 diagnostics.emit("attempt_interrupted", reason="budget_exhausted")
-            exc.report = state.budget_report(jobs)
+            exc.report = state.budget_report(jobs, time_limit=isinstance(exc, TimeBudgetExhausted))
             name_debug_file()
             raise
         except Exception as exc:
@@ -1680,9 +1682,7 @@ def _assessment_architecture(scope, jobs, *, progress, depth="standard", constra
     for index, repository in enumerate(scope.repositories):
         rid = repository.repository_id
         # The combined flow contract bounds the concatenation of every job's lists.
-        schema = analysis.job_share(
-            analysis.contract("multi-repo-architecture.schema.json"),
-            "fragments/data-flows-v2.schema.json",
+        schema = analysis.local_architecture_contract(
             jobs=len(scope.repositories) - index,
             used={key: len(flows[key]) for key in ("data_flows", "external_entities")},
         )
@@ -1695,53 +1695,76 @@ def _assessment_architecture(scope, jobs, *, progress, depth="standard", constra
         progress(f"Analyzing local architecture: {labels[rid]} ({index + 1}/{len(scope.repositories)})")
         model_leads[rid] = analysis.model_integration_leads(scope, local)
         client_entries = analysis.client_entry_evidence(scope, rid, local, inventories[rid]["serving_units"]["units"])
+        instructions = _assessment_role_instructions(
+            "architecture_analyst",
+            "Describe local and external flows and protected assets for this repository. Components are "
+            "already finalized and cannot be changed. Cross-repository connections have a separate review "
+            "and cannot be added here. Cite retrieved qualified sources for every claim. Use local "
+            "asset-<slug> and ext-<slug> identifiers; the controller namespaces them. Do not infer "
+            "authentication, encryption, deployment activation, trust or identity propagation from names. "
+            "For flow authentication, cite the executable route registration, middleware, or handler that "
+            "supports the claim. Check the numbered source line itself. Comments and blank lines are "
+            "not evidence for authentication. If the code does not establish authentication, omit the claim. "
+            "The reviewed connections are already modelled; do not repeat their calls as external services. "
+            "The deterministic_inventory lists routes, role units and embedded stores, outbound destinations "
+            "and workloads found by static scanning: account for each with a flow, an external entity or an "
+            "asset after reading its cited source, or leave it out when the source does not support it. "
+            "Describe human use of a client with an interaction flow from external, identifying the "
+            "legitimate role in from_entity and the client in to. The client's API requests are separate "
+            "flows from that client component. The controller can add a missing interaction when the "
+            "client entry is evidenced and there is exactly one regular legitimate role. "
+            "Its model_integrations name source lines that use a model SDK or provider client: when the cited "
+            "source calls a model, record the model provider as an external entity with service role "
+            "llm-inference and the call as a flow from that component, citing that call rather than an "
+            "import; a configurable endpoint is still that provider. "
+            "Component paths are relative to this repository. A component too large to list in full names "
+            "its remaining files only as counts per folder in folded_paths; each of them can still be read "
+            "by its exact path, such as a module that a read source imports.",
+        )
+        context = {
+            "repository_id": rid,
+            "label": labels[rid],
+            "source_scope_sha256": components["source_scope_sha256"],
+            "component_inventory_fingerprint": receipt["component_inventory_fingerprint"],
+            "components": local,
+            "interfaces": [i for d in discovery.observations if d["repository_id"] == rid for i in d["interfaces"]],
+            "reviewed_connections": [
+                {k: flow[k] for k in ("from", "to", "label", "protocol", "evidence")} for flow in reviewed
+            ],
+            "deterministic_inventory": {
+                **{key: inventories[rid][key] for key in ("route_projection", "role_units", "egress", "topology")},
+                "model_integrations": model_leads[rid],
+            },
+        }
+        # Every runtime file belongs to a component, so a large repository's path list alone can exceed
+        # the packet. Half the limit stays for source reads and corrections, as for boundary batches.
+        keep = {f for unit in inventories[rid]["serving_units"]["units"] for f in unit["entry_files"]}
+        keep.update(r.get("handler_file") for r in context["deterministic_inventory"]["route_projection"]["routes"])
+        context["components"] = analysis.architecture_components(
+            local,
+            rid,
+            lambda view: len(json.dumps({**context, "components": view}, ensure_ascii=False).encode()),
+            jobs.context_limit(instructions, schema) // 2,
+            keep=frozenset(keep),
+        )
         artifact = jobs.execute(
             role="architecture_analyst",
             selector="local-architecture:" + rid,
-            instructions=_assessment_role_instructions(
-                "architecture_analyst",
-                "Describe local and external flows and protected assets for this repository. Components are "
-                "already finalized and cannot be changed. Cross-repository connections have a separate review "
-                "and cannot be added here. Cite retrieved qualified sources for every claim. Use local "
-                "asset-<slug> and ext-<slug> identifiers; the controller namespaces them. Do not infer "
-                "authentication, encryption, deployment activation, trust or identity propagation from names. "
-                "For flow authentication, cite the executable route registration, middleware, or handler that "
-                "supports the claim. Check the numbered source line itself. Comments and blank lines are "
-                "not evidence for authentication. If the code does not establish authentication, omit the claim. "
-                "The reviewed connections are already modelled; do not repeat their calls as external services. "
-                "The deterministic_inventory lists routes, role units and embedded stores, outbound destinations "
-                "and workloads found by static scanning: account for each with a flow, an external entity or an "
-                "asset after reading its cited source, or leave it out when the source does not support it. "
-                "Describe human use of a client with an interaction flow from external, identifying the "
-                "legitimate role in from_entity and the client in to. The client's API requests are separate "
-                "flows from that client component. The controller can add a missing interaction when the "
-                "client entry is evidenced and there is exactly one regular legitimate role. "
-                "Its model_integrations name source lines that use a model SDK or provider client: when the cited "
-                "source calls a model, record the model provider as an external entity with service role "
-                "llm-inference and the call as a flow from that component, citing that call rather than an "
-                "import; a configurable endpoint is still that provider.",
-            ),
-            context={
-                "repository_id": rid,
-                "label": labels[rid],
-                "source_scope_sha256": components["source_scope_sha256"],
-                "component_inventory_fingerprint": receipt["component_inventory_fingerprint"],
-                "components": local,
-                "interfaces": [i for d in discovery.observations if d["repository_id"] == rid for i in d["interfaces"]],
-                "reviewed_connections": [
-                    {k: flow[k] for k in ("from", "to", "label", "protocol", "evidence")} for flow in reviewed
-                ],
-                "deterministic_inventory": {
-                    **{key: inventories[rid][key] for key in ("route_projection", "role_units", "egress", "topology")},
-                    "model_integrations": model_leads[rid],
-                },
-            },
+            instructions=instructions,
+            context=context,
             schema=schema,
             allowed_sources=analysis.source_selection(local),
             validate=lambda artifact, ranges: analysis.validate_local_architecture(
                 scope, rid, components, receipt, artifact, ranges, reviewed, client_entries
             ),
-            normalize=analysis.local_architecture_normalizer(local),
+            normalize=analysis.local_architecture_normalizer(
+                local,
+                {
+                    "repository_id": rid,
+                    "source_scope_sha256": components["source_scope_sha256"],
+                    "component_inventory_fingerprint": receipt["component_inventory_fingerprint"],
+                },
+            ),
             constrain_response=analysis.local_architecture_response_constraints(local) if constrain_output else None,
         )
         artifact = analysis.add_client_use(artifact, client_entries)
@@ -1913,7 +1936,11 @@ def _assessment_boundary_candidates(scope, jobs, architecture, source_context, d
         "assumption and cite retrieved qualified evidence. Return provisional candidate keys, never public "
         "boundary IDs. Account for EVERY supplied signal exactly once. Signals that describe the same "
         "crossing and enforcement point may reference one shared candidate; include all corresponding "
-        "covered_signal_ids and preserve their flow coverage. Keep distinct enforcement points separate.",
+        "covered_signal_ids and preserve their flow coverage. Keep distinct enforcement points separate. "
+        "A candidate's endpoints, flows and evidence must belong to the signals it covers: cite only files of "
+        "those signals' components, or cover the signal a cited file belongs to. A component too large to list "
+        "in full names its remaining files only as counts per repository and folder in folded_paths; each of "
+        "them can still be read by its exact path.",
     )
     candidate_schema = analysis.contract("fragments/trust-boundary-candidates-v2.schema.json")
     context_limit = jobs.context_limit(instructions, candidate_schema)
@@ -1937,7 +1964,17 @@ def _assessment_boundary_candidates(scope, jobs, architecture, source_context, d
         batch_id = _id("batch", *(row["id"] for row in projection["signals"]))
         allowed = crossing_sources(projection)
         cited = list(source_rows(projection))
-        view = {**projection, "components": analysis.model_components(projection["components"])}
+        # A batch of one crossing is kept even when its components list more files than the packet holds,
+        # such as an application that owns a whole source tree: their largest folders become counts, within
+        # the half of the host's capacity a batch may fill.
+        view = {
+            **projection,
+            "components": analysis.bounded_components(
+                projection["components"],
+                lambda rows: len(json.dumps({**projection, "components": rows}, ensure_ascii=False).encode()),
+                context_limit // 2,
+            ),
+        }
         progress(f"Reviewing trust crossing batch: {len(projection['signals'])} signals ({position}/{len(batches)})")
         signal_scopes = {
             row["id"]: project_assessment_signal(assessment, row["id"], architecture["data_flows"]["data_flows"])
@@ -1946,24 +1983,50 @@ def _assessment_boundary_candidates(scope, jobs, architecture, source_context, d
 
         def validate(artifact, served):
             analysis.validate_boundary_candidates(scope, projection, artifact, served, allowed)
+            # Every violation of every candidate, each with the scope it leaves: a
+            # correction that names only the first leaves the model guessing at the rest.
+            errors, reads = [], []
             for candidate in artifact["candidates"]:
+                key = candidate["candidate_key"]
+                signals = ", ".join(candidate["covered_signal_ids"])
                 sources, flow_ids = set(), set()
                 for signal_id in candidate["covered_signal_ids"]:
                     selected = signal_scopes[signal_id]
                     endpoints = {row["id"] for row in selected["components"]} | {"external"}
                     if not {candidate["from"], candidate["to"]} <= endpoints:
-                        raise Rejection(
-                            "Boundary candidate endpoints do not belong to each covered crossing",
-                            [f"{candidate['candidate_key']}: use endpoints from {signal_id}"],
+                        errors.append(
+                            f"{key}: from and to must be endpoints of {signal_id}: " + ", ".join(sorted(endpoints))
                         )
                     sources.update(crossing_sources(selected))
                     flow_ids.update(row["id"] for row in selected["data_flows"])
-                if not set(candidate["covered_flow_ids"]) <= flow_ids:
-                    raise Rejection(
-                        "Boundary candidate flows do not belong to its covered crossings",
-                        [f"{candidate['candidate_key']}: cover only flows of its declared signals"],
+                foreign = sorted(set(candidate["covered_flow_ids"]) - flow_ids)
+                if foreign:
+                    errors.append(
+                        f"{key}: flows {', '.join(foreign)} do not belong to its covered signals ({signals}); "
+                        "cover only their flows or add the signal that carries them"
                     )
-                analysis.validate_retrieved_sources(scope, candidate, served, sources)
+                try:
+                    analysis.validate_retrieved_sources(
+                        scope,
+                        candidate,
+                        served,
+                        sources,
+                        outside=(
+                            f"is outside the sources of the signals {key} covers ({signals}); cite a file of those "
+                            "signals, cover the signal this file belongs to, or mark the crossing unresolved"
+                        ),
+                    )
+                except Rejection as rejected:
+                    errors += [f"{key}: {error}" for error in rejected.errors]
+                    reads += rejected.reads
+            if errors:
+                unique = list(dict.fromkeys(errors))
+                shown = unique[:12] + ([f"{len(unique) - 12} more scope violations"] if len(unique) > 12 else [])
+                raise Rejection(
+                    "Boundary candidates leave the scope of the signals they cover",
+                    shown,
+                    reads=list(dict.fromkeys(reads)),
+                )
 
         exchange = jobs.exchange(
             role="trust_boundary_analyst",
@@ -1971,6 +2034,7 @@ def _assessment_boundary_candidates(scope, jobs, architecture, source_context, d
             instructions=instructions,
             context=view,
             schema=schemas[position - 1],
+            normalize=analysis.boundary_identity_normalizer(projection),
             allowed_sources=allowed,
             preload=analysis.evidence_preload(
                 scope,
@@ -2039,13 +2103,42 @@ def _assessment_controls(scope, jobs, architecture, *, progress, platform=None):
         context = {
             "source_scope_sha256": scope.inventory()["scope_sha256"],
             "component_inventory_fingerprint": fingerprint,
-            "component": analysis.model_components([component])[0],
+            "component": None,
             "flows": [f for f in architecture["data_flows"]["data_flows"] if component["id"] in (f["from"], f["to"])],
             "spring_routes": spring_routes,
-            "supporting_components": analysis.model_components(supporting),
+            "supporting_components": None,
         }
         if platform is not None:
             context["platform_settings"] = platform
+        instructions = _assessment_role_instructions(
+            "control_analyst",
+            "Assess existing security controls for the selected component. Cite retrieved implementation "
+            "with repository_id, relative file, positive line and exact source hash. Dependency names alone "
+            "do not establish enforcement. An empty result means no source-backed control observation, "
+            "not that the system has no controls. Do not manufacture a control absence from unread files. "
+            "The controller supplies the component's cited source in source_slices; request any further "
+            "source in one read action. Spring route signals identify exact shared enforcement sources; "
+            "inspect those sources and keep separate authentication mechanisms and credential stores. "
+            "A control must include the selected component; include supporting component IDs when its "
+            "enforcement evidence belongs there. Every evidence file of a control must belong to one of its "
+            "component_ids. A route signal does not establish implementation quality. A component too large "
+            "to list in full names its remaining files only as counts per repository and folder in "
+            "folded_paths; each of them can still be read by its exact path."
+            + (" " + _PLATFORM_RULE if platform is not None else ""),
+        )
+        schema = analysis.controls_contract()
+        context_limit = jobs.context_limit(instructions, schema)
+
+        def shown(rows):
+            return {**context, "component": rows[0], "supporting_components": rows[1:]}
+
+        # An application that owns a whole source tree would list more files than the packet holds: its
+        # largest folders become counts, within the half of the host's capacity that leaves room for reads.
+        context = shown(
+            analysis.bounded_components(
+                scoped, lambda rows: len(json.dumps(shown(rows), ensure_ascii=False).encode()), context_limit // 2
+            )
+        )
         allowed = analysis.source_selection(scoped)
         cited = [
             *spring_evidence,
@@ -2055,25 +2148,17 @@ def _assessment_controls(scope, jobs, architecture, *, progress, platform=None):
         artifact = jobs.execute(
             role="control_analyst",
             selector="controls:" + component["id"],
-            instructions=_assessment_role_instructions(
-                "control_analyst",
-                "Assess existing security controls for the selected component. Cite retrieved implementation "
-                "with repository_id, relative file, positive line and exact source hash. Dependency names alone "
-                "do not establish enforcement. An empty result means no source-backed control observation, "
-                "not that the system has no controls. Do not manufacture a control absence from unread files. "
-                "The controller supplies the component's cited source in source_slices; request any further "
-                "source in one read action. Spring route signals identify exact shared enforcement sources; "
-                "inspect those sources and keep separate authentication mechanisms and credential stores. "
-                "A control must include the selected component; include supporting component IDs when its "
-                "enforcement evidence belongs there. A route signal does not establish implementation quality."
-                + (" " + _PLATFORM_RULE if platform is not None else ""),
-            ),
+            instructions=instructions,
             context=context,
-            schema=analysis.controls_contract(),
+            schema=schema,
             normalize=analysis.controls_normalizer(scope, context),
             allowed_sources=allowed,
             preload=analysis.evidence_preload(
-                scope, cited, allowed, room=preload_room(context), max_windows=MAX_PRELOAD_WINDOWS
+                scope,
+                cited,
+                allowed,
+                room=preload_room(context, max_context_bytes=context_limit),
+                max_windows=MAX_PRELOAD_WINDOWS,
             ),
             validate=lambda artifact, ranges: analysis.validate_controls(scope, scoped, fingerprint, artifact, ranges),
         )
@@ -3059,18 +3144,68 @@ def _assessment_evidence_review(
             "enforcement, runtime configuration or use remains ambiguous; an evidenced effective control "
             "refutes the claimed path only. A secret literal alone does not prove its validity or access "
             "to a live service. Do not execute code or exploits to establish any condition. "
+            "Record exploit_conditions also for every other finding without mechanism_trace, with each part "
+            "the source does not establish marked shown false and the gap as its reason. "
         )
         if depth == "thorough"
         else ""
     )
+    # The exploitation path below thorough: recorded for readers after the verdict, never a condition of it.
+    # It follows the verdict rules, and the decision lists it last, so describing it cannot reopen a verdict.
+    path_instructions = (
+        ""
+        if depth == "thorough"
+        else (
+            "\n\nAfter each verdict: decide every verdict, its reason and its evidence first, by the rules "
+            "above alone, exactly as if no exploitation path were asked. Only then, for every finding without "
+            "mechanism_trace, return exploit_conditions with the path the served source shows: access (which "
+            "attacker reaches it, through which entry point, with which prerequisites), effect (the concrete "
+            "unauthorized disclosure, change or disruption) and controls (the enforcement that should stop it "
+            "and why it does not). Each part has a reason and evidence_indices into this decision's evidence. "
+            "A part the source does not establish has shown false, the gap as its reason and no indices. "
+            "A part not shown records a gap for readers; it is no reason to change the verdict, and the path "
+            "never decides it."
+        )
+    )
+    instructions = _assessment_role_instructions(
+        "evidence_verifier",
+        "Independently read and decide every supplied finding. Cite retrieved qualified evidence "
+        "for each decision. Verify the actual implementation and claimed exploit conditions, not "
+        "only whether the line exists. A verified decision must cite the original anchor. "
+        + extended_instructions
+        + "Cross-repo "
+        "claims require both endpoints and demonstrated payload or identity continuity. Matching "
+        "names alone prove neither. Use ambiguous when the insecure practice is observed but the "
+        "claimed exploit is unproven; use refuted when source contradicts the finding. Decisions "
+        "cannot change source authority, architecture, finding identity, ratings or remediation. "
+        "The controller supplies source around the anchors and bounded supporting guards, inputs and "
+        "helpers in source_slices. A supplied slice proves only what its code shows; check the complete "
+        "mechanism and request any missing enforcement or caller source in one read action before "
+        "deciding that the evidence is ambiguous. A component too large to list in full names its remaining "
+        "files only as counts per repository and folder in folded_paths; each of them can still be read by "
+        "its exact path." + path_instructions,
+    )
+    context_limit = jobs.context_limit(instructions, schema)
     review_context = {
         **identity,
         "assessment_depth": depth,
-        "component": analysis.model_components([component])[0],
+        "component": None,
         "findings": findings,
         "incident_flows": incident,
         **({"declared_context": context["declared_context"]} if "declared_context" in context else {}),
     }
+
+    def shown(rows):
+        return {**review_context, "component": rows[0]}
+
+    # As for controls, a component that owns a whole source tree lists its largest folders as counts.
+    review_context = shown(
+        analysis.bounded_components(
+            [component],
+            lambda rows: len(json.dumps(shown(rows), ensure_ascii=False).encode()),
+            context_limit // 2,
+        )
+    )
     # Preserve the original anchors first, then add the mechanism's input,
     # controls, route guards and direct helpers within a fixed supplement.
     # The review stays independent: these are source reads, not verdicts.
@@ -3080,33 +3215,24 @@ def _assessment_evidence_review(
         scope,
         [finding["evidence"] for finding in findings],
         review_sources,
-        room=preload_room(review_context),
+        room=preload_room(review_context, max_context_bytes=context_limit),
         max_windows=MAX_PRELOAD_WINDOWS,
     )
     support = analysis.review_targets(findings, targets)
     support.extend({"evidence": row} for row in source_rows(findings))
     preload = analysis.supporting_preload(
-        scope, support, preload, review_sources, context=review_context, component_sources=component_sources
+        scope,
+        support,
+        preload,
+        review_sources,
+        context=review_context,
+        component_sources=component_sources,
+        max_context_bytes=context_limit,
     )
     return jobs.execute(
         role="evidence_verifier",
         selector=selector,
-        instructions=_assessment_role_instructions(
-            "evidence_verifier",
-            "Independently read and decide every supplied finding. Cite retrieved qualified evidence "
-            "for each decision. Verify the actual implementation and claimed exploit conditions, not "
-            "only whether the line exists. A verified decision must cite the original anchor. "
-            + extended_instructions
-            + "Cross-repo "
-            "claims require both endpoints and demonstrated payload or identity continuity. Matching "
-            "names alone prove neither. Use ambiguous when the insecure practice is observed but the "
-            "claimed exploit is unproven; use refuted when source contradicts the finding. Decisions "
-            "cannot change source authority, architecture, finding identity, ratings or remediation. "
-            "The controller supplies source around the anchors and bounded supporting guards, inputs and "
-            "helpers in source_slices. A supplied slice proves only what its code shows; check the complete "
-            "mechanism and request any missing enforcement or caller source in one read action before "
-            "deciding that the evidence is ambiguous.",
-        ),
+        instructions=instructions,
         context=review_context,
         schema=schema,
         normalize=analysis.identity_normalizer(identity),
@@ -3327,13 +3453,12 @@ def _assessment_argument_parser() -> argparse.ArgumentParser:
         metavar="A,B",
         help="Set by the scan profile; not a public option.",
     )
-    # appsec-analyzer runs one phase per invocation and continues with --resume.
+    # REQ-016: stop before the phase that follows PHASE; --resume continues the run.
     parser.add_argument(
         "--pause-after",
-        type=int,
-        choices=range(1, len(_AssessmentConsole.WEIGHTS)),
+        choices=PAUSE_PHASES,
         metavar="PHASE",
-        help="Stop before the phase after PHASE (1-based); --resume continues the run.",
+        help="Stop before the phase after PHASE; --resume continues the run.",
     )
     parser.add_argument("--model")
     parser.add_argument("--project", help="Name of the combined system in the report.")
@@ -3446,7 +3571,11 @@ def _assessment_preflight(roots: list[str]) -> None:
     from runtime.source_preflight import SourcePreflightError, check_repositories
 
     try:
-        check_repositories(roots, runner=_script_failure)
+        check_repositories(
+            roots,
+            trust_option=True,
+            runner=lambda name, args: _run_step([sys.executable, str(SCRIPT_DIR / name), *args]),
+        )
     except SourcePreflightError as exc:
         raise CallError(str(exc)) from exc
 
@@ -3612,20 +3741,27 @@ def _budget_skip_info(gaps: list[dict], components: list[dict], budget, *, show_
     )
 
 
-def _pausing_progress(progress, after: int, plan: list[str], console):
-    """Stop the run at the first step of a phase after phase ``after`` of ``plan``.
+def _pausing_progress(progress, after: str, plan: list[str], console):
+    """Stop the run at the first step of a phase that follows phase ``after`` (a name of ``PAUSE_PHASES``).
+
+    The pause reports the last phase of ``plan`` it completed, which is ``after``
+    unless this run skips that phase.
 
     Every phase begins with a step on the controller's own thread, so the
     pause never lands inside a running model job.
     """
     from runtime.assessment_state import AssessmentPaused
 
+    order = list(_AssessmentConsole.WEIGHTS)
+    boundary = next(index for index, name in enumerate(order) if name.lower().replace(" ", "-") == after)
+    done = [name for name in plan if order.index(name) <= boundary]
+
     def step(text: str) -> None:
         phase = next((name for prefix, name in _AssessmentConsole.PHASES if text.startswith(prefix)), None)
-        if phase in plan and plan.index(phase) >= after:
+        if phase in plan and order.index(phase) > boundary:
             if console:
                 console.close()
-            raise AssessmentPaused(after, len(plan), plan[after - 1])
+            raise AssessmentPaused(len(done), len(plan), done[-1])
         progress(text)
 
     return step
@@ -5534,12 +5670,16 @@ def assess_repositories(
                     captured = assessment_context.capture(scope, cfg, state.directory / "context")
                 except assessment_context.ContextError as exc:
                     raise CallError(f"declared context cannot be delivered: {exc}") from exc
+                from runtime.remote_repositories import TOKEN_NAME_ENV
+
                 from appsec_analyzer.platform_settings.phase import run_phase
 
                 platform_settings = run_phase(
                     getattr(ns, "repo_sources", ()) or ns.repo,
                     state.directory,
                     token_env=getattr(ns, "platform_token_env", None),
+                    # The Git token the user named; an ambient one is never sent to the platform API.
+                    git_token_env=os.environ.get(TOKEN_NAME_ENV) or None,
                     # After a plugin change the checks run again with today's code.
                     resume=state.resume and not state.runtime_changed,
                     # A start check, so the console continues the Preflight block with it.
@@ -5548,7 +5688,15 @@ def assess_repositories(
                     else (lambda symbol, text: say(f"Platform settings: {text}")),
                 )
                 https_check = None
-                if getattr(ns, "base_url", None):
+                if not getattr(ns, "base_url", None):
+                    from appsec_analyzer.https_check.phase import NOT_REQUESTED
+
+                    # Only a hint: the check stays opt-in and nothing is sent.
+                    if console:
+                        console.preflight([("·", "HTTPS check", NOT_REQUESTED)])
+                    else:
+                        say(f"HTTPS check: {NOT_REQUESTED}")
+                else:
                     from appsec_analyzer.https_check.phase import run_phase as run_https_check
 
                     https_check = run_https_check(
@@ -6607,7 +6755,7 @@ def _assess_main(argv: list[str], *, api_profile=None, run_profile=None) -> int:
     from runtime.analyst_host import HostCancelled, HostTimeout, TransportError
     from runtime.assessment_host import ExchangeError
     from runtime.assessment_state import AssessmentPaused
-    from runtime.multi_repo_discovery import NETWORK_FAILURES, SHARED_FAILURES, BudgetExhausted
+    from runtime.multi_repo_discovery import NETWORK_FAILURES, SHARED_FAILURES, BudgetExhausted, TimeBudgetExhausted
 
     before = _draft_stamp(argv)
     started = time.monotonic()
@@ -6626,20 +6774,38 @@ def _assess_main(argv: list[str], *, api_profile=None, run_profile=None) -> int:
         _stop("⏸ Assessment interrupted", *_resume_rows(capacity=_AssessmentProgress.recent_rate_limit()))
         return 130
     except AssessmentPaused as exc:
+        used = _AssessmentProgress.cost_row()
         _stop(
-            f"⏸ Assessment paused after phase {exc.number}/{exc.total} {exc.phase}", *_resume_rows(), stream=sys.stdout
-        )
-        return ASSESS_PAUSED_EXIT
-    except BudgetExhausted as exc:
-        rows = [
-            ("Reason", _cap_reason(str(exc))),
+            f"⏸ Assessment paused as requested after phase {exc.number}/{exc.total} {exc.phase}",
+            ("Report", "none yet; the later phases did not run"),
             KEPT,
-            (
-                "Continue",
-                "raise the limit and run the same command again without --resume; "
-                "the reused steps count toward the new limit",
-            ),
-        ]
+            *([used] if used else []),
+            ("Continue", "run the same command again with --resume and without --pause-after, or with a later phase"),
+            stream=sys.stdout,
+        )
+        return ASSESS_PLANNED_PAUSE_EXIT
+    except BudgetExhausted as exc:
+        # The operator needs to know which limit ended the run and how to go on, not the job that hit it.
+        if isinstance(exc, TimeBudgetExhausted):
+            rows = [
+                ("Reason", "the run's time limit was reached"),
+                KEPT,
+                (
+                    "Continue",
+                    "run the same command again without --resume; it gets a new time limit "
+                    "(--max-duration) and reuses the finished steps, whose cost counts toward the budget",
+                ),
+            ]
+        else:
+            rows = [
+                ("Reason", _cap_reason(str(exc))),
+                KEPT,
+                (
+                    "Continue",
+                    "raise the budget limit and run the same command again without --resume; "
+                    "the reused steps count toward the new limit",
+                ),
+            ]
         if getattr(exc, "report", None):
             rows.append(("Report", str(exc.report)))
         _stop("⏸ Assessment paused", *rows)

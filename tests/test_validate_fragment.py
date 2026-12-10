@@ -351,7 +351,7 @@ def test_data_flow_repo_gate_rejects_missing_file_and_line(tmp_path: Path):
     result = _run(["data-flows", str(frag), "--repo-root", str(repo)])
 
     assert result.returncode == 1
-    assert "missing or unsafe file" in result.stderr
+    assert "a file that does not exist in this repository: 'routes/invented.ts'" in result.stderr
     assert "line 2 exceeds" in result.stderr
 
 
@@ -1404,6 +1404,20 @@ def test_published_links_other_namespaces_and_deterministic_fragments_are_untouc
     _fragment(tmp_path, "attack-walkthroughs.md", "- [F-099](#f-099) — owned by the generator.\n")
     assert vf.unpublished_finding_ref_errors(tmp_path, tmp_path / ".fragments") == ([], [])
     assert path.read_text(encoding="utf-8") == body
+
+
+def test_citations_of_findings_without_a_card_are_unpublished(tmp_path: Path):
+    """A duplicate or placeholder is in threats[] but has no §8 card; citing it left a dead link."""
+    threats = [
+        _finding(1, "High"),
+        _finding(14, "High", scenario="Duplicate of T-001 — same root finding"),
+        _finding(20, "Medium", source="coverage-gap"),
+    ]
+    (tmp_path / "threat-model.yaml").write_text(yaml.safe_dump({"threats": threats}), encoding="utf-8")
+    _fragment(tmp_path, "security-architecture.md", "The chat route trusts a token (F-001, F-014, T-020).\n")
+    failed, _removed = vf.unpublished_finding_ref_errors(tmp_path, tmp_path / ".fragments")
+    assert [f["file"] for f in failed] == ["security-architecture.md"]
+    assert "F-014" in failed[0]["error"] and "F-020" in failed[0]["error"] and "F-001" not in failed[0]["error"]
 
 
 def test_unpublished_refs_without_readable_model_judge_nothing(tmp_path: Path):

@@ -108,27 +108,6 @@ def test_review_refuses_before_writing(output, tmp_path, command, target):
     assert not (tmp_path / "written.md").exists() and not (tmp_path / "triage.yaml").exists()
 
 
-@pytest.mark.parametrize(
-    "command, code", [("check-changes", 3), ("dirty-set", 4), ("update", 1), ("check-fingerprint", 2)]
-)
-def test_change_detection_refuses_the_model(output, tmp_path, command, code):
-    args = [command, "--output-dir", output]
-    args += ["--no-stdin", "--files", "app.py"] if command == "dirty-set" else ["--repo-root", tmp_path]
-    before = tree(output)
-    result = run("baseline/baseline_state.py", *args)
-    assert result.returncode == code
-    assert json.loads(result.stdout)["status"] == "unsupported" and REFUSAL in result.stderr
-    assert tree(output) == before
-
-
-def test_health_and_status_report_the_refusal_as_their_freshness(output, tmp_path):
-    health = run("model/threat_model_health.py", "--repo-root", tmp_path, "--output-dir", output, "--json")
-    freshness = json.loads(health.stdout)["freshness"]
-    assert freshness["verdict"] == "UNKNOWN" and REFUSAL in freshness["reason"]
-    status = run("runtime/appsec_status.py", "--repo", tmp_path, "--output", output)
-    assert status.returncode == 0 and re.search(r"Decision\s+This threat model " + REFUSAL, status.stdout)
-
-
 def test_combined_resolution_still_replaces_its_own_prior_model(output, model):
     views = tuple(
         RepositoryView(row["repository_id"], output.parent / row["label"], "a" * 40, "b" * 64, {"app.py": b"x\n"})

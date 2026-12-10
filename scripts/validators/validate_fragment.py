@@ -33,6 +33,7 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,7 @@ import renderers._severity_rollup as _severity_rollup
 import shared._ms_component_refs as _ms_component_refs
 import yaml
 from shared._atomic_io import atomic_write_json, atomic_write_text
+from shared._repo_glob import is_pattern, owns, stdlib_pattern
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS_DIR = PLUGIN_ROOT / "schemas" / "fragments"
@@ -148,7 +150,7 @@ def _repository_pattern_matches(repo_root: Path, pattern: str) -> bool:
     root = repo_root.resolve()
     for candidate_pattern in patterns:
         try:
-            matches = root.glob(candidate_pattern)
+            matches = root.glob(stdlib_pattern(candidate_pattern))
             for index, candidate in enumerate(matches):
                 if index >= 10_000:
                     break
@@ -166,20 +168,38 @@ def _repository_pattern_matches(repo_root: Path, pattern: str) -> bool:
     return False
 
 
-def _regular_repository_file(repo_root: Path, relative: str) -> Path | None:
+def _regular_repository_file(repo_root: Path, relative: object) -> tuple[Path | None, str]:
+    """Resolve one cited file inside the repository, or say why it cannot be cited.
+
+    The path is literal: brackets, braces and `!` belong to file names such as
+    Nuxt `pages/[id].vue` or Next.js `app/[[lang]]/page.tsx`. Only `*` and `?`
+    (see `shared._repo_glob`) mark a pattern, which names no single file.
+    Returns ``(path, "")`` for a contained regular file, else ``(None, reason)``.
+    """
+    if not isinstance(relative, str):
+        return None, "no file path"
     canonical = _safe_repository_relative(relative)
-    if canonical is None or any(char in canonical for char in "*?[]{}!"):
-        return None
+    if canonical is None:
+        return None, "a path that is not repository-relative (absolute, with .. or ./, a backslash or a URL)"
+    if is_pattern(canonical):
+        return None, "a pattern with * or ? instead of one file"
     root = repo_root.resolve()
     try:
         candidate = (root / canonical).resolve()
-        candidate.relative_to(root)
-    except (OSError, RuntimeError, ValueError):
-        return None
+    except (OSError, RuntimeError):
+        return None, "a path that cannot be resolved"
     try:
-        return candidate if candidate.is_file() else None
+        candidate.relative_to(root)
+    except ValueError:
+        return None, "a path that leads outside the repository through a link"
+    try:
+        if candidate.is_file():
+            return candidate, ""
+        if candidate.is_dir():
+            return None, "a folder instead of a file"
     except OSError:
-        return None
+        return None, "a path that cannot be resolved"
+    return None, "a file that does not exist in this repository"
 
 
 # A leading `*` is a block-comment line only as `* text`, a lone `*` or a closing `*/`:
@@ -213,8 +233,14 @@ def repository_evidence_errors(
     require_code: bool = False,
     allow_imports: bool = True,
     anchors: list | None = None,
+    elsewhere: Callable[[str], str | None] | None = None,
 ) -> list[str]:
     """Validate contained regular-file evidence and optional one-based lines.
+
+    Each rejected file names its reason, so a correction can tell an invented
+    file from an unsafe path. `elsewhere`, given a path this repository does not
+    hold, returns the ID of another repository of the run that holds it, so a
+    row with the wrong ``repository_id`` is told which one to use.
 
     `require_code` rejects a cited blank or comment line, and with
     `allow_imports=False` an import line: claims of an implemented function
@@ -230,9 +256,16 @@ def repository_evidence_errors(
             errors.append(f"{label}[{index}] is not an evidence object")
             continue
         relative = row.get("file")
-        candidate = _regular_repository_file(repo_root, relative) if isinstance(relative, str) else None
+        candidate, reason = _regular_repository_file(repo_root, relative)
         if candidate is None:
-            errors.append(f"{label}[{index}] names a missing or unsafe file: {relative!r}")
+            owner = elsewhere(relative) if elsewhere and isinstance(relative, str) else None
+            if owner:
+                errors.append(
+                    f"{label}[{index}] names a file of repository {owner!r}, not of this one: {relative!r}; "
+                    f"set its repository_id to {owner!r}"
+                )
+            else:
+                errors.append(f"{label}[{index}] names {reason}: {relative!r}")
             continue
         line = row.get("line")
         if line is None:
@@ -382,13 +415,8 @@ def repository_path_errors(fragment_type: str, data: Any, repo_root: Path, *, an
 
 def _component_claims(component: dict, file: str) -> bool:
     """True when a component's paths cover the file; a component without paths claims everything."""
-    from model.reclassify_components import _glob_to_regex
-
     patterns = [p.strip() for p in component.get("paths") or [] if isinstance(p, str) and p.strip()]
-    return not patterns or any(
-        _glob_to_regex(p).fullmatch(file) or (not re.search(r"[*?\[]", p) and file.startswith(p.rstrip("/") + "/"))
-        for p in patterns
-    )
+    return not patterns or any(owns(p, file) for p in patterns)
 
 
 def interaction_evidence_errors(flows: Any, components: Any) -> list[str]:

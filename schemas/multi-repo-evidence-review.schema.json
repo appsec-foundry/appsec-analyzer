@@ -52,7 +52,7 @@
             "maxLength": 500
           },
           "exploit_conditions": {
-            "description": "Independent explanation of exploitation without an input-to-sink trace. Required by the controller at thorough depth when verifying a confirmed-exploitable finding without mechanism_trace. Indices refer to this decision's evidence array, starting at zero.",
+            "description": "The exploitation path the review could establish in served source: access by the relevant attacker, the concrete unauthorized effect, and the relevant controls and why they do not prevent it. A part the source does not establish has shown false, its reason names the gap, and it needs no evidence. Required by the controller at thorough depth when verifying a confirmed-exploitable finding without mechanism_trace; otherwise optional and never decides the verdict. Indices refer to this decision's evidence array, starting at zero.",
             "type": ["object", "null"],
             "additionalProperties": false,
             "required": ["access", "effect", "controls"],
@@ -80,6 +80,10 @@
       "additionalProperties": false,
       "required": ["reason", "evidence_indices"],
       "properties": {
+        "shown": {
+          "type": "boolean",
+          "description": "False when served source does not establish this part; absent means true."
+        },
         "reason": {
           "type": "string",
           "minLength": 20,
@@ -88,7 +92,7 @@
         },
         "evidence_indices": {
           "type": "array",
-          "minItems": 1,
+          "minItems": 0,
           "maxItems": 8,
           "uniqueItems": true,
           "items": {"type": "integer", "minimum": 0, "maximum": 7}

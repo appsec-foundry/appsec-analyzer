@@ -14,7 +14,7 @@ from pathlib import Path
 
 from appsec_analyzer.platform_settings.checks import CATALOG, MISSING_PERMISSION, NOT_CHECKABLE, NOT_SET, SET
 from appsec_analyzer.platform_settings.service import PlatformSettingsError, check_platform_settings
-from appsec_analyzer.platform_settings.source import SourceError, parse_repository
+from appsec_analyzer.platform_settings.source import SourceError, parse_repository, platform_hosts
 from appsec_analyzer.terminal import field
 
 ARTIFACT = "platform-settings.json"
@@ -27,6 +27,46 @@ UNSUPPORTED = (
 FAILED = "the platform check could not finish"
 # The start-check line of a skipped repository; the stored reason keeps the full text.
 _SKIPPED = {"local_repository": "local checkout", "unsupported_platform": UNSUPPORTED}
+# The start-check text of a denied read, by whether the user gave a platform token.
+DENIED_ANONYMOUS = (
+    "not readable without a token, treated as unknown; Git token not used, retry with --platform-token-env NAME"
+)
+DENIED_TOKEN = "not readable with your token, treated as unknown"
+ANONYMOUS = "anonymously (public data only)"
+
+
+def _failure(exc: PlatformSettingsError, token: str | None) -> str:
+    """Why the check failed and what helps, for the start check only; the stored row keeps a fixed reason."""
+    if exc.denied:
+        return DENIED_TOKEN if token else DENIED_ANONYMOUS
+    return f"could not be checked: {field(str(exc))}; treated as unknown"
+
+
+def _platform_token(
+    sources: Sequence[str], token_env: str | None, git_token_env: str | None
+) -> tuple[str | None, str, str | None]:
+    """The token for the platform requests, how the start check describes it, and a note on an unused Git token."""
+    if token_env:
+        token = os.environ.get(token_env, "").strip()
+        if token:
+            return token, "with your read-only token", None
+    elif git_token_env and (token := os.environ.get(git_token_env, "").strip()):
+        if len(platform_hosts(sources)) <= 1:
+            return token, f"with the Git token you named ({field(git_token_env)})", None
+        # One token goes to one host; the Git token stays with Git for a run on several hosts.
+        return None, ANONYMOUS, f"Git token {field(git_token_env)} not used here: the repositories are on several hosts"
+    return None, ANONYMOUS, None
+
+
+def _anonymous(document: dict) -> bool:
+    """Whether a saved result was checked, or failed, without a token."""
+    for row in document["repositories"]:
+        if not isinstance(row, dict):
+            continue
+        result = row.get("result") if row.get("status") == "checked" else row
+        if isinstance(result, dict) and result.get("access") == "anonymous":
+            return True
+    return False
 
 
 def _display(source: str) -> str:
@@ -89,16 +129,24 @@ def run_phase(
     token_env: str | None,
     resume: bool,
     say: Callable[[str, str], None],
+    git_token_env: str | None = None,
 ) -> dict:
     """Check each selected URL once and keep the result for a resumed run.
 
+    ``token_env`` names the platform token. Without it, the Git token the user named with
+    ``git_token_env`` applies when all selected URLs are on one host; an ambient Git token never does.
     ``say(symbol, text)`` reports each step as a start check of the run.
     """
     target = directory / ARTIFACT
+    token, access, unused = _platform_token(sources, token_env, git_token_env)
     if resume and (document := _reusable(target, sources)) is not None:
-        say("·", "reusing the result of the interrupted run")
+        note = "reusing the result of the interrupted run"
+        if token and _anonymous(document):
+            note += "; it was checked without a token, so the token you gave now applies only to a new run"
+        say("·", note)
         return document
-    token = os.environ.get(token_env, "").strip() if token_env else None
+    if unused:
+        say("·", unused)
     rows = []
     for source in sources:
         label = _display(source)
@@ -111,13 +159,20 @@ def run_phase(
             say("·", f"platform settings check skipped for {_short(source)} ({_SKIPPED[code]})")
             rows.append({"source": label, "status": "skipped", "reason": reason, "code": code})
             continue
-        access = "with your read-only token" if token else "anonymously (public data only)"
         say("·", f"sending read requests to {repo.host} {access}; no source code")
         try:
             result = check_platform_settings(source, token)
-        except PlatformSettingsError:
-            say("⚠", f"{field(repo.path)} could not be checked; treated as unknown")
-            rows.append({"source": label, "status": "failed", "reason": FAILED, "code": "check_failed"})
+        except PlatformSettingsError as exc:
+            say("⚠", f"{field(repo.path)} {_failure(exc, token)}")
+            rows.append(
+                {
+                    "source": label,
+                    "status": "failed",
+                    "reason": FAILED,
+                    "code": "check_failed",
+                    "access": "token" if token else "anonymous",
+                }
+            )
             continue
         say(*_checked(field(repo.path), result))
         rows.append({"source": label, "status": "checked", "result": result})

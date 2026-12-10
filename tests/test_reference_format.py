@@ -400,7 +400,7 @@ def test_codify_prose_pass_idempotent():
 # ---------------------------------------------------------------------------
 
 
-def test_top_threats_finding_cell_includes_component_name(tmp_path, monkeypatch):
+def test_top_threats_finding_cell_links_findings_without_component_group(tmp_path, monkeypatch):
     out = tmp_path / "out"
     (out / ".fragments").mkdir(parents=True)
     ctx = compose.RenderContext(
@@ -435,8 +435,8 @@ def test_top_threats_finding_cell_includes_component_name(tmp_path, monkeypatch)
     rows = compose._compute_top_threats_rows(ctx)
     assert rows, "expected a Top Threats row"
     cell = rows[0]["findings_cell"]
-    assert "[C-08](#c-08)" in cell, cell
-    assert "Authentication & Session" in cell, cell  # NAME present, not a bare ID
+    assert 'href="#f-006"' in cell, cell
+    assert "C-08" not in cell, cell  # the table no longer groups findings by component
 
 
 # ---------------------------------------------------------------------------

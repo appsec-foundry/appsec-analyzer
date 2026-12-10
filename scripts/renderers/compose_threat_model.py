@@ -12681,6 +12681,13 @@ def _linkify_bare_finding_refs(ctx: RenderContext, md: str) -> str:
     links and code are never touched. Runs once, globally, after the
     per-section label enrichment."""
     threats = (ctx.yaml_data or {}).get("threats") or []
+    # Only a finding with a §8 card has an anchor; a duplicate's ids lead to its original.
+    carded = {
+        f"F-{m.group(1)}"
+        for t in _severity_rollup.register_threats(ctx.yaml_data or {})
+        if (m := re.match(r"^[TF]-(\d+)$", (t.get("id") or t.get("t_id") or "").strip().upper()))
+    }
+    redirects = _severity_rollup.uncarded_redirects(ctx.yaml_data or {})
     f_exists: set[str] = set()
     local_to_f: dict[str, str] = {}
     for t in threats:
@@ -12689,6 +12696,9 @@ def _linkify_bare_finding_refs(ctx: RenderContext, md: str) -> str:
         if not m:
             continue
         fid = f"F-{m.group(1)}"
+        fid = fid if fid in carded else redirects.get(fid, "")
+        if not fid:
+            continue
         f_exists.add(fid)
         lv = (t.get("local_id") or "").strip().lower()
         if lv:
@@ -12737,6 +12747,59 @@ def _linkify_bare_finding_refs(ctx: RenderContext, md: str) -> str:
             lines[i] = _process_line(line)
         out_chunks.append("\n".join(lines))
     return "".join(out_chunks)
+
+
+# Register IDs: findings (F/T), mitigations (M), weaknesses (W).
+_REGISTER_MD_LINK_RE = re.compile(r"\[(?P<text>[^\]\n]*)\]\(#(?P<kind>[ftmw])-(?P<num>\d+)\)", re.IGNORECASE)
+_REGISTER_HTML_LINK_RE = re.compile(
+    r'<a href="#(?P<kind>[ftmw])-(?P<num>\d+)"(?: title="[^"]*")?>(?P<text>[^<]*)</a>', re.IGNORECASE
+)
+
+
+def _close_register_links(ctx: RenderContext, md: str) -> str:
+    """Make every register link outside code lead to its entry.
+
+    Finding links come from dozens of producers: LLM fragments, the section
+    renderers, and the bare-reference passes. Only findings in
+    ``_severity_rollup.register_threats`` get a card and an ``#f-nnn`` anchor.
+    A finding, mitigation or weakness link whose target anchor is missing is
+    rewritten here, after all of them:
+
+    * a self-declared duplicate leads to the card of the finding it duplicates;
+    * any other link keeps its text and loses the link.
+
+    Each rewrite is a render warning. The fragment gate already refuses LLM
+    citations of such findings, so in a normal run this pass touches only
+    deterministic output.
+    """
+    anchors = {a.lower() for a in re.findall(r'<a\s+id="([^"]+)"', md)}
+    redirects = _severity_rollup.uncarded_redirects(ctx.yaml_data or {})
+    rewritten: dict[str, str] = {}
+
+    def _fix(m: re.Match[str], html_form: bool) -> str:
+        kind, num, text = m.group("kind").lower(), m.group("num"), m.group("text")
+        if f"{kind}-{num}" in anchors:
+            return m.group(0)
+        fid = f"F-{num}" if kind in "ft" else f"{kind.upper()}-{num}"
+        target = redirects.get(fid, "")
+        if target and target.lower() in anchors:
+            rewritten[fid] = f"redirected to {target}"
+            label = target if text.strip().upper() in (fid, f"T-{num}") else text
+            if html_form:
+                return f'<a href="#{target.lower()}">{label}</a>'
+            return f"[{label}](#{target.lower()})"
+        rewritten[fid] = "unlinked"
+        return text
+
+    out: list[str] = []
+    for chunk in re.split(r"(```[^\n]*\n.*?\n```)", md, flags=re.DOTALL):
+        if not chunk.startswith("```"):
+            chunk = _REGISTER_MD_LINK_RE.sub(lambda m: _fix(m, False), chunk)
+            chunk = _REGISTER_HTML_LINK_RE.sub(lambda m: _fix(m, True), chunk)
+        out.append(chunk)
+    for fid, what in sorted(rewritten.items()):
+        ctx.warnings.append(f"REGISTER_LINK: {fid} has no entry in the report; its links were {what}")
+    return "".join(out)
 
 
 _BARE_REQ_ID_RE = re.compile(r"(?<![\w/#-])([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)(?![\w-])")
@@ -15359,6 +15422,8 @@ def _build_threat_card(
         fields.append(instances_card)
     if issue_card:
         fields.append(issue_card)
+    if exploit_path_card := _exploit_path_card(t):
+        fields.append(exploit_path_card)
     if evidence_card:
         fields.append(evidence_card)
     if snippet_block:
@@ -16749,6 +16814,35 @@ def _reliability_card(t: dict) -> str:
     return f"**Reliability:** {level.capitalize()} · {reason}" + (f" · found by {found}" if found else "")
 
 
+_EXPLOIT_PATH_PARTS = (("access", "Access"), ("effect", "Effect"), ("controls", "Controls"))
+
+
+def _exploit_path_card(t: dict) -> str:
+    """REQ-054: the exploitation path the evidence review established, part by part.
+
+    A shown part names its cited locations; a part not shown names the gap the review left open. The reasons
+    and paths are model and repository text, so they stay plain text. The path never changes the verdict.
+    """
+    path = t.get("exploit_path")
+    if not isinstance(path, dict):
+        return ""
+    lines = []
+    for role, label in _EXPLOIT_PATH_PARTS:
+        part = path.get(role)
+        if not isinstance(part, dict):
+            continue
+        reason = _safe_boundary_text(part.get("reason")).rstrip(".")
+        rows = [row for row in part.get("evidence") or [] if isinstance(row, dict) and row.get("file")]
+        if part.get("shown") is True and rows:
+            spots = ", ".join(f"{_safe_boundary_text(row['file'])}:{row.get('line')}" for row in rows)
+            lines.append(f"- {label}: {reason} ({spots})")
+        else:
+            lines.append(f"- {label}: not shown in the reviewed source: {reason}")
+    if not lines:
+        return ""
+    return "**How it could be exploited:**\n\n" + "\n".join(lines)
+
+
 def _contradiction_cards(t: dict) -> str:
     """REQ-040: whether verification or the evidence review evidenced a control at the finding's location."""
     rows = [row for row in t.get("verification_contradicted") or [] if isinstance(row, dict)]
@@ -17334,40 +17428,8 @@ def _render_systemic_weaknesses(ctx: RenderContext) -> str:
 
 
 def _register_threats(ctx: RenderContext) -> list[dict]:
-    """The threats §8 counts and shows as cards, refuted ones included."""
-    threats = ctx.yaml_data.get("threats") or []
-    # Issue 3 (2026-05-28 follow-up): drop self-declared duplicate
-    # threats whose scenario explicitly cross-references another
-    # surviving threat (e.g. `"Duplicate of T-001 — config-scan
-    # detection of hardcoded RSA key"`). These rows are config-scan
-    # detections of the same root finding that the STRIDE analyzer
-    # already authored; the threat-merger left them through because
-    # its similarity scoring does not bridge stride↔config-scan sources
-    # even when the same file:line is cited. Filtering at render time
-    # is the conservative fix — the YAML still carries every threat
-    # for SARIF/pentest-tasks downstream, but §8 shows each weakness
-    # once.
-    threat_ids = {(t.get("id") or t.get("t_id") or "").strip().upper() for t in threats}
-    _dup_ref_re = re.compile(r"^\s*Duplicate of \[?(T-\d+)\]?", re.IGNORECASE)
-    deduped: list[dict] = []
-    for t in threats:
-        scenario = (t.get("scenario") or "").strip()
-        m = _dup_ref_re.match(scenario)
-        if (
-            m
-            and m.group(1).upper() in threat_ids
-            and m.group(1).upper() != ((t.get("id") or t.get("t_id") or "").strip().upper())
-        ):
-            continue
-        deduped.append(t)
-    threats = deduped
-    # Coverage-gap entries are OWASP-category placeholders injected when no
-    # STRIDE finding covers a category. They carry no code evidence and must
-    # not appear as F-numbered findings in §8; they belong in the §10
-    # coverage-gap section. Filter them out here so the §8 count and index
-    # reflect only real, evidence-backed findings.
-    _COVERAGE_GAP_SOURCES = {"coverage-gap", "architectural-anti-pattern"}
-    return [t for t in threats if t.get("source") not in _COVERAGE_GAP_SOURCES]
+    """The threats §8 shows as cards (`_severity_rollup.register_threats`)."""
+    return _severity_rollup.register_threats(ctx.yaml_data)
 
 
 _REGISTER_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -17708,10 +17770,7 @@ def _render_threat_register(ctx: RenderContext, env: jinja2.Environment, section
     # Group by severity (desc) and emit a card per finding under a tier header.
     by_sev: dict[str, list[dict]] = {}
     for t in all_threats_sorted:
-        s = (t.get("risk") or t.get("severity") or "").strip().lower()
-        if s == "informational":
-            s = "info"
-        by_sev.setdefault(s, []).append(t)
+        by_sev.setdefault(_severity_rollup.card_tier(t), []).append(t)
 
     for sev_key, emoji, label in (
         ("critical", "🔴", "Critical"),
@@ -19699,6 +19758,9 @@ def render(
     rendered = _normalize_reference_locators(rendered)
     rendered = _compact_inline_finding_citations(ctx, rendered)
     rendered = restore_figures(rendered)
+    # Last, once every producer has written its finding links: a link to a
+    # finding without a card leads nowhere and fails toc_closure.
+    rendered = _close_register_links(ctx, rendered)
 
     # Report-integrity manifest: certify which sections rendered and which
     # fragments were wired, surfaced on the console and consumed by the QA

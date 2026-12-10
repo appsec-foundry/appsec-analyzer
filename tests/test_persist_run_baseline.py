@@ -46,14 +46,6 @@ def _read_cache(out: Path) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def test_field_names_match_baseline_state_carry_forward():
-    """`baseline/baseline_state.py` carries these forward on rewrite; a name that drifts
-    apart from that list gets silently wiped by the next baseline write."""
-    src = (REPO_ROOT / "scripts" / "baseline/baseline_state.py").read_text(encoding="utf-8")
-    for key in (prb.KEY_SECONDS, prb.KEY_MODE, prb.KEY_DEPTH, prb.KEY_ISO, prb.KEY_COST):
-        assert f'"{key}"' in src, f"{key} missing from baseline_state carry-forward"
-
-
 # ---------------------------------------------------------------------------
 # Start-epoch precedence
 # ---------------------------------------------------------------------------

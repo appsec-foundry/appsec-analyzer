@@ -20,7 +20,9 @@ import yaml
 
 from appsec_analyzer import ENGINE_VERSION, INTERFACE_VERSION, resource_root
 from appsec_analyzer.artifacts import read_bounded as _bounded_file
+from appsec_analyzer.assessment.request import PAUSE_PHASES
 from appsec_analyzer.execution_limits import DEFAULT_MAX_PARALLEL, MAX_PARALLEL
+from appsec_analyzer.hosts import CLAUDE_TOKEN_VARIABLES
 from appsec_analyzer.targets import base_url as _base_url
 from appsec_analyzer.targets import pentest_target as _pentest_target
 from appsec_analyzer.terminal import field as _terminal_field
@@ -270,8 +272,8 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
             "  # Current directory; results go to the default private user-data directory\n"
             "  %(prog)s --repo .\n"
             "\n"
-            "  # Remote repository (cloned into a temporary directory)\n"
-            "  %(prog)s --repo https://github.com/your-org/your-project.git --output ~/assessments/project\n"
+            "  # Remote repository, cloned into a temporary directory; results go where a local clone's would\n"
+            "  %(prog)s --repo https://github.com/your-org/your-project.git\n"
             "\n"
             "  # Backend and frontend as one system\n"
             "  %(prog)s --repo /path/to/backend --repo /path/to/frontend\n"
@@ -285,6 +287,9 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
             "  # Continue an interrupted run in its --output directory, or start over\n"
             "  %(prog)s --repo . --output ~/assessments/project --resume\n"
             "  %(prog)s --repo . --output ~/assessments/project --rebuild\n"
+            "\n"
+            "  # Cheap check that a repository gets through the first phases; stops before the survey\n"
+            "  %(prog)s --repo . --output ~/assessments/project --pause-after controls\n"
             "\n"
             "  # CI: fixed provider profile, no questions\n"
             "  %(prog)s --repo . --profile claude --non-interactive\n"
@@ -333,7 +338,13 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
     _add_git_token_argument(sources)
     sources.add_argument("--output", metavar="DIR", help="Existing directory outside every selected checkout")
     sources.add_argument("--assessment-depth", choices=("quick", "standard", "thorough"), default="standard")
-    sources.add_argument("--trust-mode", choices=("untrusted", "trusted"), default="untrusted")
+    sources.add_argument(
+        "--trust-mode",
+        choices=("untrusted", "trusted"),
+        default="untrusted",
+        help="untrusted (default) stops on links that point outside the repository and on unsafe URLs in "
+        "docs/related-repos.yaml; trusted skips that check. Use trusted only after reviewing the repository",
+    )
     sources.add_argument("--json", action="store_true", help="Print the complete machine-readable result")
     score = commands.add_parser(
         "score",
@@ -489,6 +500,8 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
         epilog=(
             "Defaults to the recorded Claude Code or Codex CLI adapter; otherwise choose with --with. "
             "Launch needs an interactive terminal and an installed, signed-in assistant. "
+            "Claude Code starts with the same command as assess: APPSEC_CLAUDE_EXECUTABLE if set, "
+            "otherwise claude; shell aliases do not apply. "
             "Uses the assistant's own account and usage limits, not the assessment budget. "
             "No export or new scan. Example: appsec-analyzer review /path/to/assessment --with codex"
         ),
@@ -639,8 +652,7 @@ def _use_git_token_variable(ns: argparse.Namespace) -> None:
         os.environ[TOKEN_NAME_ENV] = name
 
 
-# Claude CLI reads its token from these names; a named variable replaces all of them for the run.
-CLAUDE_TOKEN_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
+# Claude CLI reads its token from CLAUDE_TOKEN_VARIABLES; a named variable replaces all of them for the run.
 _OAUTH_TOKEN_PREFIX = "sk-ant-oat"
 
 
@@ -694,7 +706,8 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
         metavar="NAME",
         help=(
             "Environment variable holding a read-only GitHub or GitLab token for the Platform Security Settings "
-            "phase; without it only public data is checked; the repositories must share one platform host"
+            "phase; without it the --git-token-env token is used when all repositories are on one host, "
+            "otherwise only public data is checked"
         ),
     )
     scope_group.add_argument(
@@ -790,8 +803,21 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
         metavar="N",
         default=argparse.SUPPRESS,
     )
-    scope_group.add_argument("--trust-mode", choices=("untrusted", "trusted"), default="untrusted")
+    scope_group.add_argument(
+        "--trust-mode",
+        choices=("untrusted", "trusted"),
+        default="untrusted",
+        help="untrusted (default) stops on links that point outside the repository and on unsafe URLs in "
+        "docs/related-repos.yaml; trusted skips that check. Use trusted only after reviewing the repository",
+    )
     control_group.add_argument("--resume", action="store_true", help="Continue the unfinished assessment in --output")
+    control_group.add_argument(
+        "--pause-after",
+        choices=PAUSE_PHASES,
+        metavar="PHASE",
+        help="Stop before the phase after PHASE and exit with code 4, for example to check cheaply that a repository "
+        "gets through the first phases; --resume continues the run. PHASE is one of: " + ", ".join(PAUSE_PHASES),
+    )
     control_group.add_argument(
         "--rebuild", action="store_true", help="Start over, discarding earlier accepted steps and history in --output"
     )
@@ -1180,7 +1206,7 @@ def _scan_local(ns: argparse.Namespace) -> int:
     from runtime.source_preflight import check_repositories as _assessment_preflight
 
     if ns.trust_mode == "untrusted":
-        _assessment_preflight(ns.repo)
+        _assessment_preflight(ns.repo, trust_option=True)
     with tempfile.TemporaryDirectory(prefix="appsec-scan-output-") as temporary:
         requested_output = ns.output or temporary
         # The scan never writes into a checkout. This avoids changing the
@@ -1588,6 +1614,7 @@ def _assess(ns: argparse.Namespace) -> int:
         "fail_on",
         "evidence_verifier_cap",
         "context",
+        "pause_after",
     ):
         if value := getattr(ns, flag):
             args += ["--" + flag.replace("_", "-"), str(value)]
@@ -1666,8 +1693,12 @@ def _assess(ns: argparse.Namespace) -> int:
         )
         ns.preflight_checks = (*checks[:at], row, *checks[at:])
 
-    with checkout_arguments(args, on_clone=report_clone) as local_args:
+    with checkout_arguments(args, on_clone=report_clone, default_output=True) as local_args:
         from appsec_analyzer.profiles import reject_source_paths
+
+        if not ns.output and "--output" in local_args:
+            # A Git URL without --output uses the directory of its remote (decision AS-1).
+            ns.output = local_args[local_args.index("--output") + 1]
 
         reject_source_paths(
             ns.run_profile["files"], [local_args[i + 1] for i, arg in enumerate(local_args[:-1]) if arg == "--repo"]
@@ -2044,9 +2075,9 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
                 "assess needs --repo: name the repository to assess.\n"
                 f"  Local checkout:     {command} assess --repo /path/to/project\n"
                 f"  Current directory:  {command} assess --repo .\n"
-                f"  Remote repository:  {command} assess --repo https://github.com/your-org/your-project.git --output ~/assessments/project\n"
+                f"  Remote repository:  {command} assess --repo https://github.com/your-org/your-project.git\n"
                 f"  Own results folder: {command} assess --repo . --output ~/assessments/project\n"
-                "Local Git checkouts default to the application's private user-data directory.\n"
+                "Local Git checkouts and Git URLs default to the application's private user-data directory.\n"
                 f"All options: {command} assess --help"
             )
         if ns.command in ("assess", "preflight"):

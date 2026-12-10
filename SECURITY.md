@@ -31,7 +31,9 @@ The `score` command also checks source, masks recognized secrets, and gives scan
 
 Models used for full assessments and audits receive no executable tools. The Claude connection requests sessions that ignore project settings, plugins, hooks, MCP configuration, and saved sessions. Optional exploration by the focused analyst uses a separate read-only mode. Offline tests cover these controls. Checking whether the real host enforces them still requires the live tests in `tests/test_host_isolation_live.py`, including attempts to bypass the limits.
 
-`--trust-mode trusted` relaxes the initial repository-configuration check. Use it only after reviewing that configuration. Models retain the same action limits. Analyzer does not run the target application's tests or install its packages.
+Before an assessment, source scan, requirements audit, or AuthN/AuthZ review, Analyzer stops on links that point outside the repository and on URLs in `docs/related-repos.yaml` that its URL policy rejects. It does not stop on Claude Code or IDE configuration, such as `.claude/`, `.vscode/tasks.json`, or `.devcontainer/devcontainer.json`, because it never loads that configuration: models run outside the checkout and Analyzer opens no IDE or dev container. Opening the repository in such a tool yourself is outside this check.
+
+`assess` and `scan-sources` accept `--trust-mode trusted` to skip this check for every selected repository. Use it only after reviewing the repository. Models retain the same action limits. Analyzer does not run the target application's tests or install its packages.
 
 Analyzer downloads a Git repository only when you explicitly select its URL. It restricts connection protocols, fixes the selected connection address, disables redirects and repository hooks, and limits the download. It can use your selected Git credentials or credential helper. Keep credentials out of source, command-line URLs, and reports.
 

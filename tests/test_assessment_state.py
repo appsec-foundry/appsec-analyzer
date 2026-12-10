@@ -69,8 +69,9 @@ def stored(scope):
     return json.loads((scope.output / ".assessment-state.json").read_text())
 
 
+@pytest.mark.parametrize("time_limit", [False, True])
 @pytest.mark.parametrize("api_prices", [False, True])
-def test_budget_report_is_incomplete_redacted_and_resumable(scope, api_prices):
+def test_budget_report_is_incomplete_redacted_and_resumable(scope, api_prices, time_limit):
     from types import SimpleNamespace
 
     from runtime.multi_repo_discovery import BudgetExhausted
@@ -96,9 +97,10 @@ def test_budget_report_is_incomplete_redacted_and_resumable(scope, api_prices):
         }
     )
     with pytest.raises(BudgetExhausted), state.hold():
-        path = state.budget_report(jobs)
+        path = state.budget_report(jobs, time_limit=time_limit)
         text = path.read_text()
-        assert "Incomplete assessment" in text and "not a completed threat model" in text
+        assert text.startswith(f"# Incomplete assessment: {'time' if time_limit else 'budget'} limit\n")
+        assert "not a completed threat model" in text
         assert f"{'Usage at API prices' if api_prices else 'Accounted cost'}: USD 0.00; limit: USD 1.00." in text
         assert "neutral fixture" not in text and "REDACTED" in text
         assert "<img" not in text and "[click](" not in text

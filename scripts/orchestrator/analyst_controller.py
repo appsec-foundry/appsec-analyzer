@@ -671,7 +671,7 @@ def _analyze(current: _Run, answers: list[dict], transport_factory: TransportFac
         current.usd += reply.usd or 0.0
         if request.get("explore"):
             _admit_explored_citations(current, reply.payload)
-        errors = validate_response(reply.payload, request, current.snapshot, current.context, source_dir)
+        errors = validate_response(reply.payload, request, current.snapshot, current.context, source_dir, secrets)
         if errors:
             # Validator messages name locations and rules, never rejected values.
             shown = "; ".join(errors[:3])[:900]

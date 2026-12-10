@@ -28,6 +28,7 @@ from analyzers import supply_chain_facts
 from analyzers.scan_excludes import repo_inventory
 from model.finalize_component_inventory import validate_receipt
 from shared._atomic_io import atomic_write_json
+from shared._repo_glob import stdlib_pattern
 from validators.validate_fragment import (
     architecture_reference_errors,
     data_flow_endpoint_errors,
@@ -180,7 +181,7 @@ def _in_paths(path: str, patterns: list[str]) -> bool:
     """``path`` is one of the component's files: a glob match or a file under a listed directory."""
     for raw in patterns:
         pattern = raw.removeprefix("./").rstrip("/")
-        if pattern and (fnmatchcase(path, pattern) or path.startswith(pattern + "/")):
+        if pattern and (fnmatchcase(path, stdlib_pattern(pattern)) or path.startswith(pattern + "/")):
             return True
     return False
 

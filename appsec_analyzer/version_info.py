@@ -1,4 +1,4 @@
-"""Describe the installed Analyzer for `--version`: a release version, or the commit and its date."""
+"""Describe the installed Analyzer for `--version`: a release version, or the commit and its time."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # The build writes build-info.json into the package. This module must import nothing from
@@ -18,6 +19,9 @@ GIT_TIMEOUT = 10
 VERSION_TIMEOUT = 30
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})")
+# Commit times are shown in German time: CET, or CEST in summer.
+TIME_ZONE = "Europe/Berlin"
 _TAG = re.compile(r"v\d+\.\d+\.\d+[0-9A-Za-z.+-]*")
 _BRANCH = re.compile(r"[0-9A-Za-z._/-]{1,60}")
 
@@ -42,7 +46,12 @@ def _git(root: Path, *args: str) -> str | None:
 
 
 def read_git(root: Path) -> dict:
-    """Commit, commit date, release tag and local-change flag of the checkout at root; empty if unreadable."""
+    """Commit, commit date and time, release tag, branch and local-change flag of the checkout at root.
+
+    Empty if unreadable.
+
+    The branch is ``None`` when no branch is checked out, as in many CI builds.
+    """
     commit = _git(root, "rev-parse", "HEAD")
     date = _git(root, "show", "-s", "--format=%cs", "HEAD")
     if not commit or not date:
@@ -50,7 +59,9 @@ def read_git(root: Path) -> dict:
     return {
         "commit": commit,
         "date": date,
+        "timestamp": _git(root, "show", "-s", "--format=%cI", "HEAD") or None,
         "tag": _git(root, "describe", "--tags", "--exact-match", "--match", "v[0-9]*", "HEAD") or None,
+        "branch": _git(root, "branch", "--show-current") or None,
         "dirty": bool(_git(root, "status", "--porcelain", "--untracked-files=no")),
     }
 
@@ -64,7 +75,31 @@ def _clean(info: object) -> dict | None:
         return None
     if tag is not None and not (isinstance(tag, str) and _TAG.fullmatch(tag)):
         return None
-    return {"commit": commit, "date": date, "tag": tag, "dirty": info.get("dirty") is True}
+    cleaned = {"commit": commit, "date": date, "tag": tag, "dirty": info.get("dirty") is True}
+    # A stamp from an older build has no branch; a malformed one is left out rather than printed.
+    branch = info.get("branch")
+    if isinstance(branch, str) and _BRANCH.fullmatch(branch):
+        cleaned["branch"] = branch
+    timestamp = info.get("timestamp")
+    if isinstance(timestamp, str) and _TIMESTAMP.fullmatch(timestamp):
+        cleaned["timestamp"] = timestamp
+    return cleaned
+
+
+def _local_time(timestamp: str) -> str | None:
+    """The commit time in German time, such as ``2026-12-08 14:32 CET``; ``None`` if it cannot be read."""
+    try:
+        moment = datetime.fromisoformat(timestamp)
+    except ValueError:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+
+        zone = ZoneInfo(TIME_ZONE)
+    except Exception:  # noqa: BLE001 - no time zone data (some Windows installations): fall back to plain CET
+        zone = timezone(timedelta(hours=1), "CET")
+    local = moment.astimezone(zone)
+    return f"{local:%Y-%m-%d %H:%M} {local.tzname()}"
 
 
 def build_info() -> dict | None:
@@ -76,15 +111,11 @@ def build_info() -> dict | None:
     info = _clean(stamped)
     if info is None and (PACKAGE.parent / ".git").exists():
         info = _clean(read_git(PACKAGE.parent))
-        # Only a checkout knows its branch; an installed stamp does not carry one.
-        branch = _git(PACKAGE.parent, "branch", "--show-current") if info else None
-        if info and branch and _BRANCH.fullmatch(branch):
-            info["branch"] = branch
     return info
 
 
 def describe() -> str:
-    """The release version for a tagged build, else the short commit and its date."""
+    """The release version for a tagged build, else the short commit and its date and time."""
     info = build_info()
     if info is None:
         from appsec_analyzer import ENGINE_VERSION
@@ -93,7 +124,9 @@ def describe() -> str:
     if info["tag"]:
         return info["tag"].removeprefix("v")
     branch = f" [{info['branch']}]" if info.get("branch") else ""
-    return f"{info['commit'][:8]} ({info['date']}){branch}"
+    # A stamp from an older build has no time; it shows the date alone.
+    when = _local_time(info["timestamp"]) if info.get("timestamp") else None
+    return f"{info['commit'][:8]} ({when or info['date']}){branch}"
 
 
 def installed_version() -> str | None:

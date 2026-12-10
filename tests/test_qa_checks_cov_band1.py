@@ -244,7 +244,7 @@ def test_linkify_anchors_skips_toc(tmp_path: Path):
 def test_linkify_anchors_with_label_index(tmp_path: Path):
     md = _md(
         tmp_path,
-        "## 11. Notes\nDiscussion of T-001 in prose.\n",
+        '## 11. Notes\nDiscussion of T-001 in prose.\n<a id="t-001"></a>\n',
     )
     (tmp_path / "threat-model.yaml").write_text(
         "threats:\n  - t_id: T-001\n    title: Cool Threat\n",
@@ -257,7 +257,8 @@ def test_linkify_anchors_with_label_index(tmp_path: Path):
 def test_linkify_anchors_all_id_classes_in_prose(tmp_path: Path):
     md = _md(
         tmp_path,
-        "## 11. Notes\nMentions M-001 and F-002 and TH-03 in plain prose.\n",
+        "## 11. Notes\nMentions M-001 and F-002 and TH-03 in plain prose.\n"
+        '<a id="m-001"></a><a id="f-002"></a><a id="th-03"></a>\n',
     )
     (tmp_path / "threat-model.yaml").write_text(
         "threats:\n  - t_id: T-002\n    title: FThreat\nmitigations:\n  - m_id: M-001\n    title: MFix\n",
@@ -281,7 +282,8 @@ def test_linkify_anchors_skips_already_linked(tmp_path: Path):
 def test_linkify_anchors_em_dash_suffix_for_m_and_f(tmp_path: Path):
     md = _md(
         tmp_path,
-        "## 3.1 Walk\n**Mit:** M-001 — author text\n**Find:** F-002 — author text\n**Class:** TH-03 — author text\n",
+        "## 3.1 Walk\n**Mit:** M-001 — author text\n**Find:** F-002 — author text\n**Class:** TH-03 — author text\n"
+        '<a id="m-001"></a><a id="f-002"></a><a id="th-03"></a>\n',
     )
     _, new_text = qa.linkify_anchors(md)
     assert "[M-001](#m-001)" in new_text
@@ -292,7 +294,7 @@ def test_linkify_anchors_em_dash_suffix_for_m_and_f(tmp_path: Path):
 def test_linkify_anchors_em_dash_suffix_no_title(tmp_path: Path):
     md = _md(
         tmp_path,
-        "## 3.1 Walk\n**Threat:** T-001 — author wrote this\n",
+        '## 3.1 Walk\n**Threat:** T-001 — author wrote this\n<a id="t-001"></a>\n',
     )
     (tmp_path / "threat-model.yaml").write_text(
         "threats:\n  - t_id: T-001\n    title: YamlTitle\n",
@@ -1405,7 +1407,11 @@ def test_evidence_integrity_yaml_fallback(tmp_path: Path):
 
 @pytest.mark.parametrize("compound", ["AC-T-002", "AC-F-002", "RUN-M-002"])
 def test_linkify_anchors_leaves_hyphen_joined_ids_alone(tmp_path: Path, compound):
-    md = _md(tmp_path, f"## 11. Notes\nKeystone in {compound} (Bulk data); see T-002, F-003 and M-001.\n")
+    md = _md(
+        tmp_path,
+        f"## 11. Notes\nKeystone in {compound} (Bulk data); see T-002, F-003 and M-001.\n"
+        '<a id="t-002"></a><a id="f-003"></a><a id="m-001"></a>\n',
+    )
     (tmp_path / "threat-model.yaml").write_text(
         "threats:\n  - t_id: T-002\n    title: Audit logging missing\n", encoding="utf-8"
     )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -192,6 +193,43 @@ def _arguments(executable: str, assistant: str, prompt: str) -> list[str]:
     ]
 
 
+def _claude_program(assessment: Path, *, preview: bool) -> tuple[str, list[str]]:
+    """The program and arguments that start Claude Code, found and announced as for assess.
+
+    A preview names a problem instead of failing, so the setting can be checked before a launch.
+    """
+    from runtime.analyst_host import claude_command, claude_executable
+
+    configured = bool((os.environ.get("APPSEC_CLAUDE_EXECUTABLE") or "").strip())
+    try:
+        command = claude_command()
+        executable = claude_executable(command)
+        if not executable and configured:
+            raise ReviewError("APPSEC_CLAUDE_EXECUTABLE names no executable program; correct or unset it, then retry")
+        if not executable:
+            raise ReviewError(
+                "claude is not installed on an absolute PATH entry; install and sign in to it, "
+                "or set APPSEC_CLAUDE_EXECUTABLE to the command assess uses, then retry"
+            )
+        if Path(executable).resolve().is_relative_to(assessment):
+            raise ReviewError("the coding assistant executable must be outside the assessment directory")
+    except ValueError as exc:
+        if not preview:
+            raise ReviewError(str(exc)) from None
+        print(f"Claude command: not usable: {exc}", flush=True)
+        return "", []
+    shown = json.dumps(shlex.join(command), ensure_ascii=True)
+    if configured:
+        print(f"Claude command: {shown} ({executable}, from APPSEC_CLAUDE_EXECUTABLE)", flush=True)
+    else:
+        print(
+            f"Claude command: {shown} ({executable}). Shell aliases do not apply; "
+            "set APPSEC_CLAUDE_EXECUTABLE to start another command, as for assess.",
+            flush=True,
+        )
+    return executable, command[1:]
+
+
 def _validate_working_directory(work: Path, assessment: Path) -> None:
     validate_directory(work)
     if work == assessment or assessment in work.parents:
@@ -214,37 +252,38 @@ def review_assessment(assessment: str, *, assistant: str | None = None, preview:
         flush=True,
     )
     if preview:
+        if selected == "claude":
+            _claude_program(path, preview=True)
         print("Preview only: no assistant started and no model calls.\n\n" + prompt)
         return 0
     if not interactive:
         raise ReviewError(
             "review needs an interactive terminal; use --preview to inspect the context without model calls"
         )
-    # Ignore relative PATH entries: neither the invoking repo nor the report
-    # directory may substitute an executable simply through its basename.
-    search_path = os.pathsep.join(p for p in os.get_exec_path() if Path(p).is_absolute())
-    # The same Claude command as assess; a relative program path would depend on the current directory.
-    configured = selected == "claude" and bool(os.environ.get("APPSEC_CLAUDE_EXECUTABLE"))
-    command = [selected]
-    if configured:
-        from runtime.analyst_host import claude_command
-
-        try:
-            command = claude_command()
-        except ValueError as exc:
-            raise ReviewError(str(exc)) from None
-        if os.sep in command[0] and not Path(command[0]).is_absolute():
-            raise ReviewError("APPSEC_CLAUDE_EXECUTABLE must start with a program name or an absolute path")
-    executable = shutil.which(command[0], path=search_path)
-    if not executable and configured:
-        raise ReviewError("APPSEC_CLAUDE_EXECUTABLE names no executable program; correct or unset it, then retry")
-    if not executable:
-        raise ReviewError(f"{selected} is not installed on PATH; install and sign in to it, then retry")
-    if Path(executable).resolve().is_relative_to(path):
-        raise ReviewError("the coding assistant executable must be outside the assessment directory")
-    env = os.environ.copy()
     if selected == "claude":
+        from runtime.analyst_host import claude_environment
+
+        executable, extra = _claude_program(path, preview=False)
+
+        from appsec_analyzer.hosts import claude_preflight
+
+        # The same sign-in check as assess, before the session starts rather than inside it.
+        try:
+            claude_preflight()
+        except ValueError as exc:
+            raise ReviewError(f"{exc}; sign in to the Claude command shown above, then retry") from None
+        env = claude_environment()
         env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
+    else:
+        # Ignore relative PATH entries: neither the invoking repo nor the report
+        # directory may substitute an executable simply through its basename.
+        search_path = os.pathsep.join(p for p in os.get_exec_path() if Path(p).is_absolute())
+        executable, extra = shutil.which(selected, path=search_path), []
+        if not executable:
+            raise ReviewError(f"{selected} is not installed on PATH; install and sign in to it, then retry")
+        if Path(executable).resolve().is_relative_to(path):
+            raise ReviewError("the coding assistant executable must be outside the assessment directory")
+        env = os.environ.copy()
     # Never start inside an untrusted checkout or report folder: they can
     # contain assistant configuration, hooks or instructions outside the manifest.
     with tempfile.TemporaryDirectory(prefix="appsec-review-") as temporary:
@@ -254,7 +293,7 @@ def review_assessment(assessment: str, *, assistant: str | None = None, preview:
         if current[0] != original or current[2] != files:
             raise ReviewError("assessment changed while preparing the review; retry with stable results")
         arguments = _arguments(executable, selected, prompt)
-        arguments[1:1] = command[1:]
+        arguments[1:1] = extra
         try:
             result = subprocess.run(arguments, cwd=work, env=env, timeout=SESSION_TIMEOUT, check=False)
         except subprocess.TimeoutExpired:

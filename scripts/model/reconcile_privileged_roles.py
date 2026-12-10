@@ -24,10 +24,10 @@ import re
 from pathlib import Path
 
 from renderers.actor_presentation import actor_group
+from shared._repo_glob import owns
 from validators.validate_evidence_lines import _resolve_evidence_file
 from validators.validate_fragment import repository_evidence_errors
 
-from model.reclassify_components import _glob_to_regex
 from model.reconcile_role_access import system_proven_anonymous
 
 ENTITY_ID = "ext-privileged-role"
@@ -88,11 +88,7 @@ def privileged_evidence(resolved: dict, repo_root: Path) -> tuple[str, list[dict
 
 
 def _owns(component: dict, file: str) -> bool:
-    return any(
-        _glob_to_regex(pattern).fullmatch(file)
-        or (not re.search(r"[*?\[]", pattern) and file.startswith(pattern.rstrip("/") + "/"))
-        for pattern in component.get("paths") or []
-    )
+    return any(owns(pattern, file) for pattern in component.get("paths") or [])
 
 
 def _interaction_template(document: dict, components: list[dict], evidence: list[dict]) -> dict | None:

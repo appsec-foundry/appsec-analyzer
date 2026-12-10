@@ -32,6 +32,7 @@ if not __package__:
     _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))
 
 
+import hashlib
 import json
 import math
 import os
@@ -80,7 +81,118 @@ def claude_command() -> list[str]:
         raise ValueError("APPSEC_CLAUDE_EXECUTABLE is not a valid command; check its quotes") from None
     if any(word.startswith("-") for word in words):
         raise ValueError("APPSEC_CLAUDE_EXECUTABLE may name a program and its arguments, but no options")
+    if words and os.sep in words[0] and not Path(words[0]).is_absolute():
+        # A relative program path would depend on the current directory.
+        raise ValueError("APPSEC_CLAUDE_EXECUTABLE must start with a program name or an absolute path")
     return words or ["claude"]
+
+
+def claude_executable(command: Sequence[str]) -> str | None:
+    """The program of ``command`` as an absolute path, or None when it is not found.
+
+    Only absolute PATH entries are searched, so neither an analyzed repository
+    nor the current directory can supply a `claude` through a relative entry.
+    """
+    search_path = os.pathsep.join(p for p in os.get_exec_path() if Path(p).is_absolute())
+    return shutil.which(command[0], path=search_path)
+
+
+def claude_environment() -> dict[str, str]:
+    """The environment every Claude CLI start receives, interactive or not."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(_DROPPED_ENV_PREFIXES)}
+    env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+    return env
+
+
+class ClaudeAuthStatusError(ValueError):
+    """`claude auth status` gave no readable answer; the message says why."""
+
+
+def json_object_in_output(stdout: bytes, accept: Callable[[dict], bool]) -> dict | None:
+    """The first JSON object that starts a line of ``stdout`` and that ``accept`` takes.
+
+    Notice lines a launcher prints before or after Claude CLI's answer, such as
+    ``litellm: routing Claude Code through proxy at …`` or its own JSON log records, do not hide the answer.
+    """
+    text = stdout.decode("utf-8", errors="replace")
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"(?m)^[ \t]*\{", text):
+        try:
+            value, _ = decoder.raw_decode(text, match.end() - 1)
+        except ValueError:
+            continue
+        if isinstance(value, dict) and accept(value):
+            return value
+    return None
+
+
+def _is_result(value: dict) -> bool:
+    return value.get("type") == "result"
+
+
+_AUTH_STATUS_KEYS = ("loggedIn", "authMethod", "apiProvider", "apiKeySource")
+
+
+def _is_auth_status(value: dict) -> bool:
+    return any(key in value for key in _AUTH_STATUS_KEYS)
+
+
+# One `auth status` answer, or its failure, per command, program and environment for this process:
+# the sign-in check and the console header ask the same question, and a hanging launcher should cost one wait.
+_AUTH_STATUS_CACHE: dict[str, dict | ClaudeAuthStatusError] = {}
+
+
+def clear_claude_auth_status() -> None:
+    """Forget the cached `auth status` answers, for example after a test changed the Claude CLI."""
+    _AUTH_STATUS_CACHE.clear()
+
+
+def claude_auth_status(timeout_s: float = 30) -> dict:
+    """The answer of `<Claude CLI command> auth status`, started as every Claude CLI start is.
+
+    Launchers such as a LiteLLM wrapper may print notices around the JSON answer; they are skipped.
+    The answer carries the exit code as ``_returncode``. Raises :class:`ClaudeAuthStatusError` with the
+    reason when no answer can be read. Each command, program and environment is asked once per process.
+    """
+    command = claude_command()
+    executable = claude_executable(command)
+    if not executable:
+        raise ClaudeAuthStatusError(f"program {command[0]!r} was not found on PATH")
+    env = claude_environment()
+    # A digest, so no token from the environment is kept as a key.
+    key = hashlib.sha256(json.dumps([command, executable, timeout_s, sorted(env.items())]).encode()).hexdigest()
+    if key not in _AUTH_STATUS_CACHE:
+        try:
+            _AUTH_STATUS_CACHE[key] = _query_auth_status(command, executable, env, timeout_s)
+        except ClaudeAuthStatusError as exc:
+            _AUTH_STATUS_CACHE[key] = exc
+    answer = _AUTH_STATUS_CACHE[key]
+    if isinstance(answer, ClaudeAuthStatusError):
+        raise ClaudeAuthStatusError(str(answer))
+    return dict(answer)
+
+
+def _query_auth_status(command: list[str], executable: str, env: dict[str, str], timeout_s: float) -> dict:
+    try:
+        result = subprocess.run(
+            [executable, *command[1:], "auth", "status"],
+            capture_output=True,
+            env=env,
+            timeout=timeout_s,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise ClaudeAuthStatusError(f"'{command[0]} auth status' did not answer within {timeout_s:g} seconds") from None
+    except OSError as exc:
+        raise ClaudeAuthStatusError(f"{executable} could not be started: {exc.strerror or exc}") from None
+    status = json_object_in_output((result.stdout or b"")[:65536], _is_auth_status)
+    if status is None:
+        detail = f"exit code {result.returncode}" if result.returncode else "no sign-in status on standard output"
+        raise ClaudeAuthStatusError(
+            f"'{' '.join([executable, *command[1:]])} auth status' gave no readable answer ({detail})"
+        )
+    status["_returncode"] = result.returncode
+    return status
 
 
 def contains_marker(text: str, marker: str) -> bool:
@@ -573,8 +685,7 @@ class ClaudeCliTransport:
         ]
 
     def environment(self, *, blocks: bool = False) -> dict[str, str]:
-        env = {k: v for k, v in os.environ.items() if not k.startswith(_DROPPED_ENV_PREFIXES)}
-        env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+        env = claude_environment()
         env["MAX_STRUCTURED_OUTPUT_RETRIES"] = str(STRUCTURED_OUTPUT_ATTEMPTS)
         if self.short_cache:
             env["FORCE_PROMPT_CACHING_5M"] = "1"
@@ -586,7 +697,8 @@ class ClaudeCliTransport:
     def invoke(
         self, system: str, prompt: str, schema: dict, timeout_s: int, should_stop: Callable[[], bool]
     ) -> HostReply:
-        if shutil.which(self.command[0]) is None:
+        executable = claude_executable(self.command)
+        if executable is None:
             raise TransportError("host executable not found")
         self.work_dir.mkdir(mode=0o700, exist_ok=True)
         if self.read_root is not None and not self.read_root.is_dir():
@@ -602,7 +714,7 @@ class ClaudeCliTransport:
             blocks, data = (), prompt.encode("utf-8")
         try:
             proc = subprocess.Popen(
-                self.argv(system, schema, blocks=bool(blocks)),
+                [executable, *self.argv(system, schema, blocks=bool(blocks))[1:]],
                 cwd=self.read_root or self.work_dir,
                 env=self.environment(blocks=bool(blocks)),
                 stdin=subprocess.PIPE,
@@ -665,9 +777,14 @@ class ClaudeCliTransport:
             stderr_done.set()
             stderr_reader.join(timeout=TERMINATE_GRACE_SECONDS)
             stderr_pipe.close()
+        readable = True
         try:
             outcome = json.loads(stdout)
         except (json.JSONDecodeError, UnicodeDecodeError):
+            # A launcher may print notice lines around Claude CLI's single result object.
+            outcome = json_object_in_output(stdout or b"", _is_result)
+            readable = outcome is not None
+        if not readable:
             reason, hint = (
                 ("model_refusal", refusal_hint(refused)) if refused is not None else _stderr_failure(bytes(stderr_tail))
             )

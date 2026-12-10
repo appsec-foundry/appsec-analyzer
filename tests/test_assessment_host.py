@@ -130,6 +130,77 @@ def test_redacted_source_reference_round_trips_only_in_its_repository(tmp_path, 
     assert '"files": ["source-ref-1"]' in model.prompts[0]
 
 
+@pytest.mark.parametrize("owner", [REPO, "repo-aaaaaaaaaaaaaaaa"])
+def test_a_source_reference_in_a_paths_list_round_trips_in_the_repository_of_its_row(tmp_path, owner):
+    # Spring PetClinic: its database password "petclinic" is a package name, so every
+    # Java path reaches the model as source-ref-N, also in components[].paths.
+    peer = "repo-aaaaaaaaaaaaaaaa"
+    secret = "syntheticTestCredential"
+    path = f"src/{secret}/App.java"
+    scope = AssessmentScope(
+        (
+            RepositoryView(
+                REPO, tmp_path / "source", "a" * 40, "b" * 64, {path: b"class App {}\n", "pom.xml": b"<p/>\n"}
+            ),
+            RepositoryView(peer, tmp_path / "peer", "c" * 40, "d" * 64, {path: b"class Peer {}\n"}),
+        ),
+        tmp_path / "out",
+    )
+    scope.model_secrets.add([secret])
+    answer = {
+        **complete(),
+        "artifact": {
+            "repository_id": owner,
+            "components": [{"id": "app", "paths": ["source-ref-1", "pom.xml"], "file": None}],
+        },
+    }
+    model = Model([answer])
+    paths = {"type": "array", "items": {"type": "string"}}
+    component = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["id", "paths", "file"],
+        "properties": {"id": {"type": "string"}, "paths": paths, "file": {"type": ["string", "null"]}},
+    }
+    artifact_schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["repository_id", "components"],
+        "properties": {"repository_id": {"type": "string"}, "components": {"type": "array", "items": component}},
+    }
+    result = host.run_exchange(
+        model,
+        scope,
+        instructions="trusted task",
+        context={"files": [path, "pom.xml"]},
+        artifact_schema=artifact_schema,
+        allowed_sources=frozenset({(REPO, path), (REPO, "pom.xml"), (peer, path)}),
+        timeout_s=30,
+        should_stop=lambda: False,
+    )
+    [row] = result.artifact["components"]
+    # The component takes the repository of its discovery; the path exists in both.
+    assert row["paths"] == [path, "pom.xml"]
+    assert row["file"] is None
+    assert all(secret not in prompt for prompt in model.prompts)
+
+
+def test_a_source_reference_of_another_repository_stays_unresolved(tmp_path):
+    secret = "syntheticTestCredential"
+    path = f"src/{secret}.py"
+    scope = AssessmentScope(
+        (RepositoryView(REPO, tmp_path / "source", "a" * 40, "b" * 64, {path: b"print(1)\n"}),),
+        tmp_path / "out",
+    )
+    scope.model_secrets.add([secret])
+    aliases = host._SourceAliases({(REPO, path)}, {(REPO, path)}, scope.model_secrets)
+    alias = aliases.project(path, "[REDACTED]")
+    assert alias == aliases.aliases[path]
+    resolved = aliases.resolve({"repository_id": "repo-aaaaaaaaaaaaaaaa", "components": [{"paths": [alias]}]})
+    assert resolved["components"][0]["paths"] == [alias]
+    assert aliases.resolve({"components": [{"paths": [alias]}]})["components"][0]["paths"] == [path]
+
+
 @pytest.mark.parametrize(
     "path,source,start,end",
     [
@@ -305,7 +376,7 @@ def test_repeated_reads_and_incomplete_results_are_not_silently_accepted(tmp_pat
     model = Model([read(), read(), complete()])
     assert invoke(model, tmp_path).source_slices and len(model.prompts) == 3
     assert "already in source_slices" in model.prompts[2]
-    with pytest.raises(host.ExchangeError, match="exchange limit"):
+    with pytest.raises(host.ExchangeError, match="ran out before a complete draft"):
         invoke(Model([read()] * host.MAX_EXCHANGES), tmp_path)
     with pytest.raises(host.ModelAnswerFailure, match="mixed both actions"):
         invoke(Model([{"action": "complete", "reads": [], "artifact": None}] * 3), tmp_path)
@@ -368,7 +439,7 @@ def test_a_last_exchange_read_is_not_served_when_the_host_ignores_the_schema(tmp
     final_read = read()
     final_read["reads"][0]["end_line"] = 1
     model = Model([read()] * (host.MAX_EXCHANGES - host.MAX_CORRECTIONS - 1) + [final_read])
-    with pytest.raises(host.ModelAnswerFailure, match="exchange limit"):
+    with pytest.raises(host.ModelAnswerFailure, match="ran out before a complete draft"):
         invoke(model, tmp_path)
     assert len(model.prompts) == host.MAX_EXCHANGES - host.MAX_CORRECTIONS
     assert len(served) == 1 and served[0] == (REPO, "app.py", 1, 2)
@@ -608,7 +679,7 @@ def test_reads_past_the_budget_are_refused_back_and_the_budget_is_stated(tmp_pat
     assert '"source_reads_remaining": 0' in model.prompts[2] and "limit of 2 source reads" in model.prompts[2]
     assert len(result.source_slices) == 2
     # The budget still bounds the job: a model that keeps reading never gets more source.
-    with pytest.raises(host.ExchangeError, match="exchange limit"):
+    with pytest.raises(host.ExchangeError, match="ran out before a complete draft"):
         invoke(Model([lines(1), *[lines(2, 3)] * host.MAX_EXCHANGES]), tmp_path)
 
 
@@ -691,7 +762,7 @@ def test_an_exhausted_correction_names_each_rejecting_check_and_the_correction_t
     from appsec_analyzer.assessment.console import model_failure_rows
 
     def review(artifact, slices):
-        # A check inside the analyzer: an oversized packet is refused in `_prompt`.
+        # A check inside the analyzer: an oversized packet is refused while rendering the prompt.
         host._prompt({"context": {}, "source_slices": []}, max_context_bytes=1)
 
     model = Model([_result("a"), _result("b"), _result("c")])
@@ -699,11 +770,11 @@ def test_an_exhausted_correction_names_each_rejecting_check_and_the_correction_t
         _reviewed(model, tmp_path, review)
     trail = raised.value.trail
     assert [entry["corrections"] for entry in trail] == [["full correction"], ["full correction"], []]
-    assert all(entry["check"].startswith("_prompt (scripts/runtime/assessment_host.py:") for entry in trail)
+    assert all(entry["check"].startswith("render (scripts/runtime/assessment_host.py:") for entry in trail)
     assert all(entry["citation_anchors"] == 0 for entry in trail)
     attempts = [text for label, text in model_failure_rows(raised.value) if label == "Attempts"]
     assert len(attempts) == 2
-    assert attempts[0].startswith("1–2: Assessment packet exceeds its context limit [_prompt (scripts/runtime/")
+    assert attempts[0].startswith("1–2: Assessment packet exceeds its context limit [render (scripts/runtime/")
     assert attempts[0].endswith("1 violation, 0 for line-only correction → full correction")
     assert attempts[1].startswith("3: ") and attempts[1].endswith("→ no correction left")
 
@@ -1285,7 +1356,7 @@ def test_refused_proposals_consume_read_allowance_without_going_negative(tmp_pat
 def test_repeated_unlisted_proposals_exhaust_exchange_limit_without_retrieval(tmp_path, monkeypatch):
     monkeypatch.setattr(host, "read_slice", lambda *args: pytest.fail("Refused source reached retrieval"))
     model = Model([read("guessed.ts")] * host.MAX_EXCHANGES)
-    with pytest.raises(host.ModelAnswerFailure, match="exchange limit"):
+    with pytest.raises(host.ModelAnswerFailure, match="ran out before a complete draft"):
         invoke(model, tmp_path)
     assert len(model.prompts) == host.MAX_EXCHANGES - host.MAX_CORRECTIONS
 
@@ -1404,3 +1475,26 @@ def test_a_jobs_calls_repeat_its_context_and_preload_and_the_shared_count_is_che
     for count in (-1, 3, True):
         with pytest.raises(host.ExchangeError, match="shared context key count"):
             host.run_exchange(Model([complete()]), scope, shared_context_keys=count, **options)
+
+
+def test_calls_spent_on_rejected_drafts_and_their_corrections_are_named_as_such(tmp_path, monkeypatch):
+    """jhipster-sample-app: two rejected drafts, each with a quotation correction call, used up the
+    calls; the stop said only that the source-read exchange limit was reached."""
+    from appsec_analyzer.assessment.console import model_failure_rows
+
+    monkeypatch.setattr(host, "_correct_quotations", lambda *args: (None, 0.01, True))
+
+    def review(artifact, slices):
+        raise host.Rejection("Interface quotation does not match its source", [], quotations=[{"pointer": ()}])
+
+    model = Model([read(), read(), _result("a"), _result("b")])
+    with pytest.raises(host.ModelAnswerFailure) as raised:
+        _reviewed(model, tmp_path, review)
+    assert str(raised.value) == (
+        f"The job's {host.MAX_EXCHANGES} model calls ran out after 2 rejected result(s), with 2 source-read "
+        "round(s) and 2 quotation or citation correction call(s); the attempts name each rejection"
+    )
+    assert "exchange limit" not in str(raised.value)
+    assert len(model.prompts) == 4
+    rows = dict(model_failure_rows(raised.value)[:2])
+    assert rows["Detail"] == str(raised.value)

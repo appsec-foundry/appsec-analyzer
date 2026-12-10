@@ -54,9 +54,9 @@ Do not exclude remaining failing modules or reduce coverage thresholds to make t
 
 The [coverage workflow](.github/workflows/coverage.yml) runs on pull requests, pushes to `main` and `dev`, and manual dispatch. It uses Python 3.12 and runs the full offline pytest suite, including the slower controller tests, on four parallel workers. Live host tests stay disabled, and no provider credentials are supplied. Existing test failures and collection errors fail the test job; adding Codecov does not establish that the suite passes.
 
-Pull requests run the suite without coverage, because measuring makes it about three times slower. Pushes to `main` and `dev` and manual dispatch measure coverage; pushes upload the report. A pull request therefore gets no Codecov report.
+Pull requests and pushes to `dev` run the suite without coverage, because measuring makes it about three times slower. Pushes to `main` and manual dispatch measure coverage. Pull requests and pushes to `dev` therefore get no Codecov report.
 
-To run the pull request check locally, with four workers if `pytest-xdist` is installed:
+To run the check without coverage locally, with four workers if `pytest-xdist` is installed:
 
 ```sh
 make test-ci PYTEST_ARGS="-n 4"
@@ -77,7 +77,7 @@ To enable Codecov in a GitHub repository:
 3. After these files are committed and pushed, let the `main` workflow run or choose **Actions → Coverage → Run workflow** on `main`. This supplies the first comparison report. The upload job fails with a setup message if the token is missing; invalid tokens and upload errors also fail the job.
 4. Review the resulting checks before requiring them in a branch rule. For pull requests from branches in this repository, require **Offline tests and coverage**, **Upload coverage**, `codecov/project`, and `codecov/patch`. The [Codecov configuration](codecov.yml) requires no decrease against the base report and at least 80% coverage of changed executable lines.
 
-Tests run without the Codecov secret. A separate upload job consumes only the XML artifact and Git metadata; it does not install or run project code. Uploads run for `main`, `dev`, and pull requests from branches in this repository, except Dependabot. Fork and Dependabot pull requests still run tests and retain the report artifact, but skip upload because they have no repository secret. Do not require Codecov checks for those pull requests with this configuration; they may remain pending. Manual runs on other branches also skip upload.
+Tests run without the Codecov secret. A separate upload job consumes only the XML artifact and Git metadata; it does not install or run project code. Uploads run for pushes to `main` and manual runs on `main` or `dev`, except for Dependabot. Pull requests run tests without a report or upload. Do not require Codecov checks for them with this configuration; they may remain pending. Manual runs on other branches also skip upload.
 
 Enabling the upload sends coverage paths, line-hit data, and commit metadata to Codecov. It does not send assessment reports or model inputs. The uploader's plugins and automatic report search are disabled, so only the named coverage report is selected. The workflow pins action commits and the Codecov CLI version and keeps the uploader's integrity checks enabled.
 

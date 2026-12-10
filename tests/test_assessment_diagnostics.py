@@ -1,7 +1,10 @@
 """Full assessments retain correlated diagnostics without retaining model inputs."""
 
 import json
+import re
+import signal
 import stat
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -371,3 +374,52 @@ def test_a_run_that_keeps_recording_events_leaves_no_stack_file(tmp_path, monkey
     assert not (log.directory / diagnostics.STALL_STACKS).exists()
     assert "stall_stacks_recorded" not in {row["event"] for row in records(log)}
     log.close()  # a second close changes nothing
+
+
+def _busy_compiling(seconds: float) -> None:
+    """Python work that keeps the main thread's frames changing, as adoption did on Strapi."""
+    end = time.monotonic() + seconds
+    number = 0
+    while time.monotonic() < end:
+        number += 1
+        re.compile(f"(?:a{number}|b{number})+c")
+        re.purge()
+
+
+def test_a_stall_while_the_main_thread_works_records_every_stack_and_the_run_goes_on(tmp_path, monkeypatch):
+    # Reading a busy thread's frames from faulthandler's watchdog thread crashed such runs with exit 139.
+    monkeypatch.setattr(diagnostics, "STALL_SECONDS", 0.2)
+    stop = threading.Event()
+    helper = threading.Thread(target=stop.wait, name="job-worker", daemon=True)
+    helper.start()
+    log = diagnostics.DiagnosticLog(tmp_path / "diagnostics", "assessment-test")
+    try:
+        _busy_compiling(1.0)
+    finally:
+        log.close()
+        stop.set()
+    text = (log.directory / diagnostics.STALL_STACKS).read_text()
+    assert text.count("_busy_compiling") >= 2  # the signal's own dump and the dump of every thread
+    assert "Thread job-worker" in text and "Thread MainThread" in text
+    assert records(log)[-1]["event"] == "stall_stacks_recorded"
+
+
+def test_closing_stops_the_timer_and_restores_the_previous_handler(tmp_path, monkeypatch):
+    monkeypatch.setattr(diagnostics, "STALL_SECONDS", 30)
+    previous = signal.getsignal(signal.SIGALRM)
+    log = diagnostics.DiagnosticLog(tmp_path / "diagnostics", "assessment-test")
+    assert signal.getitimer(signal.ITIMER_REAL)[0] > 0
+    log.close()
+    assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+    assert signal.getsignal(signal.SIGALRM) == previous
+
+
+def test_a_log_opened_outside_the_main_thread_has_no_stall_watch(tmp_path, monkeypatch):
+    monkeypatch.setattr(diagnostics, "STALL_SECONDS", 0.1)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        log = pool.submit(diagnostics.DiagnosticLog, tmp_path / "diagnostics", "assessment-test").result()
+    time.sleep(0.3)
+    log.emit("job_start", role="recon_scanner", selector="discovery:repo")
+    log.close()
+    assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+    assert not (log.directory / diagnostics.STALL_STACKS).exists()
