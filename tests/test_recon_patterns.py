@@ -735,6 +735,20 @@ class TestAdditionalDeterministicCategories:
         assert "frontend-unsafe-html-sink" in subs
         assert "frontend-sanitizer-bypass" in subs
 
+    @pytest.mark.parametrize(
+        "path,source",
+        [
+            ("src/Answer.vue", '<template><div v-html="answer"></div></template>\n'),
+            ("src/Answer.svelte", "<div>{@html answer}</div>\n"),
+        ],
+    )
+    def test_unsafe_html_in_single_file_component_is_flagged(self, repo, path, source):
+        target = repo / path
+        target.parent.mkdir(parents=True)
+        target.write_text(source, encoding="utf-8")
+        out = rp.scan_frontend_xss(repo)
+        assert ("frontend-unsafe-html-sink", path) in {(f["subcategory"], f["file"]) for f in out["findings"]}
+
     def test_dom_xss_source_sink_candidate_flagged(self, repo):
         (repo / "search.ts").write_text(
             "const q = new URLSearchParams(location.search).get('q');\n"
@@ -1335,6 +1349,47 @@ class TestCat13AiIntegration:
         out = rp.scan_ai_integration(repo)
         assert out["count"] == 0
         assert out["category"] == 13
+
+    @pytest.mark.parametrize(
+        "path,source",
+        [
+            ("src/components/Ask.vue", '<script setup lang="ts">\nimport OpenAI from "openai";\n</script>\n'),
+            (
+                "src/routes/+page.svelte",
+                '<script lang="ts">\n  import Anthropic from "@anthropic-ai/sdk";\n</script>\n',
+            ),
+        ],
+    )
+    def test_sdk_in_single_file_component_is_detected(self, repo, path, source):
+        target = repo / path
+        target.parent.mkdir(parents=True)
+        target.write_text(source, encoding="utf-8")
+        out = rp.scan_ai_integration(repo)
+        assert {(f["subcategory"], f["file"]) for f in out["findings"]} >= {("llm-sdk", path)}
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "const key = process.env.OPENAI_API_KEY;",
+            "endpoint = os.environ['AZURE_OPENAI_ENDPOINT']",
+            "base = settings.ANTHROPIC_BASE_URL",
+        ],
+    )
+    def test_provider_setting_names_are_detected(self, repo, line):
+        (repo / "config.ts").write_text(line + "\n", encoding="utf-8")
+        out = rp.scan_ai_integration(repo)
+        assert any(f["subcategory"] == "llm-sdk" for f in out["findings"])
+
+    @pytest.mark.parametrize("model", ["gpt-5", "gemini-2.5-pro", "o3-mini", "o4-mini", "claude-haiku-4-5"])
+    def test_current_model_ids_are_detected(self, repo, model):
+        (repo / "models.yaml").write_text(f"chat_model: {model}\n", encoding="utf-8")
+        out = rp.scan_ai_integration(repo)
+        assert any(f["subcategory"] == "model-name" for f in out["findings"])
+
+    @pytest.mark.parametrize("line", ["const useOpenAIChat = hook;", "part = 'co3-mini'", "const gemini = sign"])
+    def test_provider_letters_inside_other_words_are_not_detected(self, repo, line):
+        (repo / "util.ts").write_text(line + "\n", encoding="utf-8")
+        assert rp.scan_ai_integration(repo)["count"] == 0
 
 
 # ---------------------------------------------------------------------------
