@@ -3006,10 +3006,16 @@ class TestCrossReferenceLabellingInvariant:
                 priority: P1
             """)
 
+    # The register entries the yaml declares; the linker links only to anchors the document has.
+    _REGISTER_ANCHORS = (
+        '\n<a id="t-001"></a><a id="f-001"></a><a id="t-002"></a><a id="f-002"></a>'
+        '<a id="m-001"></a><a id="m-002"></a>\n'
+    )
+
     def _write_pair(self, tmp_path: Path, md_body: str) -> Path:
         md = tmp_path / "threat-model.md"
         yml = tmp_path / "threat-model.yaml"
-        md.write_text(md_body)
+        md.write_text(md_body + self._REGISTER_ANCHORS)
         yml.write_text(self._yaml_with_titles())
         return md
 
@@ -3262,10 +3268,20 @@ class TestCrossReferenceLabellingInvariant:
     def test_bare_ref_without_label_falls_back_to_plain_link(self, tmp_path):
         """A bare ID with no entry in the label index (`_labelled` fallback)
         becomes a plain `[ID](#id)` link with no ` — ` title suffix."""
-        md = self._write_pair(tmp_path, "Tracked separately as T-999 in the backlog.\n")
+        md = self._write_pair(tmp_path, 'Tracked separately as T-999 in the backlog.\n<a id="t-999"></a>\n')
         _, new_text = qa.linkify_anchors(md)
         assert "[T-999](#t-999)" in new_text
         assert "[T-999](#t-999) —" not in new_text
+
+    def test_bare_ref_without_anchor_stays_text_and_is_reported(self, tmp_path):
+        """An ID the document has no anchor for (no card: a duplicate, a
+        placeholder, a stale citation) is not linked: the link would be dead
+        and fail toc_closure after all model work."""
+        md = self._write_pair(tmp_path, "Tracked separately as T-999, F-014 and M-102.\n")
+        report, new_text = qa.linkify_anchors(md)
+        assert "Tracked separately as T-999, F-014 and M-102." in new_text
+        assert "](#t-999)" not in new_text and "](#f-014)" not in new_text and "](#m-102)" not in new_text
+        assert report.warnings == ["left unlinked, no anchor in the document: F-014, M-102, T-999"]
 
     def test_bare_ref_inside_code_fence_left_alone(self, tmp_path):
         """Bare IDs inside a fenced code block (e.g. Mermaid node labels) are
@@ -4429,7 +4445,10 @@ _RP_ROW = (
 def _write_rp_pair(path: Path) -> Path:
     (path / "threat-model.yaml").write_text(_RP_YAML)
     f = path / "threat-model.md"
-    f.write_text("## Management Summary\n\n" + _RP_ROW + "\n\nNormal prose ref to F-013 elsewhere.\n")
+    f.write_text(
+        "## Management Summary\n\n" + _RP_ROW + "\n\nNormal prose ref to F-013 elsewhere.\n"
+        '\n<a id="f-013"></a><a id="m-001"></a><a id="w-001"></a>\n'
+    )
     return f
 
 

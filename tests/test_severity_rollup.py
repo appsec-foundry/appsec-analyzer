@@ -207,6 +207,43 @@ def test_register_threats_drops_refuted():
     assert [t["id"] for t in sr.register_threats(data)] == ["T-001"]
 
 
+def test_register_threats_is_the_set_of_findings_with_a_card():
+    """A self-declared duplicate and a placeholder get no §8 card, so nothing may cite them."""
+    data = _model(
+        [
+            {"id": "T-001", "risk": "High"},
+            {"id": "T-014", "risk": "High", "scenario": "Duplicate of T-001 — same root finding"},
+            {"id": "T-020", "risk": "Medium", "source": "coverage-gap"},
+            {"id": "T-021", "risk": "Medium", "source": "architectural-anti-pattern"},
+            # A duplicate of a finding that does not exist is not a duplicate.
+            {"id": "T-030", "risk": "Low", "scenario": "Duplicate of T-099"},
+        ]
+    )
+    assert [t["id"] for t in sr.register_threats(data)] == ["T-001", "T-030"]
+    assert sr.register_counts(data) == {"critical": 0, "high": 1, "medium": 0, "low": 1, "info": 0}
+
+
+def test_uncarded_redirects_follow_duplicates_to_a_card():
+    data = _model(
+        [
+            {"id": "T-001", "risk": "High"},
+            {"id": "T-014", "risk": "High", "scenario": "Duplicate of T-015"},
+            {"id": "T-015", "risk": "High", "scenario": "Duplicate of [T-001]"},
+            {"id": "T-016", "risk": "High", "scenario": "Duplicate of T-020"},
+            {"id": "T-020", "risk": "Medium", "source": "coverage-gap"},
+        ]
+    )
+    assert sr.uncarded_redirects(data) == {"F-014": "F-001", "F-015": "F-001"}
+
+
+@pytest.mark.parametrize(
+    ("risk", "tier"),
+    [("Critical", "critical"), ("Informational", "info"), ("information", "info"), ("", ""), ("Moderate", "")],
+)
+def test_card_tier(risk, tier):
+    assert sr.card_tier({"risk": risk}) == tier
+
+
 def test_weakness_basis_breakdown_none_without_register():
     assert sr.weakness_basis_breakdown(_model([{"risk": "High"}])) is None
     assert sr.practice_fold_active(_model([{"risk": "High"}])) is False

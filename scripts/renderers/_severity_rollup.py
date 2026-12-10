@@ -68,6 +68,7 @@ Management-Summary basis
 from __future__ import annotations
 
 # Direct CLI execution must resolve the same packages as imports from scripts/.
+import re as _re
 import sys as _sys
 from pathlib import Path as _Path
 
@@ -239,14 +240,9 @@ def _register_tallied(yaml_data: dict) -> list[tuple[dict, str]]:
     """The §8 register findings with their tally key, in yaml order."""
     rows = []
     for t in register_threats(yaml_data):
-        # Coverage-gap and anti-pattern placeholders get no card in §8.
-        if (t.get("source") or "").strip() in _PLACEHOLDER_SOURCES:
-            continue
-        sev = (t.get("risk") or t.get("severity") or "").strip().lower()
-        if sev in ("informational", "information"):
-            sev = "info"
-        if sev in DISTRIBUTION_KEYS:
-            rows.append((t, sev))
+        tier = card_tier(t)
+        if tier:
+            rows.append((t, tier))
     return rows
 
 
@@ -307,18 +303,85 @@ def risk_distribution_counts(yaml_data: dict) -> dict[str, int]:
     return counts
 
 
-def register_threats(yaml_data: dict) -> list[dict]:
-    """The findings the §8 Findings Register lists, in yaml order.
+# Tier of each severity spelling §8 groups its cards under.
+_CARD_TIERS: dict[str, str] = {
+    "critical": "critical",
+    "high": "high",
+    "medium": "medium",
+    "low": "low",
+    "informational": "info",
+    "information": "info",
+    "info": "info",
+}
+_SELF_DECLARED_DUPLICATE_RE = _re.compile(r"^\s*Duplicate of \[?(T-\d+)\]?", _re.IGNORECASE)
 
-    Every non-refuted threat, including folded insecure-practice sites: the
-    Management Summary leaves those out of its headline tally, but §8 still
-    renders a card for each, so anything listed from here is something the
-    reader can look up. Deliberately NOT the risk-distribution membership —
-    filtering practice sites out of the list would silently drop real
-    findings (a 2026-07 juice-shop run would have lost the Critical
-    weak-password-hashing finding from "Top Critical").
+
+def card_tier(threat: dict | None) -> str:
+    """The §8 severity group a finding's card appears under, or "" when it has none."""
+    raw = ((threat or {}).get("risk") or (threat or {}).get("severity") or "").strip().lower()
+    return _CARD_TIERS.get(raw, "")
+
+
+def _threat_id(threat: dict) -> str:
+    return str(threat.get("id") or threat.get("t_id") or "").strip().upper()
+
+
+def duplicate_target(threat: dict | None, ids: set[str]) -> str:
+    """The ``T-NNN`` a finding names as its original in ``Duplicate of T-NNN``, when that finding exists."""
+    if not isinstance(threat, dict):
+        return ""
+    m = _SELF_DECLARED_DUPLICATE_RE.match(str(threat.get("scenario") or ""))
+    target = m.group(1).upper() if m else ""
+    return target if target in ids and target != _threat_id(threat) else ""
+
+
+def register_threats(yaml_data: dict) -> list[dict]:
+    """The findings that have a §8 card, in yaml order.
+
+    This is the one definition of "a finding the reader can look up": the
+    composer renders a card, and so an ``#f-nnn`` anchor, for exactly these.
+    Every producer of finding references (the fragment gate, the renderer
+    inputs, the verdict citations, the link passes) must use it, because a
+    reference to any other finding is a dead link (2026-12: a self-declared
+    duplicate cited in §6 failed ``toc_closure`` after all model work).
+
+    Kept: every other finding, including folded insecure-practice sites; the
+    Management Summary leaves those out of its headline tally, but filtering
+    them here would silently drop real findings (a 2026-07 juice-shop
+    run would have lost the Critical weak-password-hashing finding from "Top
+    Critical"). Left out: refuted findings, self-declared duplicates of another
+    finding (``Duplicate of T-NNN``; §8 shows each weakness once), and
+    coverage-gap and anti-pattern placeholders (no code evidence).
+    ``threats[]`` still carries them for the exports. The schema requires a
+    severity, so every finding kept here has a :func:`card_tier`.
     """
-    return [t for t in (yaml_data.get("threats") or []) if isinstance(t, dict) and not is_refuted(t)]
+    threats = [t for t in (yaml_data.get("threats") or []) if isinstance(t, dict) and not is_refuted(t)]
+    ids = {_threat_id(t) for t in threats}
+    return [
+        t
+        for t in threats
+        if not duplicate_target(t, ids) and (t.get("source") or "").strip() not in _PLACEHOLDER_SOURCES
+    ]
+
+
+def uncarded_redirects(yaml_data: dict) -> dict[str, str]:
+    """``F-NNN`` of each self-declared duplicate mapped to the ``F-NNN`` of the carded finding it duplicates.
+
+    Follows a chain of duplicates; a duplicate whose chain ends without a card is left out.
+    """
+    threats = [t for t in (yaml_data.get("threats") or []) if isinstance(t, dict) and not is_refuted(t)]
+    ids = {_threat_id(t) for t in threats}
+    by_id = {_threat_id(t): t for t in threats}
+    carded = {_threat_id(t) for t in register_threats(yaml_data)}
+    out: dict[str, str] = {}
+    for tid, threat in by_id.items():
+        target, seen = duplicate_target(threat, ids), {tid}
+        while target and target not in carded and target not in seen:
+            seen.add(target)
+            target = duplicate_target(by_id.get(target), ids)
+        if target in carded:
+            out[display_id(tid)] = display_id(target)
+    return out
 
 
 # Rank of the register severity floor (`--register-severity-floor`, resolved

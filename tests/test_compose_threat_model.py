@@ -4816,6 +4816,56 @@ def test_global_finding_dot_pass_dots_bare_link_and_is_idempotent(tmp_path: Path
     assert compose._prepend_finding_severity_dots(ctx, once) == once
 
 
+_UNCARDED_MODEL = {
+    "threats": [
+        {"id": "T-001", "title": "Unverified token", "risk": "High"},
+        {"id": "T-014", "title": "Unverified token", "risk": "High", "scenario": "Duplicate of T-001"},
+        {"id": "T-020", "title": "No rate limit", "risk": "Medium", "source": "coverage-gap"},
+    ]
+}
+
+
+def _uncarded_ctx(tmp_path: Path):
+    return compose.RenderContext(
+        output_dir=tmp_path, contract={}, yaml_data=_UNCARDED_MODEL, triage={}, fragments_dir=tmp_path
+    )
+
+
+def test_register_links_without_a_card_are_redirected_or_unlinked(tmp_path: Path) -> None:
+    """Links to a finding without a card failed toc_closure after all model work (2026-12, #f-014)."""
+    ctx = _uncarded_ctx(tmp_path)
+    md = (
+        "- The chat route trusts a token (🟠 [F-014](#f-014)) and [T-014](#t-014).\n"
+        '<td>🟠 <a href="#f-014">F-014</a> — Unverified token</td>\n'
+        "- No limit on login attempts ([F-020](#f-020)); fix with [M-102](#m-102).\n"
+        "- See [the original](#f-014) and [F-001](#f-001).\n"
+        "```mermaid\nA -->|[F-020](#f-020)| B\n```\n"
+        '<a id="t-001"></a><a id="f-001"></a>\n'
+    )
+    out = compose._close_register_links(ctx, md)
+    assert "(🟠 [F-001](#f-001)) and [F-001](#f-001)." in out
+    assert '<a href="#f-001">F-001</a> — Unverified token' in out
+    assert "- No limit on login attempts (F-020); fix with M-102." in out
+    assert "- See [the original](#f-001) and [F-001](#f-001)." in out
+    assert "A -->|[F-020](#f-020)| B" in out  # code is not a link
+    assert sorted(w for w in ctx.warnings if w.startswith("REGISTER_LINK")) == [
+        "REGISTER_LINK: F-014 has no entry in the report; its links were redirected to F-001",
+        "REGISTER_LINK: F-020 has no entry in the report; its links were unlinked",
+        "REGISTER_LINK: M-102 has no entry in the report; its links were unlinked",
+    ]
+    assert compose._close_register_links(ctx, out) == out
+
+
+def test_bare_finding_refs_link_only_to_findings_with_a_card(tmp_path: Path) -> None:
+    out = compose._linkify_bare_finding_refs(_uncarded_ctx(tmp_path), "Seen in F-001, F-014 and F-020.\n")
+    assert out == "Seen in [F-001](#f-001), F-014 and F-020.\n"
+
+
+def test_duplicate_and_placeholder_findings_get_no_card(tmp_path: Path) -> None:
+    ctx = _uncarded_ctx(tmp_path)
+    assert [t["id"] for t in compose._register_threats(ctx)] == ["T-001"]
+
+
 def test_global_finding_dot_pass_keeps_open_question_refs_compact(tmp_path: Path) -> None:
     ctx = _dot_ctx(tmp_path, [{"id": "T-001", "effective_severity": "Critical", "title": "X"}])
     line = "- Which policy should own authorization? ([W-001](#w-001): [F-001](#f-001))"

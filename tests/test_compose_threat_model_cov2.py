@@ -558,8 +558,10 @@ class TestMain:
         assert rc == 0
         rendered = (out / "threat-model.md").read_text()
         # Unmapped T-999 survives the bridge but is canonicalised by the R4
-        # global rewrite to the visible F-form.
-        assert "[F-999](#f-999)" in rendered
+        # global rewrite to the visible F-form. No card declares #f-999, so the
+        # final register-link pass keeps the text and drops the dead link.
+        assert "Unknown reference F-999." in rendered
+        assert "](#f-999)" not in rendered and "](#t-999)" not in rendered
 
     def test_fnnn_bridge_does_not_fill_a_canonical_id_gap_by_position(self, tmp_path):
         out = _prepare_output_dir(tmp_path)

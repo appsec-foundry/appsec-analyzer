@@ -17,6 +17,9 @@ Three things must stay aligned for the invariant to hold:
    - `_load_th_label_index` parses TH-NN titles from §8 / §7.2 declarations (`<a id="th-NN"></a>TH-NN — Title`); TH titles do not live in yaml.
    - The bare-ref pass covers `sub_t`, `sub_f`, `sub_m`, `sub_th`; a new ID class needs its own substitution function.
    - The idempotent suffix regex matches `[FTM]-` AND `TH-`, so existing un-suffixed `[F-NNN](#f-nnn)` / `[TH-NN](#th-nn)` links gain `— Title` on rerun.
+   - The bare-ref pass links an ID only to an anchor the document declares. An ID without one stays text and is reported as a warning, because a dead link fails `toc_closure`.
+   - `scripts/renderers/_severity_rollup.py:register_threats` is the one set of findings with a §8 card. The fragment gate, renderer inputs, verdict citations and link passes use it, so they never cite a refuted finding, a self-declared duplicate (`Duplicate of T-NNN`) or a coverage-gap or anti-pattern placeholder.
+   - `compose_threat_model.py:_close_register_links` runs after every link producer. It sends a link to a duplicate to the card of the finding it duplicates, removes any other F/T/M/W link without a target, and reports each rewrite as a render warning.
 
 3. **Tests pin the invariant.**
    `tests/test_qa_checks.py:TestCrossReferenceLabellingInvariant` and `tests/test_p4_cross_reference_coverage.py:TestCrossReferenceTitleCoverageEndToEnd` cover ordinary QA-owned references. Composer and QA tests cover compact citations, inline labels, the weakness register, §7 rewrites, Remediation Priorities, Open Questions for the Team, and the Critical Attack Tree pointer. Removing or broadening an exception requires an explicit migration justification.
