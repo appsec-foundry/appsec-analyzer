@@ -26,6 +26,11 @@ from appsec_analyzer.https_check.service import (
 from appsec_analyzer.https_check.target import EXPOSURES, base_url_display, parse_target
 
 ARTIFACT = "https-check.json"
+# The start check of a run without --base-url; nothing is contacted.
+NOT_REQUESTED = (
+    "skipped, no --base-url given; add --base-url URL to check the deployed application's TLS, "
+    "certificate, and security headers with one anonymous GET"
+)
 _TEXT = re.compile(r"[^\x00-\x1f\x7f|`<>]{1,800}")
 _TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 _URL = re.compile(r"https?://[^\s|`<>]{1,290}")

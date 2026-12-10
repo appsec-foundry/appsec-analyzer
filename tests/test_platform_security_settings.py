@@ -641,6 +641,61 @@ def test_phase_records_a_failed_check_and_does_not_stop_the_scan(tmp_path, monke
     assert any("treated as unknown" in line for line in said)
 
 
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_a_denied_anonymous_check_names_the_platform_token_option(tmp_path, monkeypatch, status):
+    document, said, _ = _phase([GH], tmp_path / "work", monkeypatch, routes={"/repos/o/r": Response(status)})
+    from appsec_analyzer.platform_settings import phase
+
+    assert said[-1] == f"⚠ o/r could not be checked: {phase.DENIED_ANONYMOUS}; treated as unknown"
+    assert "--platform-token-env NAME" in said[-1] and "Git tokens are not used" in said[-1]
+    # The stored row keeps its fixed reason and records the access; the report shows neither text.
+    row = document["repositories"][0]
+    assert (row["reason"], row["code"], row["access"]) == (phase.FAILED, "check_failed", "anonymous")
+    assert report_block(document)["repositories"][0] == {"selection": 1, "status": "failed", "reason": "check_failed"}
+
+
+def test_a_denied_check_with_a_token_does_not_suggest_a_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("PLATSEC_TEST_TOKEN", "secret-token-value")
+    document, said, _ = _phase(
+        [GH], tmp_path / "work", monkeypatch, routes={"/repos/o/r": Response(404)}, token_env="PLATSEC_TEST_TOKEN"
+    )
+    assert (
+        said[-1]
+        == "⚠ o/r could not be checked: not found or not readable with your read-only token; treated as unknown"
+    )
+    assert document["repositories"][0]["access"] == "token"
+    assert "secret-token-value" not in (tmp_path / "work" / "platform-settings.json").read_text()
+
+
+def test_a_failed_check_names_its_cause(tmp_path, monkeypatch):
+    def unreachable(token):
+        raise TransportError("the platform could not be reached")
+
+    from appsec_analyzer.platform_settings import service
+
+    monkeypatch.setattr(service, "github_client", lambda token: unreachable(token))
+    from appsec_analyzer.platform_settings import phase
+
+    said = []
+    phase.run_phase([GH], tmp_path / "work", token_env=None, resume=False, say=lambda s, t: said.append(f"{s} {t}"))
+    assert said[-1] == "⚠ o/r could not be checked: the platform could not be reached; treated as unknown"
+
+
+def test_resume_says_that_a_new_token_does_not_apply_to_an_anonymous_result(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    _phase([GH], work, monkeypatch, routes={"/repos/o/r": Response(404)})
+    monkeypatch.setenv("PLATSEC_TEST_TOKEN", "secret-token-value")
+    document, said, fake = _phase([GH], work, monkeypatch, resume=True, token_env="PLATSEC_TEST_TOKEN")
+    assert fake.requests == [] and document["repositories"][0]["status"] == "failed"
+    assert said == [
+        "· reusing the result of the interrupted run; it was checked without a token, "
+        "so the token you gave now applies only to a new run"
+    ]
+    # Without a new token the note stays short.
+    _, said, _ = _phase([GH], work, monkeypatch, resume=True)
+    assert said == ["· reusing the result of the interrupted run"]
+
+
 def test_phase_never_stores_credentials_from_a_url_or_the_token(tmp_path, monkeypatch):
     monkeypatch.setenv("PLATSEC_TEST_TOKEN", "secret-token-value")
     _phase(["https://user:hunter2@example.com/o/r", GH], tmp_path / "work", monkeypatch, token_env="PLATSEC_TEST_TOKEN")

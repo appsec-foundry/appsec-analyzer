@@ -131,12 +131,26 @@ def counts(rows: list[dict], separator: str = " · ", *, named: bool = False) ->
     return separator.join(parts)
 
 
+# Failure stages before the target answered, and stages after it answered.
+_UNREACHED = ("dns", "proxy", "connect")
+_REACHED = ("tls", "http")
+
+
 def start_check(document: dict) -> tuple[str, str]:
-    """The assess start check: ⚠ when a header is weak, missing, or unusable or the check failed, else ✓."""
+    """The assess start check: ⚠ when a header is weak, missing, or unusable or the check failed, else ✓.
+
+    It says first whether the target answered this machine; that says nothing about other networks.
+    """
     if document.get("outcome") != "completed":
+        failure = document.get("failure") or {}
+        stage = failure.get("stage")
+        if stage in _UNREACHED:
+            return "⚠", f"not reachable from this machine: the {STAGES[stage]} failed: {failure.get('detail')}."
+        if stage in _REACHED:
+            return "⚠", f"reached from this machine, but the {STAGES[stage]} check failed: {failure.get('detail')}."
         return "⚠", answer(document)
     rows, tls = document.get("headers") or [], document.get("tls") or {}
-    facts = [_response(document["http"], scheme_of(document))]
+    facts = [f"reachable from this machine: {_response(document['http'], scheme_of(document))}"]
     if tls.get("version"):
         facts.append(tls["version"])
     if tls.get("days_remaining") is not None:

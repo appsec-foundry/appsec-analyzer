@@ -5678,7 +5678,15 @@ def assess_repositories(
                     else (lambda symbol, text: say(f"Platform settings: {text}")),
                 )
                 https_check = None
-                if getattr(ns, "base_url", None):
+                if not getattr(ns, "base_url", None):
+                    from appsec_analyzer.https_check.phase import NOT_REQUESTED
+
+                    # Only a hint: the check stays opt-in and nothing is sent.
+                    if console:
+                        console.preflight([("·", "HTTPS check", NOT_REQUESTED)])
+                    else:
+                        say(f"HTTPS check: {NOT_REQUESTED}")
+                else:
                     from appsec_analyzer.https_check.phase import run_phase as run_https_check
 
                     https_check = run_https_check(
