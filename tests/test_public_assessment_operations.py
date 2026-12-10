@@ -433,6 +433,40 @@ def test_assess_starts_full_assessment_with_headless_defaults(tmp_path: Path, mo
     assert observed[observed.index("--slug") + 1] == "juice-shop-thorough-v0.6.0b5"
 
 
+def test_assess_url_without_output_runs_in_the_default_directory(tmp_path: Path, monkeypatch) -> None:
+    """A Git URL needs no --output: the request carries the directory the checkout step resolved."""
+    import contextlib
+
+    from appsec_analyzer import cli, hosts
+
+    cli._engine_imports()
+    from orchestrator import orchestration_controller
+    from runtime import remote_repositories
+
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    subprocess.run(["git", "init", "-q", str(clone)], check=True)
+    default = tmp_path / "data" / "appsec-analyzer" / "assessments" / "storefront-0123abcd"
+    selected = []
+
+    @contextlib.contextmanager
+    def checkout(arguments, on_clone=None, *, default_output=False):
+        selected.append((list(arguments), default_output))
+        yield ["--repo", str(clone), *arguments[2:], "--output", str(default)]
+
+    requests = []
+    monkeypatch.setattr(hosts, "claude_preflight", lambda: None)
+    monkeypatch.setattr(remote_repositories, "checkout_arguments", checkout)
+    monkeypatch.setattr(orchestration_controller, "assess_main", lambda request, **kw: requests.append(request) or 0)
+    url = "https://git.example/team/storefront.git"
+    assert cli.main(["assess", "--repo", url, "--hard-budget", "5", "--skip-preflight", "--host", "claude-cli"]) == 0
+    ((arguments, default_output),) = selected
+    assert default_output and "--output" not in arguments
+    (request,) = requests
+    assert request.options.output == str(default)
+    assert request.options.repo == (str(clone),)
+
+
 def test_assess_kept_runtime_files_require_private_output(tmp_path: Path, monkeypatch, capsys) -> None:
     from appsec_analyzer import cli, hosts
 

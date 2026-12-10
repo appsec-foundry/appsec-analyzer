@@ -272,8 +272,8 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
             "  # Current directory; results go to the default private user-data directory\n"
             "  %(prog)s --repo .\n"
             "\n"
-            "  # Remote repository (cloned into a temporary directory)\n"
-            "  %(prog)s --repo https://github.com/your-org/your-project.git --output ~/assessments/project\n"
+            "  # Remote repository, cloned into a temporary directory; results go where a local clone's would\n"
+            "  %(prog)s --repo https://github.com/your-org/your-project.git\n"
             "\n"
             "  # Backend and frontend as one system\n"
             "  %(prog)s --repo /path/to/backend --repo /path/to/frontend\n"
@@ -1692,8 +1692,12 @@ def _assess(ns: argparse.Namespace) -> int:
         )
         ns.preflight_checks = (*checks[:at], row, *checks[at:])
 
-    with checkout_arguments(args, on_clone=report_clone) as local_args:
+    with checkout_arguments(args, on_clone=report_clone, default_output=True) as local_args:
         from appsec_analyzer.profiles import reject_source_paths
+
+        if not ns.output and "--output" in local_args:
+            # A Git URL without --output uses the directory of its remote (decision AS-1).
+            ns.output = local_args[local_args.index("--output") + 1]
 
         reject_source_paths(
             ns.run_profile["files"], [local_args[i + 1] for i, arg in enumerate(local_args[:-1]) if arg == "--repo"]
@@ -2070,9 +2074,9 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
                 "assess needs --repo: name the repository to assess.\n"
                 f"  Local checkout:     {command} assess --repo /path/to/project\n"
                 f"  Current directory:  {command} assess --repo .\n"
-                f"  Remote repository:  {command} assess --repo https://github.com/your-org/your-project.git --output ~/assessments/project\n"
+                f"  Remote repository:  {command} assess --repo https://github.com/your-org/your-project.git\n"
                 f"  Own results folder: {command} assess --repo . --output ~/assessments/project\n"
-                "Local Git checkouts default to the application's private user-data directory.\n"
+                "Local Git checkouts and Git URLs default to the application's private user-data directory.\n"
                 f"All options: {command} assess --help"
             )
         if ns.command in ("assess", "preflight"):

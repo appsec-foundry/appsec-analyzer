@@ -159,9 +159,11 @@ def test_missing_path_and_file_are_no_directory(source):
     assert no_git_directory(str(source / "README.md")) is None
 
 
-def test_output_must_be_named(source):
-    with pytest.raises(remote.RemoteError, match="explicit --output"):
-        with remote.checkout_arguments(["--repo", str(source)]):
+@pytest.mark.parametrize("default_output", [False, True])
+def test_output_must_be_named(source, default_output):
+    # A directory without Git has no stable identity, so assess gives it no default destination.
+    with pytest.raises(remote.RemoteError, match="Directories without Git require an explicit --output"):
+        with remote.checkout_arguments(["--repo", str(source)], default_output=default_output):
             pass
 
 

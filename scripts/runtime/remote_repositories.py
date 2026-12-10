@@ -734,11 +734,44 @@ def _check_directories(directories: list[Path], output: Path, checkouts: list[Pa
             raise RemoteError("Duplicate or overlapping repository selections")
 
 
+def _application_output(argv: list[str], indexes: list[int], remotes: dict[int, Remote]) -> str:
+    """The AS-1 application directory of a selection, as a local clone of each remote would get.
+
+    Each URL contributes the identity of its normalized remote, so a run on a
+    URL and a run in a local clone of it continue the same assessment.
+    """
+    from shared.assessment_location import (
+        LocationError,
+        application_name,
+        assessment_directory,
+        combined_application_name,
+        normalize_remote,
+        remote_of,
+    )
+
+    names = []
+    try:
+        for index in indexes:
+            if index in remotes:
+                if normalize_remote(remotes[index].url) is None:
+                    raise LocationError("a Git URL does not identify a repository")
+                names.append(application_name(Path(remotes[index].name), remotes[index].url))
+            else:
+                root = Path(argv[index])
+                names.append(application_name(root, remote_of(root)))
+        return str(assessment_directory(names[0] if len(names) == 1 else combined_application_name(names)))
+    except LocationError as exc:
+        raise RemoteError(f"The default assessment directory cannot be resolved ({exc}); pass --output") from None
+
+
 @contextmanager
-def checkout_arguments(argv: list[str], on_clone=None):
+def checkout_arguments(argv: list[str], on_clone=None, *, default_output: bool = False):
     """Resolve URLs and directories without Git atomically; never mutate caller-owned local roots.
 
     ``on_clone(number, total, remote, commit)`` runs after each completed clone.
+    With ``default_output``, a selection of URLs (and local checkouts) without
+    ``--output`` gets the application directory of decision AS-1, appended to
+    the returned arguments as ``--output``.
     """
     # Imported here: this file also runs as a credential helper, without the engine on its path.
     from runtime.multi_repo_scope import ScopeError
@@ -754,8 +787,14 @@ def checkout_arguments(argv: list[str], on_clone=None):
     if len(indexes) > MAX_REPOSITORIES or len({r.url for r in remotes.values()}) != len(remotes):
         raise RemoteError("Select at most 16 distinct repositories")
     outputs = [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--output"]
+    if not outputs and "--output" not in argv and default_output and not directories:
+        # Appended at the end, so the --repo indexes above stay valid.
+        argv = [*argv, "--output", _application_output(argv, indexes, remotes)]
+        outputs = [argv[-1]]
     if len(outputs) != 1 or not outputs[0] or outputs[0].startswith("--"):
-        raise RemoteError("Git URLs and directories without Git require an explicit --output")
+        if directories:
+            raise RemoteError("Directories without Git require an explicit --output")
+        raise RemoteError("Git URLs require an explicit --output for this command")
     output = Path(outputs[0]).resolve()
     checkouts = [argv[i] for i in indexes if i not in remotes and i not in directories]
     _check_directories(list(directories.values()), output, [p for v in checkouts if (p := _existing_path(v))])
