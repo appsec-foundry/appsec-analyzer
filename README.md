@@ -497,7 +497,7 @@ appsec-analyzer platform-settings https://github.com/your-org/your-project \
   --token-env GITHUB_READ_TOKEN --json
 ```
 
-`assess` runs the same checks for repositories selected as a URL (add `--platform-token-env NAME` for a read-only token); local checkouts are skipped. Control analysis and the survey use the result as context, and the report shows it in a Platform Security Settings section.
+`assess` runs the same checks for repositories selected as a URL (with the token from `--platform-token-env NAME`, else the one from `--git-token-env NAME` when all repositories are on one host); local checkouts are skipped. Control analysis and the survey use the result as context, and the report shows it in a Platform Security Settings section.
 
 ### `distribution`: start your organization's own command
 

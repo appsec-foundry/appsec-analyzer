@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - `review` now starts Claude Code like `assess`: with the same command, environment, and sign-in check. Before starting, it shows the command, and `--preview` shows it too. All commands now find `claude` only in absolute PATH directories; if yours sits in a relative one such as `./bin`, set `APPSEC_CLAUDE_EXECUTABLE`. See [provider access](docs/configuration.md#provider-access).
 - `assess` with a Git URL no longer needs `--output`. Without it, results go to the same private directory as for a local clone of that repository, so both runs continue one assessment. See [Git URLs](docs/security-assessment.md#git-urls).
+- `assess` now uses the Git token you name with `--git-token-env` for the platform settings check too, when all repositories are on one host, so you no longer need to repeat it with `--platform-token-env`. Results can therefore show more checked settings than before. See [platform security settings](docs/platform-security-settings.md#in-a-scan).
 
 ### Fixed
 

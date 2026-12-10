@@ -706,7 +706,8 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
         metavar="NAME",
         help=(
             "Environment variable holding a read-only GitHub or GitLab token for the Platform Security Settings "
-            "phase; without it only public data is checked; the repositories must share one platform host"
+            "phase; without it the --git-token-env token is used when all repositories are on one host, "
+            "otherwise only public data is checked"
         ),
     )
     scope_group.add_argument(

@@ -5670,12 +5670,16 @@ def assess_repositories(
                     captured = assessment_context.capture(scope, cfg, state.directory / "context")
                 except assessment_context.ContextError as exc:
                     raise CallError(f"declared context cannot be delivered: {exc}") from exc
+                from runtime.remote_repositories import TOKEN_NAME_ENV
+
                 from appsec_analyzer.platform_settings.phase import run_phase
 
                 platform_settings = run_phase(
                     getattr(ns, "repo_sources", ()) or ns.repo,
                     state.directory,
                     token_env=getattr(ns, "platform_token_env", None),
+                    # The Git token the user named; an ambient one is never sent to the platform API.
+                    git_token_env=os.environ.get(TOKEN_NAME_ENV) or None,
                     # After a plugin change the checks run again with today's code.
                     resume=state.resume and not state.runtime_changed,
                     # A start check, so the console continues the Preflight block with it.
