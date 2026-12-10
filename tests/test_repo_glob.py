@@ -12,11 +12,16 @@ from pathlib import Path
 
 import pytest
 from analyzers.discover_identity_providers import _owner
+from contexts.build_analyst_context import _matches as _analyst_path_matches
+from contexts.build_stride_evidence_bundles import BundleError, _normalize_routing_values, _owned_routing_path
 from contexts.build_trust_boundary_assessment_input import _in_paths
+from contexts.multi_repo_analysis import validate_executable_evidence
 from orchestrator.build_stride_dispatch_manifest import _glob_files, _owns_file
+from runtime.assessment_host import Rejection
+from runtime.multi_repo_scope import AssessmentScope, RepositoryView
 from shared._repo_glob import PathIndex, glob_matcher, glob_to_regex, is_pattern, literal_prefix, owns, stdlib_pattern
 from validators.validate_evidence_lines import _resolve_evidence_file
-from validators.validate_fragment import _component_claims, _repository_pattern_matches
+from validators.validate_fragment import _component_claims, _repository_pattern_matches, repository_evidence_errors
 
 ROUTE = "app/api/coupon/[code]/route.ts"
 SIBLING = "app/api/coupon/c/route.ts"
@@ -208,3 +213,97 @@ def test_an_index_of_thousands_of_files_answers_without_compiling_them():
     assert all(index.owns(f) for f in files[::97])
     assert not index.owns("packages/p0/src/other.ts")
     assert glob_to_regex.cache_info().currsize == 0
+
+
+# Route and file names from Nuxt, Next.js and SvelteKit, and other characters a
+# file name may hold. Each must stay one literal file at every check of cited
+# evidence and of literal routing paths.
+FRAMEWORK_FILES = (
+    "pages/users/[id].vue",
+    "server/api/[...slug].ts",
+    "app/(shop)/[[lang]]/page.tsx",
+    "src/routes/[slug=word]/+page.svelte",
+    "assets/{brand}/theme!.ts",
+)
+
+
+@pytest.mark.parametrize("path", FRAMEWORK_FILES)
+def test_cited_evidence_accepts_an_existing_file_with_framework_characters(tmp_path, path):
+    repo = _repo(tmp_path, path)
+
+    assert repository_evidence_errors([{"file": path, "line": 1}], repo, require_line=True, require_code=True) == []
+
+
+@pytest.mark.parametrize(
+    ("file", "reason"),
+    [
+        ("pages/users/d.vue", "a file that does not exist in this repository"),
+        ("pages/users/*.vue", "a pattern with * or ? instead of one file"),
+        ("pages/users/?d].vue", "a pattern with * or ? instead of one file"),
+        ("pages/users", "a folder instead of a file"),
+        ("../pages/users/[id].vue", "not repository-relative"),
+        ("/pages/users/[id].vue", "not repository-relative"),
+        ("./pages/users/[id].vue", "not repository-relative"),
+        (None, "no file path"),
+    ],
+)
+def test_cited_evidence_names_why_a_file_cannot_be_cited(tmp_path, file, reason):
+    """A sibling the bracket class would match, a pattern or an escape is still rejected, with its own reason."""
+    repo = _repo(tmp_path, "pages/users/[id].vue")
+
+    errors = repository_evidence_errors([{"file": file, "line": 1}], repo, require_line=True)
+
+    assert len(errors) == 1 and reason in errors[0], errors
+
+
+def test_cited_evidence_rejects_a_link_out_of_the_repository(tmp_path):
+    outside = _repo(tmp_path / "outside", "secret.ts")
+    repo = _repo(tmp_path / "repo", "app.ts")
+    (repo / "pages").mkdir()
+    (repo / "pages" / "[id].vue").symlink_to(outside / "secret.ts")
+
+    errors = repository_evidence_errors([{"file": "pages/[id].vue", "line": 1}], repo)
+
+    assert len(errors) == 1 and "outside the repository" in errors[0], errors
+
+
+def test_cited_evidence_names_the_repository_that_holds_a_file(tmp_path):
+    """A row with the wrong repository_id is told which repository of the run holds its file."""
+    other = RepositoryView("repo-" + "2" * 16, tmp_path / "web", "b" * 40, "c" * 64, {ROUTE: b"export const x = 1\n"})
+    own = RepositoryView("repo-" + "1" * 16, tmp_path / "ui", "b" * 40, "c" * 64, {"lib.ts": b"export const y = 2\n"})
+    scope = AssessmentScope((own, other), tmp_path / "output")
+    artifact = {"threats": [{"evidence": [{"repository_id": own.repository_id, "file": ROUTE, "line": 1}]}]}
+
+    with pytest.raises(Rejection) as raised:
+        validate_executable_evidence(scope, artifact, "STRIDE evidence does not cite an executable implementation")
+
+    assert f"a file of repository {other.repository_id!r}" in str(raised.value.errors)
+    artifact["threats"][0]["evidence"][0]["repository_id"] = other.repository_id
+    validate_executable_evidence(scope, artifact, "STRIDE evidence does not cite an executable implementation")
+
+
+def test_a_bracketed_routing_folder_is_a_literal_path(tmp_path):
+    repo = _repo(tmp_path, "pages/[slug]/index.vue")
+    component = {"component_id": "web", "component_paths": ["pages/**"], "focus_paths": ["pages/[slug]"]}
+
+    focus, _ = _normalize_routing_values(component, {"primary": repo})
+
+    assert focus == ["pages/[slug]"]
+    component["focus_paths"] = ["pages/*"]
+    with pytest.raises(BundleError, match="literal repository-relative paths"):
+        _normalize_routing_values(component, {"primary": repo})
+
+
+def test_a_routing_folder_outside_a_bracketed_component_is_not_owned():
+    """The literal prefix of `app/[locale]/admin/**` is the whole bracketed path, not `app`."""
+    paths = ["app/[locale]/admin/**/*.ts"]
+
+    assert _owned_routing_path(paths, "app/[locale]/admin", is_directory=True)
+    assert not _owned_routing_path(paths, "app/public", is_directory=True)
+
+
+def test_analyst_focus_matches_a_bracketed_component_path_and_not_its_sibling():
+    assert _analyst_path_matches("pages/[id].vue", "pages/[id].vue")
+    assert _analyst_path_matches("pages/[id]/edit.vue", "pages/[id]")
+    assert not _analyst_path_matches("pages/d.vue", "pages/[id].vue")
+    assert _analyst_path_matches("pages/[id].vue", "pages/*.vue")

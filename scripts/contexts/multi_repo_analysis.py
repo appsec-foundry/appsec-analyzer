@@ -2172,7 +2172,19 @@ def validate_executable_evidence(scope, artifact, summary, repository_id=None, a
             with scope.scanner_snapshot(repo.repository_id) as root:
                 anchors = []
                 errors = repository_evidence_errors(
-                    own_evidence, root, require_line=True, require_code=True, anchors=anchors
+                    own_evidence,
+                    root,
+                    require_line=True,
+                    require_code=True,
+                    anchors=anchors,
+                    elsewhere=lambda path, own=repo.repository_id: next(
+                        (
+                            other.repository_id
+                            for other in scope.repositories
+                            if other.repository_id != own and path in other.files
+                        ),
+                        None,
+                    ),
                 )
                 if errors:
                     raise Rejection(summary, errors, anchors=anchors if len(anchors) == len(errors) else ())
