@@ -646,8 +646,9 @@ def test_a_denied_anonymous_check_names_the_platform_token_option(tmp_path, monk
     document, said, _ = _phase([GH], tmp_path / "work", monkeypatch, routes={"/repos/o/r": Response(status)})
     from appsec_analyzer.platform_settings import phase
 
-    assert said[-1] == f"⚠ o/r could not be checked: {phase.DENIED_ANONYMOUS}; treated as unknown"
-    assert "--platform-token-env NAME" in said[-1] and "Git tokens are not used" in said[-1]
+    assert said[-1] == f"⚠ o/r {phase.DENIED_ANONYMOUS}"
+    assert "--platform-token-env NAME" in said[-1] and "Git token not used" in said[-1]
+    assert "treated as unknown" in said[-1]
     # The stored row keeps its fixed reason and records the access; the report shows neither text.
     row = document["repositories"][0]
     assert (row["reason"], row["code"], row["access"]) == (phase.FAILED, "check_failed", "anonymous")
@@ -659,10 +660,8 @@ def test_a_denied_check_with_a_token_does_not_suggest_a_token(tmp_path, monkeypa
     document, said, _ = _phase(
         [GH], tmp_path / "work", monkeypatch, routes={"/repos/o/r": Response(404)}, token_env="PLATSEC_TEST_TOKEN"
     )
-    assert (
-        said[-1]
-        == "⚠ o/r could not be checked: not found or not readable with your read-only token; treated as unknown"
-    )
+    assert said[-1] == "⚠ o/r not readable with your token, treated as unknown"
+    assert "--platform-token-env" not in said[-1]
     assert document["repositories"][0]["access"] == "token"
     assert "secret-token-value" not in (tmp_path / "work" / "platform-settings.json").read_text()
 

@@ -27,19 +27,18 @@ UNSUPPORTED = (
 FAILED = "the platform check could not finish"
 # The start-check line of a skipped repository; the stored reason keeps the full text.
 _SKIPPED = {"local_repository": "local checkout", "unsupported_platform": UNSUPPORTED}
-# The start-check reason of a denied read, by whether the user gave a platform token.
+# The start-check text of a denied read, by whether the user gave a platform token.
 DENIED_ANONYMOUS = (
-    "not found or not readable without a token (Git tokens are not used here); "
-    "start a new run with --platform-token-env NAME and a read-only token"
+    "not readable without a token, treated as unknown; Git token not used, retry with --platform-token-env NAME"
 )
-DENIED_TOKEN = "not found or not readable with your read-only token"
+DENIED_TOKEN = "not readable with your token, treated as unknown"
 
 
 def _failure(exc: PlatformSettingsError, token: str | None) -> str:
     """Why the check failed and what helps, for the start check only; the stored row keeps a fixed reason."""
     if exc.denied:
         return DENIED_TOKEN if token else DENIED_ANONYMOUS
-    return field(str(exc))
+    return f"could not be checked: {field(str(exc))}; treated as unknown"
 
 
 def _anonymous(document: dict) -> bool:
@@ -143,7 +142,7 @@ def run_phase(
         try:
             result = check_platform_settings(source, token)
         except PlatformSettingsError as exc:
-            say("⚠", f"{field(repo.path)} could not be checked: {_failure(exc, token)}; treated as unknown")
+            say("⚠", f"{field(repo.path)} {_failure(exc, token)}")
             rows.append(
                 {
                     "source": label,
