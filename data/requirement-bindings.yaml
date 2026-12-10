@@ -253,6 +253,10 @@ requirements:
       - tests/test_platform_security_settings.py::test_phase_checks_a_named_host_and_keeps_it_from_models_and_the_report
       - tests/test_platform_security_settings.py::test_phase_checks_a_host_from_the_uri_without_a_host_variable
       - tests/test_platform_security_settings.py::test_assess_stops_when_one_token_would_reach_several_hosts
+      - tests/test_platform_security_settings.py::test_a_named_git_token_is_used_for_one_host
+      - tests/test_platform_security_settings.py::test_a_platform_token_wins_over_a_named_git_token
+      - tests/test_platform_security_settings.py::test_an_ambient_git_token_is_never_used_by_the_phase
+      - tests/test_platform_security_settings.py::test_a_named_git_token_is_not_used_for_several_hosts
       - tests/test_platform_security_settings.py::test_projection_passes_only_allow_listed_values
       - tests/test_platform_security_settings.py::test_projection_is_absent_when_nothing_was_checked
       - tests/test_platform_settings_controller.py::test_controls_and_stride_receive_only_the_allow_listed_projection

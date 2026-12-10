@@ -666,6 +666,79 @@ def test_a_denied_check_with_a_token_does_not_suggest_a_token(tmp_path, monkeypa
     assert "secret-token-value" not in (tmp_path / "work" / "platform-settings.json").read_text()
 
 
+def _phase_with_tokens(sources, directory, monkeypatch, *, token_env=None, git_token_env=None, routes=None):
+    """Run the phase and record the token each GitHub or GitLab client received."""
+    from appsec_analyzer.platform_settings import phase
+
+    fake, tokens = Fake(gh_routes() if routes is None else routes), []
+    monkeypatch.setattr(
+        "appsec_analyzer.platform_settings.service.github_client", lambda token: tokens.append(token) or fake
+    )
+    monkeypatch.setattr(
+        "appsec_analyzer.platform_settings.service.gitlab_client", lambda token, host: tokens.append(token) or fake
+    )
+    said: list[str] = []
+    document = phase.run_phase(
+        sources,
+        directory,
+        token_env=token_env,
+        git_token_env=git_token_env,
+        resume=False,
+        say=lambda symbol, text: said.append(f"{symbol} {text}"),
+    )
+    return document, said, tokens
+
+
+def test_a_named_git_token_is_used_for_one_host(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEAM_GIT_TOKEN", "named-git-token-value")
+    document, said, tokens = _phase_with_tokens(
+        [GH, "https://github.com/o/other"], tmp_path / "work", monkeypatch, git_token_env="TEAM_GIT_TOKEN"
+    )
+    assert set(tokens) == {"named-git-token-value"}
+    assert any("github.com with the Git token you named (TEAM_GIT_TOKEN)" in line for line in said)
+    assert document["repositories"][0]["result"]["access"] == "token"
+    assert "named-git-token-value" not in (tmp_path / "work" / "platform-settings.json").read_text()
+    assert not any("named-git-token-value" in line for line in said)
+
+
+def test_a_platform_token_wins_over_a_named_git_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEAM_GIT_TOKEN", "named-git-token-value")
+    monkeypatch.setenv("PLATSEC_TEST_TOKEN", "platform-token-value")
+    _, said, tokens = _phase_with_tokens(
+        [GH], tmp_path / "work", monkeypatch, token_env="PLATSEC_TEST_TOKEN", git_token_env="TEAM_GIT_TOKEN"
+    )
+    assert set(tokens) == {"platform-token-value"}
+    assert any("with your read-only token" in line for line in said)
+    assert not any("Git token" in line for line in said)
+
+
+@pytest.mark.parametrize("variable", ["GITLAB_TOKEN", "GIT_TOKEN", "APPSEC_GIT_TOKEN"])
+def test_an_ambient_git_token_is_never_used_by_the_phase(tmp_path, monkeypatch, variable):
+    monkeypatch.setenv(variable, "ambient-git-token-value")
+    monkeypatch.delenv("APPSEC_GIT_TOKEN_ENV", raising=False)
+    document, said, tokens = _phase_with_tokens(
+        [GL], tmp_path / "work", monkeypatch, routes={"/projects/g%2Fs%2Fp": Response(404)}
+    )
+    from appsec_analyzer.platform_settings import phase
+
+    assert set(tokens) == {None}
+    assert any("gitlab.com anonymously (public data only)" in line for line in said)
+    assert said[-1] == f"⚠ g/s/p {phase.DENIED_ANONYMOUS}" and "--platform-token-env NAME" in said[-1]
+    assert document["repositories"][0]["access"] == "anonymous"
+
+
+def test_a_named_git_token_is_not_used_for_several_hosts(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEAM_GIT_TOKEN", "named-git-token-value")
+    routes = {**gh_routes(), **gl_routes()}
+    document, said, tokens = _phase_with_tokens(
+        [GH, GL], tmp_path / "work", monkeypatch, git_token_env="TEAM_GIT_TOKEN", routes=routes
+    )
+    assert set(tokens) == {None}
+    assert said[0] == "· Git token TEAM_GIT_TOKEN not used here: the repositories are on several hosts"
+    assert [row["status"] for row in document["repositories"]] == ["checked", "checked"]
+    assert not any("named-git-token-value" in line for line in said)
+
+
 def test_a_failed_check_names_its_cause(tmp_path, monkeypatch):
     def unreachable(token):
         raise TransportError("the platform could not be reached")
