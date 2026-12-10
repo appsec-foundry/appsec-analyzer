@@ -1682,9 +1682,7 @@ def _assessment_architecture(scope, jobs, *, progress, depth="standard", constra
     for index, repository in enumerate(scope.repositories):
         rid = repository.repository_id
         # The combined flow contract bounds the concatenation of every job's lists.
-        schema = analysis.job_share(
-            analysis.contract("multi-repo-architecture.schema.json"),
-            "fragments/data-flows-v2.schema.json",
+        schema = analysis.local_architecture_contract(
             jobs=len(scope.repositories) - index,
             used={key: len(flows[key]) for key in ("data_flows", "external_entities")},
         )
@@ -1759,7 +1757,14 @@ def _assessment_architecture(scope, jobs, *, progress, depth="standard", constra
             validate=lambda artifact, ranges: analysis.validate_local_architecture(
                 scope, rid, components, receipt, artifact, ranges, reviewed, client_entries
             ),
-            normalize=analysis.local_architecture_normalizer(local),
+            normalize=analysis.local_architecture_normalizer(
+                local,
+                {
+                    "repository_id": rid,
+                    "source_scope_sha256": components["source_scope_sha256"],
+                    "component_inventory_fingerprint": receipt["component_inventory_fingerprint"],
+                },
+            ),
             constrain_response=analysis.local_architecture_response_constraints(local) if constrain_output else None,
         )
         artifact = analysis.add_client_use(artifact, client_entries)
@@ -2029,6 +2034,7 @@ def _assessment_boundary_candidates(scope, jobs, architecture, source_context, d
             instructions=instructions,
             context=view,
             schema=schemas[position - 1],
+            normalize=analysis.boundary_identity_normalizer(projection),
             allowed_sources=allowed,
             preload=analysis.evidence_preload(
                 scope,

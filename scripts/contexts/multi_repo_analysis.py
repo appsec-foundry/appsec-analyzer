@@ -1146,6 +1146,25 @@ def identity_normalizer(identity):
     return normalize
 
 
+def boundary_identity_normalizer(projection):
+    """Set a boundary batch's identity fields from its crossing input instead of checking the model's copy (MR-17).
+
+    `validate_boundary_candidates` still proves that the crossing input
+    matches its own fingerprint; only the model's copy of it is replaced.
+    """
+
+    def normalize(artifact):
+        artifact.update(
+            source_scope_sha256=projection["source_scope_sha256"],
+            component_inventory_fingerprint=projection["component_inventory_fingerprint"],
+            assessment_input_fingerprint=projection["assessment_input_fingerprint"],
+        )
+        return artifact
+
+    normalize.version = "boundary-identity-1"
+    return normalize
+
+
 def controls_normalizer(scope, identity):
     """Set identity fields and each admitted citation's file hash instead of checking the model's copy (MR-17).
 
@@ -1594,8 +1613,8 @@ def _placeable_domains() -> tuple[str, ...]:
     return tuple(title for title in sorted(_section_titles()) if not _unplaced_controls([{**probe, "domain": title}]))
 
 
-def _reviewed_call_flows(repository_id, artifact, connections) -> list[str]:
-    """Local flows that model a reviewed connection's call again as external.
+def _reviewed_call_duplicates(repository_id, artifact, connections) -> dict[str, list[str]]:
+    """Each local flow that models a reviewed connection's call again as external, with those connections.
 
     A service peer is not a role: a flow between a local component and a
     non-role external entity that cites a line of a reviewed connection in this
@@ -1608,15 +1627,22 @@ def _reviewed_call_flows(repository_id, artifact, connections) -> list[str]:
         if e["repository_id"] == repository_id
     }
     services = {e["id"] for e in artifact["external_entities"] if e["kind"] != "legitimate-role"}
-    return sorted(
-        {
-            reviewed[(e["file"], e["line"])]
-            for flow in artifact["data_flows"]
-            if {flow.get("from_entity"), flow.get("to_entity")} & services
-            for e in flow.get("evidence") or []
-            if (e["file"], e["line"]) in reviewed
+    duplicates = {}
+    for flow in artifact["data_flows"]:
+        if not {flow.get("from_entity"), flow.get("to_entity")} & services:
+            continue
+        cited = {
+            reviewed[(e["file"], e["line"])] for e in flow.get("evidence") or [] if (e["file"], e["line"]) in reviewed
         }
-    )
+        if cited:
+            duplicates[flow["id"]] = sorted(cited)
+    return duplicates
+
+
+def _reviewed_call_flows(repository_id, artifact, connections) -> list[str]:
+    """The reviewed connections whose call a local flow models again as external."""
+    duplicates = _reviewed_call_duplicates(repository_id, artifact, connections)
+    return sorted({connection for connections in duplicates.values() for connection in connections})
 
 
 # A line that mounts or opens the browser UI; the first non-blank line otherwise.
@@ -1719,8 +1745,33 @@ def add_client_use(artifact: dict, entries: dict) -> dict:
     return artifact
 
 
-def local_architecture_normalizer(local_components: list[dict]):
-    """Remove each `interaction` flag the local flow invariants can never accept.
+def local_architecture_contract(*, jobs: int, used: dict[str, int] | None = None) -> dict:
+    """The schema a local architecture job answers with: its share of the combined flow contract.
+
+    It offers no field that only the controller writes. A flow becomes a
+    reviewed cross-repository connection in the connection review alone, so
+    the validator rejects a local `connection_id`; offering the field anyway
+    invited the model to mark its own call into another repository with it and
+    then spend every correction turn on that rejection.
+    """
+    schema = job_share(
+        contract("multi-repo-architecture.schema.json"), "fragments/data-flows-v2.schema.json", jobs=jobs, used=used
+    )
+    for field in CONTROLLER_LOCAL_FLOW_FIELDS:
+        schema["properties"]["data_flows"]["items"]["properties"].pop(field, None)
+    return schema
+
+
+# Flow fields that only the controller writes; a local architecture job never sets them.
+CONTROLLER_LOCAL_FLOW_FIELDS = ("connection_id",)
+
+
+def local_architecture_normalizer(local_components: list[dict], identity: dict | None = None):
+    """Set the job's identity and remove each `interaction` flag the local flow invariants can never accept.
+
+    `identity` holds the `repository_id`, `source_scope_sha256` and
+    `component_inventory_fingerprint` the controller supplied; they replace
+    the model's copy instead of rejecting a mistyped hash (MR-17).
 
     An interaction is a human legitimate role using a client component with no
     server authentication claim (validators.validate_fragment). A flag on any
@@ -1733,8 +1784,11 @@ def local_architecture_normalizer(local_components: list[dict]):
     from validators.validate_fragment import interaction_shape_holds, interaction_targets_client
 
     tiers = {row["id"]: row.get("tier") for row in local_components}
+    fields = ("repository_id", "source_scope_sha256", "component_inventory_fingerprint")
 
     def normalize(artifact):
+        if identity is not None:
+            artifact.update({field: identity[field] for field in fields})
         kinds = {row["id"]: row.get("kind") for row in artifact["external_entities"]}
         for flow in artifact["data_flows"]:
             if "interaction" in flow and not (
@@ -1743,7 +1797,7 @@ def local_architecture_normalizer(local_components: list[dict]):
                 del flow["interaction"]
         return artifact
 
-    normalize.version = "local-architecture-interaction-1"
+    normalize.version = "local-architecture-interaction-1" if identity is None else "local-architecture-identity-2"
     return normalize
 
 
@@ -1860,16 +1914,36 @@ def validate_local_architecture(
             f"exactly from context.components: {shown}; a flow endpoint may also be external",
             unknown[:12] + ([f"{len(unknown) - 12} more unknown IDs"] if len(unknown) > 12 else []),
         )
-    for flow in artifact["data_flows"]:
-        if flow["from"] == flow["to"] == "external":
-            raise ExchangeError("Local architecture must attach each flow to a selected component")
-        if "connection_id" in flow:
-            raise ExchangeError("Local architecture cannot mark a flow as a reviewed cross-repository connection")
-    duplicated = _reviewed_call_flows(repository_id, artifact, connections)
+    # Name each flow and what to do with it: a rule alone left the model
+    # repeating the same flow in every correction turn.
+    detached = [flow["id"] for flow in artifact["data_flows"] if flow["from"] == flow["to"] == "external"]
+    if detached:
+        raise Rejection(
+            "Local architecture must attach each flow to a selected component",
+            [f"data_flows {flow_id}: set from or to to a component of context.components" for flow_id in detached],
+        )
+    # The job schema does not offer the field; this guards results from any other source.
+    marked = [flow["id"] for flow in artifact["data_flows"] if "connection_id" in flow]
+    if marked:
+        raise Rejection(
+            "Local architecture cannot mark a flow as a reviewed cross-repository connection; "
+            "the connection review alone creates those connections",
+            [
+                f"data_flows {flow_id}: remove connection_id; if the flow is a call into another repository "
+                "that context.reviewed_connections already lists, remove the whole flow"
+                for flow_id in marked
+            ],
+        )
+    duplicated = _reviewed_call_duplicates(repository_id, artifact, connections)
     if duplicated:
-        raise ExchangeError(
-            "Local architecture models reviewed cross-repository connections again as external services: "
-            + ", ".join(duplicated)
+        raise Rejection(
+            "Local architecture models reviewed cross-repository connections again as external services; "
+            "context.reviewed_connections already models these calls",
+            [
+                f"data_flows {flow_id} repeats {', '.join(ids)}: remove this flow, and its external entity "
+                "when no other flow uses it"
+                for flow_id, ids in duplicated.items()
+            ],
         )
     # The model needs at least one asset. Only a sole repository must supply
     # it; in a combined assessment another repository may hold the assets.
@@ -2015,7 +2089,13 @@ def validate_stride(
         anchor = finding["evidence"]
         if (anchor["repository_id"], anchor["file"]) not in own | adopted:
             if not collect:
-                raise ExchangeError("Finding evidence is not owned by the assessed component")
+                raise Rejection(
+                    "Finding evidence is not owned by the assessed component",
+                    [
+                        f"{finding['local_id']}: evidence lies in {anchor['file']}, outside this component's files; "
+                        "anchor it in one of them at a line that itself shows the weakness, otherwise remove it"
+                    ],
+                )
             problems.append(
                 (
                     index,
@@ -2027,7 +2107,11 @@ def validate_stride(
             )
         if set(finding.get("violated_requirements") or ()) - set(allowed_requirement_ids):
             if not collect:
-                raise ExchangeError("Finding cites requirements absent from this job's catalog")
+                absent = sorted(set(finding["violated_requirements"]) - set(allowed_requirement_ids))
+                raise Rejection(
+                    "Finding cites requirements absent from this job's catalog",
+                    [f"{finding['local_id']}: remove {', '.join(absent)} from violated_requirements"],
+                )
             problems.append((index, f"{findings_label}[{index}] cites requirements absent from this job's catalog"))
         trace = finding.get("mechanism_trace")
         if trace and trace["input"]["repository_id"] != anchor["repository_id"]:
@@ -2043,7 +2127,15 @@ def validate_stride(
                     break
                 reached.update(following)
             if component["id"] not in reached:
-                raise ExchangeError("Cross-repository finding trace has no reviewed directional connection")
+                summary = "Cross-repository finding trace has no reviewed directional connection"
+                detail = (
+                    f"mechanism_trace.input lies in {trace['input']['file']} of another repository, and no "
+                    "reviewed flow leads from there to this component; start the trace in this repository "
+                    "or remove the trace"
+                )
+                if not collect:
+                    raise Rejection(summary, [f"{finding['local_id']}: {detail}"])
+                problems.append((index, f"{findings_label}[{index}] {detail}"))
     # MR-22: the highest rating needs a traceable path a reader can check.
     unbacked = [
         (index, finding["local_id"])
@@ -2402,17 +2494,31 @@ def validate_evidence_review(
             + "; ".join(f"{label}: {', '.join(ids[:20])}" for label, ids in gaps.items() if ids)
         )
     validate_retrieved_sources(scope, artifact, ranges, allowed_sources)
-    mechanism_errors = []
+    unread, anchors = [], []
     for decision in artifact["decisions"]:
         original = next(finding for finding in findings if finding["local_id"] == decision["local_id"])
         anchor = original["evidence"]
         # An absence has no line of its own: reading any retrieved range of
         # its anchor file is the independent reading.
-        fields = ("repository_id", "file") if anchor.get("kind") == "absence" else ("repository_id", "file", "line")
+        absence = anchor.get("kind") == "absence"
+        fields = ("repository_id", "file") if absence else ("repository_id", "file", "line")
         if decision["verdict"] == "verified" and not any(
             tuple(row[key] for key in fields) == tuple(anchor[key] for key in fields) for row in decision["evidence"]
         ):
-            raise ExchangeError("Verified finding lacks an independent reading of its anchor")
+            where = anchor["file"] if absence else f"{anchor['file']}:{anchor['line']}"
+            unread.append(
+                f"{decision['local_id']}: cite the anchor {where} in this decision's evidence after reading it, "
+                "or change the verdict"
+            )
+            if not absence:
+                anchors.append((anchor["repository_id"], anchor["file"], anchor["line"]))
+    if unread:
+        # The host serves each anchor's window with the correction, so the
+        # reading the verdict needs is in front of the model.
+        raise Rejection("Verified finding lacks an independent reading of its anchor", unread, reads=anchors)
+    mechanism_errors = []
+    for decision in artifact["decisions"]:
+        original = next(finding for finding in findings if finding["local_id"] == decision["local_id"])
         # Below thorough the path is optional and never rejects a review: the merge keeps only its
         # supported parts, so a malformed path cannot cost a correction turn or change a verdict.
         if depth != "thorough":
