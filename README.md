@@ -264,7 +264,7 @@ Before you run a finished assessment again, read its diagnostics, because a new 
 appsec-analyzer assess --repo /path/to/project
 
 # Assess a remote repository; Analyzer clones it into a temporary directory
-appsec-analyzer assess --repo https://github.com/your-org/your-project.git --output ~/assessments/project
+appsec-analyzer assess --repo https://github.com/your-org/your-project.git
 
 # Assess a backend and its web frontend together as one system
 appsec-analyzer assess --repo /path/to/backend --repo /path/to/frontend
