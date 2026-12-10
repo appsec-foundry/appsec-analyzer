@@ -753,6 +753,8 @@ def test_controller_keeps_llm_decisions_in_the_existing_stride_exchange(tmp_path
     [
         ("routes/chat.ts", b"import { createOpenAICompatible } from '@ai-sdk/openai-compatible'\n"),
         ("svc/assistant/reply.py", b"from anthropic import Anthropic\nclient = Anthropic()\n"),
+        ("src/components/Ask.vue", b'<script setup>\nimport OpenAI from "openai"\nconst c = new OpenAI()\n</script>\n'),
+        ("src/routes/+page.svelte", b'<script>\nimport Anthropic from "@anthropic-ai/sdk"\n</script>\n'),
     ],
 )
 def test_owned_llm_source_selects_the_llm_lens_for_a_generic_component(tmp_path, path, source):

@@ -51,6 +51,8 @@ _AI_SOURCE_SUFFIXES = {
     ".tsx",
     ".mjs",
     ".cjs",
+    ".vue",
+    ".svelte",
     ".java",
     ".kt",
     ".scala",

@@ -134,6 +134,7 @@ _FALLBACK_DIRS = frozenset(
     }
 )
 
+# Vue and Svelte single-file components hold client code; client and egress scans expect them.
 _TEXT_EXT = {
     ".py",
     ".js",
@@ -142,6 +143,8 @@ _TEXT_EXT = {
     ".tsx",
     ".mjs",
     ".cjs",
+    ".vue",
+    ".svelte",
     ".java",
     ".kt",
     ".scala",
@@ -2926,6 +2929,8 @@ _CAT13_EXTS = {
     ".tsx",
     ".mjs",
     ".cjs",
+    ".vue",
+    ".svelte",
     ".java",
     ".kt",
     ".scala",
@@ -2950,7 +2955,9 @@ _CAT13_GROUPS: list[tuple[str, str, re.Pattern[str]]] = [
         "llm-sdk",
         "strong",
         re.compile(
-            r"(?i)(\bopenai\b|\banthropic\b|@anthropic-ai|\blangchain\b|@langchain/"
+            # Letters and digits bound the two provider names, not underscores: an
+            # OPENAI_API_KEY or ANTHROPIC_BASE_URL setting names the provider too.
+            r"(?i)((?<![a-z0-9])openai(?![a-z0-9])|(?<![a-z0-9])anthropic(?![a-z0-9])|@anthropic-ai|\blangchain\b|@langchain/"
             r"|llama[_-]?index|\bllamaindex\b|\bautogen\b|\bcrewai\b|\blitellm\b"
             r"|\bcohere\b|\bmistralai\b|google\.generativeai|@google/generative-ai"
             r"|google\.genai|@google/genai|\bsemantic[_-]?kernel\b|\bpydantic[_-]?ai\b"
@@ -2982,8 +2989,8 @@ _CAT13_GROUPS: list[tuple[str, str, re.Pattern[str]]] = [
         "model-name",
         "strong",
         re.compile(
-            r"(?i)(gpt-4|gpt-3\.5|claude-3|claude-2|claude-sonnet|claude-opus"
-            r"|gemini-1\.|text-embedding-(?:ada|3)|\bo1-(?:preview|mini)\b)"
+            r"(?i)(gpt-4|gpt-5|gpt-3\.5|claude-3|claude-2|claude-sonnet|claude-opus|claude-haiku"
+            r"|gemini-[0-9]|text-embedding-(?:ada|3)|\bo[1-4]-(?:preview|mini|pro)\b)"
         ),
     ),
     # --- WEAK -------------------------------------------------------------
