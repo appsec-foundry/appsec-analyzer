@@ -999,7 +999,7 @@ def test_the_sign_in_status_is_asked_once_per_process(tmp_path, monkeypatch):
         tmp_path,
         f"open({str(calls)!r}, 'a').write('x')\n"
         "print(json.dumps({'level': 'info'}))\n"
-        "print(json.dumps({'loggedIn': True, 'apiProvider': 'firstParty'}))\n",
+        "print(json.dumps({'loggedIn': True, 'authMethod': 'claude.ai', 'apiProvider': 'firstParty'}))\n",
     )
     for name in hosts.CLAUDE_TOKEN_VARIABLES:
         monkeypatch.delenv(name, raising=False)

@@ -50,6 +50,7 @@ def test_enter_picks_standard_and_the_question_names_cost_runtime_and_coverage(r
 @pytest.mark.parametrize("api_key", [False, True])
 def test_a_claude_subscription_values_each_limit_at_api_prices(run, monkeypatch, api_key):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-oauth-token")  # A subscription sign-in.
     if api_key:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-api-key")
     err = run()[2]

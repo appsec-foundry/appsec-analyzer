@@ -608,7 +608,7 @@ appsec-analyzer assess --repo /path/to/project --profile bedrock --budget 20
 
 ### Cost limits
 
-Each model-backed command stops at a spending limit. The values are default upper limits, not expected costs. With a Claude subscription, that is Claude CLI without `ANTHROPIC_API_KEY`, the limit counts subscription usage at the API prices that Claude CLI reports.
+Each model-backed command stops at a spending limit. The values are default upper limits, not expected costs. With a Claude subscription, the limit counts subscription usage at the API prices that Claude CLI reports. Analyzer treats Claude CLI as a subscription only when `claude auth status` reports a Claude subscription login and no API key, cloud provider, or gateway is set; otherwise it shows API billing.
 
 | Command | Default limit | Change with |
 | --- | --- | --- |
