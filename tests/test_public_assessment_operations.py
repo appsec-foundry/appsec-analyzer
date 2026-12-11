@@ -267,6 +267,35 @@ def test_assess_writes_the_html_report_unless_the_run_switches_it_off(tmp_path: 
     assert (observed["profile"]["origins"]["settings"]["outputs"] == "CLI export flags") is (flags == ["--html"])
 
 
+@pytest.mark.parametrize(
+    ("flags", "pandoc", "warned"),
+    [([], None, True), (["--no-html"], None, False), ([], "/usr/bin/pandoc", False)],
+)
+def test_assess_warns_before_the_run_when_pandoc_is_missing(
+    tmp_path: Path, monkeypatch, capsys, flags, pandoc, warned
+) -> None:
+    """REQ-014: a missing Pandoc is reported at the start, and the run still goes on."""
+    from appsec_analyzer import cli, hosts
+
+    cli._engine_imports()
+    from orchestrator import orchestration_controller
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    output = tmp_path / "output"
+    output.mkdir(mode=0o700)
+    real_which = cli.shutil.which
+    monkeypatch.setattr(
+        cli.shutil, "which", lambda name, *a, **k: pandoc if name == "pandoc" else real_which(name, *a, **k)
+    )
+    monkeypatch.setattr(hosts, "claude_preflight", lambda: None)
+    monkeypatch.setattr(orchestration_controller, "assess_main", lambda arguments, **kwargs: 0)
+    command = ["assess", "--repo", str(repo), "--output", str(output), "--assessment-depth", "quick", *flags]
+    assert cli.main(command) == 0
+    assert ("Pandoc is not installed" in capsys.readouterr().err) is warned
+
+
 def test_assess_forwards_the_pause_phase_by_name_outside_the_run_settings(tmp_path: Path, monkeypatch) -> None:
     """REQ-016: --pause-after reaches the run, but a resume without it keeps the run's settings."""
     from appsec_analyzer import cli, hosts

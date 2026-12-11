@@ -80,7 +80,7 @@ The build pipeline and the most severe supply-chain attacks on it:
 
 The HTML report is a single file and loads nothing from other hosts. It highlights code, folds Medium findings, and shows a table of contents beside the page in wide windows.
 
-The HTML report needs Pandoc. Without it, you still get the Markdown and YAML files, and the run tells you how to create the HTML report later.
+The HTML report needs Pandoc. Without it, the run warns you before it starts. You still get the Markdown and YAML files, and the run tells you how to create the HTML report later.
 
 The report's main figures are always included. Mermaid diagrams are drawn with the Mermaid CLI if it and Chrome are installed, and with a built-in renderer otherwise. If neither works, the diagram appears as text and the run tells you.
 

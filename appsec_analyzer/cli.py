@@ -1550,6 +1550,13 @@ def _assess(ns: argparse.Namespace) -> int:
     if getattr(ns, "platform_token_env", None) and not os.environ.get(ns.platform_token_env, "").strip():
         raise ValueError(f"--platform-token-env {ns.platform_token_env} names an unset or empty environment variable")
     _validate_deployment(ns)
+    if getattr(ns, "html", False) and shutil.which("pandoc") is None:
+        # REQ-014: the missing converter never fails the run, but users learn it before model calls start.
+        print(
+            "appsec-analyzer: warning: Pandoc is not installed, so this run cannot write the HTML report. "
+            "Install Pandoc to get it, or add --no-html to skip it. Markdown and YAML are still written.",
+            file=sys.stderr,
+        )
     # The host-specific preflight runs only after resolving the selected profile.
     from orchestrator.orchestration_controller import assess_main
     from runtime.remote_repositories import checkout_arguments
