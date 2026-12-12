@@ -1186,3 +1186,97 @@ def test_each_method_of_a_route_chain_is_a_route_with_its_own_guard(tmp_path: Pa
     assert rows[("GET", "/items/:id")]["authn_signal"] == "unknown"
     assert rows[("PATCH", "/items/:id")]["authn_signal"] == "middleware_present"
     assert rows[("PATCH", "/items/:id")]["handler_line"] == 6
+
+
+# ---------------------------------------------------------------------------
+# FastAPI routers: multi-line decorators and composed prefixes
+# ---------------------------------------------------------------------------
+
+
+def _paths(inv: dict) -> set[tuple[str, str]]:
+    return {(r["method"], r["path"]) for r in inv["routes"]}
+
+
+def test_fastapi_routes_take_router_and_include_prefixes(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "backend/app/core/config.py": 'class Settings:\n    API_V1_STR: str = "/api/v1"\n',
+            "backend/app/main.py": "from fastapi import FastAPI\n"
+            "from app.api.main import api_router\n"
+            "from app.core.config import settings\n"
+            "app = FastAPI()\n"
+            "app.include_router(api_router, prefix=settings.API_V1_STR)\n",
+            "backend/app/api/main.py": "from fastapi import APIRouter\n"
+            "from app.api.routes import users\n"
+            "api_router = APIRouter()\n"
+            "api_router.include_router(users.router)\n",
+            "backend/app/api/routes/__init__.py": "",
+            "backend/app/api/routes/users.py": "from fastapi import APIRouter, Depends\n"
+            'router = APIRouter(prefix="/users", tags=["users"])\n'
+            "\n"
+            "@router.get(\n"
+            '    "/",\n'
+            "    response_model=list,\n"
+            ")\n"
+            "def read_users(): ...\n"
+            '@router.delete("/{user_id}")\n'
+            "def delete_user(user_id: int): ...\n",
+            "backend/app/api/routes/items.py": "from fastapi import APIRouter\n"
+            "items = APIRouter()\n"
+            "cache = object()\n"
+            '@items.post("/{id}")\n'
+            "def create(id: int): ...\n"
+            '@cache.get("/not-a-route")\n'
+            "def cached(): ...\n",
+        },
+    )
+    inv = _run(tmp_path)
+    paths = _paths(inv)
+    assert ("GET", "/api/v1/users/") in paths  # literal concatenation keeps the trailing slash
+    assert ("DELETE", "/api/v1/users/{user_id}") in paths
+    assert not any(p.endswith("/not-a-route") for _m, p in paths)  # not a router object
+    delete = _route(inv, "DELETE", "/api/v1/users/{user_id}")
+    assert (delete["handler_file"], delete["handler_line"]) == ("backend/app/api/routes/users.py", 9)
+    assert delete["confidence"] == "medium" and delete["missing_auth_suspect"] is True
+
+
+def test_fastapi_router_included_twice_and_by_alias_yields_each_path(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "app/main.py": "from fastapi import FastAPI\n"
+            "from app.routes import router as items_router\n"
+            "app = FastAPI()\n"
+            'app.include_router(items_router, prefix="/items")\n'
+            'app.include_router(items_router, prefix="/archive")\n',
+            "app/__init__.py": "",
+            "app/routes.py": "from fastapi import APIRouter\n"
+            "router = APIRouter()\n"
+            '@router.post("/{id}")\n'
+            "def create(id: int): ...\n",
+        },
+    )
+    paths = _paths(_run(tmp_path))
+    assert {("POST", "/items/{id}"), ("POST", "/archive/{id}")} <= paths
+    assert ("POST", "/{id}") not in paths
+
+
+def test_fastapi_unresolved_prefix_is_named_and_lowers_confidence(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "main.py": "import os\n"
+            "from fastapi import FastAPI, APIRouter\n"
+            'router = APIRouter(prefix=os.environ["API_PREFIX"])\n'
+            '@router.get("/status")\n'
+            "def status(): ...\n"
+            "app = FastAPI()\n"
+            "app.include_router(router, prefix=VERSION)\n",
+            "a.py": 'VERSION = "/v1"\n',
+            "b.py": 'VERSION = "/v2"\n',
+        },
+    )
+    route = _route(_run(tmp_path), "GET", "/status")
+    assert route["confidence"] == "low"
+    assert any("router prefix unresolved" in n and "VERSION" in n for n in route["notes"])

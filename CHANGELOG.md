@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - Assessment reports of Go, Ruby and PHP projects now name the route files Analyzer cannot read under "Not analysed". Before, such reports showed no routes and no hint that their routes went unchecked. See [route inventory limits](docs/security-assessment.md#configure-verification).
+- FastAPI routes now carry their full path, including router prefixes such as `/api/v1/users`, and routes whose decorator spans several lines are no longer missing. Before, route checks and reports showed shortened paths. See [route inventory limits](docs/security-assessment.md#configure-verification).
 
 ## 0.2.1 (2026-12-10)
 
