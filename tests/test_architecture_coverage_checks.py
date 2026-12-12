@@ -853,6 +853,32 @@ def test_inventory_flag_rules_not_applicable_without_inventory(tmp_path: Path) -
         assert v["status"] == "not_applicable"
 
 
+def test_inventory_flag_rules_do_not_apply_when_no_route_could_be_read(tmp_path: Path) -> None:
+    """No suspect among zero routes is not a present control; the reason names the unreadable files."""
+    repo = tmp_path / "repo"
+    out = tmp_path / "out"
+    (repo / "routes").mkdir(parents=True)
+    (repo / "routes" / "web.php").write_text(
+        "<?php\nRoute::post('/admin/users', [UserController::class, 'store']);\n", encoding="utf-8"
+    )
+    _build_inventory(repo, out)
+    inventory = json.loads((out / ".route-inventory.json").read_text())
+    assert inventory["routes"] == [] and inventory["coverage"]["unsupported_route_files"] == ["routes/web.php"]
+    res = _run_engine(repo, out)
+    for rid in ("ARCH-BOLA-001", "ARCH-AUTHN-001"):
+        v = _verdict(res, rid)
+        assert v["applies"] is False
+        assert v["status"] == "not_applicable"
+        assert v["skip_reason"] == "route inventory lists no routes; 1 route file(s) could not be read"
+
+
+def test_inventory_flag_rule_without_routes_does_not_apply() -> None:
+    rule = _compiled_rule(inventory_pattern={"route_flag": "missing_auth_suspect", "min_routes": 1})
+    verdict = acc._evaluate_inventory_flag_rule(rule, {"routes": [], "coverage": {"unsupported_route_files": []}})
+    assert verdict["status"] == "not_applicable"
+    assert verdict["skip_reason"] == "route inventory lists no routes"
+
+
 def test_inventory_flag_rule_direct_branches() -> None:
     rule = _compiled_rule(inventory_pattern={})
     assert "route_flag" in acc._evaluate_inventory_flag_rule(rule, {"routes": []})["skip_reason"]
