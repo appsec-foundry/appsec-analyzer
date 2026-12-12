@@ -1188,6 +1188,61 @@ def test_each_method_of_a_route_chain_is_a_route_with_its_own_guard(tmp_path: Pa
     assert rows[("PATCH", "/items/:id")]["handler_line"] == 6
 
 
+GENERATOR_SERVER = (
+    "import express from 'express'\n"
+    "import * as finale from 'finale-rest'\n"
+    "const server = express()\n"
+    "server.use('/api/Notes/:id', security.isAuthorized())\n"
+    "server.get('/api/Notes', listNotes)\n"
+    "finale.initialize({ app: server, sequelize })\n"
+    "const models = [{ name: 'Note' }, { name: 'Tag' }]\n"
+    "for (const { name } of models) {\n"
+    "  finale.resource({ model: name, endpoints: [`/api/${name}s`, `/api/${name}s/:id`] })\n"
+    "}\n"
+    "// finale.resource({ endpoints: ['/api/Hidden'] })\n"
+)
+
+
+def test_generator_resource_calls_register_their_routes_with_the_mount_guards(tmp_path: Path) -> None:
+    (tmp_path / "server.ts").write_text(GENERATOR_SERVER)
+    rows = {(row["method"], row["path"]): row for row in _run(tmp_path)["routes"]}
+    generated = {key for key, row in rows.items() if "rest-generator" in row["notes"]}
+    crud = [("GET", ""), ("POST", ""), ("GET", "/:id"), ("PUT", "/:id"), ("DELETE", "/:id")]
+    # The explicit GET /api/Notes keeps its own row; a comment registers nothing.
+    assert generated == {(method, f"/api/{name}s{suffix}") for name in ("Note", "Tag") for method, suffix in crud} - {
+        ("GET", "/api/Notes")
+    }
+    assert "rest-generator" not in rows[("GET", "/api/Notes")]["notes"]
+    assert all(rows[key]["handler_line"] == 9 and rows[key]["framework"] == "express" for key in generated)
+    # The mount guard on the app the generator is initialized with protects the parameter routes.
+    deleted = rows[("DELETE", "/api/Notes/:id")]
+    assert deleted["authn_signal"] == "middleware_present" and deleted["guard_lines"] == [4]
+    assert not deleted["missing_auth_suspect"]
+    assert rows[("DELETE", "/api/Tags/:id")]["authn_signal"] == "unknown"
+    assert rows[("DELETE", "/api/Tags/:id")]["missing_auth_suspect"]
+
+
+def test_generator_routes_need_the_generator_import_and_stay_bounded(tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / "store.js").write_text(
+        "const store = { resource: () => {} }\nstore.resource({ endpoints: ['/api/Ghosts'] })\n"
+    )
+    (tmp_path / "server.js").write_text(
+        "const epilogue = require('epilogue')\n"
+        "epilogue.resource({ endpoints: ['/api/Ones'], actions: ['list'] })\n"
+        "epilogue.resource({ endpoints: ['/api/Twos/:id'], actions: ['update'], updateMethod: 'patch' })\n"
+        "epilogue.resource({ endpoints: ['/api/Threes'], actions: ['create'] })\n"
+        "const text = \"epilogue.resource({ endpoints: ['/api/Quoted'] })\"\n"
+    )
+    assert {(row["method"], row["path"]) for row in _run(tmp_path)["routes"]} == {
+        ("GET", "/api/Ones"),
+        ("PATCH", "/api/Twos/:id"),
+        ("POST", "/api/Threes"),
+    }
+    monkeypatch.setattr(ri, "MAX_GENERATOR_CALLS", 2)
+    monkeypatch.setattr(ri, "MAX_GENERATED_ROUTES", 1)
+    assert [row["path"] for row in ri.build_inventory(tmp_path)["routes"]] == ["/api/Ones"]
+
+
 # ---------------------------------------------------------------------------
 # FastAPI routers: multi-line decorators and composed prefixes
 # ---------------------------------------------------------------------------

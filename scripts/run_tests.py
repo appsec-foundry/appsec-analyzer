@@ -5494,6 +5494,11 @@ SOURCE_TESTS = {
         source_usage
         source_usage_delegated
     """),
+    "scripts/analyzers/rest_generators.py": _tests("""
+        route_inventory
+        case_candidates
+        case_postchecks
+    """),
     "scripts/analyzers/source_usage.py": _tests("""
         source_usage
         source_usage_delegated

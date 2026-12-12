@@ -2631,10 +2631,15 @@ def test_analyzed_and_generated_routes_keep_their_identity_through_publication(t
     Draft202012Validator(schema).validate(projected)
     ids = [row["route_id"] for row in projected["routes"]]
     assert len(ids) == len(set(ids))
+    # A generated route the inventory lists is published once, under its inventory ID.
+    places = [(row["method"], row["path"], row["handler_file"]) for row in projected["routes"]]
+    assert len(places) == len(set(places))
     assert projected["coverage"]["route_count"] == len(ids)
     surface, _ = build_attack_surface(projected)
     for rid, repository in facts.items():
         update = next(row for row in repository["routes"].values() if row["method"] == "PUT")
+        listed = {row["route_id"] for row in cases._inventory_rows(architecture["route_inventories"][rid])}
+        assert update["generated"] and update["route_id"] in listed
         emitted = next(row for row in projected["routes"] if row["route_id"] == update["route_id"])
         assert emitted["handler_file"] == names.qualify(rid, "server.js")
         assert emitted["path"] == "/api/Items/:id"

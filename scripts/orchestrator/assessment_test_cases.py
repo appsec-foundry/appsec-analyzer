@@ -615,10 +615,12 @@ def _repository_facts(scope, architecture, components, findings) -> dict[str, di
             facts[rid] = case_candidates.route_facts(
                 root, architecture["route_inventories"][rid], findings[rid], components=owned, architecture=shown
             )
-        # Generated IDs follow all repositories' inventory IDs, not just this repository's.
+        # Generated IDs follow all repositories' inventory IDs, not just this repository's. A generated route
+        # the inventory lists keeps its inventory ID.
+        listed = {row.get("route_id") for row in _inventory_rows(architecture["route_inventories"][rid])}
         remap = {}
         for key, row in facts[rid]["routes"].items():
-            if row["generated"]:
+            if row["generated"] and key not in listed:
                 number += 1
                 if number > 99_999:
                     raise ValueError("Too many assessment routes")
@@ -630,6 +632,12 @@ def _repository_facts(scope, architecture, components, findings) -> dict[str, di
     return facts
 
 
+def _inventory_rows(inventory) -> list:
+    """The route rows of an inventory document or list."""
+    rows = inventory.get("routes") if isinstance(inventory, dict) else inventory
+    return [row for row in rows or [] if isinstance(row, dict)]
+
+
 def publication_inventories(inventories: dict, facts: dict) -> dict:
     """Carry deterministic generated routes to the report without guessing authentication (REQ-014)."""
     import copy
@@ -638,8 +646,9 @@ def publication_inventories(inventories: dict, facts: dict) -> dict:
 
     result = copy.deepcopy(inventories)
     for rid, repository in facts.items():
+        listed = {row.get("route_id") for row in result[rid]["routes"]}
         for row in repository["routes"].values():
-            if not row["generated"]:
+            if not row["generated"] or row["route_id"] in listed:
                 continue
             result[rid]["routes"].append(
                 _serialize_route(

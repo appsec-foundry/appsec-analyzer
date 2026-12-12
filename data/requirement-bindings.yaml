@@ -544,6 +544,7 @@ requirements:
       - scripts/model/case_outcomes.py
       - scripts/model/case_candidates.py
       - scripts/analyzers/route_inventory.py
+      - scripts/analyzers/rest_generators.py
       - scripts/analyzers/source_usage.py
       - scripts/model/case_postchecks.py
       - scripts/contexts/case_analysis.py
@@ -656,6 +657,8 @@ requirements:
       - tests/test_case_candidates.py::test_a_route_chain_gives_each_generated_route_the_guards_of_its_own_method
       - tests/test_case_candidates.py::test_a_guard_registered_after_a_generator_does_not_protect_its_routes
       - tests/test_case_candidates.py::test_quoted_generator_calls_are_candidates_only_when_execution_is_uncertain
+      - tests/test_route_inventory.py::test_generator_resource_calls_register_their_routes_with_the_mount_guards
+      - tests/test_route_inventory.py::test_generator_routes_need_the_generator_import_and_stay_bounded
       - tests/test_route_inventory.py::test_route_shaped_literal_examples_are_not_live_registrations
       - tests/test_route_inventory.py::test_a_quoted_guard_never_protects_an_actual_route
       - tests/test_route_inventory.py::test_potentially_executed_string_routes_remain_candidates
