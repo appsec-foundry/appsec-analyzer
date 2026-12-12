@@ -34,7 +34,7 @@ Score colors are red below 25, orange below 50, yellow below 75, and green from 
 
 Each area combines its architecture-coverage checks with deductions for its scanner findings. Low-severity checks do not count, and repeated configuration checks count less. An area without applicable checks stays unscored but keeps its findings. The overall score averages the weaker half of the scored areas. The scoring version is 2.
 
-This is a limited quick check, not a risk rating or a full security analysis. It does not establish production exposure, asset importance, verified exploitability, or absence of vulnerabilities. Language coverage includes JavaScript/TypeScript, Python, Java/Spring, and parts of .NET. Fewer than five applicable coverage checks produces `undetermined` with no headline score. A failed, missing, or invalid required scanner result produces `incomplete` with no headline score. Findings and warnings remain visible in either case.
+This is a limited quick check, not a risk rating or a full security analysis. It does not establish production exposure, asset importance, verified exploitability, or absence of vulnerabilities. Language coverage includes JavaScript/TypeScript, Python, Java/Spring, and parts of .NET. The route checks for authentication and access control apply only when Analyzer could read at least one route. Otherwise, as for Go, Ruby, or PHP routes, these checks do not count, so the areas are not shown as covered. Fewer than five applicable coverage checks produces `undetermined` with no headline score. A failed, missing, or invalid required scanner result produces `incomplete` with no headline score. Findings and warnings remain visible in either case.
 
 ## Sources and data use
 
