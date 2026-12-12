@@ -1197,6 +1197,217 @@ def _extract_java(path: Path, lines: list[str]) -> list[RouteCandidate]:
     return out
 
 
+# Spring Boot Actuator: the framework registers these endpoints itself, so no
+# controller declares them. Which ones are reachable over HTTP follows from the
+# build (actuator dependency) and from `management.*` keys in application
+# configuration. Only endpoints every servlet application with Actuator has are
+# assumed for `*`; others count only when the configuration names them.
+_ACTUATOR_DEPENDENCY_RE = re.compile(r"spring-boot-(?:starter-)?actuator\b")
+_ACTUATOR_BUILD_FILES = {"pom.xml", "build.gradle", "build.gradle.kts"}
+_ACTUATOR_CONFIG_RE = re.compile(r"^application(?:-(?P<profile>[\w.-]+))?\.(?:properties|ya?ml)$")
+_ACTUATOR_CORE = (
+    "health",
+    "info",
+    "beans",
+    "caches",
+    "conditions",
+    "configprops",
+    "env",
+    "loggers",
+    "heapdump",
+    "threaddump",
+    "metrics",
+    "scheduledtasks",
+    "mappings",
+)
+_ACTUATOR_ID_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+_ACTUATOR_MAX_CONFIG_FILES = 200
+_ACTUATOR_MAX_CONFIG_BYTES = 1_000_000
+
+
+def _actuator_files(repo_root: Path) -> tuple[bool, list[str]]:
+    """Whether a build file declares Actuator, and the readable application configuration files."""
+    declared, configs = False, []
+    for dirpath, dirnames, filenames in os.walk(repo_root):
+        rel_dir = Path(dirpath).relative_to(repo_root).as_posix()
+        dirnames[:] = sorted(
+            d for d in dirnames if not _is_excluded(f"{rel_dir}/{d}" if rel_dir != "." else d) and d != "test"
+        )
+        for name in sorted(filenames):
+            rel = f"{rel_dir}/{name}" if rel_dir != "." else name
+            path = Path(dirpath) / name
+            if _is_excluded(rel) or not is_safe_to_read(path, repo_root):
+                continue
+            if name in _ACTUATOR_BUILD_FILES and not declared:
+                declared = bool(_ACTUATOR_DEPENDENCY_RE.search("".join(_read_lines(path))))
+            elif _ACTUATOR_CONFIG_RE.match(name) and len(configs) < _ACTUATOR_MAX_CONFIG_FILES:
+                configs.append(rel)
+    return declared, configs
+
+
+def _flatten(node: object, prefix: str, out: dict[str, object]) -> None:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            _flatten(value, f"{prefix}.{key}" if prefix else str(key), out)
+    else:
+        out[prefix] = node
+
+
+def _spring_documents(lines: list[str], yaml_file: bool) -> list[tuple[str | None, dict[str, object], int, list[str]]]:
+    """Return (profile, flat settings, first line, lines) per configuration document; profile None applies always."""
+    if not yaml_file:
+        settings: dict[str, object] = {}
+        for raw in lines:
+            line = raw.strip()
+            if not line or line[0] in "#!":
+                continue
+            match = re.match(r"([^=:\s]+)\s*[=:]\s*(.*)$", line)
+            if match:
+                settings[match.group(1)] = match.group(2).strip()
+        return [(None, settings, 1, lines)]
+    import yaml
+
+    chunks: list[tuple[int, list[str]]] = [(1, [])]
+    for number, line in enumerate(lines, start=1):
+        if re.match(r"---(?:\s|$)", line):
+            chunks.append((number + 1, []))
+        else:
+            chunks[-1][1].append(line)
+    out = []
+    for first, chunk in chunks:
+        try:
+            document = yaml.safe_load("".join(chunk))
+        except yaml.YAMLError:
+            continue
+        flat: dict[str, object] = {}
+        _flatten(document if isinstance(document, dict) else {}, "", flat)
+        profile = flat.get("spring.config.activate.on-profile", flat.get("spring.profiles"))
+        out.append((str(profile) if profile is not None else None, flat, first, chunk))
+    return out
+
+
+def _actuator_ids(value: object) -> list[str]:
+    items = value if isinstance(value, list) else str(value or "").split(",")
+    return [str(item).strip().lower() for item in items if str(item).strip()]
+
+
+def _actuator_active(endpoint: str, settings: dict[str, object]) -> bool:
+    """Apply enabled/access switches; shutdown is off unless explicitly enabled."""
+
+    def flag(key: str) -> str:
+        return str(settings.get(key, "")).strip().lower()
+
+    own = flag(f"management.endpoint.{endpoint}.enabled") or {
+        "none": "false",
+        "read-only": "true",
+        "unrestricted": "true",
+    }.get(flag(f"management.endpoint.{endpoint}.access"), "")
+    if own:
+        return own == "true"
+    if endpoint == "shutdown":
+        return False
+    default = flag("management.endpoints.enabled-by-default") or (
+        "false" if flag("management.endpoints.access.default") == "none" else ""
+    )
+    return default != "false"
+
+
+def _exposure_site(docs: list, profile: str | None) -> tuple[str, int]:
+    """The configuration line that sets the exposure in effect, else the first file."""
+    site = (docs[0][2], 1)
+    for doc_profile, _settings, rel, first, lines in docs:
+        if doc_profile not in (None, profile):
+            continue
+        exposure_indent = None
+        for number, line in enumerate(lines, start=first):
+            if "management.endpoints.web.exposure.include" in line and not line.lstrip().startswith("#"):
+                site = (rel, number)
+                continue
+            match = re.match(r"(\s*)(exposure|include)\s*:", line)
+            if match and match.group(2) == "exposure":
+                exposure_indent = len(match.group(1))
+            elif match and exposure_indent is not None and len(match.group(1)) > exposure_indent:
+                site = (rel, number)
+            elif line.strip() and exposure_indent is not None and len(line) - len(line.lstrip()) <= exposure_indent:
+                exposure_indent = None
+    return site
+
+
+def _actuator_routes(repo_root: Path) -> list[RouteCandidate]:
+    """Actuator endpoints the application configuration exposes over HTTP."""
+    declared, configs = _actuator_files(repo_root)
+    if not declared or not configs:
+        return []
+    # Configuration files in one directory belong together: the base file applies
+    # to every profile, a profile file or document only when that profile is active.
+    by_dir: dict[str, list[tuple[str | None, dict[str, object], str, int, list[str]]]] = {}
+    for rel in configs:
+        path = repo_root / rel
+        try:
+            if path.stat().st_size > _ACTUATOR_MAX_CONFIG_BYTES:
+                continue
+        except OSError:
+            continue
+        name = Path(rel).name
+        file_profile = _ACTUATOR_CONFIG_RE.match(name).group("profile")
+        for profile, settings, first, lines in _spring_documents(_read_lines(path), not name.endswith(".properties")):
+            by_dir.setdefault(Path(rel).parent.as_posix(), []).append(
+                (file_profile or profile, settings, rel, first, lines)
+            )
+    routes: dict[tuple[str, str], RouteCandidate] = {}
+    for docs in by_dir.values():
+        base: dict[str, object] = {}
+        for profile, settings, *_doc in docs:
+            if profile is None:
+                base.update(settings)
+        for profile in [None, *sorted({p for p, *_ in docs if p is not None})]:
+            settings = dict(base)
+            for doc_profile, doc_settings, *_doc in docs:
+                if profile is not None and doc_profile == profile:
+                    settings.update(doc_settings)
+            include_key = "management.endpoints.web.exposure.include"
+            include = _actuator_ids(settings.get(include_key, "health"))
+            exclude = set(_actuator_ids(settings.get("management.endpoints.web.exposure.exclude")))
+            ids = list(_ACTUATOR_CORE) if "*" in include else []
+            ids += [i for i in include if i != "*" and i not in ids]
+            ids = [i for i in ids if _ACTUATOR_ID_RE.match(i) and i not in exclude and _actuator_active(i, settings)]
+            if not ids:
+                continue
+            base_path = "/" + str(settings.get("management.endpoints.web.base-path", "/actuator")).strip().strip("/")
+            site = _exposure_site(docs, profile)
+            note = "spring-actuator" + (f": active in profile {profile}" if profile else "")
+            # The discovery page lists the exposed endpoints under the base path.
+            discovery = (
+                base_path != "/"
+                and str(settings.get("management.endpoints.web.discovery.enabled", "true")).strip().lower() != "false"
+            )
+            for endpoint in ([""] if discovery else []) + ids:
+                mapped = str(settings.get(f"management.endpoints.web.path-mapping.{endpoint}", endpoint)).strip("/")
+                path = (base_path.rstrip("/") + "/" + mapped) if mapped else base_path
+                method = "POST" if endpoint == "shutdown" else "GET"
+                key = (method, path)
+                if key in routes:  # the default configuration or an earlier profile already exposes it
+                    continue
+                routes[key] = RouteCandidate(
+                    method=method,
+                    path=path,
+                    framework="spring",
+                    handler_file=site[0],
+                    handler_line=site[1],
+                    management_surface=True,
+                    notes=[note],
+                    spring_details={
+                        "method": method,
+                        "path": path,
+                        "notes": [],
+                        "method_annotations": [],
+                        "class_annotations": [],
+                        "body": "",
+                    },
+                )
+    return list(routes.values())
+
+
 def _resolve_spring_security(repo_root: Path, routes: list[RouteCandidate]) -> None:
     from itertools import islice
 
@@ -2055,6 +2266,10 @@ def build_inventory(repo_root: Path) -> dict:
         usage,
         unsupported,
     )
+    actuator = _actuator_routes(repo_root)
+    if actuator:
+        frameworks_seen.add("spring")
+        all_routes.extend(actuator)
 
     # Apply prefix guards + compute the missing-auth advisory flag.
     resolver = HandlerResolver(repo_root)
