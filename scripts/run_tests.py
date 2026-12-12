@@ -514,6 +514,7 @@ GROUPS = {
         e2e_fixture_script
         e2e_spring_fixture_script
         full_run_e2e_driver
+        full_run_fixture
         integration
         single_repo_no_cross_repo_regression
         threat_fixture
@@ -1764,6 +1765,13 @@ SOURCE_TESTS = {
         run_path_guard
         runtime_doc_cli_contract
         stride_outputs
+    """),
+    "scripts/exporters/markdown_html.py": _tests("""
+        e2e_pipeline
+        export_html
+        export_pdf
+        export_threat_model_skill
+        report_markup
     """),
     "scripts/exporters/export_threat_dragon.py": _tests("""
         check_target_specificity
