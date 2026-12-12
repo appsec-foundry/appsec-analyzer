@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Express projects that create REST routes with `finale-rest` or `epilogue`, such as OWASP Juice Shop, now have these routes in the route inventory and in `score`. Before, only the verification step of `assess` saw them, and the route checks missed generated routes without a guard. See [route inventory limits](docs/security-assessment.md#configure-verification).
 - Assessment reports of Go, Ruby and PHP projects now name the route files Analyzer cannot read under "Not analysed". Before, such reports showed no routes and no hint that their routes went unchecked. See [route inventory limits](docs/security-assessment.md#configure-verification).
 
 ## 0.2.1 (2026-12-10)

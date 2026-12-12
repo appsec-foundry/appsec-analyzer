@@ -45,6 +45,18 @@ from analyzers import authz_confirm
 from analyzers.capability_signals import _TEST_PATH_RE
 from analyzers.egress_clients import scan as egress_scan
 from analyzers.handler_resolver import HandlerResolver
+from analyzers.rest_generators import (
+    _ENDPOINTS_RE,
+    _LITERAL_RE,
+    _PLACEHOLDER_RE,
+    _after_line_comment,
+    _call_routes,
+    _element_literals,
+    _expand,
+    _literal,
+    _loop_elements,
+    resource_calls,
+)
 from analyzers.route_inventory import _PATH_PARAM_RE, _is_excluded, _javascript_syntax, route_authenticated
 from analyzers.source_usage import NOT_EXECUTED, classify_paths
 from jsonschema import Draft202012Validator
@@ -407,17 +419,19 @@ def route_facts(
             continue
         if usage.get(row["handler_file"], {}).get("kind") in NOT_EXECUTED:
             continue
+        # A route a generator call registers has its handler in library code; the call adds its chain below.
+        generated = "rest-generator" in (row.get("notes") or [])
         # The comment-blanked handler code authz_confirm judges, and the
         # (file, first line, last line) of every resolved chain element.
-        body = authz_confirm._handler_body(root, resolver, row)
-        signal = resolver.route_signal(row)
+        body = "" if generated else authz_confirm._handler_body(root, resolver, row)
+        signal = None if generated else resolver.route_signal(row)
         bodies = signal.bodies if signal else []
         chain = sorted({(rel, line, line + code.count("\n")) for rel, line, code in bodies if rel in admitted})
         routes[row["route_id"]] = {
             "route_id": row["route_id"],
             "method": str(row.get("method") or ""),
             "path": str(row.get("path") or ""),
-            "framework": str(row.get("framework") or ""),
+            "framework": "rest-resource-generator" if generated else str(row.get("framework") or ""),
             "handler_file": row["handler_file"],
             "handler_line": row["handler_line"],
             # Lines of the registration file where guards that run before the handler are registered.
@@ -441,7 +455,7 @@ def route_facts(
             "chain": [list(span) for span in chain],
             # Rules a scanner reports at the registration, such as authz_confirm's AUTHZ-301/302.
             "scanner_rules": sorted(rules_at.get((row["handler_file"], row["handler_line"]), ())),
-            "generated": False,
+            "generated": generated,
             # The data model a generator call serves on this route; the route's own guards are the
             # architecture's route_middleware, so only a generated route lists them here.
             "data_model": None,
@@ -861,37 +875,16 @@ def _component_routes(components: Mapping[str, Iterable[str]], routes: dict, adm
 # without a path parameter, and read, update and delete on one with a
 # parameter. ``actions`` limits them and ``updateMethod`` replaces PUT.
 _GENERATOR_EXTS = frozenset({".js", ".mjs", ".cjs", ".ts"})
-_GENERATOR_IMPORT_RE = re.compile(
-    r"""\bimport\s+(?:\*\s+as\s+)?(\w+)\s+from\s*['"](?:finale-rest|epilogue)['"]"""
-    r"""|\b(?:const|let|var)\s+(\w+)\s*=\s*require\s*\(\s*['"](?:finale-rest|epilogue)['"]\s*\)"""
-)
-_GENERATOR_ACTIONS = {
-    False: (("list", "GET"), ("create", "POST")),
-    True: (("read", "GET"), ("update", None), ("delete", "DELETE")),
-}
-_ENDPOINTS_RE = re.compile(r"\bendpoints\s*:\s*\[([^\]]{0,500})\]")
-_ACTIONS_RE = re.compile(r"\bactions\s*:\s*\[([^\]]{0,200})\]")
-_UPDATE_METHOD_RE = re.compile(r"""\bupdateMethod\s*:\s*['"](put|patch|post)['"]""", re.IGNORECASE)
-_LITERAL_RE = re.compile(r"""'([^'\n]*)'|"([^"\n]*)"|`([^`\n]*)`""")
-_PLACEHOLDER_RE = re.compile(r"\$\{\s*(\w+)\s*\}")
-_FOR_OF_RE = re.compile(r"\bfor\s*\(\s*(?:const|let|var)\s*\{([^{}]{1,300})\}\s*of\s+(\w+)\s*\)\s*\{")
 # The ``model`` option of a generator call, ``model: User`` or the shorthand ``model``.
 _MODEL_OPTION_RE = re.compile(r"(?<![\w$.'\"`])model\s*(?::\s*([A-Za-z_$][\w$]*)\s*)?(?=[,}\n])")
 # Registrations of the same file that may run before the generated handler.
 _REGISTRATION_RE = re.compile(r"""\.\s*(use|all|route|get|post|put|patch|delete)\s*\(\s*(['"`])([^'"`\n]{1,200})\2""")
 _CONTINUATION_RE = re.compile(r"\s*\.")
-# Generated paths and the loop values they are built from are repository text: keep them plain.
-_SAFE_PATH_RE = re.compile(r"/[\w\-./:]{0,200}")
-_SAFE_VALUE_RE = re.compile(r"[\w\-]{1,64}")
 _ROUTE_NUMBER_RE = re.compile(r"R-([0-9]+)")
 # Bounds on the work repository text can cause, per repository and per call.
 _MAX_ROUTE_NUMBER = 99_999
 _MAX_GENERATED_ROUTES = 500
 _MAX_GENERATOR_CALLS = 200
-_MAX_CALL_CHARS = 4_000
-_MAX_LOOP_CHARS = 20_000
-_MAX_LOOPS = 8
-_MAX_ARRAY_CHARS = 20_000
 _MAX_CHAIN_SPANS = 8
 
 
@@ -929,36 +922,25 @@ def _generated_routes(
             continue
         code = _code(root / rel, suffix)
         syntax = _javascript_syntax(code)
-        names = {
-            name
-            for match in _GENERATOR_IMPORT_RE.finditer(code)
-            if not syntax[match.start()].isspace()
-            for name in match.groups()
-            if name
-        }
-        if not names:
-            continue
-        newlines = [match.start() for match in re.finditer("\n", code)]
-        registrations = _registrations(code, newlines)
+        newlines: list[int] | None = None
+        registrations: list = []
         # Per file: each registration's guard definitions per method, as a route chain differs by method, and each
         # model name's site, resolved once.
         guarded: dict[tuple[int, str, str], list[list]] = {}
         sites: dict[str, list | None] = {}
-        call_re = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(names))) + r")\s*\.\s*resource\s*\(\s*\{")
-        for call in call_re.finditer(code):
-            if syntax[call.start()].isspace():
-                continue
+        for start, close, options in resource_calls(code, syntax):
             calls += 1
             if calls > _MAX_GENERATOR_CALLS:
                 return generated
-            close = _closing(code, call.end() - 1, _MAX_CALL_CHARS)
-            if close is None or _after_line_comment(code, newlines, call.start()):
+            if close is None or options is None:
                 continue
-            line = bisect.bisect_left(newlines, call.start()) + 1
+            if newlines is None:
+                newlines = [match.start() for match in re.finditer("\n", code)]
+                registrations = _registrations(code, newlines)
+            line = bisect.bisect_left(newlines, start) + 1
             span = [rel, line, bisect.bisect_left(newlines, close) + 1]
-            options = code[call.end() - 1 : close + 1]
-            models = _call_models(code, call.start(), options)
-            for method, path in _call_routes(code, call.start(), options):
+            models = _call_models(code, start, options)
+            for method, path in _call_routes(code, start, options):
                 name = models.get(path)
                 if name is not None and name not in sites:
                     site = resolver.definition_site(rel, name)
@@ -1026,94 +1008,6 @@ def _generated_routes(
     return generated
 
 
-def _call_routes(code: str, start: int, options: str) -> list[tuple[str, str]]:
-    """``(method, path)`` of each route one generator call registers, from its options object literal."""
-    endpoints = _ENDPOINTS_RE.search(options)
-    if endpoints is None:
-        return []
-    actions = _ACTIONS_RE.search(options)
-    allowed = None if actions is None else {_literal(match) for match in _LITERAL_RE.finditer(actions[1])}
-    update = _UPDATE_METHOD_RE.search(options)
-    values = _loop_values(code, start)
-    found = []
-    for literal in _LITERAL_RE.finditer(endpoints[1]):
-        for path in _expand(_literal(literal), values):
-            for action, method in _GENERATOR_ACTIONS[bool(_PATH_PARAM_RE.search(path))]:
-                if allowed is None or action in allowed:
-                    found.append((method or (update[1].upper() if update else "PUT"), path))
-    return found
-
-
-def _literal(match: re.Match) -> str:
-    return next(group for group in match.groups() if group is not None)
-
-
-def _expand(template: str, values: list[dict[str, str]] | None) -> list[str]:
-    """The paths of one endpoint literal: the literal itself, or one per loop element stating each placeholder."""
-    names = _PLACEHOLDER_RE.findall(template)
-    if not names:
-        paths = [template]
-    elif values is None:
-        return []
-    else:
-        paths = [
-            _PLACEHOLDER_RE.sub(lambda match, element=element: element[match[1]], template)
-            for element in values
-            if all(name in element for name in names)
-        ]
-    return [path for path in paths if _SAFE_PATH_RE.fullmatch(path)]
-
-
-def _loop_values(code: str, position: int) -> list[dict[str, str]] | None:
-    """Per element of the innermost ``for (const {...} of list)`` loop around ``position``, its literal values.
-
-    ``list`` must be an array literal of object literals in the same file. An
-    element states a destructured name only with a plain string literal."""
-    loop = _loop_elements(code, position)
-    return None if loop is None else [_element_literals(element, loop[0]) for element in loop[1]]
-
-
-def _element_literals(element: str, aliases: Mapping[str, str]) -> dict[str, str]:
-    values = {}
-    for local, prop in aliases.items():
-        value = re.search(rf"""\b{re.escape(prop)}\s*:\s*(?:'([^'\n]*)'|"([^"\n]*)")""", element)
-        if value and _SAFE_VALUE_RE.fullmatch(_literal(value)):
-            values[local] = _literal(value)
-    return values
-
-
-def _loop_elements(code: str, position: int) -> tuple[dict[str, str], list[str]] | None:
-    """The innermost ``for (const {...} of list)`` loop around ``position``: each local's property, each element's text."""
-    loop = None
-    headers = list(_FOR_OF_RE.finditer(code, max(0, position - _MAX_LOOP_CHARS), position))
-    for match in headers[-_MAX_LOOPS:]:
-        close = _closing(code, match.end() - 1, _MAX_LOOP_CHARS)
-        if close is not None and close > position:
-            loop = match
-    if loop is None:
-        return None
-    aliases = {}
-    for part in loop[1].split(","):
-        prop, _, local = part.partition(":")
-        prop = prop.split("=")[0].strip()
-        local = local.split("=")[0].strip() or prop
-        if prop and local:
-            aliases[local] = prop
-    array = re.search(rf"\b(?:const|let|var)\s+{re.escape(loop[2])}\s*(?::[^=\n]{{0,200}})?=\s*\[", code)
-    close = None if array is None else _closing(code, array.end() - 1, _MAX_ARRAY_CHARS)
-    if close is None:
-        return None
-    elements, at = [], array.end()
-    while at < close:
-        end = _closing(code, at, close - at) if code[at] == "{" else None
-        if end is None:
-            at += 1
-            continue
-        elements.append(code[at : end + 1])
-        at = end + 1
-    return aliases, elements
-
-
 def _call_models(code: str, start: int, options: str) -> dict[str, str]:
     """Each path of one generator call mapped to the identifier of the data model it serves.
 
@@ -1162,12 +1056,6 @@ def _registrations(code: str, newlines: list[int]) -> list[tuple[int, int, str, 
     return found
 
 
-def _after_line_comment(code: str, newlines: list[int], position: int) -> bool:
-    """Whether ``//`` precedes ``position`` on its line: comment blanking loses track after a regex literal."""
-    index = bisect.bisect_left(newlines, position)
-    return "//" in code[newlines[index - 1] + 1 if index else 0 : position]
-
-
 def _runs_for(verb: str, registered: str, method: str, path: str) -> bool:
     """Whether a registration runs for a generated route: a mount on its path or a prefix, or its own method."""
     if verb == "use":
@@ -1175,30 +1063,6 @@ def _runs_for(verb: str, registered: str, method: str, path: str) -> bool:
     if verb in ("all", "route"):
         return registered == path
     return verb.upper() == method and registered == path
-
-
-def _closing(code: str, start: int, limit: int) -> int | None:
-    """Offset of the bracket that closes the one at ``start``, skipping string literals; None beyond ``limit``.
-
-    A quoted string ends at its line, as in JavaScript, so a stray quote in a
-    regex literal cannot hide the rest of the call."""
-    opener = code[start]
-    closer = {"{": "}", "[": "]", "(": ")"}[opener]
-    depth, at, end = 0, start, min(len(code), start + limit)
-    while at < end:
-        char = code[at]
-        if char in "'\"`":
-            at += 1
-            while at < end and code[at] != char and (char == "`" or code[at] != "\n"):
-                at += 2 if code[at] == "\\" else 1
-        elif char == opener:
-            depth += 1
-        elif char == closer:
-            depth -= 1
-            if depth == 0:
-                return at
-        at += 1
-    return None
 
 
 # --- shared lookups ---------------------------------------------------------

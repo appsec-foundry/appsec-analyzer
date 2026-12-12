@@ -620,21 +620,21 @@ def generated(tmp_path_factory):
     return cc.route_facts(root, inventory, [], components={"api": list(GENERATED)}), inventory
 
 
-def test_generator_calls_add_the_routes_the_inventory_misses(generated):
+def test_generator_calls_add_the_routes_no_explicit_registration_lists(generated):
     facts, inventory = generated
     rows = {(row["method"], row["path"]): row for row in facts["routes"].values() if row["generated"]}
     crud = [("GET", ""), ("POST", ""), ("GET", "/:id"), ("PUT", "/:id"), ("DELETE", "/:id")]
     expected = {(method, f"/api/{name}s{suffix}") for name in ("User", "Product", "Item") for method, suffix in crud}
-    # Explicit methods, including route-chain methods, retain the inventory's
-    # IDs and anchors. The generator adds only the methods it does not list.
-    registered = {(row["method"], row["path"]) for row in inventory["routes"]}
-    expected = expected - registered | {("GET", "/api/Logs"), ("PATCH", "/api/Logs/:id")}
+    # Explicit methods, including route-chain methods, retain their own rows.
+    # The inventory lists the methods the generator adds, so they keep its IDs.
+    listed = {(row["method"], row["path"]): row["route_id"] for row in inventory["routes"]}
+    explicit = {key for key, row in zip(listed, inventory["routes"]) if "rest-generator" not in row["notes"]}
+    expected = expected - explicit | {("GET", "/api/Logs"), ("PATCH", "/api/Logs/:id")}
     assert set(rows) == expected
     all_routes = [(row["method"], row["path"]) for row in facts["routes"].values()]
     assert len(all_routes) == len(set(all_routes))
-    assert set(all_routes) == expected | registered
-    last = max(int(row["route_id"][2:]) for row in inventory["routes"])
-    assert sorted(int(row["route_id"][2:]) for row in rows.values()) == list(range(last + 1, last + 1 + len(rows)))
+    assert set(all_routes) == expected | explicit
+    assert all(row["route_id"] == listed[key] for key, row in rows.items())
     for (method, path), row in rows.items():
         assert (row["handler_file"], row["handler_line"]) == ("server.js", 20 if "Logs" in path else 18)
         assert row["object_id"] is path.endswith("/:id")
@@ -683,6 +683,9 @@ def test_generator_detection_keeps_paths_plain_and_its_work_bounded(tmp_path, mo
     }
     root = write_repo(tmp_path, calls)
     inventory = build_inventory(root)
+    assert {row["path"] for row in inventory["routes"]} == {"/api/Ones", "/api/Twos", "/api/Threes"}
+    # An inventory saved before it listed generator routes; the candidates find them on their own, within bounds.
+    inventory["routes"] = [row for row in inventory["routes"] if "rest-generator" not in row["notes"]]
 
     def paths():
         facts = cc.route_facts(root, inventory, [], components={"api": list(calls)})
@@ -703,7 +706,10 @@ def test_each_generated_route_is_its_own_candidate_at_the_shared_call(catalog, g
         for row in facts["routes"].values()
         if row["generated"] and row["handler_line"] == 18 and row["method"] != "GET"
     }
-    assert {row["route_id"] for row in at_call} == changing and len(at_call) == len(changing)
+    at_call_ids = {row["route_id"] for row in at_call}
+    # Every changing route is a candidate; a read behind the mount guard joins them as an authenticated object read.
+    assert changing <= at_call_ids and len(at_call) == len(at_call_ids)
+    assert all(facts["routes"][route_id]["generated"] for route_id in at_call_ids)
     assert len({row["candidate_id"] for row in candidates}) == len(candidates)
     # The routes of one call share their location, so batching keeps them in one job.
     jobs = cc.batches({"TC-AUTHZ-02": candidates}, limit=2)

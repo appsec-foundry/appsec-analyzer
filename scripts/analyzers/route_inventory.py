@@ -67,6 +67,7 @@ from typing import Iterable
 from shared._path_guard import is_safe_to_read
 
 from analyzers.handler_resolver import HandlerResolver
+from analyzers.rest_generators import _call_routes, generator_app, resource_calls
 from analyzers.source_usage import METADATA_EXTS, NOT_EXECUTED, classify_paths
 
 try:
@@ -926,6 +927,95 @@ def _with_spread_guards(scope: str, text: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+#: Bounds on the ``resource`` calls of one file and the routes they add.
+MAX_GENERATOR_CALLS = 200
+MAX_GENERATED_ROUTES = 500
+
+
+def _js_guards(
+    text: str,
+    syntax: str,
+    pathless_guards: list,
+    candidate: RouteCandidate,
+    position: int,
+    owner: str,
+    authn: str,
+    authz: str,
+) -> tuple[str, str, list[int]]:
+    """Signals and guard lines a route registered at ``position`` on ``owner`` gains from earlier ``use`` calls."""
+    guard_lines: list[int] = []
+    # Prefix and exact guards belong only to this object and earlier registrations.
+    for mount in _MOUNT_HEAD_RE.finditer(text, 0, position):
+        if syntax[mount.start()].isspace():
+            continue
+        if mount.group("obj") != owner:
+            continue
+        prefixes, exact = set(), set()
+        _record_mount(mount, prefixes, exact)
+        if not _guarded(candidate, prefixes, exact):
+            continue
+        middleware = _mount_middleware(text, mount)
+        if _GUARD_NAME_RE.search(middleware) or _AUTHZ_GUARD_NAME_RE.search(middleware):
+            guard_lines.append(text.count("\n", 0, mount.start()) + 1)
+        if authn == "unknown" and _GUARD_NAME_RE.search(middleware):
+            authn = "middleware_present"
+        if authz == "unknown" and _AUTHZ_GUARD_NAME_RE.search(middleware):
+            authz = "middleware_present"
+    # A path-less `use` guards every later registration on the same router.
+    for use_position, use_owner, (use_authn, use_authz) in pathless_guards:
+        if use_position < position and use_owner == owner:
+            authn = use_authn if authn == "unknown" else authn
+            authz = use_authz if authz == "unknown" else authz
+    return authn, authz, guard_lines
+
+
+def _generated_routes(
+    path: Path, text: str, syntax: str, pathless_guards: list, known: set[tuple[str, str]]
+) -> list[RouteCandidate]:
+    """Routes that finale-rest or epilogue ``resource`` calls register, anchored at the call.
+
+    A route the file also registers explicitly keeps only that registration's row."""
+    out: list[RouteCandidate] = []
+    owner = None
+    for calls, (start, _close, options) in enumerate(resource_calls(text, syntax), start=1):
+        if calls > MAX_GENERATOR_CALLS:
+            break
+        if options is None:
+            continue
+        owner = owner or generator_app(text)
+        n = text.count("\n", 0, start) + 1
+        for method, route in _call_routes(text, start, options):
+            if (method, route) in known or len(out) >= MAX_GENERATED_ROUTES:
+                continue
+            known.add((method, route))
+            authn, authz, guard_lines = _js_guards(
+                text,
+                syntax,
+                pathless_guards,
+                RouteCandidate(method, route, "express", str(path), n),
+                start,
+                owner,
+                "unknown",
+                "unknown",
+            )
+            out.append(
+                RouteCandidate(
+                    method=method,
+                    path=route,
+                    framework="express",
+                    handler_file=str(path).replace("\\", "/"),
+                    handler_line=n,
+                    authn_signal=authn,
+                    authz_signal=authz,
+                    management_surface=_detect_management_surface(route),
+                    guard_lines=guard_lines[:MAX_GUARD_LINES],
+                    router_obj=owner,
+                    notes=["rest-generator"],
+                )
+            )
+    return out
+
+
 def _extract_javascript(path: Path, lines: list[str]) -> list[RouteCandidate]:
     out: list[RouteCandidate] = []
     text = _mask_comments("".join(lines), "//")
@@ -971,30 +1061,16 @@ def _extract_javascript(path: Path, lines: list[str]) -> list[RouteCandidate]:
         authn, authz = _scan_auth_text(
             _with_spread_guards(_call_scope(text, m.start(), m.start("open"), limit, "//"), text)
         )
-        guard_lines: list[int] = []
-        # Prefix and exact guards belong only to this object and earlier registrations.
-        for mount in _MOUNT_HEAD_RE.finditer(text, 0, m.start()):
-            if syntax[mount.start()].isspace():
-                continue
-            if mount.group("obj") != m.group("obj"):
-                continue
-            prefixes, exact = set(), set()
-            _record_mount(mount, prefixes, exact)
-            candidate = RouteCandidate(method, route, framework, str(path), n)
-            if not _guarded(candidate, prefixes, exact):
-                continue
-            middleware = _mount_middleware(text, mount)
-            if _GUARD_NAME_RE.search(middleware) or _AUTHZ_GUARD_NAME_RE.search(middleware):
-                guard_lines.append(text.count("\n", 0, mount.start()) + 1)
-            if authn == "unknown" and _GUARD_NAME_RE.search(middleware):
-                authn = "middleware_present"
-            if authz == "unknown" and _AUTHZ_GUARD_NAME_RE.search(middleware):
-                authz = "middleware_present"
-        # A path-less `use` guards every later registration on the same router.
-        for position, owner, (use_authn, use_authz) in pathless_guards:
-            if position < m.start() and owner == m.group("obj"):
-                authn = use_authn if authn == "unknown" else authn
-                authz = use_authz if authz == "unknown" else authz
+        authn, authz, guard_lines = _js_guards(
+            text,
+            syntax,
+            pathless_guards,
+            RouteCandidate(method, route, framework, str(path), n),
+            m.start(),
+            m.group("obj"),
+            authn,
+            authz,
+        )
         out.append(
             RouteCandidate(
                 method=method,
@@ -1011,6 +1087,8 @@ def _extract_javascript(path: Path, lines: list[str]) -> list[RouteCandidate]:
         )
         if isinstance(m, _DynamicRegistration) and route.startswith("/{"):
             out[-1].notes.append("path-from-configuration")
+
+    out.extend(_generated_routes(path, text, syntax, pathless_guards, {(r.method, r.path) for r in out}))
 
     if nestjs:
         for n, line in enumerate(lines, start=1):
