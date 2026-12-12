@@ -10,7 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
-- `assess` now stops before any model call when Pandoc is missing, because it is needed for the default HTML report; `--pdf` also stops without WeasyPrint. Before, the run finished and spent its budget without these reports. Add `--no-html` to run without Pandoc. See [reports and exports](README.md#reports-and-exports).
+- The HTML report no longer needs Pandoc; Analyzer converts it itself, and the container image no longer contains Pandoc. A report whose image is missing is no longer converted. See [reports and exports](README.md#reports-and-exports).
+- `assess --pdf` now stops before any model call when WeasyPrint is missing. Before, the run finished and spent its budget without the PDF.
 
 ## 0.2.1 (2026-12-10)
 

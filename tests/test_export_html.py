@@ -1,19 +1,18 @@
 """Unit tests for scripts/exporters/export_html.py.
 
-Covers preflight (pandoc present/missing/broken, mmdc present/missing/
+Covers preflight (no converter program, mmdc present/missing/
 require-mermaid render-ok/render-bad/skip), export_html (with and without
 mermaid), and main() dispatch (check-only, missing input, missing css,
 conversion error, success, abort).
 
-Most tests replace the external tools. One optional pandoc smoke test verifies
-that the detail diagram is embedded in the standalone HTML.
+Most tests replace the external tools. The conversion runs in Python, so the
+smoke tests always run.
 """
 
 from __future__ import annotations
 
 import base64
 import re
-import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -79,7 +78,6 @@ def test_architecture_detail_embedded_form_stays_self_contained():
     assert f"![Detailed architecture diagram]({ref})" in result
 
 
-@pytest.mark.skipif(not shutil.which("pandoc"), reason="pandoc is not installed")
 def test_architecture_detail_standalone_html_smoke(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
@@ -259,7 +257,6 @@ def test_a_page_without_sections_stays_as_it_is():
     assert export_html.add_navigation(page) == page
 
 
-@pytest.mark.skipif(not shutil.which("pandoc"), reason="pandoc is not installed")
 def test_standalone_report_embeds_its_figures_and_requests_nothing(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
@@ -297,51 +294,22 @@ def test_standalone_report_embeds_its_figures_and_requests_nothing(tmp_path):
 # --------------------------------------------------------------------------
 
 
-def test_preflight_pandoc_missing(monkeypatch):
+def test_preflight_needs_no_converter_program(monkeypatch):
+    """Decision RE-1: the conversion runs in Python, so no program is a hard dependency."""
     monkeypatch.setattr(export_html, "check_tool", lambda name: None)
-    ok, messages = export_html.preflight(require_mermaid=False)
-    assert ok is False
-    joined = "\n".join(messages)
-    assert "[miss] pandoc" in joined
-    assert "install:" in joined
-
-
-def test_preflight_pandoc_present_but_broken(monkeypatch):
-    monkeypatch.setattr(
-        export_html,
-        "check_tool",
-        lambda name: "/usr/bin/pandoc" if name == "pandoc" else None,
-    )
-    monkeypatch.setattr(export_html, "probe_runs", lambda name: (False, "boom"))
-    ok, messages = export_html.preflight(require_mermaid=False)
-    assert ok is False
-    joined = "\n".join(messages)
-    assert "[bad]  pandoc" in joined
-    assert "does not run" in joined
-    assert "error:" in joined
-
-
-def test_preflight_pandoc_ok_mmdc_missing_optional(monkeypatch):
-    monkeypatch.setattr(
-        export_html,
-        "check_tool",
-        lambda name: "/usr/bin/pandoc" if name == "pandoc" else None,
-    )
-    monkeypatch.setattr(export_html, "probe_runs", lambda name: (True, "2.x"))
     ok, messages = export_html.preflight(require_mermaid=False)
     assert ok is True
     joined = "\n".join(messages)
-    assert "[ok]   pandoc" in joined
     assert "[skip] mmdc" in joined
+    assert "pandoc" not in joined
 
 
 def test_preflight_mmdc_missing_required_fails(monkeypatch):
     monkeypatch.setattr(
         export_html,
         "check_tool",
-        lambda name: "/usr/bin/pandoc" if name == "pandoc" else None,
+        lambda name: None,
     )
-    monkeypatch.setattr(export_html, "probe_runs", lambda name: (True, "2.x"))
     ok, messages = export_html.preflight(require_mermaid=True)
     assert ok is False
     joined = "\n".join(messages)
@@ -352,9 +320,8 @@ def test_preflight_mmdc_present_require_render_ok(monkeypatch):
     monkeypatch.setattr(
         export_html,
         "check_tool",
-        lambda name: "/usr/bin/pandoc" if name == "pandoc" else "/usr/bin/mmdc",
+        lambda name: "/usr/bin/mmdc",
     )
-    monkeypatch.setattr(export_html, "probe_runs", lambda name: (True, "2.x"))
     monkeypatch.setattr(export_html, "probe_mmdc", lambda: (True, "chrome ok"))
     ok, messages = export_html.preflight(require_mermaid=True)
     assert ok is True
@@ -367,9 +334,8 @@ def test_preflight_mmdc_present_require_render_bad(monkeypatch):
     monkeypatch.setattr(
         export_html,
         "check_tool",
-        lambda name: "/usr/bin/pandoc" if name == "pandoc" else "/usr/bin/mmdc",
+        lambda name: "/usr/bin/mmdc",
     )
-    monkeypatch.setattr(export_html, "probe_runs", lambda name: (True, "2.x"))
     monkeypatch.setattr(export_html, "probe_mmdc", lambda: (False, "no chrome"))
     ok, messages = export_html.preflight(require_mermaid=True)
     assert ok is False
@@ -382,9 +348,8 @@ def test_preflight_sandbox_blocked_render_asks_for_unsandboxed_rerun(monkeypatch
     monkeypatch.setattr(
         export_html,
         "check_tool",
-        lambda name: "/usr/bin/pandoc" if name == "pandoc" else "/usr/bin/mmdc",
+        lambda name: "/usr/bin/mmdc",
     )
-    monkeypatch.setattr(export_html, "probe_runs", lambda name: (True, "2.x"))
     monkeypatch.setattr(export_html, "probe_mmdc", lambda: (False, export_pdf.MMDC_SANDBOX_BLOCKED))
     ok, messages = export_html.preflight(require_mermaid=True)
     assert ok is False
@@ -398,9 +363,8 @@ def test_preflight_mmdc_present_not_required(monkeypatch):
     monkeypatch.setattr(
         export_html,
         "check_tool",
-        lambda name: "/usr/bin/pandoc" if name == "pandoc" else "/usr/bin/mmdc",
+        lambda name: "/usr/bin/mmdc",
     )
-    monkeypatch.setattr(export_html, "probe_runs", lambda name: (True, "2.x"))
     ok, messages = export_html.preflight(require_mermaid=False)
     assert ok is True
     joined = "\n".join(messages)
@@ -506,7 +470,6 @@ def test_a_failing_mermaid_cli_refuses_only_when_no_diagram_is_drawn(tmp_path, m
     assert rc == code
 
 
-@pytest.mark.skipif(not shutil.which("pandoc"), reason="pandoc is not installed")
 def test_standalone_report_embeds_drawn_diagrams_and_keeps_its_page_policy(tmp_path):
     report = tmp_path / "report.md"
     report.write_text(
@@ -523,19 +486,85 @@ def test_standalone_report_embeds_drawn_diagrams_and_keeps_its_page_policy(tmp_p
     assert 'http-equiv="Content-Security-Policy"' in html
 
 
+def _convert(tmp_path, markdown: str) -> tuple[int, str]:
+    report = tmp_path / "report.md"
+    report.write_text(markdown, encoding="utf-8")
+    css = tmp_path / "print.css"
+    css.write_text("body { color: black; }")
+    output = tmp_path / "report.html"
+    code = export_html.export_html(report, output, use_mermaid=False, css_path=css)
+    return code, output.read_text(encoding="utf-8") if output.is_file() else ""
+
+
+@pytest.mark.parametrize(
+    "reference",
+    ["appsec-assessment.figure2.svg", "../outside.svg", "figure.gif"],
+)
+def test_a_missing_remote_or_unsupported_image_stops_the_conversion(tmp_path, reference):
+    """Decision RE-1: a report without one of its figures looks complete but is not, so nothing is written."""
+    (tmp_path / "figure.gif").write_bytes(b"GIF89a")
+    (tmp_path.parent / "outside.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
+    with pytest.raises(RuntimeError, match="report image"):
+        _convert(tmp_path, f"# Review\n\n![Figure 2]({reference})\n")
+    assert not (tmp_path / "report.html").exists()
+
+
+@pytest.mark.parametrize("reference", ["https://example.com/figure.svg", "/etc/figure.svg", "file:///x.svg"])
+def test_the_converter_embeds_no_remote_or_absolute_image(tmp_path, reference):
+    """The markup filter already turns such images into links; the converter refuses them on its own as well."""
+    from exporters import markdown_html
+
+    with pytest.raises(markdown_html.ConversionError, match="not a local file"):
+        markdown_html.markdown_to_page(f'<img src="{reference}">\n', title="t", css="", base_dir=tmp_path)
+
+
+def test_main_reports_a_missing_image_as_a_conversion_error(tmp_path, capsys):
+    report = tmp_path / "report.md"
+    report.write_text("# Review\n\n![Figure 1](appsec-assessment.figure1.svg)\n", encoding="utf-8")
+    assert export_html.main(["--input", str(report), "--output", str(tmp_path / "out.html"), "--no-mermaid"]) == 3
+    assert "report image not found: appsec-assessment.figure1.svg" in capsys.readouterr().err
+
+
+def test_fenced_code_is_highlighted_and_stays_inert(tmp_path):
+    """Pygments colours a fence with a language; its content stays text, also for an unknown language."""
+    code, html = _convert(
+        tmp_path,
+        '# Review\n\n```python\ndef f():\n    return "<script>"\n```\n\n```nosuchlang\n<b>x</b>\n```\n',
+    )
+    assert code == 0
+    assert '<pre class="sourceCode python"><code class="sourceCode"><span class="k">def</span>' in html
+    assert "code.sourceCode .k {" in html
+    assert "&lt;script&gt;" in html and "<script" not in html.lower()
+    assert '<pre class="nosuchlang"><code>&lt;b&gt;x&lt;/b&gt;' in html
+
+
+def test_links_and_headings_follow_the_report_dialect(tmp_path):
+    """GitHub heading anchors, no script links, and bare URLs stay text."""
+    code, html = _convert(
+        tmp_path,
+        "# Review\n\n## Dup & `code` 🔴 (3)\n\n## Dup & `code` 🔴 (3)\n\n"
+        "[run](javascript:alert(1)) [ok](#dup--code--3) req.user.id https://example.com/x\n",
+    )
+    assert code == 0
+    assert '<h2 id="dup--code--3">' in html and '<h2 id="dup--code--3-1">' in html
+    assert "javascript:" not in html.replace("[run](javascript:alert(1))", "")
+    assert '<a href="#dup--code--3">ok</a>' in html
+    assert 'href="http://req.user.id"' not in html and 'href="https://example.com/x"' not in html
+
+
 # --------------------------------------------------------------------------
 # main()
 # --------------------------------------------------------------------------
 
 
 def test_main_preflight_abort(monkeypatch):
-    monkeypatch.setattr(export_html, "preflight", lambda require_mermaid: (False, ["  [miss] pandoc"]))
+    monkeypatch.setattr(export_html, "preflight", lambda require_mermaid: (False, ["  [miss] mmdc"]))
     rc = export_html.main(["--check-only"])
     assert rc == 1
 
 
 def test_main_check_only_ok(monkeypatch, capsys):
-    monkeypatch.setattr(export_html, "preflight", lambda require_mermaid: (True, ["  [ok] pandoc"]))
+    monkeypatch.setattr(export_html, "preflight", lambda require_mermaid: (True, ["  [ok] mmdc"]))
     rc = export_html.main(["--check-only"])
     assert rc == 0
     assert "check-only" in capsys.readouterr().err
@@ -564,7 +593,7 @@ def test_main_conversion_runtime_error(monkeypatch, tmp_path):
     monkeypatch.setattr(export_html, "preflight", lambda require_mermaid: (True, []))
 
     def _boom(**kwargs):
-        raise RuntimeError("pandoc exploded")
+        raise RuntimeError("conversion exploded")
 
     monkeypatch.setattr(export_html, "export_html", _boom)
     rc = export_html.main(["--input", str(inp), "--output", str(out)])
@@ -603,8 +632,7 @@ def test_main_default_output_derives_from_input(monkeypatch, tmp_path):
 
 
 def test_cli_input_not_found_exit_2(tmp_path):
-    # pandoc present in the CI image is not guaranteed; if preflight fails we
-    # accept exit 1, otherwise input-not-found gives exit 2. Either way the
+    # The conversion needs no program, so a missing input is exit 2; the
     # __main__ wrapper + argparse path is exercised.
     result = subprocess.run(
         [sys.executable, str(Path(export_html.__file__)), "--input", str(tmp_path / "does-not-exist.md")],
@@ -613,7 +641,7 @@ def test_cli_input_not_found_exit_2(tmp_path):
         timeout=20,
         check=False,
     )
-    assert result.returncode in (1, 2)
+    assert result.returncode == 2
 
 
 def test_cli_help_exit_0():
@@ -626,3 +654,31 @@ def test_cli_help_exit_0():
     )
     assert result.returncode == 0
     assert "export_html.py" in result.stdout
+
+
+def test_the_golden_report_converts_completely_without_pandoc(tmp_path):
+    """Decision RE-1: the full Juice Shop report keeps every heading anchor, table and figure.
+
+    The Pandoc output for this report had the same structure and text; this guard keeps the
+    counts that comparison established.
+    """
+    golden = Path(__file__).parent / "fixtures/golden/juice-shop/golden/threat-model.md"
+    report = tmp_path / "appsec-assessment.md"
+    report.write_text(golden.read_text(encoding="utf-8"), encoding="utf-8")
+    for name in ("figure1", "figure1b", "figure2", "figure1-dark", "figure1b-dark", "figure2-dark"):
+        (tmp_path / f"appsec-assessment.{name}.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
+    css = Path(export_html.__file__).parents[1] / "assets" / "print.css"
+    output = tmp_path / "appsec-assessment.html"
+    assert export_html.export_html(report, output, use_mermaid=False, css_path=css) == 0
+    page = output.read_text(encoding="utf-8")
+    body = page[page.index("<body") :]
+    headings = re.findall(r'<h([1-6]) id="([^"]+)"', body)
+    assert len(headings) == 215
+    ids = set(re.findall(r'\bid="([^"]+)"', body))
+    internal = re.findall(r'<a [^>]*href="#([^"]+)"', body)
+    assert len(internal) >= 1747
+    # One reference in the frozen report names a mitigation it does not render; Pandoc kept it as well.
+    assert sorted({target for target in internal if target not in ids}) == ["m-102"]
+    assert body.count("<table") == 27 and body.count("<thead>") == 26 and body.count('class="cover-page"') == 1
+    assert body.count('src="data:image/svg+xml;base64,') >= 14 + 3
+    assert '<pre class="mermaid"' not in body and "<script" not in body.lower()
