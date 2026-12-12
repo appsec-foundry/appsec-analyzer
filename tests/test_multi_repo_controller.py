@@ -2782,6 +2782,45 @@ def test_components_run_concurrently_within_the_limit_and_keep_order(tmp_path, c
     assert jobs.notes == [f"note {n}" for n in names]
 
 
+def test_deferred_reviews_retry_in_queue_order_and_update_only_their_own_batches(tmp_path):
+    roots = [tmp_path / "edge", tmp_path / "service"]
+    for root in roots:
+        checkout(root)
+    scope = admit([str(root) for root in roots], str(tmp_path / "out"))
+    jobs = AssessmentJobs(
+        scope,
+        scope.output / ".assessment/jobs",
+        AssessmentBudget(2, 0.05, 60, 120, max_parallel=1),
+        Host(scope).factory,
+        lambda: False,
+        lambda: None,
+    )
+    jobs.gaps.extend(
+        [
+            {"selector": "a", "budget": True},
+            {"selector": "b", "budget": True},
+            {"selector": "other", "budget": True},
+            {"selector": "a", "budget": False},
+        ]
+    )
+
+    def result(order, position, batch, name):
+        def retry(view):
+            view.notes.append(name)
+            return {"decisions": [name]}
+
+        parts = ({"decisions": ["first"]}, {"decisions": ["second"]})
+        deferred = controller._DeferredReview(order, position, batch, name, name, retry)
+        return controller._ComponentSurveyResult({}, {}, None, parts, (deferred,), None)
+
+    results = [result(1, 1, 1, "a"), result(0, 2, 0, "b")]
+    controller._retry_deferred_reviews(jobs, results, lambda _: None)
+    assert jobs.notes == ["b", "a"]
+    assert jobs.gaps == [{"selector": "other", "budget": True}, {"selector": "a", "budget": False}]
+    assert results[0].review["decisions"] == ["first", "a"]
+    assert results[1].review["decisions"] == ["b", "second"]
+
+
 def test_a_components_review_batches_run_side_by_side_and_keep_their_order(tmp_path):
     import threading
     import time

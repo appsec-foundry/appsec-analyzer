@@ -4,7 +4,8 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from model import assessment_scanner_findings as findings
+
+from appsec_analyzer.scanners import snapshot
 
 RESULT = ([{"findings": [{"file": "app.py"}]}, {"findings": []}, {"findings": []}], {"findings": []}, None)
 
@@ -24,17 +25,17 @@ def computed(monkeypatch):
         calls.append((rid, depth, architecture))
         return tuple(json.loads(json.dumps(RESULT)))
 
-    monkeypatch.setattr(findings, "_compute_snapshot_outputs", compute)
+    monkeypatch.setattr(snapshot, "_compute_snapshot_outputs", compute)
     yield calls
-    findings.use_scanner_cache(None)
+    snapshot.use_scanner_cache(None)
 
 
 def run(files=(("app.py", "a"),), depth="standard", architecture="thorough"):
-    return findings._snapshot_outputs(scope_of(files), "repo-1", depth, architecture=architecture)
+    return snapshot.snapshot_outputs(scope_of(files), "repo-1", depth, architecture=architecture)
 
 
 def test_an_identical_snapshot_reuses_the_stored_result(tmp_path, computed):
-    findings.use_scanner_cache(tmp_path / "derived", "a" * 64)
+    snapshot.use_scanner_cache(tmp_path / "derived", "a" * 64)
     first = run()
     assert run() == first == RESULT
     assert len(computed) == 1
@@ -51,22 +52,22 @@ def test_an_identical_snapshot_reuses_the_stored_result(tmp_path, computed):
     ],
 )
 def test_a_changed_source_or_setting_runs_the_scanners_again(tmp_path, computed, change):
-    findings.use_scanner_cache(tmp_path / "derived", "a" * 64)
+    snapshot.use_scanner_cache(tmp_path / "derived", "a" * 64)
     run()
     run(**change)
     assert len(computed) == 2
 
 
 def test_a_changed_plugin_runs_the_scanners_again(tmp_path, computed):
-    findings.use_scanner_cache(tmp_path / "derived", "a" * 64)
+    snapshot.use_scanner_cache(tmp_path / "derived", "a" * 64)
     run()
-    findings.use_scanner_cache(tmp_path / "derived", "b" * 64)
+    snapshot.use_scanner_cache(tmp_path / "derived", "b" * 64)
     run()
     assert len(computed) == 2
 
 
 def test_an_altered_or_damaged_file_is_not_used(tmp_path, computed):
-    findings.use_scanner_cache(tmp_path / "derived", "a" * 64)
+    snapshot.use_scanner_cache(tmp_path / "derived", "a" * 64)
     run()
     (path,) = (tmp_path / "derived").glob("scan-*.json")
     stored = json.loads(path.read_text())
@@ -80,7 +81,7 @@ def test_an_altered_or_damaged_file_is_not_used(tmp_path, computed):
 
 
 def test_a_linked_file_is_not_used(tmp_path, computed):
-    findings.use_scanner_cache(tmp_path / "derived", "a" * 64)
+    snapshot.use_scanner_cache(tmp_path / "derived", "a" * 64)
     run()
     (path,) = (tmp_path / "derived").glob("scan-*.json")
     target = tmp_path / "elsewhere.json"

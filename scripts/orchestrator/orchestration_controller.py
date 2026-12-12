@@ -51,10 +51,11 @@ import sys
 import threading
 import time
 from collections import Counter
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import yaml
 
@@ -97,6 +98,16 @@ from appsec_analyzer.assessment.console import (
     _count_noun,
     _elapsed,
     stop_message,
+)
+from appsec_analyzer.assessment.events import (
+    AbuseCoverage,
+    ArchitectCoverage,
+    AssessmentEvent,
+    ComponentProgress,
+    Progress,
+    event_text,
+    saved_review_summary,
+    send_event,
 )
 from appsec_analyzer.assessment.request import PAUSE_PHASES
 from appsec_analyzer.model_roles import (
@@ -1094,10 +1105,11 @@ def _assessment_session(
             if failure_debug is not None and failure_debug.written:
                 _RunDebug.path = str(failure_debug.path)
 
-        from model.assessment_scanner_findings import use_scanner_cache
         from runtime.analyst_host import HostCancelled, HostTimeout
         from runtime.assessment_state import DERIVED_NAME
         from runtime.multi_repo_discovery import BudgetExhausted, TimeBudgetExhausted
+
+        from appsec_analyzer.scanners.snapshot import use_scanner_cache
 
         # A later start reuses the scanner results of an identical source and plugin. Not inside the
         # analyzed checkout: a repository could plant results there.
@@ -2184,6 +2196,53 @@ def _unsupported_route_info(route_inventories: dict, qualify) -> dict | None:
     }
 
 
+class _DeferredReview(NamedTuple):
+    order: int
+    position: int
+    batch: int
+    selector: str
+    name: str
+    run: Callable[[Any], dict]
+
+
+class _RemainingSurvey(NamedTuple):
+    order: int
+    files: int
+    run: Callable[[Any], dict]
+
+
+class _ComponentSurveyResult(NamedTuple):
+    document: dict
+    review: dict
+    envelope: dict | None
+    evidence_parts: tuple[dict, ...]
+    deferred: tuple[_DeferredReview, ...]
+    remaining: _RemainingSurvey | None
+
+
+def _retry_deferred_reviews(jobs, results: list[_ComponentSurveyResult], progress) -> None:
+    """Retry in deferral order, then apply replacements in each component's batch order."""
+    deferred = sorted((item for result in results for item in result.deferred), key=lambda item: item.order)
+    if not deferred:
+        return
+    selectors = {item.selector for item in deferred}
+    jobs.gaps[:] = [gap for gap in jobs.gaps if not (gap.get("budget") and gap["selector"] in selectors)]
+
+    def retry(_, item, view):
+        send_event(progress, ComponentProgress("review", item.name))
+        return item.run(view)
+
+    replies = _assessment_components_concurrently(jobs, deferred, retry)
+    replacements = {(item.position, item.batch): reply for item, reply in zip(deferred, replies, strict=True)}
+    for position, result in enumerate(results, 1):
+        if result.deferred:
+            result.review["decisions"] = [
+                row
+                for index, part in enumerate(result.evidence_parts)
+                for row in replacements.get((position, index), part)["decisions"]
+            ]
+
+
 def _assessment_stride(
     scope,
     jobs,
@@ -2274,8 +2333,8 @@ def _assessment_stride(
     tally: dict[str, int] = {}
     scanned = assessment_scanner_findings.scan(scope, components, depth=depth, tally=tally)
     # REQ-040 pilot: its jobs reuse each component's STRIDE context envelope.
-    envelopes = {} if pilot is not None and isinstance(test_cases, dict) and test_cases["aspects"] else None
-    if envelopes is not None:
+    verify = pilot is not None and isinstance(test_cases, dict) and bool(test_cases["aspects"])
+    if verify:
         from orchestrator import assessment_test_cases
 
         # Decided before the survey, so the live progress weighs the verification from the start.
@@ -2289,6 +2348,9 @@ def _assessment_stride(
     import itertools
 
     finished = itertools.count(1)
+    # The worker pool returns component order. Preserve the order in which work
+    # became available as well, since later jobs share the remaining budget.
+    pending_order = itertools.count()
     for component in components["components"]:
         # Before a worker has built its exact batches, keep one job allowance
         # for that component. Replace it by the batch count before dispatch.
@@ -2300,7 +2362,7 @@ def _assessment_stride(
     def label(component):
         return component["name"] + (f" [{component['id'][-6:]}]" if names[component["name"]] > 1 else "")
 
-    def analyze(position, component, jobs):
+    def analyze(position, component, jobs) -> _ComponentSurveyResult:
         """Analyze and review one component; `jobs` is its own view (MR-16)."""
         neighborhood = analysis.component_neighborhood(components, flows, component["id"])
         incident = [flow for flow in flows["data_flows"] if component["id"] in (flow["from"], flow["to"])]
@@ -2330,7 +2392,7 @@ def _assessment_stride(
             context["declared_context"] = assessment_context.component_context(captured, component)
         if platform is not None:
             context["platform_settings"] = platform
-        progress(f"Surveying component: {label(component)} ({position}/{len(components['components'])})")
+        send_event(progress, ComponentProgress("start", label(component), (position, len(components["components"]))))
         targets = analysis.analysis_targets(scope, component, architecture, scanned[component["id"]], depth=depth)
         unexamined = analysis.unexamined_files(component, targets)
         if unexamined:
@@ -2354,9 +2416,10 @@ def _assessment_stride(
         # another component owns that file.
         job_allowed = allowed | analysis.related_sources(targets)
         context["readable_sources"] = analysis.owned_sources(neighborhood, job_allowed)
-        if envelopes is not None:
+        envelope = None
+        if verify:
             # Recorded, never changed: the STRIDE requests stay the same with and without the pilot.
-            envelopes[component["id"]] = {
+            envelope = {
                 "context": {key: value for key, value in context.items() if key != "lens_ids"},
                 "neighborhood": neighborhood,
                 "incident": incident,
@@ -2566,7 +2629,7 @@ def _assessment_stride(
             # jobs, because the jobs after the first finish in any order.
             with jobs_done_lock:
                 jobs_done.append(index)
-                progress(f"Finished survey job: {label(component)} ({len(jobs_done)}/{len(target_batches)})")
+                send_event(progress, ComponentProgress("job", label(component), (len(jobs_done), len(target_batches))))
             return part
 
         lead_workers = [
@@ -2590,24 +2653,29 @@ def _assessment_stride(
         # Every finding is reviewed.
         reviewers = evidence_reviewers(findings, "evidence:", review_sources, targets)
         if findings:
-            progress("Independently verifying evidence: " + label(component))
-        parts = evidence_parts[position] = []
-        parts.extend(_assessment_review_batches(jobs, [review_batch for _, review_batch in reviewers]))
+            send_event(progress, ComponentProgress("review", label(component)))
+        parts = _assessment_review_batches(jobs, [review_batch for _, review_batch in reviewers])
+        deferred = []
         for index, (selector, review_batch) in enumerate(reviewers):
             # The reserve for components not yet analyzed blocked this review;
             # it is retried once their STRIDE work has released that reserve.
             if any(gap["selector"] == selector and gap.get("budget") for gap in jobs.gaps):
-                deferred.append((position, index, selector, label(component), review_batch))
+                deferred.append(
+                    _DeferredReview(next(pending_order), position, index, selector, label(component), review_batch)
+                )
         if parts:
             review = {**parts[0], "decisions": [row for part in parts for row in part["decisions"]]}
         else:
             review = {"schema_version": 2, **identity, "decisions": []}
-        reused = _AssessmentConsole.REUSED if jobs.reused and not jobs.ran else ""
-        # What the component's survey found, counted as the survey's closing line counts it (REQ-040).
-        found = _count_noun(len(document["threats"]), "finding")
-        progress(
-            f"Analyzed component: {label(component)} · {found} "
-            f"({next(finished)}/{len(components['components'])}){reused}"
+        send_event(
+            progress,
+            ComponentProgress(
+                "done",
+                label(component),
+                (next(finished), len(components["components"])),
+                findings=len(document["threats"]),
+                reused=bool(jobs.reused and not jobs.ran),
+            ),
         )
 
         def survey_remaining(view):
@@ -2688,27 +2756,21 @@ def _assessment_stride(
                 "decisions": [row for part in decided for row in part["decisions"]],
             }
 
-        if coverage_targets:
-            remaining[position] = (len(coverage_targets), survey_remaining)
-        return document, review
+        remaining = (
+            _RemainingSurvey(next(pending_order), len(coverage_targets), survey_remaining) if coverage_targets else None
+        )
+        return _ComponentSurveyResult(document, review, envelope, tuple(parts), tuple(deferred), remaining)
 
-    evidence_parts, deferred, remaining = {}, [], {}
     results = _assessment_components_concurrently(jobs, components["components"], analyze)
-    documents = [document for document, _ in results]
-    reviews = [review for _, review in results]
-    if deferred:
-        # Every STRIDE job is accepted now, so only the report's reserve remains.
-        selectors = {selector for _, _, selector, _, _ in deferred}
-        jobs.gaps[:] = [gap for gap in jobs.gaps if not (gap.get("budget") and gap["selector"] in selectors)]
-
-        def retry(_, item, view):
-            position, index, _selector, name, review_batch = item
-            progress("Independently verifying evidence: " + name)
-            evidence_parts[position][index] = review_batch(view)
-
-        _assessment_components_concurrently(jobs, deferred, retry)
-        for position in {item[0] for item in deferred}:
-            reviews[position - 1]["decisions"] = [row for part in evidence_parts[position] for row in part["decisions"]]
+    _retry_deferred_reviews(jobs, results, progress)
+    documents = [result.document for result in results]
+    reviews = [result.review for result in results]
+    envelopes = (
+        {component["id"]: result.envelope for component, result in zip(components["components"], results, strict=True)}
+        if verify
+        else None
+    )
+    remaining = sorted((result.remaining for result in results if result.remaining), key=lambda item: item.order)
     scope.verify_unchanged()
     # With verification to follow, the survey is its own step and says what it found (REQ-040).
     if envelopes is not None and planned["work"]:
@@ -2741,13 +2803,11 @@ def _assessment_stride(
             None if jobs.budget.subscription else held * CONSOLIDATION_USD_PER_COMPONENT,
             held * CONSOLIDATION_CALLS_PER_COMPONENT,
         )
-        files = sum(count for count, _ in remaining.values())
+        files = sum(item.files for item in remaining)
         progress(
             f"Remaining files · surveying {_count_noun(files, 'program file')} without a lead while the budget lasts"
         )
-        results = _assessment_components_concurrently(
-            jobs, list(remaining.values()), lambda _, item, view: item[1](view)
-        )
+        results = _assessment_components_concurrently(jobs, remaining, lambda _, item, view: item.run(view))
         jobs.budget.release(CONSOLIDATION_HOLD)
         for result in results:
             if "document" in result:
@@ -3775,15 +3835,18 @@ def _pausing_progress(progress, after: str, plan: list[str], console):
     boundary = next(index for index, name in enumerate(order) if name.lower().replace(" ", "-") == after)
     done = [name for name in plan if order.index(name) <= boundary]
 
-    def step(text: str) -> None:
-        phase = next((name for prefix, name in _AssessmentConsole.PHASES if text.startswith(prefix)), None)
+    def step(text: str | AssessmentEvent) -> None:
+        if isinstance(text, str):
+            phase = next((name for prefix, name in _AssessmentConsole.PHASES if text.startswith(prefix)), None)
+        else:
+            phase = "Threat analysis" if isinstance(text, ComponentProgress) else None
         if phase in plan and order.index(phase) > boundary:
             if console:
                 console.close()
             raise AssessmentPaused(len(done), len(plan), done[-1])
         progress(text)
 
-    return step
+    return Progress(step) if isinstance(progress, Progress) else step
 
 
 def _phase_result(progress, phase: str, text: str) -> None:
@@ -5428,14 +5491,18 @@ def assess_repositories(
     if console:
         console.prepare("Reading the selected repositories")
         console.start_ticker()
-    emit = progress or (console.step if console else (lambda text: None))
     review_coverage: dict[str, str] = {}
+    review_rows: dict[str, tuple[str, str]] = {}
 
-    def say(text: str) -> None:
-        if text.startswith("Review coverage: "):
-            detail = text.removeprefix("Review coverage: ")
-            review_coverage[detail.partition(":")[0]] = detail
-        emit(text)
+    @Progress
+    def say(message: str | AssessmentEvent) -> None:
+        if isinstance(message, (AbuseCoverage, ArchitectCoverage)):
+            review_coverage[message.label] = message.detail()
+            review_rows[message.label] = message.summary()
+        if console:
+            console.step(message)
+        elif progress:
+            progress(message if isinstance(message, str) else event_text(message))
 
     def report_retry(message: str) -> None:
         _AssessmentProgress.note_retry(message)
@@ -5743,6 +5810,7 @@ def assess_repositories(
                 saved_render = assessment_checkpoint.restore(state, jobs, workspace, inputs=checkpoint_inputs)
                 if saved_render is not None:
                     review_coverage.update(saved_render.get("review_coverage") or {})
+                    review_rows.update((label, saved_review_summary(value)) for label, value in review_coverage.items())
                     say("Resuming at Management Summary: saved artifacts and accepted jobs verified")
                     original = saved_render["original"]
                     architecture = saved_render["architecture"]
@@ -5953,6 +6021,7 @@ def assess_repositories(
         "infos": infos,
         "run_notes": run_notes,
         "review_coverage": list(review_coverage.values()),
+        "review_rows": list(review_rows.values()),
         # The kept workspace serves diagnosis; only --verbose names it.
         **({"runtime_files": str(workspace)} if workspace.is_dir() and ns.verbose else {}),
         "spent_usd": None if budget.subscription else round(budget.spent_usd, 2),
@@ -6505,15 +6574,10 @@ def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> N
     if outcome.get("coverage_incomplete"):
         rows.append(("Status", "Completed; some checks are incomplete", "warn"))
     rows += [(key, value, None) for key, value in completion_rows(output)]
-    for value in outcome.get("review_coverage") or []:
-        abuse = re.fullmatch(r"abuse-case verification: (\d+) checked, (\d+) partial, (\d+) unchecked", value)
-        if abuse:
-            checked, partial, unchecked = map(int, abuse.groups())
-            value = (
-                f"{checked + partial + unchecked} planned · {checked} checked · "
-                f"{partial} partial checks · {unchecked} unchecked"
-            )
-        rows.append(("Abuse checks" if abuse else "Review", value, None))
+    reviews = outcome.get("review_rows")
+    if reviews is None:
+        reviews = [saved_review_summary(value) for value in outcome.get("review_coverage") or []]
+    rows.extend((label, detail, None) for label, detail in reviews)
     rows += _completion_cost_rows(outcome)
     if files:
         # Keep full filenames: slug-stamped copies of different formats share a stem.

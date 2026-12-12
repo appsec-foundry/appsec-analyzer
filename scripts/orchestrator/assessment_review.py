@@ -22,6 +22,7 @@ import yaml
 from runtime.assessment_host import ExchangeError
 
 from appsec_analyzer.assessment.console import CASE_GROUPS
+from appsec_analyzer.assessment.events import AbuseCoverage, ArchitectCoverage, send_event
 from orchestrator.assessment_workspace import WorkspaceError, read_json, write_json
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
@@ -599,7 +600,7 @@ def run_abuse_cases(
     if candidates:
         for result in _group_results(workspace):
             progress(result)
-        progress("Review coverage: " + _abuse_coverage(workspace, candidates))
+        send_event(progress, _abuse_coverage(workspace, candidates))
         # What came out of the checks; the numbered steps above already counted the cases.
         if result := _abuse_result(workspace):
             progress(f"Phase result: Abuse cases: {result}")
@@ -661,7 +662,7 @@ def _rebind(value, folded: dict[str, str]):
     return folded.get(value, value) if isinstance(value, str) else value
 
 
-def _abuse_coverage(workspace: Path, candidates: list[str]) -> str:
+def _abuse_coverage(workspace: Path, candidates: list[str]) -> AbuseCoverage:
     """Count completed decisions, partial checks and gaps from the validated export."""
     model = yaml.safe_load((workspace / "threat-model.yaml").read_text(encoding="utf-8"))
     analysis = model.get("abuse_case_analysis") or {}
@@ -673,7 +674,7 @@ def _abuse_coverage(workspace: Path, candidates: list[str]) -> str:
             checked += 1
         elif any(step.get("unverified") is False for step in case.get("steps") or []):
             partial += 1
-    return f"abuse-case verification: {checked} checked, {partial} partial, {len(candidates) - checked - partial} unchecked"
+    return AbuseCoverage(checked, partial, len(candidates) - checked - partial)
 
 
 def _abuse_result(workspace: Path) -> str:
@@ -821,10 +822,7 @@ def run_architect_review(
     except (OSError, ReviewError) as exc:
         raise AssessmentReviewError("architect review transaction failed") from exc
     run_script("validators/validate_intermediate.py", ["threats_merged", str(workspace / ".threats-merged.json")])
-    progress(
-        f"Review coverage: architect review: {coverage['reviewed']} reviewed "
-        f"({coverage['unresolved']} unresolved), {coverage['unreviewed']} unreviewed"
-    )
+    send_event(progress, ArchitectCoverage(coverage["reviewed"], coverage["unresolved"], coverage["unreviewed"]))
     return [
         f"architect review {coverage['outcome']}: {coverage['reviewed']} reviewed "
         f"({coverage['unresolved']} unresolved), {coverage['unreviewed']} unreviewed"

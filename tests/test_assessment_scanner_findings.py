@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from model import assessment_scanner_findings
 from model.assessment_scanner_findings import own_scanner_anchors, scan
 
+from appsec_analyzer.scanners import snapshot
 from tests.test_multi_repo_boundaries import fixture
 
 JWT = 'const jwt = require("jsonwebtoken");\nfunction read(token) {\n  return jwt.decode(token);\n}\n'
@@ -107,7 +108,7 @@ def test_repositories_without_scanner_findings_yield_empty_owners(tmp_path):
 
 def test_a_failed_scanner_stops_the_assessment(tmp_path, monkeypatch):
     scope, components, _ = finalized(tmp_path)
-    monkeypatch.setattr(assessment_scanner_findings.mass_assignment_scanner, "main", lambda argv: 2)
+    monkeypatch.setattr(snapshot.mass_assignment_scanner, "main", lambda argv: 2)
     with pytest.raises(ValueError, match="scanner failed") as caught:
         scan(scope, components)
     assert caught.value.repository_id in {repo.repository_id for repo in scope.repositories}
@@ -121,12 +122,12 @@ def test_failed_scanner_names_the_stage_and_classifies_diagnostics_without_echoi
         print("parse error in PRIVATE_SOURCE; password='synthetic-private-value'\nFORGED", file=sys.stderr)
         return 2
 
-    monkeypatch.setattr(getattr(assessment_scanner_findings, name), "main", fail)
+    monkeypatch.setattr(getattr(snapshot, name), "main", fail)
     # Other scanners need not create sidecars for this failure-path check.
     for other in {"source_auth_scanner", "authz_confirm", "mass_assignment_scanner"} - {name}:
-        monkeypatch.setattr(getattr(assessment_scanner_findings, other), "main", lambda argv: 0)
+        monkeypatch.setattr(getattr(snapshot, other), "main", lambda argv: 0)
     with pytest.raises(ValueError) as caught:
-        assessment_scanner_findings._run_scanners(tmp_path, tmp_path)
+        snapshot._run_scanners(tmp_path, tmp_path)
     message = str(caught.value)
     assert name.removesuffix("_scanner").replace("_", "-") in message
     assert "input_parse_error" in message and "exit 2" in message
@@ -141,7 +142,7 @@ def test_an_error_stub_cannot_stand_in_for_a_scan(tmp_path, monkeypatch):
         (output / ".source-auth-findings.json").write_text(json.dumps({"parse_error": "boom", "findings": []}))
         return 0
 
-    monkeypatch.setattr(assessment_scanner_findings.source_auth_scanner, "main", stub)
+    monkeypatch.setattr(snapshot.source_auth_scanner, "main", stub)
     with pytest.raises(ValueError, match="invalid sidecar"):
         scan(scope, components)
 
@@ -179,7 +180,7 @@ def test_equal_config_paths_in_two_repositories_stay_distinct(tmp_path):
 
 def test_a_repository_without_iac_yields_no_config_findings(tmp_path, monkeypatch):
     called = []
-    monkeypatch.setattr(assessment_scanner_findings.config_iac_scanner, "main", lambda argv: called.append(argv) or 2)
+    monkeypatch.setattr(snapshot.config_iac_scanner, "main", lambda argv: called.append(argv) or 2)
     scope, components, _ = finalized(tmp_path, files={"edge": {"lib/tool.py": "VALUE = 1\n"}})
     assert scan(scope, components) == {row["id"]: [] for row in components["components"]}
     assert called == []
@@ -187,7 +188,7 @@ def test_a_repository_without_iac_yields_no_config_findings(tmp_path, monkeypatc
 
 def test_depth_reaches_the_config_scanner_and_its_failure_stops_the_assessment(tmp_path, monkeypatch):
     called = []
-    monkeypatch.setattr(assessment_scanner_findings.config_iac_scanner, "main", lambda argv: called.append(argv) or 2)
+    monkeypatch.setattr(snapshot.config_iac_scanner, "main", lambda argv: called.append(argv) or 2)
     scope, components, _ = fixture(tmp_path, files={"edge": {"Dockerfile": DOCKERFILE}})
     with pytest.raises(ValueError, match=r"config-iac scanner failed: execution_error \(exit 2\)"):
         scan(scope, components, depth="quick")
@@ -419,13 +420,13 @@ def test_hypotheses_are_numbered_across_repositories_in_repository_order():
 
 def test_architecture_anchors_and_findings_use_the_assessment_depth(tmp_path, monkeypatch):
     depths = []
-    original = assessment_scanner_findings.architecture_scan
+    original = snapshot.architecture_scan
 
     def record(root, output, depth):
         depths.append(depth)
         return original(root, output, depth)
 
-    monkeypatch.setattr(assessment_scanner_findings, "architecture_scan", record)
+    monkeypatch.setattr(snapshot, "architecture_scan", record)
     scope, components, _ = fixture(tmp_path)
     own_scanner_anchors(scope, components["components"], "thorough")
     scan(scope, components, depth="quick")
@@ -435,7 +436,7 @@ def test_architecture_anchors_and_findings_use_the_assessment_depth(tmp_path, mo
 
 def test_a_failed_architecture_coverage_stops_the_assessment(tmp_path, monkeypatch):
     scope, components, _ = finalized(tmp_path)
-    monkeypatch.setattr(assessment_scanner_findings.architecture_coverage_checks, "_main", lambda argv: 2)
+    monkeypatch.setattr(snapshot.architecture_coverage_checks, "_main", lambda argv: 2)
     with pytest.raises(ValueError, match="architecture-coverage scanner failed") as caught:
         scan(scope, components)
     assert caught.value.repository_id in {repo.repository_id for repo in scope.repositories}

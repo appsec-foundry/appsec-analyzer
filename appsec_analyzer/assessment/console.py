@@ -18,6 +18,16 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from appsec_analyzer.assessment.events import (
+    COMPONENT_PREFIXES,
+    AbuseCoverage,
+    ArchitectCoverage,
+    AssessmentEvent,
+    ComponentProgress,
+)
+from appsec_analyzer.assessment.events import (
+    REUSED as REUSED_SUFFIX,
+)
 from appsec_analyzer.engine import initialize
 from appsec_analyzer.version_info import describe
 
@@ -691,10 +701,7 @@ class _AssessmentConsole:
         ("Assessing controls", "Controls"),
         ("Running deterministic source scanners", "Threat analysis"),
         ("Scanners · ", "Threat analysis"),
-        ("Surveying component", "Threat analysis"),
-        ("Finished survey job", "Threat analysis"),
-        ("Independently verifying evidence", "Threat analysis"),
-        ("Analyzed component", "Threat analysis"),
+        *((prefix, "Threat analysis") for prefix in COMPONENT_PREFIXES.values()),
         ("Evidence · ", "Threat analysis"),
         ("Remaining files · ", "Threat analysis"),
         ("Reviewing merge candidates", "Consolidation"),
@@ -777,7 +784,7 @@ class _AssessmentConsole:
     # Prefix of an abuse-case group's result step: "<CASE_RESULT><group>: <verdicts>".
     CASE_RESULT = "Abuse case result · "
     # Suffix of a component's last step when every job it needed was reused.
-    REUSED = " · reused"
+    REUSED = REUSED_SUFFIX
     _POSITION = re.compile(r"\s*\((\d+)/(\d+)\)$")
     # Expected minutes per phase of a nine-component run with four components at
     # once, measured on the quick and standard Juice Shop runs of 2026-10-26
@@ -1936,7 +1943,19 @@ class _AssessmentConsole:
         self.record("·", detail, now)
         self.method = ""
 
-    def step(self, text: str) -> None:
+    def _review_step(self, label: str, detail: str) -> None:
+        self.review_coverage.setdefault(self.phase, {})[label] = detail
+        # The abuse-case groups state their results; the count stands on the phase's end line.
+        if self.phase != "Abuse cases":
+            self.record("·", detail)
+
+    def step(self, text: str | AssessmentEvent) -> None:
+        if isinstance(text, (AbuseCoverage, ArchitectCoverage)):
+            self._review_step(text.label, text.detail())
+            return
+        component = text if isinstance(text, ComponentProgress) else None
+        if component is not None:
+            text = component.text()
         if text.startswith("Coverage gap: "):
             skip = None if self.verbose else self._BUDGET_SKIP.fullmatch(text)
             with _AssessmentConsole._lock:
@@ -1947,11 +1966,7 @@ class _AssessmentConsole:
             return
         if text.startswith("Review coverage: "):
             detail = text.removeprefix("Review coverage: ")
-            label = detail.partition(":")[0]
-            self.review_coverage.setdefault(self.phase, {})[label] = detail
-            # The abuse-case groups state their results; the count stands on the phase's end line.
-            if self.phase != "Abuse cases":
-                self.record("·", detail)
+            self._review_step(detail.partition(":")[0], detail)
             return
         if text.startswith(self.RESULT):
             phase, _, result = text[len(self.RESULT) :].partition(": ")
@@ -1961,14 +1976,17 @@ class _AssessmentConsole:
             group, _, result = text[len(self.CASE_RESULT) :].partition(": ")
             self._case_row(group, result, self.clock())
             return
-        reused = text.endswith(self.REUSED)
+        reused = component.reused if component else text.endswith(self.REUSED)
         if reused:
             text = text.removesuffix(self.REUSED)
         # Steps name repository components; only printable text reaches the status line.
         headline = text.partition("\n")[0]
         self.activity = "".join(char if char.isprintable() else "?" for char in headline)[: self._NAME_MAX]
         self.activity_started = time.monotonic()
-        prefix, phase = next(((p, name) for p, name in self.PHASES if text.startswith(p)), (None, None))
+        if component:
+            prefix, phase = COMPONENT_PREFIXES[component.stage], "Threat analysis"
+        else:
+            prefix, phase = next(((p, name) for p, name in self.PHASES if text.startswith(p)), (None, None))
         if phase is None:
             # Before the first phase a plain line; inside a phase a progress line of it.
             if not self.phase:
@@ -1977,7 +1995,7 @@ class _AssessmentConsole:
                 self.record("·", text)
             return
         now = self.clock()
-        position = self._POSITION.search(text)
+        position = None if component else self._POSITION.search(text)
         # Components analyzed in parallel report together; only the first starts the phase.
         with _AssessmentConsole._lock:
             if phase != self.phase:
@@ -2017,8 +2035,8 @@ class _AssessmentConsole:
                 self.shown = (self.current, round(100 * self.done))
                 if self.on_phase:
                     self.on_phase()
-        if prefix in self.UNIT_STEPS:
-            self._unit_step(prefix, text, position, now, reused)
+        if component or prefix in COMPONENT_PREFIXES.values():
+            self._unit_step(component or self._legacy_component(prefix, text, position, reused), now)
             return
         if prefix == "Scanners · ":
             # The run header says what the scanners check; their line says what they found and how long it took.
@@ -2104,23 +2122,27 @@ class _AssessmentConsole:
             self.final_step = (name, now, corrected) if name else None
             self.current = name
 
-    UNIT_STEPS = (
-        "Surveying component",
-        "Finished survey job",
-        "Independently verifying evidence",
-        "Analyzed component",
-    )
     UNIT_NAME = 36
 
-    def _unit_step(self, prefix: str, text: str, position, now: float, reused: bool = False) -> None:
-        """Track one concurrently analyzed component; the share follows finished work, not starts."""
+    def _legacy_component(self, prefix: str, text: str, position, reused: bool) -> ComponentProgress:
+        """Adapt callers that still send a formatted status line."""
         name = self._POSITION.sub("", text[len(prefix) :].lstrip(": "))
-        found = self._FOUND.search(name) if prefix == "Analyzed component" else None
-        if found:
-            name = name[: found.start()]
+        stage = next(key for key, value in COMPONENT_PREFIXES.items() if value == prefix)
+        found = self._FOUND.search(name) if stage == "done" else None
+        return ComponentProgress(
+            stage,
+            name[: found.start()] if found else name,
+            (int(position[1]), int(position[2])) if position else None,
+            int(found[1].split()[0]) if found else None,
+            reused,
+        )
+
+    def _unit_step(self, event: ComponentProgress, now: float) -> None:
+        """Track one concurrently analyzed component by completed work."""
+        name, position = event.name, event.position
         name = "".join(char if char.isprintable() else "?" for char in name)[: self._NAME_MAX]
         with _AssessmentConsole._lock:
-            if prefix == "Surveying component":
+            if event.stage == "start":
                 self.positioned = True
                 if "Survey" not in self.steps:
                     if self.verify_aspects:
@@ -2129,32 +2151,32 @@ class _AssessmentConsole:
                     self.steps["Survey"] = now
                     self._mark_step("Survey")
                     self.method = "Survey"
-                    count = f" · {_count_noun(int(position[2]), 'component')}" if position else ""
+                    count = f" · {_count_noun(position[1], 'component')}" if position else ""
                     start = " ".join(part for part in ("start" + count, self.phase_agents("Survey")) if part)
                     self.record("·", start + "\n" + self._explained("Survey"), now)
                 if position:
-                    self.count = (max(int(position[2]), self.count[0] if self.count else 0), "component")
+                    self.count = (max(position[1], self.count[0] if self.count else 0), "component")
                 self.units[name] = {"done": 0, "total": None, "stage": "STRIDE", "started": now}
-                line = f"component {position[1]}/{position[2]} · {name}" if position else name
+                line = f"component {position[0]}/{position[1]} · {name}" if position else name
                 if not self.live:
                     self.record("·", line, now)
-            elif prefix == "Finished survey job":
+            elif event.stage == "job":
                 unit = self.units.get(name)
                 if position:
-                    self.survey_jobs[name] = int(position[2])
+                    self.survey_jobs[name] = position[1]
                 if unit is not None and position:
-                    unit["done"], unit["total"] = int(position[1]), int(position[2])
-            elif prefix == "Independently verifying evidence":
+                    unit["done"], unit["total"] = position[0], position[1]
+            elif event.stage == "review":
                 if name in self.units:
                     self.units[name]["stage"] = "review"
             finished = None
-            if prefix == "Analyzed component":
+            if event.stage == "done":
                 unit = self.units.pop(name, None)
                 self.units_done += 1
                 self.surveyed.append(name)
-                finished = name + (f" · {found[1]}" if found else "")
+                finished = name + event.finding_count
                 # A component taken from the earlier run took no time worth naming; the done line counts it.
-                if reused:
+                if event.reused:
                     self.method_reused["Survey"] += 1
                 elif unit:
                     finished += f" · {_duration(now - unit['started'])}{self._spent()}"

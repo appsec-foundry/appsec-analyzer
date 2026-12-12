@@ -238,6 +238,7 @@ def test_summary_resume_skips_analysis_and_preparation_but_runs_publication_gate
     )
     assert outcome["status"] == "complete"
     assert outcome["review_coverage"] == list(coverage.values())
+    assert outcome["review_rows"] == [controller.saved_review_summary(value) for value in coverage.values()]
     assert host.roles == (["ms_renderer"] if len(names) == 1 else [])
     assert any(text.startswith("Resuming at Management Summary") for text in progress)
     assert not any(text.startswith("Stage 2: Security Architecture") for text in progress)

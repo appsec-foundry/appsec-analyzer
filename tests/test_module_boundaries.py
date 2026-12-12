@@ -39,6 +39,8 @@ def test_feature_imports_do_not_require_or_import_the_public_cli(tmp_path):
             "\n".join(
                 [
                     "import sys",
+                    "import appsec_analyzer.scanners.service",
+                    "assert 'model.assessment_scanner_findings' not in sys.modules",
                     "import appsec_analyzer.score.service",
                     "import appsec_analyzer.analyze_threats.cli",
                     "import appsec_analyzer.assessment.console",
@@ -192,3 +194,11 @@ def test_waiting_job_rejects_malformed_or_missing_pending_questions(repo, state_
         ctl.waiting_job(outcome.job_id, repo, state_root)
     job = st.acquire(root)
     st.release(job)
+
+
+@pytest.mark.parametrize("trust_mode, depth", [("unknown", "standard"), ("trusted", "unknown")])
+def test_local_scan_rejects_unknown_settings(trust_mode, depth):
+    from appsec_analyzer.scanners.service import scan_local
+
+    with pytest.raises(ValueError, match="invalid source scan settings"):
+        scan_local([], output=None, depth=depth, trust_mode=trust_mode)
