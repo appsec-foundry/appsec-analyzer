@@ -54,6 +54,7 @@ def pki(tmp_path_factory):
         "[ca]\ndefault_ca=t\n[t]\ndir=.\ndatabase=index.txt\nnew_certs_dir=.\nserial=serial\ndefault_md=sha256\n"
         "policy=p\ncopy_extensions=copy\nunique_subject=no\nx509_extensions=leaf\n[p]\ncommonName=supplied\n"
         "[leaf]\nbasicConstraints=CA:FALSE\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n"
+        "keyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n"
     )
     subject = "/CN=Analyzer Test CA/O=Example Test"
     _openssl(
@@ -71,6 +72,9 @@ def pki(tmp_path_factory):
         "3",
         "-subj",
         subject,
+        # Python 3.13 verifies strictly (VERIFY_X509_STRICT) and rejects a CA without key usage.
+        "-addext",
+        "keyUsage=critical,keyCertSign,cRLSign",
     )
     leaves = {
         "valid": ("app.test", ["-days", "3"]),
