@@ -544,7 +544,10 @@ def _evaluate_inventory_flag_rule(rule: CompiledRule, inventory: dict | None) ->
 
     The flag is a *suspect*, never a proof: the inventory's window scan cannot
     see a centralised gate. A match therefore seeds an investigate-class
-    hypothesis, never a hard finding."""
+    hypothesis, never a hard finding.
+
+    Without any route there is nothing to judge, so the rule does not apply:
+    finding no suspect among zero routes does not show the control present."""
     if not inventory:
         return _not_applicable(_NO_INVENTORY)
     pat = rule.inventory_pattern or {}
@@ -552,11 +555,17 @@ def _evaluate_inventory_flag_rule(rule: CompiledRule, inventory: dict | None) ->
     min_n = int(pat.get("min_routes", 1) or 1)
     if not flag:
         return _not_applicable("no inventory_pattern.route_flag configured")
+    routes = inventory.get("routes", []) or []
+    if not routes:
+        unreadable = len((inventory.get("coverage") or {}).get("unsupported_route_files") or [])
+        if unreadable:
+            return _not_applicable(f"route inventory lists no routes; {unreadable} route file(s) could not be read")
+        return _not_applicable("route inventory lists no routes")
     matches = [
         _route_evidence(
             r, f"{r.get('method')} {r.get('path')} authn={r.get('authn_signal')} authz={r.get('authz_signal')}"
         )
-        for r in inventory.get("routes", []) or []
+        for r in routes
         if r.get(flag) is True
     ]
     if len(matches) < min_n:

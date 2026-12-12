@@ -1241,3 +1241,123 @@ def test_generator_routes_need_the_generator_import_and_stay_bounded(tmp_path: P
     monkeypatch.setattr(ri, "MAX_GENERATOR_CALLS", 2)
     monkeypatch.setattr(ri, "MAX_GENERATED_ROUTES", 1)
     assert [row["path"] for row in ri.build_inventory(tmp_path)["routes"]] == ["/api/Ones"]
+
+
+# ---------------------------------------------------------------------------
+# Spring Boot Actuator endpoints from build and application configuration
+# ---------------------------------------------------------------------------
+
+_ACTUATOR_POM = "<project><dependencies><dependency>\n<artifactId>spring-boot-starter-actuator</artifactId>\n</dependency></dependencies></project>\n"
+
+
+def _actuator(inv: dict) -> dict[tuple[str, str], dict]:
+    return {
+        (r["method"], r["path"]): r for r in inv["routes"] if any(n.startswith("spring-actuator") for n in r["notes"])
+    }
+
+
+def _actuator_inventory(root: Path, files: dict[str, str]) -> dict:
+    _write(root, files)
+    inv = ri.build_inventory(root)
+    schema = json.loads((Path(ri.__file__).resolve().parents[2] / "schemas/route-inventory.schema.json").read_text())
+    jsonschema.validate(inv, schema)
+    return inv
+
+
+def test_actuator_wildcard_exposes_core_endpoints_at_the_configured_line(tmp_path: Path) -> None:
+    inv = _actuator_inventory(
+        tmp_path,
+        {
+            "pom.xml": _ACTUATOR_POM,
+            "src/main/resources/application.properties": "spring.application.name=demo\n"
+            "# expose everything\nmanagement.endpoints.web.exposure.include=*\n"
+            "management.endpoints.web.exposure.exclude=beans\n",
+        },
+    )
+    routes = _actuator(inv)
+    assert ("GET", "/actuator/env") in routes and ("GET", "/actuator/heapdump") in routes
+    assert ("GET", "/actuator") in routes
+    assert ("GET", "/actuator/beans") not in routes
+    assert ("POST", "/actuator/shutdown") not in routes  # off unless explicitly enabled
+    env = routes[("GET", "/actuator/env")]
+    assert (env["handler_file"], env["handler_line"]) == ("src/main/resources/application.properties", 3)
+    assert env["management_surface"] is True and env["framework"] == "spring"
+    assert env["authn_signal"] == "unknown" and env["missing_auth_suspect"] is True
+    health = routes[("GET", "/actuator/health")]
+    assert health["missing_auth_suspect"] is False  # public by design
+    assert "spring" in inv["coverage"]["frameworks_detected"]
+
+
+def test_actuator_defaults_to_health_and_needs_the_dependency(tmp_path: Path) -> None:
+    config = {"src/main/resources/application.properties": "server.port=8080\n"}
+    assert _actuator(_actuator_inventory(tmp_path / "plain", config)) == {}
+    inv = _actuator_inventory(
+        tmp_path / "boot",
+        {"build.gradle": "implementation 'org.springframework.boot:spring-boot-starter-actuator'\n", **config},
+    )
+    assert set(_actuator(inv)) == {("GET", "/actuator"), ("GET", "/actuator/health")}
+
+
+def test_actuator_yaml_profiles_paths_and_switches(tmp_path: Path) -> None:
+    inv = _actuator_inventory(
+        tmp_path,
+        {
+            "pom.xml": _ACTUATOR_POM,
+            "src/main/resources/application.yml": "management:\n"
+            "  endpoints:\n"
+            "    web:\n"
+            "      base-path: /manage\n"
+            "      path-mapping:\n"
+            "        health: status\n"
+            "      exposure:\n"
+            "        include: [health, prometheus, shutdown, env]\n"
+            "  endpoint:\n"
+            "    env:\n"
+            "      enabled: false\n"
+            "    shutdown:\n"
+            "      access: unrestricted\n"
+            "---\n"
+            "spring:\n"
+            "  config:\n"
+            "    activate:\n"
+            "      on-profile: dev\n"
+            "management:\n"
+            "  endpoints:\n"
+            "    web:\n"
+            "      exposure:\n"
+            "        include: '*'\n",
+            "src/test/resources/application.properties": "management.endpoints.web.exposure.include=*\n",
+        },
+    )
+    routes = _actuator(inv)
+    assert ("GET", "/manage/status") in routes and ("GET", "/manage/prometheus") in routes
+    assert ("POST", "/manage/shutdown") in routes
+    assert ("GET", "/manage/env") not in routes  # disabled in every profile
+    assert routes[("GET", "/manage/prometheus")]["handler_line"] == 8
+    assert routes[("GET", "/manage/prometheus")]["notes"][0] == "spring-actuator"
+    beans = routes[("GET", "/manage/beans")]
+    assert beans["notes"][0] == "spring-actuator: active in profile dev"
+    assert not any(p.startswith("/actuator") for _m, p in routes)  # test configuration is not read
+
+
+def test_actuator_routes_take_spring_security_rules(tmp_path: Path) -> None:
+    inv = _actuator_inventory(
+        tmp_path,
+        {
+            "pom.xml": _ACTUATOR_POM,
+            "src/main/resources/application.properties": "management.endpoints.web.exposure.include=*\n",
+            "src/main/java/demo/SecurityConfig.java": "import org.springframework.security.web.SecurityFilterChain;\n"
+            "@Configuration\n"
+            "class SecurityConfig {\n"
+            " @Bean\n"
+            " SecurityFilterChain web(HttpSecurity http) throws Exception {\n"
+            '  http.authorizeHttpRequests(auth -> auth.requestMatchers("/actuator/**").hasRole("ADMIN")'
+            ".anyRequest().authenticated()).httpBasic(Customizer.withDefaults());\n"
+            "  return http.build();\n"
+            " }\n"
+            "}\n",
+        },
+    )
+    env = _actuator(inv)[("GET", "/actuator/env")]
+    assert env["authn_signal"] == "middleware_present" and env["authz_signal"] == "middleware_present"
+    assert env["missing_auth_suspect"] is False
