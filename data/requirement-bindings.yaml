@@ -1633,6 +1633,7 @@ requirements:
       - tests/test_public_review_cli.py::test_preview_of_a_result_without_markdown_names_only_the_yaml_model
       - tests/test_controller_fixture.py::test_generated_routes_reach_pilot_and_report_with_the_same_identity
       - tests/test_public_assessment_operations.py::test_assess_writes_the_html_report_unless_the_run_switches_it_off
+      - tests/test_public_assessment_operations.py::test_assess_stops_before_the_run_when_a_report_tool_is_missing
       - tests/test_multi_repo_assessment.py::test_the_default_html_report_never_fails_the_run
       - tests/test_multi_repo_assessment.py::test_a_failing_diagram_renderer_keeps_the_html_report_with_its_diagrams
       - tests/test_multi_repo_assessment.py::test_the_run_names_only_diagrams_left_as_text

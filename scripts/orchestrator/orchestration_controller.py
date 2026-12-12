@@ -5196,8 +5196,9 @@ def _assessment_publish(
 def _html_export_args(extra: list[str], output: Path) -> tuple[list[str] | None, list[str]]:
     """The HTML export's arguments on this machine, or None to skip it, and what the run says about it.
 
-    REQ-014: the default HTML report never fails the run. Without Pandoc the run
-    says how to create it later. Without the Mermaid CLI, Figures 1 and 2 are
+    REQ-014: the default HTML report never fails the run. `assess` stops before the
+    run when Pandoc is missing; should it be gone by publication, the run says how
+    to create the report later. Without the Mermaid CLI, Figures 1 and 2 are
     still embedded (they are SVG files) and the built-in renderer draws the
     Mermaid diagrams it supports.
     """

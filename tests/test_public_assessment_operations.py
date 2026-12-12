@@ -268,16 +268,30 @@ def test_assess_writes_the_html_report_unless_the_run_switches_it_off(tmp_path: 
 
 
 @pytest.mark.parametrize(
-    ("flags", "pandoc", "warned"),
-    [([], None, True), (["--no-html"], None, False), ([], "/usr/bin/pandoc", False)],
+    ("flags", "tools", "stopped", "advice"),
+    [
+        ([], {}, "The HTML report needs pandoc, which is not installed.", "add --no-html"),
+        ([], {"pandoc": False}, "pandoc, which is installed but does not start (libgmp missing)", "add --no-html"),
+        (["--no-html"], {}, None, None),
+        ([], {"pandoc": True}, None, None),
+        (["--pdf"], {"pandoc": True}, "The PDF report needs weasyprint, which is not installed.", "drop --pdf"),
+        (
+            ["--pdf"],
+            {"weasyprint": True},
+            "The HTML report and the PDF report need pandoc",
+            "add --no-html and drop --pdf",
+        ),
+        (["--pdf", "--no-html"], {"pandoc": True, "weasyprint": True}, None, None),
+    ],
 )
-def test_assess_warns_before_the_run_when_pandoc_is_missing(
-    tmp_path: Path, monkeypatch, capsys, flags, pandoc, warned
+def test_assess_stops_before_the_run_when_a_report_tool_is_missing(
+    tmp_path: Path, monkeypatch, capsys, flags, tools, stopped, advice
 ) -> None:
-    """REQ-014: a missing Pandoc is reported at the start, and the run still goes on."""
+    """REQ-014: a missing or broken report converter stops the run before any model call unless the report is off."""
     from appsec_analyzer import cli, hosts
 
     cli._engine_imports()
+    from exporters import export_pdf
     from orchestrator import orchestration_controller
 
     repo = tmp_path / "repo"
@@ -285,15 +299,24 @@ def test_assess_warns_before_the_run_when_pandoc_is_missing(
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     output = tmp_path / "output"
     output.mkdir(mode=0o700)
-    real_which = cli.shutil.which
+    # tools maps an installed tool to whether it starts; a tool not named is not installed.
+    monkeypatch.setattr(export_pdf, "check_tool", lambda name: f"/usr/bin/{name}" if name in tools else None)
     monkeypatch.setattr(
-        cli.shutil, "which", lambda name, *a, **k: pandoc if name == "pandoc" else real_which(name, *a, **k)
+        export_pdf, "probe_runs", lambda name: (True, "1.0") if tools[name] else (False, "libgmp missing")
     )
-    monkeypatch.setattr(hosts, "claude_preflight", lambda: None)
-    monkeypatch.setattr(orchestration_controller, "assess_main", lambda arguments, **kwargs: 0)
+    started = []
+    monkeypatch.setattr(hosts, "claude_preflight", lambda: started.append("preflight"))
+    monkeypatch.setattr(orchestration_controller, "assess_main", lambda arguments, **kwargs: started.append("run") or 0)
     command = ["assess", "--repo", str(repo), "--output", str(output), "--assessment-depth", "quick", *flags]
-    assert cli.main(command) == 0
-    assert ("Pandoc is not installed" in capsys.readouterr().err) is warned
+    code = cli.main(command)
+    err = capsys.readouterr().err
+    if stopped is None:
+        assert code == 0 and started == ["preflight", "run"]
+        assert "before any model call" not in err
+    else:
+        assert code != 0 and started == []
+        assert "the run stopped before any model call" in err and stopped in err and advice in err
+        assert "Install: " in err
 
 
 def test_assess_forwards_the_pause_phase_by_name_outside_the_run_settings(tmp_path: Path, monkeypatch) -> None:
@@ -410,6 +433,8 @@ def test_assess_starts_full_assessment_with_headless_defaults(tmp_path: Path, mo
     output = tmp_path / "output"
     output.mkdir(mode=0o700)
     observed = []
+    # The run asks for --pdf; this test covers the forwarded arguments, not the converters on this machine.
+    monkeypatch.setattr(cli, "_require_report_tools", lambda ns: None)
     monkeypatch.setattr(hosts, "claude_preflight", lambda: None)
     monkeypatch.setattr(
         orchestration_controller, "assess_main", lambda arguments, **kwargs: observed.extend(arguments) or 0

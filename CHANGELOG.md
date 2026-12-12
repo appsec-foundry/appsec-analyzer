@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+### Changed
+
+- `assess` now stops before any model call when Pandoc is missing, because it is needed for the default HTML report; `--pdf` also stops without WeasyPrint. Before, the run finished and spent its budget without these reports. Add `--no-html` to run without Pandoc. See [reports and exports](README.md#reports-and-exports).
+
 ## 0.2.1 (2026-12-10)
 
 ### Added

@@ -1136,6 +1136,41 @@ def _distribution(ns: argparse.Namespace) -> int:
     return 0
 
 
+def _require_report_tools(ns: argparse.Namespace) -> None:
+    """Stop before any model call when a report this run writes cannot be converted (REQ-014).
+
+    A tool counts only when it starts, so a Pandoc or WeasyPrint that is found but broken stops
+    the run too. The Mermaid CLI stays optional: the built-in renderer draws without it.
+    """
+    from exporters.export_pdf import INSTALL_HINTS, check_tool, probe_runs
+
+    reports = (("HTML report", "html", ("pandoc",)), ("PDF report", "pdf", ("pandoc", "weasyprint")))
+    wanted = [(report, tools) for report, flag, tools in reports if getattr(ns, flag, False)]
+    problems, blocked = [], set()
+    for tool in dict.fromkeys(tool for _, tools in wanted for tool in tools):
+        if not check_tool(tool):
+            state = "is not installed"
+        elif not (runs := probe_runs(tool))[0]:
+            state = f"is installed but does not start ({runs[1]})"
+        else:
+            continue
+        users = [report for report, tools in wanted if tool in tools]
+        blocked.update(users)
+        problems.append(f"The {' and the '.join(users)} need{'s' if len(users) == 1 else ''} {tool}, which {state}.")
+        problems.append(f"  Install: {INSTALL_HINTS[tool]}")
+    if not problems:
+        return
+    skip = [
+        option
+        for report, option in (("HTML report", "add --no-html"), ("PDF report", "drop --pdf"))
+        if report in blocked
+    ]
+    advice = f"To run without {'them' if len(skip) > 1 else 'it'}, {' and '.join(skip)}."
+    if getattr(ns, "resume", None):
+        advice += " A report left out now can be created later with appsec-analyzer export, without model calls."
+    raise ValueError("\n".join(["the run stopped before any model call.", *problems, advice]))
+
+
 def _validate_deployment(ns: argparse.Namespace) -> None:
     """REQ-053: --expected-exposure needs --base-url, and --base-url names a URL the check may contact."""
     from appsec_analyzer.https_check.target import validate_options
@@ -1550,13 +1585,7 @@ def _assess(ns: argparse.Namespace) -> int:
     if getattr(ns, "platform_token_env", None) and not os.environ.get(ns.platform_token_env, "").strip():
         raise ValueError(f"--platform-token-env {ns.platform_token_env} names an unset or empty environment variable")
     _validate_deployment(ns)
-    if getattr(ns, "html", False) and shutil.which("pandoc") is None:
-        # REQ-014: the missing converter never fails the run, but users learn it before model calls start.
-        print(
-            "appsec-analyzer: warning: Pandoc is not installed, so this run cannot write the HTML report. "
-            "Install Pandoc to get it, or add --no-html to skip it. Markdown and YAML are still written.",
-            file=sys.stderr,
-        )
+    _require_report_tools(ns)
     # The host-specific preflight runs only after resolving the selected profile.
     from orchestrator.orchestration_controller import assess_main
     from runtime.remote_repositories import checkout_arguments
