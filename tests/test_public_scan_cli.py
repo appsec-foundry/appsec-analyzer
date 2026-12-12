@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -410,7 +411,8 @@ def test_claude_budget_line_values_a_subscription_limit_at_api_prices(monkeypatc
 def test_public_budget_help_documents_default_and_alias(command, default):
     result = _run(command, "--help")
     assert result.returncode == 0
-    assert "--budget USD, --hard-budget USD" in result.stdout
+    # Python 3.13 argparse writes the metavar once after the aliases; earlier versions repeat it.
+    assert re.search(r"--budget( USD)?, --hard-budget\b.*? USD", result.stdout)
     help_text = " ".join(result.stdout.split())
     if command == "audit-requirements":
         assert f"Maximum model cost in USD (default: {default})" in help_text
