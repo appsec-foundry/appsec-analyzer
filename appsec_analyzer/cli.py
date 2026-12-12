@@ -1139,36 +1139,33 @@ def _distribution(ns: argparse.Namespace) -> int:
 def _require_report_tools(ns: argparse.Namespace) -> None:
     """Stop before any model call when a report this run writes cannot be converted (REQ-014).
 
-    A tool counts only when it starts, so a Pandoc or WeasyPrint that is found but broken stops
-    the run too. The Mermaid CLI stays optional: the built-in renderer draws without it.
+    The HTML report is converted in Python and needs no program (decision RE-1). The PDF needs
+    WeasyPrint; one that is found but does not start stops the run too. The Mermaid CLI stays
+    optional: the built-in renderer draws without it.
     """
+    if not getattr(ns, "pdf", False):
+        return
     from exporters.export_pdf import INSTALL_HINTS, check_tool, probe_runs
 
-    reports = (("HTML report", "html", ("pandoc",)), ("PDF report", "pdf", ("pandoc", "weasyprint")))
-    wanted = [(report, tools) for report, flag, tools in reports if getattr(ns, flag, False)]
-    problems, blocked = [], set()
-    for tool in dict.fromkeys(tool for _, tools in wanted for tool in tools):
-        if not check_tool(tool):
-            state = "is not installed"
-        elif not (runs := probe_runs(tool))[0]:
-            state = f"is installed but does not start ({runs[1]})"
-        else:
-            continue
-        users = [report for report, tools in wanted if tool in tools]
-        blocked.update(users)
-        problems.append(f"The {' and the '.join(users)} need{'s' if len(users) == 1 else ''} {tool}, which {state}.")
-        problems.append(f"  Install: {INSTALL_HINTS[tool]}")
-    if not problems:
+    if not check_tool("weasyprint"):
+        state = "is not installed"
+    elif not (runs := probe_runs("weasyprint"))[0]:
+        state = f"is installed but does not start ({runs[1]})"
+    else:
         return
-    skip = [
-        option
-        for report, option in (("HTML report", "add --no-html"), ("PDF report", "drop --pdf"))
-        if report in blocked
-    ]
-    advice = f"To run without {'them' if len(skip) > 1 else 'it'}, {' and '.join(skip)}."
+    advice = "To run without it, drop --pdf."
     if getattr(ns, "resume", None):
         advice += " A report left out now can be created later with appsec-analyzer export, without model calls."
-    raise ValueError("\n".join(["the run stopped before any model call.", *problems, advice]))
+    raise ValueError(
+        "\n".join(
+            [
+                "the run stopped before any model call.",
+                f"The PDF report needs weasyprint, which {state}.",
+                f"  Install: {INSTALL_HINTS['weasyprint']}",
+                advice,
+            ]
+        )
+    )
 
 
 def _validate_deployment(ns: argparse.Namespace) -> None:

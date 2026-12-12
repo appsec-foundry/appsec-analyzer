@@ -23,7 +23,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
       git=1:2.47.3-0+deb13u1 \
-      pandoc=3.1.11.1+ds-2 \
  && rm -rf /var/lib/apt/lists/*
 
 

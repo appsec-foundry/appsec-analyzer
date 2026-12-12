@@ -270,18 +270,16 @@ def test_assess_writes_the_html_report_unless_the_run_switches_it_off(tmp_path: 
 @pytest.mark.parametrize(
     ("flags", "tools", "stopped", "advice"),
     [
-        ([], {}, "The HTML report needs pandoc, which is not installed.", "add --no-html"),
-        ([], {"pandoc": False}, "pandoc, which is installed but does not start (libgmp missing)", "add --no-html"),
-        (["--no-html"], {}, None, None),
-        ([], {"pandoc": True}, None, None),
-        (["--pdf"], {"pandoc": True}, "The PDF report needs weasyprint, which is not installed.", "drop --pdf"),
+        # Decision RE-1: the HTML report needs no program.
+        ([], {}, None, None),
+        (["--pdf"], {}, "The PDF report needs weasyprint, which is not installed.", "drop --pdf"),
         (
             ["--pdf"],
-            {"weasyprint": True},
-            "The HTML report and the PDF report need pandoc",
-            "add --no-html and drop --pdf",
+            {"weasyprint": False},
+            "weasyprint, which is installed but does not start (libgmp missing)",
+            "drop --pdf",
         ),
-        (["--pdf", "--no-html"], {"pandoc": True, "weasyprint": True}, None, None),
+        (["--pdf"], {"weasyprint": True}, None, None),
     ],
 )
 def test_assess_stops_before_the_run_when_a_report_tool_is_missing(

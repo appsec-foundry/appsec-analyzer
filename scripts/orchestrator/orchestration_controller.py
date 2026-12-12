@@ -5132,17 +5132,14 @@ def _assessment_publish(
             delivered[basename] = hashlib.sha256((staging / basename).read_bytes()).hexdigest()
     if cfg.get("write_pentest_tasks") and "pentest-tasks.yaml" not in delivered:
         raise ControllerError("pentest tasks were requested but could not be produced")
-    # Document exports need pandoc and a browser; like the single-repository
-    # completion they are non-fatal, but a failure stays visible.
+    # Document exports are non-fatal like the single-repository completion, but a
+    # failure stays visible.
     warnings: list[str] = []
     for key, script, basename, extra in _DOCUMENT_EXPORTS:
         if not cfg.get(key):
             continue
         if key == "write_html":
-            extra, notes = _html_export_args(extra, output)
-            warnings.extend(notes)
-            if extra is None:
-                continue
+            extra = _html_export_args(extra)
         args = ["--input", str(staging / REPORT), "--output", str(staging / basename)]
         if key == "write_html":
             failure, cli_failure = _html_with_fallback(script, extra, args)
@@ -5193,20 +5190,17 @@ def _assessment_publish(
     return delivered
 
 
-def _html_export_args(extra: list[str], output: Path) -> tuple[list[str] | None, list[str]]:
-    """The HTML export's arguments on this machine, or None to skip it, and what the run says about it.
+def _html_export_args(extra: list[str]) -> list[str]:
+    """The HTML export's arguments on this machine.
 
-    REQ-014: the default HTML report never fails the run. `assess` stops before the
-    run when Pandoc is missing; should it be gone by publication, the run says how
-    to create the report later. Without the Mermaid CLI, Figures 1 and 2 are
-    still embedded (they are SVG files) and the built-in renderer draws the
-    Mermaid diagrams it supports.
+    REQ-014: the default HTML report never fails the run; it is converted in Python
+    (decision RE-1). Without the Mermaid CLI, Figures 1 and 2 are still embedded
+    (they are SVG files) and the built-in renderer draws the Mermaid diagrams it
+    supports.
     """
-    if shutil.which("pandoc") is None:
-        return None, [f"The HTML report was not written because Pandoc is not installed. {_html_later(output)}"]
     if shutil.which("mmdc") is None:
-        return ["--no-mermaid"], []
-    return extra, []
+        return ["--no-mermaid"]
+    return extra
 
 
 def _html_with_fallback(script: str, extra: list[str], args: list[str]) -> tuple[str | None, str | None]:

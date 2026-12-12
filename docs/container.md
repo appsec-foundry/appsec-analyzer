@@ -5,8 +5,8 @@ The container image runs one `appsec-analyzer` command and exits. Use it with Do
 ## What the image contains
 
 - Analyzer from the checkout you build, with the version stamp of that checkout, as in an [installation from a checkout](../README.md#version).
-- Python 3.12, Git, pandoc for the HTML report, and Claude CLI 2.1.311 for the `claude` profile and for `analyze-threats`, `authnz-review`, and `audit-requirements`.
-- A built-in renderer for the diagrams in the HTML report, so the report needs neither Mermaid CLI nor a browser.
+- Python 3.12, Git, and Claude CLI 2.1.311 for the `claude` profile and for `analyze-threats`, `authnz-review`, and `audit-requirements`.
+- The HTML report converter and a built-in renderer for its diagrams, so the report needs neither Pandoc, Mermaid CLI, nor a browser.
 - The API profiles `codex`, `lite`, and `bedrock`, which need only their credentials and, for `lite` and `bedrock`, your [provider connections](providers.md).
 
 The image leaves out:
@@ -17,7 +17,7 @@ The image leaves out:
 
 ## Build the image
 
-You need Docker or Podman and network access to Docker Hub, Debian, PyPI, and the npm registry. The build checks the base image, the Python packages, and Claude CLI against digests and hashes pinned in the [Dockerfile](../Dockerfile) and in [container/requirements.txt](../container/requirements.txt). Git and pandoc are pinned by version; apt checks them and their dependencies against Debian's signed package lists. The image supports `amd64` and `arm64`.
+You need Docker or Podman and network access to Docker Hub, Debian, PyPI, and the npm registry. The build checks the base image, the Python packages, and Claude CLI against digests and hashes pinned in the [Dockerfile](../Dockerfile) and in [container/requirements.txt](../container/requirements.txt). Git is pinned by version; apt checks it and its dependencies against Debian's signed package lists. The image supports `amd64` and `arm64`.
 
 Run in the Analyzer checkout:
 

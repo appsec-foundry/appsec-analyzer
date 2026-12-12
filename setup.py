@@ -153,7 +153,15 @@ setup(
     python_requires=">=3.12",
     packages=find_packages(include=["appsec_analyzer", "appsec_analyzer.*"]),
     include_package_data=True,
-    install_requires=["PyYAML>=6,<7", "jsonschema>=4.20,<5", "Jinja2>=3.1,<4"],
+    install_requires=[
+        "PyYAML>=6,<7",
+        "jsonschema>=4.20,<5",
+        "Jinja2>=3.1,<4",
+        # Decision RE-1: the HTML report is converted in Python.
+        "markdown-it-py>=3,<5",
+        "mdit-py-plugins>=0.4,<1",
+        "Pygments>=2.15,<3",
+    ],
     extras_require={"requirements": ["requests>=2.32,<3", "beautifulsoup4>=4.12,<5"]},
     entry_points={"console_scripts": ["appsec-analyzer=appsec_analyzer.cli:main"]},
     cmdclass={"build_py": BuildAnalyzer, "sdist": StampedSdist},

@@ -18,7 +18,6 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
-import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -202,7 +201,7 @@ def test_html_helper_cli_present():
     consistent with the skill's preflight contract."""
     script = SCRIPTS / "exporters/export_html.py"
     assert script.is_file()
-    # --help should print without invoking pandoc.
+    # --help prints without converting anything.
     result = subprocess.run(
         [sys.executable, str(script), "--help"],
         capture_output=True,
@@ -217,7 +216,7 @@ def test_html_helper_cli_present():
 
 def test_html_helper_reuses_pdf_helpers():
     """The HTML exporter must import the shared helpers from export_pdf to
-    avoid drift in Mermaid/vscode/pandoc handling."""
+    avoid drift in Mermaid/vscode/conversion handling."""
     sys.path.insert(0, str(SCRIPTS))
     import importlib
 
@@ -243,7 +242,6 @@ def test_html_require_mermaid_probes_real_renderer():
 
     with (
         patch.object(export_html, "check_tool", return_value="/usr/bin/fake"),
-        patch.object(export_html, "probe_runs", return_value=(True, "ok")),
         patch.object(
             export_html,
             "probe_mmdc",
@@ -267,7 +265,6 @@ def test_html_does_not_probe_mmdc_when_not_required():
 
     with (
         patch.object(export_html, "check_tool", return_value="/usr/bin/fake"),
-        patch.object(export_html, "probe_runs", return_value=(True, "ok")),
         patch.object(export_html, "probe_mmdc", side_effect=AssertionError("probe must not run")),
     ):
         ok, _ = export_html.preflight(require_mermaid=False)
@@ -276,11 +273,7 @@ def test_html_does_not_probe_mmdc_when_not_required():
 
 
 def test_html_helper_missing_input_exits_two(tmp_path: Path):
-    """When pandoc is present but input md is missing, exit 2."""
-    import shutil
-
-    if not shutil.which("pandoc"):
-        pytest.skip("pandoc not installed — preflight would fail first")
+    """The conversion needs no program, so a missing input md is exit 2."""
     result = subprocess.run(
         [
             sys.executable,

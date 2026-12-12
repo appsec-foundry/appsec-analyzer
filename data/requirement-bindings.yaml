@@ -1596,11 +1596,14 @@ requirements:
       - scripts/renderers/mermaid_svg.py
       - scripts/assets/report-html.css
       - appsec_analyzer/cli.py
+      - appsec_analyzer/exports.py
+      - appsec_analyzer/export_assets.py
       - scripts/model/build_threat_model_yaml.py
       - schemas/threat-model.output.schema.yaml
       - docs/threat-dragon-export.md
       - docs/internal/contracts/requirement-acceptance.md
-    decisions: []
+    decisions:
+      - RE-1
     documents:
       - README.md
       - docs/authnz-review.md
@@ -1634,6 +1637,9 @@ requirements:
       - tests/test_controller_fixture.py::test_generated_routes_reach_pilot_and_report_with_the_same_identity
       - tests/test_public_assessment_operations.py::test_assess_writes_the_html_report_unless_the_run_switches_it_off
       - tests/test_public_assessment_operations.py::test_assess_stops_before_the_run_when_a_report_tool_is_missing
+      - tests/test_export_html.py::test_a_missing_remote_or_unsupported_image_stops_the_conversion
+      - tests/test_export_html.py::test_fenced_code_is_highlighted_and_stays_inert
+      - tests/test_public_export_cli.py::test_document_export_rejects_external_resources_before_embedding
       - tests/test_multi_repo_assessment.py::test_the_default_html_report_never_fails_the_run
       - tests/test_multi_repo_assessment.py::test_a_failing_diagram_renderer_keeps_the_html_report_with_its_diagrams
       - tests/test_multi_repo_assessment.py::test_the_run_names_only_diagrams_left_as_text

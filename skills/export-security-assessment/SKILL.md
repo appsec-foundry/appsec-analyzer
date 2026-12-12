@@ -1,6 +1,6 @@
 ---
 name: export-security-assessment
-description: Re-export a finished security assessment (appsec-assessment.yaml/.md, or a legacy threat-model.* set) into PDF + HTML + SARIF + pentest-tasks artifacts, or the alpha OWASP Threat Dragon / ThreatAtlas JSON. Standalone post-processing — does not analyze the repo, does not run any agent. SARIF, pentest-tasks and Threat Dragon are derived deterministically from the assessment YAML; PDF and HTML are converted from the report Markdown (requires pandoc; PDF also needs weasyprint plus mmdc+Chrome for Mermaid diagrams, or --no-mermaid).
+description: Re-export a finished security assessment (appsec-assessment.yaml/.md, or a legacy threat-model.* set) into PDF + HTML + SARIF + pentest-tasks artifacts, or the alpha OWASP Threat Dragon / ThreatAtlas JSON. Standalone post-processing — does not analyze the repo, does not run any agent. SARIF, pentest-tasks and Threat Dragon are derived deterministically from the assessment YAML; PDF and HTML are converted from the report Markdown in Python (PDF also needs weasyprint plus mmdc+Chrome for Mermaid diagrams, or --no-mermaid).
 ---
 
 You are exporting an existing threat model into one or more artifact formats. This skill is **standalone post-processing** — do not analyze the repository, do not dispatch any agent, do not modify the source report or model (`appsec-assessment.md` and `.yaml`, or `threat-model.*` in a legacy directory). The skill reads those two files and writes the requested exports under the `appsec-assessment` name.
@@ -45,7 +45,6 @@ FLAGS
   --help, -h               Show this help and exit
 
 DEPENDENCIES (installed by the user, not by this plugin)
-  pandoc        Required for PDF + HTML.  apt install pandoc | brew install pandoc
   weasyprint    Required for PDF only.    pip install weasyprint
   mmdc          Required for PDF Mermaid diagrams. Optional for HTML,
                 whose built-in renderer draws them without a browser.
@@ -88,7 +87,7 @@ exports. It never dispatches agents and never spends LLM tokens.
 
 EXIT CODES
   0  All requested exports written (or --check-only succeeded)
-  1  Missing dependency (pandoc / weasyprint / mmdc+Chrome / pyyaml)
+  1  Missing dependency (weasyprint / mmdc+Chrome / pyyaml)
   2  Input file not found (report or model), or the directory holds both naming sets
   3  The assessment YAML is schema-invalid
   4  Conversion error from one of the helpers
@@ -187,7 +186,7 @@ if { [ "$DO_PDF" = "true" ] || [ "$DO_HTML" = "true" ]; } && [ ! -f "$INPUT_MD" 
   PREFLIGHT_FAIL=2
 fi
 
-# PDF dependencies — delegate to exporters/export_pdf.py --check-only (pandoc + weasyprint)
+# PDF dependencies — delegate to exporters/export_pdf.py --check-only (weasyprint)
 if [ "$DO_PDF" = "true" ]; then
   PDF_CHECK_ARGS="--check-only --input $INPUT_MD"
   [ "$NO_MERMAID"      = "true" ] && PDF_CHECK_ARGS="$PDF_CHECK_ARGS --no-mermaid"
@@ -195,7 +194,7 @@ if [ "$DO_PDF" = "true" ]; then
   python3 "$CLAUDE_PLUGIN_ROOT/scripts/exporters/export_pdf.py" $PDF_CHECK_ARGS || PREFLIGHT_FAIL=1
 fi
 
-# HTML dependencies — delegate to exporters/export_html.py --check-only (pandoc only)
+# HTML dependencies — delegate to exporters/export_html.py --check-only (only --require-mermaid can fail)
 if [ "$DO_HTML" = "true" ]; then
   HTML_CHECK_ARGS="--check-only --input $INPUT_MD"
   [ "$NO_MERMAID"      = "true" ] && HTML_CHECK_ARGS="$HTML_CHECK_ARGS --no-mermaid"

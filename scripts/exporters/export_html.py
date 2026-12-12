@@ -2,20 +2,18 @@
 """exporters/export_html.py — convert threat-model.md to a standalone HTML file.
 
 Standalone tool. Companion to exporters/export_pdf.py — same Mermaid pre-pass and
-pandoc invocation, but stops at HTML (no weasyprint step). The output is a
-single self-contained HTML5 file with CSS embedded via pandoc's
---embed-resources flag, suitable for direct browser viewing, internal wiki
-attachments, or hand-off to a styling pipeline.
+Markdown conversion, but stops at HTML (no weasyprint step). The output is a
+single self-contained HTML5 file with the CSS and images embedded, suitable for
+direct browser viewing, internal wiki attachments, or hand-off to a styling
+pipeline. The conversion runs in Python (exporters/markdown_html.py), so the
+HTML report needs no external program.
 
 Pipeline:
   1. Pre-process Mermaid blocks (same logic as exporters/export_pdf.py). When mmdc is
      available, each ```mermaid``` block is rendered to an inline SVG. The
      built-in renderer (renderers/mermaid_svg.py) draws the blocks mmdc did not,
      or all of them without mmdc; a block that neither can draw stays as code.
-  2. Pandoc Markdown → standalone HTML5 with print.css embedded.
-
-Hard dependency (preflight aborts if missing):
-  - pandoc          (apt install pandoc / brew install pandoc)
+  2. Markdown → standalone HTML5 with print.css and images embedded.
 
 Optional dependency:
   - mmdc            (npm install -g @mermaid-js/mermaid-cli)
@@ -23,9 +21,9 @@ Optional dependency:
 
 Exit codes:
   0  success
-  1  missing hard dependency (pandoc)
+  1  --require-mermaid without a working mmdc, or no diagram could be drawn
   2  input file not found / bad arguments
-  3  conversion error (pandoc or mmdc failure)
+  3  conversion error (a missing or remote image, or an mmdc failure)
 """
 
 from __future__ import annotations
@@ -53,7 +51,7 @@ except ImportError:
     from shared._atomic_io import atomic_write_text  # noqa: E402
 
 # Re-use the helpers from exporters/export_pdf.py so the Mermaid handling, vscode://
-# rewrite, and pandoc invocation stay byte-identical between PDF and HTML.
+# rewrite, and Markdown conversion stay byte-identical between PDF and HTML.
 try:
     from exporters.export_pdf import (  # noqa: E402
         DETAIL_LINK_RE,
@@ -66,7 +64,6 @@ try:
         md_to_html,
         mmdc_failure_hints,
         probe_mmdc,
-        probe_runs,
         read_architecture_detail,
         render_mermaid_blocks,
         rewrite_vscode_links,
@@ -85,7 +82,6 @@ except ImportError:
         md_to_html,
         mmdc_failure_hints,
         probe_mmdc,
-        probe_runs,
         read_architecture_detail,
         render_mermaid_blocks,
         rewrite_vscode_links,
@@ -95,7 +91,7 @@ except ImportError:
 
 from renderers.mermaid_svg import render_svg  # noqa: E402
 
-# REQ-014: the page requests nothing from other hosts and runs no script. Pandoc
+# REQ-014: the page requests nothing from other hosts and runs no script. The converter
 # embeds the stylesheet and images, so only inline styles and data: images remain.
 CONTENT_SECURITY_POLICY = (
     "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"
@@ -297,7 +293,7 @@ def _add_page_policy(html_text: str, extra_css: str) -> str:
 def _expand_architecture_detail(md_text: str, base_dir: Path | None = None) -> str:
     """Keep the generated detail accessible inside the standalone HTML export.
 
-    A normal hyperlink is not embedded by pandoc. Convert only the generated
+    A normal hyperlink is not embedded by the converter. Convert only the generated
     sibling asset (or its embedded form) into collapsed image sections. Paged
     SVGs are read only from contained siblings and retain inert image semantics.
     """
@@ -352,28 +348,12 @@ def draw_mermaid_blocks(md_text: str, work_dir: Path) -> tuple[str, int, int]:
 
 
 def preflight(require_mermaid: bool) -> tuple[bool, list[str]]:
-    """Probe required tools. Returns (ok, messages).
+    """Probe optional tools. Returns (ok, messages).
 
-    Differs from `export_pdf.preflight()` by requiring only pandoc — HTML
-    output does not depend on weasyprint.
+    The conversion itself runs in Python, so only --require-mermaid can fail here.
     """
     messages: list[str] = []
     ok = True
-
-    path = check_tool("pandoc")
-    if not path:
-        ok = False
-        messages.append("  [miss] pandoc      not found")
-        messages.append(f"           install: {INSTALL_HINTS['pandoc']}")
-    else:
-        runs, info = probe_runs("pandoc")
-        if runs:
-            messages.append(f"  [ok]   pandoc      {path}  ({info})")
-        else:
-            ok = False
-            messages.append(f"  [bad]  pandoc      {path}  — found but does not run")
-            messages.append(f"           error:   {info}")
-            messages.append(f"           install: {INSTALL_HINTS['pandoc']}")
 
     mmdc_path = check_tool("mmdc")
     if not mmdc_path:
@@ -452,11 +432,8 @@ def export_html(
             return 1
 
         # Stage relative image assets (e.g. the hand-built figure1.svg) from the
-        # document's own directory into the work dir, so pandoc — whose
-        # --resource-path points at the work dir (the temp pre.md's parent) —
-        # can embed them. Without this the standalone HTML export fails with
-        # "File threat-model.figure1.svg not found in resource path" (pandoc
-        # exit 99). exporters/export_pdf.py already does this; the HTML path omitted it.
+        # document's own directory into the work dir, where the converter
+        # resolves and embeds them next to the drawn diagrams.
         staged = stage_relative_images(md_text, input_md.parent, work)
         if staged:
             sys.stderr.write(f"[export_html] staged {staged} relative image asset(s)\n")
@@ -469,7 +446,7 @@ def export_html(
         md_to_html(pre_md, html_tmp, css_path, title)
 
         # Content-aware table column widths. print.css sets `table-layout:
-        # fixed`, but pandoc/gfm drops the pipe-table dash hints, so WITHOUT an
+        # fixed`, but GFM drops the pipe-table dash hints, so WITHOUT an
         # explicit <colgroup> the browser distributes every column EQUALLY — a
         # 1-char "#" / "Code" column ends up as wide as a prose Description
         # column, wasting horizontal space and cramping the long cells. The PDF

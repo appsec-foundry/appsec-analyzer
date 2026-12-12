@@ -26,9 +26,8 @@ What is covered:
     * Export chain     — exporters/export_sarif.py consumes the produced threat-model.yaml
                          and emits a schema-valid SARIF v2.1.0 (one result per
                          threat, no silent drops); exporters/export_html.py / exporters/export_pdf.py
-                         consume the composed markdown (skipped when their
-                         converter tooling — pandoc / weasyprint+chrome — is
-                         absent). Closes the gap where the exporters were only
+                         consume the composed markdown (the PDF is skipped
+                         when weasyprint+chrome is absent). Closes the gap where the exporters were only
                          unit-tested against their own hand-built YAML, never the
                          real generator output.
     * Completeness     — the render-integrity certificate (.render-integrity.json)
@@ -484,14 +483,10 @@ def test_export_sarif_from_yaml(e2e_run: Path) -> None:
 
 
 def test_export_html_from_markdown(rendered_run: Path) -> None:
-    """exporters/export_html.py consumes the composed markdown. Gated on its own
-    --check-only preflight so a box without pandoc skips instead of failing.
-    --no-mermaid keeps the assertion on the HTML conversion itself, not on
-    diagram rendering (which needs mmdc/chrome)."""
+    """exporters/export_html.py consumes the composed markdown. The conversion
+    runs in Python, so it always runs here. --no-mermaid keeps the assertion on
+    the HTML conversion itself, not on diagram rendering (which needs mmdc/chrome)."""
     md = rendered_run / "threat-model.md"
-    preflight = _run_script("exporters/export_html.py", "--check-only", "--input", str(md))
-    if preflight.returncode != 0:
-        pytest.skip("export_html preflight failed (pandoc absent)")
 
     out = rendered_run / "threat-model.html"
     result = _run_script("exporters/export_html.py", "--input", str(md), "--output", str(out), "--no-mermaid")

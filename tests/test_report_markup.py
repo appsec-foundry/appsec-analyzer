@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import html
 import re
-import shutil
-import subprocess
 
 import pytest
 from renderers.report_markup import keep_known_markup as clean
@@ -31,8 +29,9 @@ _PAYLOADS = [
 
 def _rendered(md: str) -> str:
     """What the browser would get, the way the report's export builds it."""
-    run = subprocess.run(["pandoc", "-f", "gfm", "-t", "html5"], input=md, text=True, capture_output=True, check=True)
-    return run.stdout
+    from exporters.markdown_html import parser
+
+    return parser().render(md)
 
 
 def _active_markup(page: str) -> list[str]:
@@ -91,7 +90,6 @@ def test_a_finding_link_keeps_its_title_as_tooltip():
     assert clean(link) == link
 
 
-@pytest.mark.skipif(not shutil.which("pandoc"), reason="pandoc is not installed")
 @pytest.mark.parametrize(
     "markdown",
     [
@@ -212,7 +210,6 @@ def test_the_filter_is_idempotent():
     assert clean(clean(text)) == clean(text)
 
 
-@pytest.mark.skipif(not shutil.which("pandoc"), reason="pandoc is not installed")
 @pytest.mark.parametrize(
     "markdown",
     [

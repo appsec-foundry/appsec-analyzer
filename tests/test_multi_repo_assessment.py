@@ -358,7 +358,7 @@ def _publication_without_markdown(tmp_path, monkeypatch, *, html):
         Path(args[args.index("--output") + 1]).write_text("<html>report</html>")
         return None
 
-    monkeypatch.setattr(controller, "_html_export_args", lambda extra, output: (extra, []))
+    monkeypatch.setattr(controller, "_html_export_args", lambda extra: extra)
     monkeypatch.setattr(controller, "_script_failure", convert)
     warnings = []
     cfg = {"write_html": True, "no_markdown": True, "slug": "copy"}
@@ -5848,23 +5848,11 @@ def test_the_completion_names_the_html_report_first(tmp_path):
     assert report.index("appsec-assessment.html") < report.index("appsec-assessment.md")
 
 
-@pytest.mark.parametrize(
-    ("tools", "args", "note"),
-    [
-        ({"pandoc", "mmdc"}, ["--require-mermaid"], None),
-        ({"pandoc"}, ["--no-mermaid"], None),
-        ({"mmdc"}, None, "Pandoc is not installed"),
-    ],
-)
-def test_the_default_html_report_never_fails_the_run(tmp_path, monkeypatch, tools, args, note):
-    """REQ-014: without Pandoc the run names the later export; without mmdc the built-in renderer draws."""
+@pytest.mark.parametrize(("tools", "args"), [({"mmdc"}, ["--require-mermaid"]), (set(), ["--no-mermaid"])])
+def test_the_default_html_report_never_fails_the_run(monkeypatch, tools, args):
+    """REQ-014: the HTML report needs no program; without mmdc the built-in renderer draws the diagrams."""
     monkeypatch.setattr(controller.shutil, "which", lambda name: f"/usr/bin/{name}" if name in tools else None)
-    result, notes = controller._html_export_args(["--require-mermaid"], tmp_path / "out")
-    assert result == args
-    assert [n for n in notes if note and note in n] == notes and len(notes) == (1 if note else 0)
-    if args is None:
-        assert f"appsec-analyzer export --assessment {tmp_path / 'out'} --output {tmp_path / 'out'}-html" in notes[0]
-        assert notes[0].endswith("--formats html")
+    assert controller._html_export_args(["--require-mermaid"]) == args
 
 
 def test_a_failing_diagram_renderer_keeps_the_html_report_with_its_diagrams(monkeypatch):
