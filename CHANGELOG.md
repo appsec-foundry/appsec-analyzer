@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Assessment reports of Go, Ruby and PHP projects now name the route files Analyzer cannot read under "Not analysed". Before, such reports showed no routes and no hint that their routes went unchecked. See [route inventory limits](docs/security-assessment.md#configure-verification).
 - `score` no longer rates Authentication & Session and Access Control 100/100 when it could not read any route, for example in Go, Ruby and PHP projects. Without findings, these areas are now left out of the score. The overall score can change, and a project with few other checks can get `undetermined` (exit code 2). See [what is checked](docs/security-score.md#what-is-checked).
 - Routes of Spring Boot applications now include the Actuator endpoints that the configuration exposes, such as `/actuator/env` or `/actuator/heapdump`. Before, route checks and reports missed them. See [Spring Boot control coverage](docs/security-assessment.md#spring-boot-control-coverage).
+- FastAPI routes now carry their full path, including router prefixes such as `/api/v1/users`, and routes whose decorator spans several lines are no longer missing. Before, route checks and reports showed shortened paths. See [route inventory limits](docs/security-assessment.md#configure-verification).
 
 ## 0.2.1 (2026-12-10)
 
