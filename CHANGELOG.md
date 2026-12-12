@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - Assessment reports of Go, Ruby and PHP projects now name the route files Analyzer cannot read under "Not analysed". Before, such reports showed no routes and no hint that their routes went unchecked. See [route inventory limits](docs/security-assessment.md#configure-verification).
+- Routes of Spring Boot applications now include the Actuator endpoints that the configuration exposes, such as `/actuator/env` or `/actuator/heapdump`. Before, route checks and reports missed them. See [Spring Boot control coverage](docs/security-assessment.md#spring-boot-control-coverage).
 
 ## 0.2.1 (2026-12-10)
 
