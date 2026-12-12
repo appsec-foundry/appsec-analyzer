@@ -13,7 +13,10 @@ Route extractors:
   * Spring / JAX-RS: @GetMapping / @RequestMapping / @Path
   * ASP.NET minimal APIs: app.MapGet / MapPost / MapPut / MapDelete
   * GraphQL SDL operations: type Query / Mutation / Subscription fields
-Go, Ruby and PHP files have no route extractor.
+Go, Ruby and PHP files have no route extractor. A file in one of these
+languages that registers routes in a common way, or a plain PHP page that reads
+request input, is listed under `coverage.unsupported_route_files`, so the gap
+stays visible. Test, mock and example code is not listed.
 
 Express and Koa routers mounted with `use` (in the same file or imported from
 another one, over several levels) take the joined mount prefix as their path,
@@ -114,6 +117,46 @@ _MANAGEMENT_PATH_PATTERN = re.compile(
 )
 
 _HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head", "options", "all", "any")
+
+# Route registrations in languages without an extractor. A match lists the file
+# under coverage.unsupported_route_files; it never produces a route. The
+# patterns require a literal path or a routing DSL entry point so that ordinary
+# method calls such as `client.Get(url)` do not count.
+_UNSUPPORTED_ROUTE_PATTERNS: dict[str, re.Pattern[str]] = {
+    ".go": re.compile(
+        r"\.(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|Any|Get|Post|Put|Patch|Delete|Head|Options"
+        r"|Handle|HandleFunc|Group|Route|Mount|Static)\(\s*\"/",
+    ),
+    ".rb": re.compile(
+        r"\.routes\.draw\b"
+        r"|^[ \t]*(?:get|post|put|patch|delete|options)[ \t]+['\"]/",
+        re.MULTILINE,
+    ),
+    ".php": re.compile(
+        r"\bRoute::(?:get|post|put|patch|delete|options|any|match|resource|apiResource|group|prefix"
+        r"|middleware|controller|view|redirect)\s*\("
+        r"|#\[Route\(|@Route\("
+        r"|\$(?:app|router|routes|group|r)->(?:get|post|put|patch|delete|options|any|map|add|group)"
+        r"\s*\(\s*['\"]/"
+        # A plain PHP page is its own route: the web server runs it for its URL.
+        r"|\$_(?:GET|POST|REQUEST|COOKIE|FILES)\b|php://input",
+    ),
+}
+_LINE_COMMENT = re.compile(r"^[ \t]*(?://|#(?!\[)).*$", re.MULTILINE)
+# Test, mock and example code registers routes that production never serves.
+_NOT_SERVED_PARTS = frozenset(
+    {"test", "tests", "testdata", "testing", "unittest", "spec", "mock", "mocks", "fixtures", "example", "examples"}
+)
+_NOT_SERVED_SUFFIXES = ("_test.go", "_spec.rb", "_test.rb", "Test.php")
+
+
+def _registers_unsupported_routes(rel: str, suffix: str, text: str) -> bool:
+    """Return whether a served file without an extractor registers routes in a common way."""
+    parts = rel.lower().split("/")
+    if _NOT_SERVED_PARTS.intersection(parts[:-1]) or rel.endswith(_NOT_SERVED_SUFFIXES):
+        return False
+    pattern = _UNSUPPORTED_ROUTE_PATTERNS.get(suffix)
+    return bool(pattern and pattern.search(_LINE_COMMENT.sub("", text)))
 
 
 # ---------------------------------------------------------------------------
@@ -1451,21 +1494,21 @@ def _collect_routes(
     all_routes: list[RouteCandidate],
     frameworks_seen: set[str],
     usage: dict | None = None,
+    unsupported: list[str] | None = None,
 ) -> None:
-    """Extract routes and guarded mounts from every source file."""
+    """Extract routes from every source file and list route files no extractor reads."""
     sources = list(_walk_sources(repo_root))
     if usage is None:
         usage = classify_paths(repo_root, _walk_sources(repo_root, usage_evidence=True))
     for src in sources:
         if usage.get(src.relative_to(repo_root).as_posix(), {}).get("kind") in NOT_EXECUTED:
             continue
-        try:
-            lines = src.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
-        except OSError:
-            lines = []
-        blob = "".join(lines)
-        if src.suffix.lower() in _JS_EXTS:
-            blob = _mask_comments(blob, "//")
+        suffix = src.suffix.lower()
+        if suffix in _UNSUPPORTED_ROUTE_PATTERNS:
+            rel = src.relative_to(repo_root).as_posix()
+            if unsupported is not None and _registers_unsupported_routes(rel, suffix, "".join(_read_lines(src))):
+                unsupported.append(rel)
+            continue
         try:
             extracted = _extract_file(repo_root, src)
         except Exception:  # pragma: no cover
@@ -1815,6 +1858,7 @@ def build_inventory(repo_root: Path) -> dict:
         all_routes,
         frameworks_seen,
         usage,
+        unsupported,
     )
 
     # Apply prefix guards + compute the missing-auth advisory flag.
@@ -1842,7 +1886,7 @@ def build_inventory(repo_root: Path) -> dict:
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "repo_root": str(repo_root),
         "routes": routes_out,
-        "coverage": _coverage(routes_out, frameworks_seen, unsupported),
+        "coverage": _coverage(routes_out, frameworks_seen, sorted(set(unsupported))),
         **({"not_built_files": not_built} if not_built else {}),
     }
 

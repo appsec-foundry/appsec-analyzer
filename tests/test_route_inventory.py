@@ -504,6 +504,63 @@ def test_read_lines_and_extract_file_handle_empty_and_unsupported_files(tmp_path
     assert ri._extract_file(tmp_path, unsupported) == []
 
 
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        ("router/router.go", 'r := gin.Default()\nr.GET("/health", h)\n'),
+        ("cmd/server.go", 'http.HandleFunc("/login", login)\n'),
+        ("internal/api.go", 'r.Route("/api", func(r chi.Router) {})\n'),
+        ("config/routes.rb", "Rails.application.routes.draw do\n  resources :users\nend\n"),
+        ("app.rb", "get '/hello' do\n  'hi'\nend\n"),
+        ("routes/web.php", "<?php\nRoute::get('/home', [HomeController::class, 'index']);\n"),
+        ("src/Controller/Home.php", "<?php\nclass Home {\n    #[Route('/home')]\n    public function index() {}\n}\n"),
+        ("src/Controller/Old.php", '<?php\n/**\n * @Route("/old")\n */\nfunction old() {}\n'),
+        ("public/index.php", "<?php\n$app->post('/orders', $handler);\n"),
+        ("login.php", "<?php\n$user = $_POST['username'];\n"),
+        ("api/upload.php", "<?php\n$body = file_get_contents('php://input');\n"),
+    ],
+)
+def test_route_files_without_extractor_are_listed_as_unsupported(tmp_path: Path, name: str, source: str) -> None:
+    path = tmp_path / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+    inv = _run(tmp_path)
+    jsonschema.validate(inv, SCHEMA)
+    assert inv["routes"] == []
+    assert inv["coverage"]["unsupported_route_files"] == [name]
+
+
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        ("client/fetch.go", "resp, err := client.Get(url)\nhttp.Get(base + path)\n"),
+        ("router/old.go", '// r.GET("/disabled", h)\n'),
+        ("lib/http.rb", "response = Net::HTTP.get(URI('/x'))\n# get '/commented'\n"),
+        ("src/Client.php", "<?php\n$response = $client->get($url);\n// Route::get('/x', $h);\n"),
+        ("templates/page.php", "<?php echo $title; ?>\n"),
+        ("src/app.ts", "fetch('/api/users');\n"),
+        ("router/router_test.go", 'r.GET("/health", h)\n'),
+        ("models/unittest/mock_http.go", 'mux.HandleFunc("/", h)\n'),
+        ("plugin/example/echo.go", 'g.GET("/echo", h)\n'),
+        ("spec/routing_spec.rb", "get '/users'\n"),
+        ("tests/Feature/LoginTest.php", "<?php\n$_POST['x'] = 1;\n"),
+    ],
+)
+def test_files_without_route_registration_are_not_listed(tmp_path: Path, name: str, source: str) -> None:
+    path = tmp_path / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+    assert _run(tmp_path)["coverage"]["unsupported_route_files"] == []
+
+
+def test_unsupported_route_files_skip_excluded_directories_and_stay_sorted(tmp_path: Path) -> None:
+    for name in ("b/routes.go", "a/routes.go", "vendor/lib/routes.go"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('e.GET("/x", h)\n', encoding="utf-8")
+    assert _run(tmp_path)["coverage"]["unsupported_route_files"] == ["a/routes.go", "b/routes.go"]
+
+
 def test_route_inventory_writes_to_output_dir(tmp_path: Path) -> None:
     (tmp_path / "src").mkdir()
     (tmp_path / "src/app.ts").write_text("app.get('/x', h);")

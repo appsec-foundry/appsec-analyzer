@@ -435,6 +435,7 @@ requirements:
       - scripts/model/build_threat_model_yaml.py
       - schemas/threat-model.output.schema.yaml
       - scripts/runtime/multi_repo_scope.py
+      - scripts/analyzers/route_inventory.py
       - docs/internal/contracts/requirement-acceptance.md
     decisions: []
     documents:
@@ -450,6 +451,9 @@ requirements:
       - tests/test_profiles.py::test_controller_dispatches_models_and_publishes_attributes
       - tests/test_build_threat_model_yaml.py::test_business_context_trace_records_safe_provenance_without_prose
       - tests/test_multi_repo_assessment.py::test_combined_assessment_publishes_one_qualified_model
+      - tests/test_route_inventory.py::test_route_files_without_extractor_are_listed_as_unsupported
+      - tests/test_multi_repo_controller.py::test_route_files_without_route_extraction_become_a_coverage_info
+      - tests/test_pregenerate_fragments.py::TestSystemOverview::test_scope_names_route_files_without_route_extraction
 
   REQ-004:
     applies_to:

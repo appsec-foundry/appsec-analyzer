@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The HTML report no longer needs Pandoc; Analyzer converts it itself, and the container image no longer contains Pandoc. A report whose image is missing is no longer converted. See [reports and exports](README.md#reports-and-exports).
 - `assess --pdf` now stops before any model call when WeasyPrint is missing. Before, the run finished and spent its budget without the PDF.
 
+### Fixed
+
+- Assessment reports of Go, Ruby and PHP projects now name the route files Analyzer cannot read under "Not analysed". Before, such reports showed no routes and no hint that their routes went unchecked. See [route inventory limits](docs/security-assessment.md#configure-verification).
+
 ## 0.2.1 (2026-12-10)
 
 ### Added
