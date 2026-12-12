@@ -29,6 +29,11 @@ def _load_module():
     sys.modules["renderers.summarize_threat_model"] = mod
     assert spec.loader is not None
     spec.loader.exec_module(mod)
+    # Attach it to its package like a normal import, so a later dotted monkeypatch target still resolves.
+    try:
+        importlib.import_module("renderers").summarize_threat_model = mod
+    except ModuleNotFoundError:  # scripts/ is not on the path; nothing can resolve the dotted name then
+        pass
     return mod
 
 
