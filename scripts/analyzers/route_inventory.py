@@ -333,15 +333,22 @@ _JS_DECORATOR_RE = re.compile(
 
 _PY_DECORATOR_RE = re.compile(
     r"""(?ix)
-    @(?P<obj>app|router|blueprint|bp)
+    @(?P<obj>[A-Za-z_]\w*)
     \s*\.\s*
     (?P<method>get|post|put|patch|delete|head|options|route|api_route|add_api_route)
-    \s*\(\s*
+    \s*(?P<open>\()\s*
     (?P<quote>['"])
-    (?P<path>[^'"]+)
+    (?P<path>[^'"\n]+)
     (?P=quote)
-    (?P<rest>.*)
     """
+)
+# Objects that register Python routes: these conventional names, and any name the
+# file assigns from a FastAPI, APIRouter, Flask or Blueprint constructor.
+_PY_ROUTER_NAMES = {"app", "router", "blueprint", "bp"}
+_PY_ROUTER_DEF_RE = re.compile(
+    r"^[ \t]*(?P<obj>[A-Za-z_]\w*)\s*(?::[^=\n]+)?=\s*(?:[A-Za-z_]\w*\.)?"
+    r"(?P<kind>FastAPI|APIRouter|Flask|Blueprint)\s*(?P<open>\()",
+    re.MULTILINE,
 )
 
 _PY_DJANGO_ROUTE_RE = re.compile(
@@ -1048,34 +1055,38 @@ def _extract_python(path: Path, lines: list[str]) -> list[RouteCandidate]:
     else:
         framework = "flask"
 
-    for n, line in enumerate(lines, start=1):
-        for m in _PY_DECORATOR_RE.finditer(line):
-            method_token = m.group("method").lower()
-            if method_token in ("route", "api_route", "add_api_route"):
-                rest = m.group("rest") or ""
-                methods_match = re.search(r"methods\s*=\s*\[([^\]]+)\]", rest)
-                methods = []
-                if methods_match:
-                    methods = [t.strip().strip("'\"").upper() for t in methods_match.group(1).split(",") if t.strip()]
-                if not methods:
-                    methods = ["GET"]
-            else:
-                methods = [method_token.upper()]
-            route = m.group("path")
-            authn, authz = _scan_auth_signals(lines, n + 1)
-            for meth in methods:
-                out.append(
-                    RouteCandidate(
-                        method=meth,
-                        path=route,
-                        framework=framework,
-                        handler_file=str(path).replace("\\", "/"),
-                        handler_line=n,
-                        authn_signal=authn,
-                        authz_signal=authz,
-                        management_surface=_detect_management_surface(route),
-                    )
+    routers = _PY_ROUTER_NAMES | {m.group("obj") for m in _PY_ROUTER_DEF_RE.finditer(text)}
+    for m in _PY_DECORATOR_RE.finditer(text):
+        if m.group("obj") not in routers:
+            continue
+        n = text.count("\n", 0, m.start()) + 1
+        method_token = m.group("method").lower()
+        if method_token in ("route", "api_route", "add_api_route"):
+            rest = text[m.end() : _closing_paren(text, m.start("open"))]
+            methods_match = re.search(r"methods\s*=\s*\[([^\]]+)\]", rest)
+            methods = []
+            if methods_match:
+                methods = [t.strip().strip("'\"").upper() for t in methods_match.group(1).split(",") if t.strip()]
+            if not methods:
+                methods = ["GET"]
+        else:
+            methods = [method_token.upper()]
+        route = m.group("path")
+        authn, authz = _scan_auth_signals(lines, n + 1)
+        for meth in methods:
+            out.append(
+                RouteCandidate(
+                    method=meth,
+                    path=route,
+                    framework=framework,
+                    handler_file=str(path).replace("\\", "/"),
+                    handler_line=n,
+                    authn_signal=authn,
+                    authz_signal=authz,
+                    management_surface=_detect_management_surface(route),
+                    router_obj=m.group("obj"),
                 )
+            )
 
     if framework == "django":
         registrations = list(_PY_DJANGO_ROUTE_RE.finditer(text))
@@ -1975,6 +1986,190 @@ def _compose_js_routers(
     return out
 
 
+_PY_INCLUDE_RE = re.compile(r"\b(?P<obj>[A-Za-z_]\w*)\s*\.\s*include_router\s*(?P<open>\()")
+_PY_PREFIX_ARG_RE = re.compile(r"\bprefix\s*=\s*(?P<expr>[^,)\n]+)")
+_PY_FROM_IMPORT_RE = re.compile(
+    r"^[ \t]*from\s+(?P<mod>\.*[\w.]*)\s+import\s+(?P<names>\([^)]*\)|[^\n]+)", re.MULTILINE
+)
+#: Python files read to resolve a prefix constant such as `settings.API_V1_STR`.
+MAX_PREFIX_CONSTANT_FILES = 5000
+
+
+class _FastAPIRouters:
+    """FastAPI router objects, their own prefixes and the `include_router` calls between them."""
+
+    def __init__(self, repo_root: Path, text_files: set[str]):
+        self.root = repo_root
+        self.texts: dict[str, str] = {}
+        self.files = [
+            p.relative_to(repo_root).as_posix()
+            for p in _walk_sources(repo_root)
+            if p.suffix.lower() == ".py" and p.relative_to(repo_root).as_posix() not in text_files
+        ]
+        self.known = set(self.files)
+        self.constants: dict[str, str | None] = {}
+        # (file, router object) -> (own prefix expression, router arguments, definition line)
+        self.defined: dict[tuple[str, str], tuple[str | None, str, int]] = {}
+        # child (file, object) -> [(parent (file, object), include prefix expression, include arguments, line)]
+        self.incoming: dict[tuple[str, str], list[tuple[tuple[str, str], str | None, str, int]]] = {}
+        for rel in self.files:
+            text = self._text(rel)
+            if "APIRouter" not in text and "FastAPI" not in text and "include_router" not in text:
+                continue
+            for m in _PY_ROUTER_DEF_RE.finditer(text):
+                if m.group("kind") in {"FastAPI", "APIRouter"}:
+                    args = text[m.end() : _closing_paren(text, m.start("open")) - 1]
+                    prefix = _PY_PREFIX_ARG_RE.search(args) if m.group("kind") == "APIRouter" else None
+                    line = text.count("\n", 0, m.start()) + 1
+                    self.defined[(rel, m.group("obj"))] = (prefix.group("expr").strip() if prefix else None, args, line)
+            for m in _PY_INCLUDE_RE.finditer(text):
+                args = text[m.end() : _closing_paren(text, m.start("open")) - 1]
+                child_expr = args.split(",", 1)[0].strip()
+                child = self._target(rel, child_expr)
+                if child is None:
+                    continue
+                prefix = _PY_PREFIX_ARG_RE.search(args)
+                line = text.count("\n", 0, m.start()) + 1
+                self.incoming.setdefault(child, []).append(
+                    ((rel, m.group("obj")), prefix.group("expr").strip() if prefix else None, args, line)
+                )
+
+    def _text(self, rel: str) -> str:
+        if rel not in self.texts:
+            self.texts[rel] = _mask_comments("".join(_read_lines(self.root / rel)), "#")
+        return self.texts[rel]
+
+    def _module(self, rel: str, dotted: str) -> str | None:
+        """The repository file of a module imported from `rel`, relative or absolute."""
+        dots = len(dotted) - len(dotted.lstrip("."))
+        parts = [p for p in dotted.lstrip(".").split(".") if p]
+        here = Path(rel).parent
+        if dots:
+            for _ in range(dots - 1):
+                here = here.parent
+            bases = [here]
+        else:
+            bases = [Path(), Path("src"), *Path(rel).parents]
+        for base in bases:
+            for candidate in (base.joinpath(*parts).with_suffix(".py"), base.joinpath(*parts, "__init__.py")):
+                if parts and candidate.as_posix() in self.known:
+                    return candidate.as_posix()
+        return None
+
+    def _imported(self, rel: str, local: str) -> tuple[str, str | None] | None:
+        """(file, attribute) a local name refers to: a submodule (attribute None) or a name in a module."""
+        for m in _PY_FROM_IMPORT_RE.finditer(self._text(rel)):
+            for item in m.group("names").strip("()").split(","):
+                original, _, alias = item.strip().partition(" as ")
+                if (alias.strip() or original.strip()) != local or not original.strip():
+                    continue
+                mod = m.group("mod")
+                submodule = self._module(rel, f"{mod}.{original.strip()}" if mod.strip(".") else mod + original.strip())
+                if submodule:
+                    return submodule, None
+                module = self._module(rel, mod)
+                if module:
+                    return module, original.strip()
+        return None
+
+    def _target(self, rel: str, expr: str) -> tuple[str, str] | None:
+        """The router object an `include_router` argument names: `router`, `alias` or `module.router`."""
+        if not re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?", expr):
+            return None
+        head, _, attr = expr.partition(".")
+        if attr:
+            found = self._imported(rel, head)
+            return (found[0], attr) if found and found[1] is None else None
+        if (rel, head) in self.defined:
+            return rel, head
+        found = self._imported(rel, head)
+        return (found[0], found[1]) if found and found[1] else None
+
+    def value(self, expr: str | None) -> str | None:
+        """A literal prefix, or the single string literal the repository assigns to a constant name."""
+        if expr is None:
+            return ""
+        literal = re.fullmatch(r"""[fbr]?(['"])([^'"{}]*)\1""", expr.strip())
+        if literal:
+            return literal.group(2)
+        name = re.fullmatch(r"(?:[A-Za-z_]\w*\.)*(?P<name>[A-Za-z_]\w*)", expr.strip())
+        if not name:
+            return None
+        key = name.group("name")
+        if key not in self.constants:
+            pattern = re.compile(rf"^[ \t]*{re.escape(key)}\s*(?::[^=\n]+)?=\s*(['\"])([^'\"{{}}\n]*)\1", re.MULTILINE)
+            values = {
+                m.group(2) for rel in self.files[:MAX_PREFIX_CONSTANT_FILES] for m in pattern.finditer(self._text(rel))
+            }
+            self.constants[key] = values.pop() if len(values) == 1 else None
+        return self.constants[key]
+
+    def contexts(self, node: tuple[str, str], seen: frozenset) -> list[list[tuple[str | None, str, tuple[str, str]]]]:
+        """Each include chain from an application down to `node`, outermost first: (prefix, args, parent)."""
+        edges = self.incoming.get(node) or []
+        if not edges or len(seen) >= MAX_MOUNT_DEPTH:
+            return [[]]
+        found = []
+        for parent, prefix, args, _line in edges:
+            if parent in seen:
+                continue
+            found.extend([*chain, (prefix, args, parent)] for chain in self.contexts(parent, seen | {node}))
+        return found or [[]]
+
+
+def _fastapi_join(prefix: str, path: str) -> str:
+    """FastAPI concatenates prefixes literally, so `/items` and `/` give `/items/`."""
+    if not prefix.strip("/"):
+        return path or prefix
+    return prefix.rstrip("/") + "/" + path.lstrip("/") if path else prefix.rstrip("/")
+
+
+def _compose_fastapi_routers(
+    repo_root: Path, routes: list[RouteCandidate], *, text_files: set[str] | None = None
+) -> list[RouteCandidate]:
+    """Give routes of FastAPI routers the prefixes of their router and of every `include_router` above it.
+
+    A router included at several places yields one route per place. A prefix that
+    is neither a literal nor a constant the repository assigns exactly once leaves
+    a note and lowers confidence instead of guessing.
+    """
+    fastapi = [r for r in routes if r.framework == "fastapi" and r.router_obj]
+    if not fastapi:
+        return routes
+    graph = _FastAPIRouters(repo_root, text_files or set())
+    out: list[RouteCandidate] = []
+    for route in routes:
+        node = (route.handler_file, route.router_obj or "")
+        if route.framework != "fastapi" or node not in graph.defined:
+            out.append(route)
+            continue
+        own_prefix = graph.defined[node][0]
+        for chain in graph.contexts(node, frozenset())[:MAX_MOUNT_CONTEXTS]:
+            composed = copy.deepcopy(route)
+            # Each parent's own prefix sits above its include, the router's own prefix below them all.
+            hops = [(graph.defined.get(parent, (None, "", 0))[0], prefix) for prefix, _args, parent in chain]
+            path, unresolved = "", []
+            for hop in hops:
+                for expr in hop:
+                    resolved = graph.value(expr)
+                    if resolved is None:
+                        unresolved.append(expr)
+                    else:
+                        path = _fastapi_join(path, resolved)
+            resolved = graph.value(own_prefix)
+            if resolved is None:
+                unresolved.append(own_prefix)
+            else:
+                path = _fastapi_join(path, resolved)
+            composed.path = _fastapi_join(path, route.path)
+            composed.management_surface = _detect_management_surface(composed.path)
+            if unresolved:
+                composed.confidence = "low"
+                composed.notes.append(("fastapi: router prefix unresolved: " + ", ".join(map(str, unresolved)))[:200])
+            out.append(composed)
+    return out
+
+
 def _mount_record(resolver: HandlerResolver, hop: dict) -> dict:
     return next(m for m in resolver.js_router_mounts(hop["file"]) if m["offset"] == hop["offset"])
 
@@ -2082,6 +2277,11 @@ def build_inventory(repo_root: Path) -> dict:
         repo_root,
         all_routes,
         resolver,
+        text_files={file for file, role in usage.items() if role["kind"] in NOT_EXECUTED},
+    )
+    all_routes = _compose_fastapi_routers(
+        repo_root,
+        all_routes,
         text_files={file for file, role in usage.items() if role["kind"] in NOT_EXECUTED},
     )
     _resolve_spring_security(repo_root, all_routes)
