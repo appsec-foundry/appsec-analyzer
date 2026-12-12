@@ -2168,6 +2168,22 @@ def _assessment_controls(scope, jobs, architecture, *, progress, platform=None):
     return [control for controls in results for control in controls]
 
 
+def _unsupported_route_info(route_inventories: dict, qualify) -> dict | None:
+    """REQ-003: a route file in a language without route extraction adds no route, so no route check reaches it."""
+    files = [
+        qualify(rid, path)
+        for rid, inventory in route_inventories.items()
+        for path in inventory.get("coverage", {}).get("unsupported_route_files", [])
+    ]
+    if not files:
+        return None
+    return {
+        "unsupported_routes": {"files": len(files), "examples": files[:10]},
+        "text": f"{_count_noun(len(files), 'route file')} in Go, Ruby or PHP could not be read, so their routes "
+        "had no route checks",
+    }
+
+
 def _assessment_stride(
     scope,
     jobs,
@@ -2232,6 +2248,9 @@ def _assessment_stride(
                 "code site checks",
             }
         )
+    unsupported_routes = _unsupported_route_info(architecture["route_inventories"], Namespaces(scope).qualify)
+    if unsupported_routes:
+        jobs.infos.append(unsupported_routes)
 
     if captured is not None and assessment_context.requirement_ids(captured):
         requirement_rule = (
@@ -3611,7 +3630,7 @@ def _coverage_infos(entries: list[dict], verbose: bool) -> list[str]:
         for directory, files, paths in entry.get("listing") or []:
             more = f", … {files - len(paths)} more" if files > len(paths) else ""
             unowned.append(f"  {field(directory)} {files}: {', '.join(field(path) for path in paths)}{more}")
-    unowned += [entry["text"] for entry in entries if "not_built" in entry]
+    unowned += [entry["text"] for entry in entries if "not_built" in entry or "unsupported_routes" in entry]
     if not verbose:
         return unowned
     undecided = [entry["text"] for entry in entries if "undecided" in entry]
@@ -4932,6 +4951,9 @@ def _assessment_prepare_render(
             model["meta"]["unexamined_source"] = unexamined
         unanalysed = _unanalysed_source(scope, workspace)
         unanalysed += [{"reason": "not-built", **e["not_built"]} for e in jobs.infos if "not_built" in e]
+        unanalysed += [
+            {"reason": "unsupported-routes", **e["unsupported_routes"]} for e in jobs.infos if "unsupported_routes" in e
+        ]
         if unanalysed:
             model["meta"]["unanalysed_source"] = unanalysed
         unowned = next((e["unowned"] for e in jobs.infos if "unowned" in e), None)

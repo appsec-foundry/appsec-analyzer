@@ -219,6 +219,15 @@ class TestSystemOverview:
             "checked (`data/static/codefixes/fix.ts` and 91 more)." in pf.gen_system_overview(minimal_yaml_data)
         )
 
+    def test_scope_names_route_files_without_route_extraction(self, minimal_yaml_data):
+        minimal_yaml_data["meta"]["unanalysed_source"] = [
+            {"reason": "unsupported-routes", "files": 1, "examples": ["config/routes.rb"]},
+        ]
+        assert (
+            "**Not analysed:** 1 route file in Go, Ruby or PHP that Analyzer cannot read, so its routes were not "
+            "checked (`config/routes.rb`)." in pf.gen_system_overview(minimal_yaml_data)
+        )
+
     def test_scope_names_program_files_outside_every_component(self, minimal_yaml_data):
         minimal_yaml_data["meta"]["unowned_source"] = {
             "files": 4,

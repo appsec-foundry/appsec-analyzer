@@ -437,6 +437,10 @@ _UNANALYSED_REASONS = {
         "TypeScript file the build leaves out, so its routes and code sites were not checked",
         "TypeScript files the build leaves out, so their routes and code sites were not checked",
     ),
+    "unsupported-routes": (
+        "route file in Go, Ruby or PHP that Analyzer cannot read, so its routes were not checked",
+        "route files in Go, Ruby or PHP that Analyzer cannot read, so their routes were not checked",
+    ),
 }
 
 

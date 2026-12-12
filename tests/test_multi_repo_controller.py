@@ -799,6 +799,22 @@ def test_coverage_statements_reach_the_console_with_verbose_and_unassigned_code_
     not_built = {"not_built": {"files": 2, "examples": ["a.ts"]}, "text": "2 TypeScript files the build leaves out"}
     assert controller._coverage_infos([not_built, *entries], verbose=False) == [not_built["text"]]
     assert controller._coverage_infos([not_built, listed], verbose=False) == [unowned["text"], not_built["text"]]
+    # Route files in Go, Ruby or PHP yield no route, so no route check reaches them (REQ-003).
+    unsupported = {"unsupported_routes": {"files": 1, "examples": ["r.go"]}, "text": "1 route file in Go"}
+    assert controller._coverage_infos([unsupported, *entries], verbose=False) == [unsupported["text"]]
+
+
+def test_route_files_without_route_extraction_become_a_coverage_info():
+    inventories = {
+        "api": {"routes": [], "coverage": {"unsupported_route_files": [f"r{i}.go" for i in range(12)]}},
+        "web": {"routes": [], "coverage": {"unsupported_route_files": ["config/routes.rb"]}},
+        "old": {"routes": []},
+    }
+    info = controller._unsupported_route_info(inventories, lambda rid, path: f"{rid}:{path}")
+    assert info["unsupported_routes"]["files"] == 13
+    assert info["unsupported_routes"]["examples"] == [f"api:r{i}.go" for i in range(10)]
+    assert info["text"] == "13 route files in Go, Ruby or PHP could not be read, so their routes had no route checks"
+    assert controller._unsupported_route_info({"api": {"routes": []}}, lambda rid, path: path) is None
 
 
 @pytest.mark.parametrize("role", ["stride_analyzer", "evidence_verifier"])
