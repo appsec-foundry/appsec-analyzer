@@ -1,0 +1,109 @@
+info: Detected Node.js version v24.22.2 (SUCCESS)
+info: Detected OS linux (SUCCESS)
+info: Detected CPU x64 (SUCCESS)
+info: Configuration default validated (SUCCESS)
+info: Entity models 22 of 22 are initialized (SUCCESS)
+info: Port 3000 is available (SUCCESS)
+info: Required file server.js is present (SUCCESS)
+info: Required file index.html is present (SUCCESS)
+info: Required file main.js is present (SUCCESS)
+info: Required file polyfills.js is present (SUCCESS)
+info: Required file styles.css is present (SUCCESS)
+info: Required file matching /^hacking-instructor-.+\.js$/ is present (SUCCESS)
+info: All dependencies in ./package.json are satisfied (SUCCESS)
+info: Domain https://www.alchemy.com/ is reachable (SUCCESS)
+warn: Environment variable ALCHEMY_API_KEY is not present (WARNING)
+warn: "Mint the Honey Pot" challenge will not work as intended without a valid ALCHEMY_API_KEY
+warn: "Wallet Depletion" challenge will not work as intended without a valid ALCHEMY_API_KEY
+info: Check https://howto-web3.owasp-juice.shop for instructions on how to set up and configure the Alchemy API
+warn: Domain http://localhost:11434/v1 is not reachable (WARNING)
+warn: "Chatbot Prompt Injection" challenge will not work as intended without access to http://localhost:11434/v1
+warn: "Greedy Chatbot Manipulation" challenge will not work as intended without access to http://localhost:11434/v1
+warn: "AI Debugging" challenge will not work as intended without access to http://localhost:11434/v1
+warn: "System Prompt Extraction" challenge will not work as intended without access to http://localhost:11434/v1
+info: Check https://howto-llm.owasp-juice.shop for instructions on how to set up and configure the LLM API
+info: Server listening on port 3000
+Error: Unexpected path: /rest/user/login
+    at /juice-shop/build/routes/angular.js:18:18
+    at /juice-shop/build/lib/utils.js:275:26
+    at Layer.handle [as handle_request] (/juice-shop/node_modules/express/lib/router/layer.js:95:5)
+    at trim_prefix (/juice-shop/node_modules/express/lib/router/index.js:328:13)
+    at /juice-shop/node_modules/express/lib/router/index.js:286:9
+    at router.process_params (/juice-shop/node_modules/express/lib/router/index.js:346:12)
+    at next (/juice-shop/node_modules/express/lib/router/index.js:280:10)
+    at /juice-shop/build/routes/verify.js:235:5
+    at Layer.handle [as handle_request] (/juice-shop/node_modules/express/lib/router/layer.js:95:5)
+    at trim_prefix (/juice-shop/node_modules/express/lib/router/index.js:328:13)
+    at /juice-shop/node_modules/express/lib/router/index.js:286:9
+    at router.process_params (/juice-shop/node_modules/express/lib/router/index.js:346:12)
+    at next (/juice-shop/node_modules/express/lib/router/index.js:280:10)
+    at /juice-shop/build/lib/insecurity.js:218:5
+    at Layer.handle [as handle_request] (/juice-shop/node_modules/express/lib/router/layer.js:95:5)
+    at trim_prefix (/juice-shop/node_modules/express/lib/router/index.js:328:13)
+info: Solved 1-star errorHandlingChallenge (Error Handling)
+info: Cheat score for trivial errorHandlingChallenge solved in 3min (expected ~0min) with hints allowed: 0
+info: Solved 3-star loginJimChallenge (Login Jim)
+info: Cheat score for tutorial loginJimChallenge solved in 0min (expected ~3min) with hints allowed: 0.9988055555555555
+Error: Unexpected path: /rest/user/login
+    at /juice-shop/build/routes/angular.js:18:18
+    at /juice-shop/build/lib/utils.js:275:26
+    at Layer.handle [as handle_request] (/juice-shop/node_modules/express/lib/router/layer.js:95:5)
+    at trim_prefix (/juice-shop/node_modules/express/lib/router/index.js:328:13)
+    at /juice-shop/node_modules/express/lib/router/index.js:286:9
+    at router.process_params (/juice-shop/node_modules/express/lib/router/index.js:346:12)
+    at next (/juice-shop/node_modules/express/lib/router/index.js:280:10)
+    at /juice-shop/build/routes/verify.js:235:5
+    at Layer.handle [as handle_request] (/juice-shop/node_modules/express/lib/router/layer.js:95:5)
+    at trim_prefix (/juice-shop/node_modules/express/lib/router/index.js:328:13)
+    at /juice-shop/node_modules/express/lib/router/index.js:286:9
+    at router.process_params (/juice-shop/node_modules/express/lib/router/index.js:346:12)
+    at next (/juice-shop/node_modules/express/lib/router/index.js:280:10)
+    at /juice-shop/build/lib/insecurity.js:218:5
+    at Layer.handle [as handle_request] (/juice-shop/node_modules/express/lib/router/layer.js:95:5)
+    at trim_prefix (/juice-shop/node_modules/express/lib/router/index.js:328:13)
+info: Solved 3-star loginBenderChallenge (Login Bender)
+info: Cheat score for tutorial loginBenderChallenge solved in 0min (expected ~3min) with hints allowed: 0.9979
+Error: SQLITE_ERROR: near "'%'": syntax error
+Error: SQLITE_ERROR: near "'%'": syntax error
+Error: Unexpected path: /rest/vrf39e478c4a26b7c68
+    at /juice-shop/build/routes/angular.js:18:18
+    at /juice-shop/build/lib/utils.js:275:26
+    at Layer.handle [as handle_request] (/juice-shop/node_modules/express/lib/router/layer.js:95:5)
+    at trim_prefix (/juice-shop/node_modules/express/lib/router/index.js:328:13)
+    at /juice-shop/node_modules/express/lib/router/index.js:286:9
+    at router.process_params (/juice-shop/node_modules/express/lib/router/index.js:346:12)
+    at next (/juice-shop/node_modules/express/lib/router/index.js:280:10)
+    at /juice-shop/build/routes/verify.js:235:5
+    at Layer.handle [as handle_request] (/juice-shop/node_modules/express/lib/router/layer.js:95:5)
+    at trim_prefix (/juice-shop/node_modules/express/lib/router/index.js:328:13)
+    at /juice-shop/node_modules/express/lib/router/index.js:286:9
+    at router.process_params (/juice-shop/node_modules/express/lib/router/index.js:346:12)
+    at next (/juice-shop/node_modules/express/lib/router/index.js:280:10)
+    at /juice-shop/build/lib/insecurity.js:218:5
+    at Layer.handle [as handle_request] (/juice-shop/node_modules/express/lib/router/layer.js:95:5)
+    at trim_prefix (/juice-shop/node_modules/express/lib/router/index.js:328:13)
+UnauthorizedError: No Authorization header was found
+UnauthorizedError: No Authorization header was found
+Error: Unexpected path: /rest/user/vrf9235064e616bcd2b
+    at /juice-shop/build/routes/angular.js:18:18
+    at /juice-shop/build/lib/utils.js:275:26
+    at Layer.handle [as handle_request] (/juice-shop/node_modules/express/lib/router/layer.js:95:5)
+    at trim_prefix (/juice-shop/node_modules/express/lib/router/index.js:328:13)
+    at /juice-shop/node_modules/express/lib/router/index.js:286:9
+    at router.process_params (/juice-shop/node_modules/express/lib/router/index.js:346:12)
+    at next (/juice-shop/node_modules/express/lib/router/index.js:280:10)
+    at /juice-shop/build/routes/verify.js:235:5
+    at Layer.handle [as handle_request] (/juice-shop/node_modules/express/lib/router/layer.js:95:5)
+    at trim_prefix (/juice-shop/node_modules/express/lib/router/index.js:328:13)
+    at /juice-shop/node_modules/express/lib/router/index.js:286:9
+    at router.process_params (/juice-shop/node_modules/express/lib/router/index.js:346:12)
+    at next (/juice-shop/node_modules/express/lib/router/index.js:280:10)
+    at /juice-shop/build/lib/insecurity.js:218:5
+    at Layer.handle [as handle_request] (/juice-shop/node_modules/express/lib/router/layer.js:95:5)
+    at trim_prefix (/juice-shop/node_modules/express/lib/router/index.js:328:13)
+Error: ENOENT: no such file or directory, stat '/juice-shop/encryptionkeys/vrf60febb64b0ec92fd'
+Error: Blocked illegal activity by ::ffff:172.17.0.1
+    at /juice-shop/build/routes/userProfile.js:69:18
+info: Solved 4-star accessLogDisclosureChallenge (Access Log)
+info: Cheat score for accessLogDisclosureChallenge solved in 6min (expected ~8min) with hints allowed: 0.30638333333333334
+Error: ENOENT: no such file or directory, stat '/juice-shop/logs/vrf9f0ad8273693da38'
