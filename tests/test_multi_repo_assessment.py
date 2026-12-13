@@ -1090,6 +1090,45 @@ def test_the_verified_aspects_weigh_the_run_until_the_verification_plan():
     assert other._verify_jobs() == 0
 
 
+def test_component_events_keep_names_and_counts_independent_of_display_text(monkeypatch):
+    from appsec_analyzer.assessment.events import ComponentProgress
+
+    console = controller._AssessmentConsole(False, [].append, clock=_Clock())
+    console.plan_components(1)
+    console.step("Running deterministic source scanners")
+    name = "API · 2 findings (3/4)"
+    monkeypatch.setattr(ComponentProgress, "text", lambda self: "Translated status")
+    console.step(ComponentProgress("start", name, (1, 1)))
+    console.step(ComponentProgress("job", name, (3, 5)))
+    assert console.units[name]["done"] == 3
+    assert console.survey_jobs[name] == 5
+    console.step(ComponentProgress("review", name))
+    assert console.units[name]["stage"] == "review"
+    console.step(ComponentProgress("done", name, (1, 1), findings=1, reused=True))
+    assert console.surveyed == [name] and not console.units
+    assert console.method_reused["Survey"] == 1
+
+
+def test_structured_progress_keeps_text_callbacks_and_pause_boundaries():
+    from runtime.assessment_state import AssessmentPaused
+
+    from appsec_analyzer.assessment.events import AbuseCoverage, ComponentProgress, Progress, send_event
+
+    messages = []
+    event = ComponentProgress("done", "Store", (1, 2), 1, True)
+    send_event(messages.append, event)
+    assert messages == ["Analyzed component: Store · 1 finding (1/2) · reused"]
+    receive = Progress(messages.append)
+    paused = controller._pausing_progress(receive, "controls", list(controller._AssessmentConsole.WEIGHTS), None)
+    with pytest.raises(AssessmentPaused):
+        send_event(paused, event)
+    assert len(messages) == 1
+    coverage = AbuseCoverage(2, 1, 3)
+    send_event(receive, coverage)
+    assert messages[-1] is coverage
+    assert coverage.summary() == ("Abuse checks", "6 planned · 2 checked · 1 partial checks · 3 unchecked")
+
+
 def test_the_survey_weighs_each_component_by_its_jobs():
     """Components differ up to tenfold in jobs and the small ones finish first; counted alike, LEFT stood still.
 

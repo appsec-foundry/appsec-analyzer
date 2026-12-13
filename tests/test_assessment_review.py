@@ -311,9 +311,9 @@ def test_abuse_coverage_distinguishes_checked_partial_and_missing_results(tmp_pa
         {"id": "AC-B-003", "verification_complete": False, "steps": [{"unverified": True}]},
     ]
     (tmp_path / "threat-model.yaml").write_text(yaml.safe_dump({"abuse_case_analysis": {"cases": cases}}))
-    assert review._abuse_coverage(tmp_path, [f"AC-B-{n:03d}" for n in range(1, 5)]) == (
-        "abuse-case verification: 1 checked, 1 partial, 2 unchecked"
-    )
+    coverage = review._abuse_coverage(tmp_path, [f"AC-B-{n:03d}" for n in range(1, 5)])
+    assert (coverage.checked, coverage.partial, coverage.unchecked) == (1, 1, 2)
+    assert coverage.detail() == ("abuse-case verification: 1 checked, 1 partial, 2 unchecked")
 
 
 def _grouped_matches(tmp_path):

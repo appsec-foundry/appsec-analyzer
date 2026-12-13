@@ -114,6 +114,8 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_module_boundaries.py::test_feature_imports_do_not_require_or_import_the_public_cli
+      - tests/test_module_boundaries.py::test_local_scan_rejects_unknown_settings
       - tests/test_public_scan_cli.py::test_scan_without_provider_or_claude_reports_only_scanner_coverage
       - tests/test_public_scan_cli.py::test_scan_output_writes_complete_json_and_prints_summary
       - tests/test_public_scan_cli.py::test_entry_skill_scanner_example_runs_without_a_model_host
@@ -457,6 +459,7 @@ requirements:
 
   REQ-004:
     applies_to:
+      - appsec_analyzer/scanners/snapshot.py
       - appsec_analyzer/depth_prompt.py
       - scripts/orchestrator/build_stride_dispatch_manifest.py
       - scripts/runtime/aggregate_run_issues.py
@@ -497,6 +500,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_multi_repo_controller.py::test_deferred_reviews_retry_in_queue_order_and_update_only_their_own_batches
       - tests/test_multi_repo_analysis.py::test_unowned_coverage_uses_the_existing_assignment_exclusions
       - tests/test_multi_repo_analysis.py::test_thorough_depth_gives_every_signal_free_program_file_a_coverage_target
       - tests/test_multi_repo_controller.py::test_thorough_surveys_files_without_a_lead_after_verification_and_reviews_what_it_found
@@ -533,6 +537,7 @@ requirements:
 
   REQ-040:
     applies_to:
+      - appsec_analyzer/assessment/events.py
       - scripts/model/emit_verdict_to_model.py
       - data/source-auth-checks.yaml
       - data/config-iac-checks.yaml
@@ -1202,6 +1207,7 @@ requirements:
 
   REQ-011:
     applies_to:
+      - appsec_analyzer/assessment/events.py
       - scripts/orchestrator/assessment_review.py
       - appsec_analyzer/assessment/scope.py
       - scripts/orchestrator/orchestration_controller.py
@@ -1229,6 +1235,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_assessment_review.py::test_abuse_coverage_distinguishes_checked_partial_and_missing_results
       - tests/test_multi_repo_assessment.py::test_closing_summary_aligns_values_keeps_extensions_and_names_review_gaps
       - tests/test_assessment_scope.py::test_resolved_organization_settings_reach_startup_and_downstream_case_consumers
       - tests/test_depth_settings.py::test_the_option_checks_business_cases_at_quick_depth_within_a_set_limit
@@ -1750,6 +1757,8 @@ requirements:
 
   REQ-016:
     applies_to:
+      - appsec_analyzer/scanners/snapshot.py
+      - appsec_analyzer/assessment/events.py
       - scripts/orchestrator/assessment_checkpoint.py
       - scripts/orchestrator/assessment_stage2.py
       - schemas/multi-repo-state.schema.json
@@ -1798,6 +1807,8 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_multi_repo_assessment.py::test_structured_progress_keeps_text_callbacks_and_pause_boundaries
+      - tests/test_multi_repo_assessment.py::test_component_events_keep_names_and_counts_independent_of_display_text
       - tests/test_public_assessment_operations.py::test_resume_without_a_depth_keeps_the_depth_of_the_saved_run
       - tests/test_public_assessment_operations.py::test_assess_forwards_the_pause_phase_by_name_outside_the_run_settings
       - tests/test_public_assessment_operations.py::test_assess_refuses_an_unknown_pause_phase_before_the_run

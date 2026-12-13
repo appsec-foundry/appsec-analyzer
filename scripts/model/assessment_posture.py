@@ -40,8 +40,9 @@ from validators.validate_intermediate import (
     validate_config_scan_findings,
 )
 
+from appsec_analyzer.scanners.snapshot import config_scan
 from model import emit_known_bad_libs, emit_sca_practice, resolve_actors
-from model.assessment_scanner_findings import config_scan, renumber_hypotheses
+from model.assessment_scanner_findings import renumber_hypotheses
 from model.emit_dep_update_activity import _walk_manifests
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
