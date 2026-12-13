@@ -72,9 +72,13 @@ analyze-verify:  ## Manual live assessment: make analyze-verify REPO=<path> BUDG
 # Test groups and full-suite gates (no LLM)
 # ─────────────────────────────────────────────────────────────────────────────
 
+# Keep small selections serial. The large offline targets use the CI worker count
+# when pytest-xdist is available. Set LOCAL_PARALLEL= for a serial run.
+LOCAL_PARALLEL ?= $(shell $(PYTHON) -c 'import xdist' 2>/dev/null && echo '-n 4')
+
 .PHONY: test-analyzer
 test-analyzer:  ## Current standalone CLI, audit, provider, state, and completion contracts (offline)
-	@PYTHONPATH="$(CURDIR):$(CURDIR)/scripts" $(PYTHON) -m pytest -q \
+	@PYTHONPATH="$(CURDIR):$(CURDIR)/scripts" $(PYTHON) -m pytest -q $(LOCAL_PARALLEL) \
 		tests/test_public_scan_cli.py \
 		tests/test_public_export_cli.py \
 		tests/test_public_review_cli.py \
@@ -112,7 +116,7 @@ check-specs:  ## Validate requirements and changes: make check-specs BASE=<base-
 check-analyzer: check-specs  ## Standalone offline gate: make check-analyzer BASE=<base-commit>
 	@ruff check appsec_analyzer scripts tests setup.py
 	@$(MAKE) --no-print-directory test-analyzer
-	@PYTHONPATH="$(CURDIR):$(CURDIR)/scripts" $(PYTHON) -m pytest -q \
+	@PYTHONPATH="$(CURDIR):$(CURDIR)/scripts" $(PYTHON) -m pytest -q $(LOCAL_PARALLEL) \
 		tests/test_check_specs.py \
 		tests/test_requirements_report.py \
 		tests/test_context_routing.py \
@@ -156,8 +160,8 @@ test-incremental:  ## Fast focused subset: incremental-scan reconciliation + 2-r
 	@$(PYTHON) scripts/run_tests.py incremental -q
 
 .PHONY: test-controller
-test-controller:  ## One offline controller run over a small web-application fixture: route inventory, client-to-API flows, architecture gate, abuse matching, publication (no LLM, ~15 min for the whole file; each test is a full run of 45-100 s, so select single tests with pytest -k)
-	@$(PYTHON) -m pytest tests/test_controller_fixture.py -q --tb=short
+test-controller:  ## Run all offline web application controller tests (no LLM)
+	@PYTHONPATH="$(CURDIR):$(CURDIR)/scripts" $(PYTHON) -m pytest tests/test_controller_fixture.py -q --tb=short $(LOCAL_PARALLEL)
 
 .PHONY: e2e-controller
 e2e-controller:  ## Offline end-to-end runs through appsec-analyzer assess and a fake Claude CLI (no LLM)

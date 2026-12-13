@@ -48,7 +48,7 @@ jobs:
       - name: Build image
         run: docker build --tag appsec-analyzer:ci .
       - name: Install test dependencies
-        run: python -m pip install -e . pytest==9.0.2
+        run: python -m pip install -e '.[dev]'
       - name: Smoke-test image
         env:
           APPSEC_CONTAINER_IMAGE: appsec-analyzer:ci

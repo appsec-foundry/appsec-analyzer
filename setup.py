@@ -162,7 +162,19 @@ setup(
         "mdit-py-plugins>=0.4,<1",
         "Pygments>=2.15,<3",
     ],
-    extras_require={"requirements": ["requests>=2.32,<3", "beautifulsoup4>=4.12,<5"]},
+    extras_require={
+        "requirements": ["requests>=2.32,<3", "beautifulsoup4>=4.12,<5"],
+        "dev": [
+            "pytest==9.2.0",
+            "pytest-cov==7.1.0",
+            "coverage[toml]==7.13.5",
+            "pytest-xdist==3.8.0",
+            "ruff==0.11.13",
+            "build==1.3.0",
+            "setuptools==84.2.1",
+            "wheel==0.46.3",
+        ],
+    },
     entry_points={"console_scripts": ["appsec-analyzer=appsec_analyzer.cli:main"]},
     cmdclass={"build_py": BuildAnalyzer, "sdist": StampedSdist},
 )

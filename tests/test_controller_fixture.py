@@ -332,9 +332,9 @@ def _seed(roots):
         target.write_text(text)
 
 
-def test_web_application_run_publishes_a_valid_model(tmp_path, monkeypatch):
+def test_test_cases_stay_out_of_the_model_and_report_by_default(tmp_path, monkeypatch):
     monkeypatch.setenv("APPSEC_SINGLE_REPO_CONTROLLER", "1")
-    outcome, _, out = _assess(tmp_path, monkeypatch, ("shop",), ("--no-pdf",), seed=_seed, host=WebApplicationHost())
+    outcome, host, out = _assess(tmp_path, monkeypatch, ("shop",), ("--no-pdf",), seed=_seed, host=WebApplicationHost())
     assert outcome["status"] == "complete"
     model = yaml.safe_load((out / "appsec-assessment.yaml").read_text())
     assert validate_threat_model_output(model)[0]
@@ -351,6 +351,12 @@ def test_web_application_run_publishes_a_valid_model(tmp_path, monkeypatch):
     head = subprocess.run(["git", "-C", str(tmp_path / "shop"), "rev-parse", "HEAD"], capture_output=True, text=True)
     assert model["meta"]["git"]["commit_sha"] == head.stdout.strip(), "the published model names its source revision"
     assert model.get("abuse_case_analysis", {}).get("status") != "not_run"
+
+    # The same default publication must omit all optional verification results.
+    assert "test_case_investigator" not in host.roles
+    assert "test_case_results" not in model and "test_case_findings" not in model
+    assert not any("test_case_ids" in threat for threat in model["threats"])
+    assert "Appendix: Verification Items" not in (out / "appsec-assessment.md").read_text()
 
 
 class InterruptedHost(FullHost):
@@ -442,17 +448,6 @@ def test_a_profile_disabled_test_case_reports_disabled_and_keeps_its_findings(tm
     # A disabled test case keeps its scanner findings visible and linked.
     linked = [t["id"] for t in model["threats"] if "TC-CI-01" in t.get("test_case_ids", [])]
     assert rows["TC-CI-01"]["finding_ids"] == linked
-
-
-def test_test_cases_stay_out_of_the_model_and_report_by_default(tmp_path, monkeypatch):
-    monkeypatch.setenv("APPSEC_SINGLE_REPO_CONTROLLER", "1")
-    outcome, host, out = _assess(tmp_path, monkeypatch, ("shop",), ("--no-pdf",), seed=_seed, host=WebApplicationHost())
-    assert outcome["status"] == "complete"
-    assert "test_case_investigator" not in host.roles
-    model = yaml.safe_load((out / "appsec-assessment.yaml").read_text())
-    assert "test_case_results" not in model and "test_case_findings" not in model
-    assert not any("test_case_ids" in threat for threat in model["threats"])
-    assert "Appendix: Verification Items" not in (out / "appsec-assessment.md").read_text()
 
 
 _PILOT = ("--no-pdf", "--test-case-aspects", "AuthZ")

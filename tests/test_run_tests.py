@@ -157,6 +157,32 @@ def test_shell_wrapper_routes_groups_coverage_and_legacy_patterns(fake_pytest_en
         assert actual == [*runner.select_tests(args[-1]), "-q"]
 
 
+@pytest.mark.parametrize("installed,serial", [(False, False), (True, False), (True, True)])
+def test_large_local_targets_use_optional_workers(tmp_path, installed, serial):
+    if installed:
+        (tmp_path / "xdist.py").touch()
+    result = subprocess.run(
+        [
+            "make",
+            "--dry-run",
+            "check-analyzer",
+            "test-controller",
+            "BASE=HEAD",
+            f"PYTHON={sys.executable} -S",
+            *(["LOCAL_PARALLEL="] if serial else []),
+        ],
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
+        cwd=runner.ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    commands = [line for line in result.stdout.splitlines() if "-m pytest" in line]
+    assert len(commands) == 3
+    for line in commands:
+        assert ("-n 4" in line) == (installed and not serial)
+
+
 def test_make_targets_use_the_shared_runner():
     result = subprocess.run(
         ["make", "--dry-run", "test-quick", "test-group", "GROUP=report", "test-full", "test-incremental"],
@@ -684,6 +710,19 @@ def test_group_validator_cli_stops_on_inventory_drift(monkeypatch, capsys):
 @pytest.mark.parametrize(
     "source, required",
     [
+        ("ARCHITECTURE.md", {"tests/test_module_boundaries.py", "tests/test_requirements_verification.py"}),
+        ("Makefile", {"tests/test_run_tests.py", "tests/test_check_specs.py", "tests/test_full_run_e2e_driver.py"}),
+        ("appsec_analyzer/cli.py", {"tests/test_public_scan_cli.py", "tests/test_public_assessment_operations.py"}),
+        ("appsec_analyzer/assessment/console.py", {"tests/test_console_log.py", "tests/test_console_cost_display.py"}),
+        (
+            "appsec_analyzer/assessment/events.py",
+            {"tests/test_assessment_review.py", "tests/test_multi_repo_assessment.py"},
+        ),
+        ("appsec_analyzer/scanners/service.py", {"tests/test_public_scan_cli.py", "tests/test_module_boundaries.py"}),
+        (
+            "appsec_analyzer/scanners/snapshot.py",
+            {"tests/test_scanner_cache.py", "tests/test_assessment_scanner_findings.py"},
+        ),
         (
             "scripts/analyzers/config_iac_scanner.py",
             {"tests/test_config_iac_scanner.py", "tests/test_agent_config_checks.py", "tests/test_security_score.py"},
