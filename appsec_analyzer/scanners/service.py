@@ -6,12 +6,16 @@ import hashlib
 import json
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import yaml
 from jsonschema import Draft202012Validator
 
 from appsec_analyzer import INTERFACE_VERSION, resource_root
 from appsec_analyzer.scanners.snapshot import SIDECARS, snapshot_outputs
+
+if TYPE_CHECKING:
+    from runtime.multi_repo_scope import AssessmentScope, RepositoryView
 
 
 def scan_local(repositories: list[str], *, output: str | None, depth: str, trust_mode: str) -> dict:
@@ -42,68 +46,71 @@ def scan_local(repositories: list[str], *, output: str | None, depth: str, trust
             (resource_root() / "schemas/source-auth-findings.schema.yaml").read_text(encoding="utf-8")
         )
         validator = Draft202012Validator(sidecar_schema)
-        results = []
-        for view in sorted(scope.repositories, key=lambda row: row.repository_id):
-            documents, config, _ = snapshot_outputs(scope, view.repository_id, depth, architecture=None)
-            records = []
-            for name, document in zip(SIDECARS, documents, strict=True):
-                if list(validator.iter_errors(document)) or "parse_error" in document:
-                    scanner = name.removeprefix(".").removesuffix("-findings.json")
-                    raise ValueError(f"the {scanner} scanner produced an invalid sidecar; no scan result was written")
-                for finding in document["findings"]:
-                    path = finding["file"]
-                    if path not in view.files or type(finding.get("line")) is not int or finding["line"] < 1:
-                        raise ValueError("a scanner finding cites source outside the admitted snapshot")
-                    records.append(
-                        {
-                            "scanner": name.removeprefix(".").removesuffix("-findings.json"),
-                            "source_sha256": hashlib.sha256(view.files[path]).hexdigest(),
-                            "finding": finding,
-                        }
-                    )
-            if config is not None:
-                for finding in config["findings"]:
-                    paths = (
-                        finding.get("searched_files")
-                        if finding.get("evidence_kind") == "absence"
-                        else [finding["file"]]
-                    )
-                    if not isinstance(paths, list) or any(p not in view.files for p in paths):
-                        raise ValueError("a config finding cites source outside the admitted snapshot")
-                    records.append({"scanner": "config-iac", "finding": finding})
-            results.append(
+        results = [
+            _scan_repository(scope, view, depth, validator)
+            for view in sorted(scope.repositories, key=lambda row: row.repository_id)
+        ]
+        scope.verify_unchanged()
+        return _build_result(inventory["scope_sha256"], depth, results)
+
+
+def _scan_repository(scope: AssessmentScope, view: RepositoryView, depth: str, validator: Draft202012Validator) -> dict:
+    """Validate scanner records against the files of their own repository."""
+    documents, config, _ = snapshot_outputs(scope, view.repository_id, depth, architecture=None)
+    records = []
+    for name, document in zip(SIDECARS, documents, strict=True):
+        if list(validator.iter_errors(document)) or "parse_error" in document:
+            scanner = name.removeprefix(".").removesuffix("-findings.json")
+            raise ValueError(f"the {scanner} scanner produced an invalid sidecar; no scan result was written")
+        for finding in document["findings"]:
+            path = finding["file"]
+            if path not in view.files or type(finding.get("line")) is not int or finding["line"] < 1:
+                raise ValueError("a scanner finding cites source outside the admitted snapshot")
+            records.append(
                 {
-                    "repository_id": view.repository_id,
-                    "label": view.root.name,
-                    "head": view.head,
-                    **({"without_git": True} if view.without_git else {}),
-                    "state_sha256": view.state_sha256,
-                    "captured_files": len(view.files),
-                    "excluded_files": list(view.exclusions),
-                    "config_iac_applicable": config is not None,
-                    **(
-                        {"unparsed_config_files": config["unparsed_iac"]} if config and "unparsed_iac" in config else {}
-                    ),
-                    "findings": records,
+                    "scanner": name.removeprefix(".").removesuffix("-findings.json"),
+                    "source_sha256": hashlib.sha256(view.files[path]).hexdigest(),
+                    "finding": finding,
                 }
             )
-        scope.verify_unchanged()
-        result = {
-            "interface_version": INTERFACE_VERSION,
-            "kind": "deterministic-scan",
-            "scan_status": "completed",
-            "assessment_status": "not_run",
-            "scope_sha256": inventory["scope_sha256"],
-            "depth": depth,
-            "coverage": {
-                "scanners": ["source-auth", "authz-confirm", "mass-assignment", "config-iac"],
-                "semantic_analysis": False,
-                "component_assignment": False,
-                "evidence_verification": False,
-            },
-            "repositories": results,
-        }
-        schema = json.loads((resource_root() / "schemas/deterministic-scan-result.schema.json").read_text())
-        if list(Draft202012Validator(schema).iter_errors(result)):
-            raise ValueError("deterministic scan result failed its public schema")
-        return result
+    if config is not None:
+        for finding in config["findings"]:
+            paths = finding.get("searched_files") if finding.get("evidence_kind") == "absence" else [finding["file"]]
+            if not isinstance(paths, list) or any(p not in view.files for p in paths):
+                raise ValueError("a config finding cites source outside the admitted snapshot")
+            records.append({"scanner": "config-iac", "finding": finding})
+    return {
+        "repository_id": view.repository_id,
+        "label": view.root.name,
+        "head": view.head,
+        **({"without_git": True} if view.without_git else {}),
+        "state_sha256": view.state_sha256,
+        "captured_files": len(view.files),
+        "excluded_files": list(view.exclusions),
+        "config_iac_applicable": config is not None,
+        **({"unparsed_config_files": config["unparsed_iac"]} if config and "unparsed_iac" in config else {}),
+        "findings": records,
+    }
+
+
+def _build_result(scope_sha256: str, depth: str, repositories: list[dict]) -> dict:
+    """Assemble and validate the public scan document."""
+    result = {
+        "interface_version": INTERFACE_VERSION,
+        "kind": "deterministic-scan",
+        "scan_status": "completed",
+        "assessment_status": "not_run",
+        "scope_sha256": scope_sha256,
+        "depth": depth,
+        "coverage": {
+            "scanners": ["source-auth", "authz-confirm", "mass-assignment", "config-iac"],
+            "semantic_analysis": False,
+            "component_assignment": False,
+            "evidence_verification": False,
+        },
+        "repositories": repositories,
+    }
+    schema = json.loads((resource_root() / "schemas/deterministic-scan-result.schema.json").read_text())
+    if list(Draft202012Validator(schema).iter_errors(result)):
+        raise ValueError("deterministic scan result failed its public schema")
+    return result
