@@ -4027,6 +4027,27 @@ def _assessment_role_models(cfg: dict[str, Any]) -> dict[str, str]:
     return models
 
 
+def _assessment_role_effort(cfg: dict[str, Any], role: str) -> str:
+    """The reasoning effort a role's calls send, as the run header names it: ``medium effort``.
+
+    Mirrors the host factories: the Claude CLI falls back to ``ASSESSMENT_EFFORT``;
+    API and other CLI hosts send the profile value, Bedrock sends none.
+    """
+    profile = cfg.get("operator_profile") or {}
+    host = cfg.get("host_profile") or {}
+    adapter = profile.get("adapter") or host.get("kind") or "claude-cli"
+    settings = profile.get("models", {}).get(role, {})
+    if adapter == "bedrock":
+        effort = None
+    elif adapter == "claude-cli":
+        effort = settings.get("reasoning_effort", ASSESSMENT_EFFORT)
+    elif profile:
+        effort = settings.get("reasoning_effort")
+    else:
+        effort = host.get("reasoning_effort")
+    return f"{effort} effort" if effort else "provider default effort"
+
+
 # The console phase, or threat analysis method, each role works in; its start line names the models of its roles.
 _PHASE_ROLES = {
     "Reconnaissance": ("recon_scanner",),
@@ -4067,16 +4088,18 @@ def _assessment_model_lines(cfg: dict[str, Any], *, compact: bool = False) -> tu
     result, is warned about. `compact` counts the roles of each model; verbose
     output names every role.
     """
-    by_model: dict[str, list[str]] = {}
+    by_model: dict[tuple[str, str], list[str]] = {}
     for role, selected in _assessment_role_models(cfg).items():
-        by_model.setdefault(selected, []).append(role)
+        by_model.setdefault((selected, _assessment_role_effort(cfg, role)), []).append(role)
 
-    def roles_of(roles: list[str]) -> str:
+    def roles_of(effort: str, roles: list[str]) -> str:
         if compact:
-            return f"{len(roles)} role" + ("" if len(roles) == 1 else "s")
-        return ", ".join(roles)
+            return f"{effort}, {len(roles)} role" + ("" if len(roles) == 1 else "s")
+        return f"{effort}: " + ", ".join(roles)
 
-    lineup = "Models: " + "; ".join(f"{model} ({roles_of(roles)})" for model, roles in sorted(by_model.items()))
+    lineup = "Models: " + "; ".join(
+        f"{model} ({roles_of(effort, roles)})" for (model, effort), roles in sorted(by_model.items())
+    )
     warning = None
     if cfg.get("stride_model") == resolve_config.SONNET46:
         warning = (

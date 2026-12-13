@@ -4411,8 +4411,27 @@ def test_a_compact_lineup_counts_the_roles_of_each_model_and_a_verbose_one_names
     compact, _ = controller._assessment_model_lines(cfg, compact=True)
     assert "stride_analyzer" in full and "threat_merger" in full and "recon_scanner" in full
     assert "stride_analyzer" not in compact and "threat_merger" not in compact and "recon_scanner" not in compact
-    assert "big (1 role)" in compact and "haiku (1 role)" in compact
-    assert "small (3 roles)" in compact
+    assert "big (medium effort, 1 role)" in compact and "haiku (medium effort, 1 role)" in compact
+    assert "small (medium effort, 3 roles)" in compact
+    assert "small (medium effort: " in full
+
+
+def test_the_lineup_names_the_effort_each_host_sends():
+    profile = {
+        "adapter": "claude-cli",
+        "models": {
+            "stride_analyzer": {"model": "big", "reasoning_effort": "high"},
+            "threat_merger": {"model": "big"},
+        },
+    }
+    cfg = {"stride_model": "big", "merger_model": "big", "operator_profile": profile}
+    compact, _ = controller._assessment_model_lines(cfg, compact=True)
+    assert "big (high effort, 1 role)" in compact and "big (medium effort, 1 role)" in compact
+    profile["adapter"] = "bedrock"
+    compact, _ = controller._assessment_model_lines(cfg, compact=True)
+    assert "big (provider default effort, 2 roles)" in compact
+    api = {"stride_model": "gpt", "host_profile": {"kind": "openai", "reasoning_effort": "low"}}
+    assert "gpt (low effort, 1 role)" in controller._assessment_model_lines(api, compact=True)[0]
 
 
 def test_pipeline_names_the_phases_and_optional_steps_this_run_executes():
