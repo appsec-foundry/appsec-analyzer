@@ -2069,6 +2069,7 @@ requirements:
       - EX-1
       - EX-2
     documents:
+      - specs/changes/codex-cli-defaults/proposal.md
       - docs/providers.md
       - docs/organization-distributions.md
       - docs/profiles.md
@@ -2085,6 +2086,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_profiles.py::test_codex_cli_standard_reasoning_overrides
       - tests/test_resolve_config.py::test_recon_defaults_to_sonnet_at_every_depth_and_reasoning_tier
       - tests/test_resolve_config.py::test_an_explicit_recon_environment_model_overrides_sonnet
       - tests/test_profiles.py::test_claude_recon_default_agrees_in_inspection_runtime_and_snapshot
@@ -2316,6 +2318,7 @@ requirements:
       - appsec_analyzer/codex_cli.py
       - appsec_analyzer/copilot_cli.py
       - appsec_analyzer/codex_schema.py
+      - data/model-profiles/codex-cli.yaml
       - data/scan-profiles/codex-cli.yaml
       - data/model-profiles/copilot-cli.yaml
       - data/scan-profiles/copilot-cli.yaml
@@ -2343,6 +2346,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     decisions: []
     documents:
+      - specs/changes/codex-cli-defaults/proposal.md
       - specs/changes/shared-provider-outage-pause/proposal.md
       - specs/changes/console-cost-display/proposal.md
       - docs/providers.md
@@ -2356,6 +2360,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_profiles.py::test_codex_cli_standard_reasoning_overrides
       - tests/test_single_repo_controller.py::test_nonpositive_duration_is_rejected_by_cli_and_controller
       - tests/test_rate_limit_pause.py::test_only_one_pending_call_checks_recovery_before_other_workers_restart
       - tests/test_rate_limit_pause.py::test_a_success_from_before_the_outage_cannot_release_waiting_workers

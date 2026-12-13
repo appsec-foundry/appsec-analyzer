@@ -454,7 +454,7 @@ def test_public_subscription_selection(tmp_path, monkeypatch, budget, expected, 
     def assess(args, **kwargs):
         observed.update(args=args, profile=kwargs["run_profile"])
         ns, _ = controller._assessment_argument_parser().parse_known_args(args)
-        assert controller._assessment_budget(ns, subscription=True).max_parallel == (parallel or 2)
+        assert controller._assessment_budget(ns, subscription=True).max_parallel == (parallel or 4)
         return 0
 
     monkeypatch.setattr(controller, "assess_main", assess)
@@ -468,7 +468,7 @@ def test_public_subscription_selection(tmp_path, monkeypatch, budget, expected, 
         assert "--hard-budget" not in observed["args"]
         assert observed["profile"]["settings"]["max_calls"] == 50
         assert observed["profile"]["settings"]["budget"] is None
-        assert observed["profile"]["settings"]["max_parallel"] == (parallel or 2)
+        assert observed["profile"]["settings"]["max_parallel"] == (parallel or 4)
 
 
 def test_subscription_profiles_reject_unenforceable_options(tmp_path, monkeypatch):
@@ -755,14 +755,14 @@ def test_custom_subscription_profile_parallel_defaults_and_overrides(tmp_path, m
         text += f"max_parallel: {configured}\n"
     (root / "review.yaml").write_text(text)
     resolved = profiles.resolve_scan("review")
-    assert resolved["settings"]["max_parallel"] == (configured or 2)
+    assert resolved["settings"]["max_parallel"] == (configured or 4)
     if configured is None:
         assert resolved["origins"]["settings"]["max_parallel"] == "analyzer default"
     assert profiles.resolve_scan("review", max_parallel=1)["settings"]["max_parallel"] == 1
     assert profiles.resolve_scan("review", max_parallel=3)["settings"]["max_parallel"] == 3
 
 
-@pytest.mark.parametrize("parallel, expected", [(None, 2), (1, 1), (16, 16)])
+@pytest.mark.parametrize("parallel, expected", [(None, 4), (1, 1), (16, 16)])
 def test_subscription_controller_parallel_default(parallel, expected):
     from orchestrator import orchestration_controller as controller
 
@@ -771,6 +771,8 @@ def test_subscription_controller_parallel_default(parallel, expected):
         args += ["--max-parallel", str(parallel)]
     ns, _ = controller._assessment_argument_parser().parse_known_args(args)
     assert controller._assessment_budget(ns, subscription=True).max_parallel == expected
+    ns.model_host = "copilot-cli"
+    assert controller._assessment_budget(ns, subscription=True).max_parallel == (parallel or 2)
 
 
 def test_cancellation_stops_active_host(tmp_path):

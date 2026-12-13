@@ -114,7 +114,7 @@ Use `standard` as a starting point, also for business logic analysis. `thorough`
 
 For `claude` and `codex`, the spending limit for `assess` is USD 12, 20, or 40 by default for `quick`, `standard`, or `thorough`. Change it with `--budget USD`; `--hard-budget` is an alias. The CLI prints the selected limit before it starts. The controller reserves the cost of completion work before optional model calls, and it records an unavailable cost as a conservative charge.
 
-Control analysis, trust-boundary review, the survey, verification, and abuse-case checks each run up to four jobs in parallel by default. The default is three when the number of components divides by three, and two on Codex and Copilot subscriptions. Set `max_parallel` in a scan profile or pass `--max-parallel N` (1 to 16). The CLI value wins and applies as given. The run header shows the value, and the time reserve uses it. Near the spending limit, calls reserve what their kind of job has cost in this run instead of the full per-call amount, so jobs keep running side by side. The limit itself stays fixed.
+Control analysis, trust-boundary review, the survey, verification, and abuse-case checks each run up to four jobs in parallel by default. Codex CLI keeps four even when the number of components divides by three. Other non-subscription profiles use three in that case. The built-in Copilot profile sets one. Set `max_parallel` in a scan profile or pass `--max-parallel N` (1 to 16). The CLI value wins and applies as given. The run header shows the value, and the time reserve uses it. Near the spending limit, calls reserve what their kind of job has cost in this run instead of the full per-call amount, so jobs keep running side by side. The limit itself stays fixed.
 
 For the OpenAI API, use `--profile codex` with `--assessment-depth`. The profile supplies the connection, model, reasoning, and output cap for that depth, so `--host` is not needed. Claude role overrides do not apply. Older `--host` and depth-profile calls still work; see [model selection](model-selection.md).
 
@@ -223,7 +223,7 @@ To use your ChatGPT plan allowance, install Codex CLI 0.163.0 or newer on Linux 
 appsec-analyzer assess --repo /path/to/project --profile codex-cli --max-calls 1000 --max-duration 14400
 ```
 
-This experimental profile runs at most two components at a time, rejects USD budgets, and reports monetary cost as unavailable. A plan limit stops the run and keeps accepted work. Wait for allowance, then resume with the same output. See [Codex CLI setup and recovery](profiles.md#use-your-chatgpt-plan-with-codex-cli) for model access, data use, local limits, and qualification status.
+This experimental profile defaults to four parallel jobs, rejects USD budgets, and reports monetary cost as unavailable. A plan limit stops the run and keeps accepted work. Wait for allowance, then resume with the same output. See [Codex CLI setup and recovery](profiles.md#use-your-chatgpt-plan-with-codex-cli) for model access, data use, local limits, and qualification status.
 
 ### Stop after a phase
 

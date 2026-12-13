@@ -13,7 +13,7 @@ appsec-analyzer assess --repo /path/to/project --profile codex
 
 `claude` and `codex` use standard depth and a USD 20 budget; the budget follows the depth unless you set one. `claude` uses the Claude CLI and its configured login or external credentials. `codex` uses the OpenAI Responses API and `OPENAI_API_KEY`; it does not use a Codex CLI login. The API adapter remains experimental and has not passed live assessment qualification.
 
-The built-in `codex` and `codex-cli` model profiles use Luna for `recon_scanner` with low reasoning effort at every depth. All other roles use Sol with low effort at quick depth, medium at standard, and high at thorough. The model aliases resolve through the installed [model catalog](../data/model-catalog.yaml). This split has offline routing coverage; assessment quality with Luna has not passed live qualification. Operator model defaults and role overrides still take precedence.
+The built-in `codex` and `codex-cli` model profiles use Luna for `recon_scanner` with low reasoning effort at every depth. All other roles use Sol with low effort at quick depth and high at thorough. Standard depth uses medium effort except for [selected Codex CLI tasks](model-selection.md#codex-cli-profile) that use low effort. The model aliases resolve through the installed [model catalog](../data/model-catalog.yaml). This split has offline routing coverage; assessment quality with Luna has not passed live qualification. Operator model defaults and role overrides still take precedence.
 
 The built-in `claude` profile uses Sonnet for `recon_scanner` at every depth. Explicit model selections keep their existing precedence. See [Claude models and cost](model-selection.md#claude-profile) for the cost qualification and per-run override.
 
@@ -44,7 +44,7 @@ Preflight checks the minimum version base, required isolation command options, a
      --max-calls 1000 --max-duration 14400
    ```
 
-Codex CLI defaults to 1,000 exchanges, four hours total, and at most two components at once. Exchanges include corrections, failures, and retries. You can set:
+Codex CLI defaults to 1,000 exchanges, four hours total, and at most four components at once. Exchanges include corrections, failures, and retries. You can set:
 
 - `--max-calls N`: 1–47,256 exchanges.
 - `--max-duration SECONDS`: 1–43,200 seconds.
@@ -79,7 +79,7 @@ max_parallel: 2
 outputs: [markdown, yaml]
 ```
 
-Custom model profiles can use `base: codex-cli` and the existing model/role/depth settings. The built-in model and reasoning defaults match `codex`; model names must be in Analyzer's installed catalog and available to your ChatGPT account. `max_output_tokens` is not supported by this adapter. The separate requirements audit and focused analyst do not gain Codex CLI support.
+Custom model profiles can use `base: codex-cli` and the existing model/role/depth settings. Model names must be in Analyzer's installed catalog and available to your ChatGPT account. `max_output_tokens` is not supported by this adapter. The separate requirements audit and focused analyst do not gain Codex CLI support.
 
 ## Use GitHub Copilot CLI
 
@@ -122,7 +122,7 @@ The filename supplies the name `release`. Names use lowercase letters, digits, a
 
 `budget` is always USD and is available for `claude` and `codex`; `codex-cli` uses `max_calls` instead. `outputs` selects exports; Markdown and structured YAML are always retained as the base result, and the HTML report is written unless the run passes `--no-html`. Supported formats are `markdown`, `yaml`, `html`, `pdf`, `sarif`, `threatdragon`, and `pentest-tasks`. HTML and PDF still need the export tools described in the [assessment guide](security-assessment.md). An unavailable optional export produces a warning.
 
-`max_parallel` limits how many jobs control analysis, trust-boundary review, the survey, verification, and abuse-case checks each run at once. It accepts integers from 1 to 16. Use 1 for serial processing. The default is 4, or 2 on Codex and Copilot subscriptions, and 3 for a run whose number of components divides by three. A value you set always applies as given. Higher values can run into provider rate limits. For pauses and recovery, see [rate limits and connection failures](security-assessment.md#rate-limits-and-connection-failures).
+`max_parallel` limits how many jobs control analysis, trust-boundary review, the survey, verification, and abuse-case checks each run at once. It accepts integers from 1 to 16. Use 1 for serial processing. Codex CLI defaults to 4. The built-in Copilot profile sets 1 and custom Copilot profiles default to 2. Other profiles default to 4, or 3 when the number of components divides by three. A value you set always applies as given. Higher values can run into provider rate limits. For pauses and recovery, see [rate limits and connection failures](security-assessment.md#rate-limits-and-connection-failures).
 
 Report attributes are text values, with up to 32 keys and 256 characters per value. They appear near the report title and under `meta.report_attributes` in the YAML result. They label the report; they do not change severity, authorize actions, or become analysis instructions. Keep credentials and confidential personal data out of them.
 
