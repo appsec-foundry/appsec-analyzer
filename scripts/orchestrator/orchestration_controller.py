@@ -1624,7 +1624,7 @@ def _assessment_flow_route_auth(scope, flows: dict, route_inventories: dict) -> 
     return result
 
 
-def _assessment_architecture(scope, jobs, *, progress, depth="standard", constrain_output=False):
+def _assessment_architecture(scope, jobs, *, progress, depth="standard", constrain_evidence=False):
     """Sequence fresh per-root discovery and the existing architecture handoff.
 
     This is an internal controller stage, not a separate assessment pipeline.
@@ -1765,7 +1765,9 @@ def _assessment_architecture(scope, jobs, *, progress, depth="standard", constra
                     "component_inventory_fingerprint": receipt["component_inventory_fingerprint"],
                 },
             ),
-            constrain_response=analysis.local_architecture_response_constraints(local) if constrain_output else None,
+            constrain_response=analysis.local_architecture_response_constraints(
+                local, constrain_evidence=constrain_evidence
+            ),
         )
         artifact = analysis.add_client_use(artifact, client_entries)
         external_ids = {row["id"]: _id("ext", rid, row["id"]) for row in artifact["external_entities"]}
@@ -5748,7 +5750,7 @@ def assess_repositories(
                     architecture = saved_render["architecture"]
                 else:
                     architecture = _assessment_architecture(
-                        scope, jobs, progress=say, depth=depth, constrain_output=ns.model_host == "codex-cli"
+                        scope, jobs, progress=say, depth=depth, constrain_evidence=ns.model_host == "codex-cli"
                     )
                     jobs.budget.components = len(architecture["components"]["components"])
                     if console:
