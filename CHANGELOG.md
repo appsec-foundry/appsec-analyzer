@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- [Codex CLI assessments](docs/model-selection.md#codex-cli-profile) now default to four parallel jobs and use less reasoning for selected tasks at standard depth. If you hit plan limits, try `--max-parallel 2`.
 - The HTML report no longer needs Pandoc; Analyzer converts it itself, and the container image no longer contains Pandoc. A report whose image is missing is no longer converted. See [reports and exports](README.md#reports-and-exports).
 - `assess --pdf` now stops before any model call when WeasyPrint is missing. Before, the run finished and spent its budget without the PDF.
 

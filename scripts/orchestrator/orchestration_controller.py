@@ -3609,11 +3609,14 @@ def _requested_depth(rest: list[str]) -> str:
 def _assessment_budget(ns, rest: list[str] = (), *, subscription=False, subscription_label="ChatGPT subscription"):
     from runtime.assessment_jobs import MAX_ASSESSMENT_CALLS, MAX_ASSESSMENT_SECONDS, AssessmentBudget
 
-    from appsec_analyzer.execution_limits import DEFAULT_MAX_PARALLEL, SUBSCRIPTION_MAX_PARALLEL
+    from appsec_analyzer.execution_limits import COPILOT_MAX_PARALLEL, DEFAULT_MAX_PARALLEL
 
     if subscription:
         if ns.hard_budget is not None or ns.soft_budget is not None:
             raise CallError("CLI subscription profiles do not accept a USD budget; use --max-calls and --max-duration")
+        default_parallel = (
+            COPILOT_MAX_PARALLEL if getattr(ns, "model_host", None) == "copilot-cli" else DEFAULT_MAX_PARALLEL
+        )
         return AssessmentBudget(
             None,
             None,
@@ -3621,7 +3624,7 @@ def _assessment_budget(ns, rest: list[str] = (), *, subscription=False, subscrip
             ns.max_duration if ns.max_duration is not None else ASSESSMENT_DEFAULT_SECONDS,
             spent_usd=None,
             subscription=True,
-            max_parallel=ns.max_parallel if ns.max_parallel is not None else SUBSCRIPTION_MAX_PARALLEL,
+            max_parallel=ns.max_parallel if ns.max_parallel is not None else default_parallel,
             subscription_label=subscription_label,
         )
     if ns.max_calls is not None:

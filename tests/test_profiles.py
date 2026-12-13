@@ -460,7 +460,50 @@ def test_builtins_have_complete_roles_without_output_caps(home, name, depth):
         for role, settings in resolved["models"].items():
             if role != "recon_scanner":
                 assert settings["model"] == "gpt-6.1-sol"
-                assert settings["reasoning_effort"] == {"quick": "low", "standard": "medium", "thorough": "high"}[depth]
+                effort = {"quick": "low", "standard": "medium", "thorough": "high"}[depth]
+                if (
+                    name == "codex-cli"
+                    and depth == "standard"
+                    and role
+                    in {
+                        "trust_boundary_analyst",
+                        "control_analyst",
+                        "evidence_verifier",
+                        "post_stride_synthesizer",
+                        "threat_merger",
+                        "ms_renderer",
+                        "secarch_renderer",
+                    }
+                ):
+                    effort = "low"
+                assert settings["reasoning_effort"] == effort
+    assert resolved["settings"]["max_parallel"] == 4
+
+
+def test_codex_cli_standard_reasoning_overrides(home):
+    from appsec_analyzer.model_roles import profile_role
+
+    models = profiles.resolve_scan("codex-cli")["models"]
+    assert models[profile_role("fix_proposer")]["reasoning_effort"] == "low"
+    assert models[profile_role("finding_combiner")]["reasoning_effort"] == "low"
+    assert models[profile_role("test_case_investigator")]["reasoning_effort"] == "medium"
+    write(
+        home,
+        "model",
+        "team-sol",
+        {"schema_version": 1, "base": "codex-cli", "roles": {"control_analyst": {"reasoning_effort": "high"}}},
+    )
+    write(home, "scan", "team-sol", {"schema_version": 1, "model_profile": "team-sol"})
+    team = profiles.resolve_scan("team-sol")
+    assert team["models"]["control_analyst"]["reasoning_effort"] == "high"
+    assert team["models"]["evidence_verifier"]["reasoning_effort"] == "low"
+    assert team["settings"]["max_parallel"] == 4
+
+
+def test_copilot_parallel_limits_are_independent(home):
+    assert profiles.resolve_scan("copilot-cli")["settings"]["max_parallel"] == 1
+    write(home, "scan", "team-copilot", {"schema_version": 1, "model_profile": "copilot-cli"})
+    assert profiles.resolve_scan("team-copilot")["settings"]["max_parallel"] == 2
 
 
 @pytest.mark.parametrize("depth", profiles.DEPTHS)
