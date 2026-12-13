@@ -528,7 +528,7 @@ These options apply to `assess`. Command-line options override the defaults from
 | `--repo PATH_OR_URL` | Repeat to assess up to 16 repositories as one system. Together they may hold at most 64 MiB of source. |
 | `--abuse-case-file PATH` | Check your own business rules from a YAML file. See [custom abuse cases](docs/security-assessment.md#custom-abuse-cases). |
 | `--abuse-cases` | Check technical and business [abuse cases](#abuse-cases) at any depth, including `quick`. Adds model calls. |
-| `--max-parallel N` | Components analyzed at once, 1 to 16. Default: 4, or 3 when the default applies and the components divide by three; 2 for Codex and Copilot subscriptions. |
+| `--max-parallel N` | Components analyzed at once, 1 to 16. Codex CLI defaults to 4. The built-in Copilot profile sets 1. See [parallelism by profile](docs/profiles.md) for other defaults. |
 | `--non-interactive` | For CI. Without it, an interactive terminal may ask for the depth when none is given, and for a higher budget before skipping work. |
 | `--verbose` | Show job and call identities and detailed correction messages. |
 | `--show-costs` | Show costs even with subscription billing; default cost display is API billing only. |
