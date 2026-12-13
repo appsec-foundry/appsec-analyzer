@@ -1754,11 +1754,48 @@ def test_architecture_endpoint_review_names_the_invalid_fields_when_host_constra
     assert "comment" in raised.value.errors[1]
     assert not raised.value.anchors
     assert raised.value.errors[::2] == [
-        "data_flows df-001.from is 'component-unknown-origin'",
-        "data_flows df-001.to is 'component-unknown-target'",
+        "data_flows df-001.from is 'component-unknown-origin' (matches no component ID, name or path)",
+        "data_flows df-001.to is 'component-unknown-target' (matches no component ID, name or path)",
     ]
     local = sorted(c["id"] for c in inventory["components"] if c["repository_ids"] == [rid])
     assert all(component_id in str(raised.value) for component_id in local)
+
+
+def test_unknown_architecture_ids_name_their_kind_and_logs_keep_only_the_kind(tmp_path):
+    """CI logs mask the wrong value; the kind must still show which mistake the model made."""
+    from runtime.assessment_diagnostics import safe_reason
+
+    (scope, rid, inventory, receipt, artifact), ranges, comment = _commented_authentication(tmp_path)
+    own = next(c for c in inventory["components"] if c["repository_ids"] == [rid])
+    inventory["components"].append(dict(own, id="component-0123456789abcdef", repository_ids=["other-repo"]))
+    flow = artifact["data_flows"][0]
+    flow["from"], flow["to"] = "component-0123456789abcdef", "component-fedcba9876543210"
+    ref = dict(component_id=own["paths"][0]["path"], relation="processed", evidence=[comment])
+    artifact["assets"] = [
+        dict(
+            id="asset-orders", name="Orders", classification="Confidential", description="Orders.", component_refs=[ref]
+        )
+    ]
+    with pytest.raises(Rejection) as raised:
+        stage.validate_local_architecture(scope, rid, inventory, receipt, artifact, ranges)
+    text = str(raised.value)
+    assert "is 'component-0123456789abcdef' (a component of another repository)" in text
+    assert "is 'component-fedcba9876543210' (a component ID in no inventory)" in text
+    assert f"(a source path of {own['id']}; use that ID)" in text
+    logged = safe_reason(text)
+    assert "df-001.from is [value] (a component of another repository)" in logged
+    assert f"component_id is [value] (a source path of {own['id']}; use that ID)" in logged
+
+
+def test_an_unknown_architecture_id_that_names_one_component_points_to_its_id():
+    local = [dict(id="component-aaaaaaaaaaaaaaaa", name="Spring Server", paths=[])]
+    entities = [dict(id="ext-browser")]
+    kind = stage._unknown_id_kind(local, local, entities)
+    assert kind("spring-server") == "the name of component-aaaaaaaaaaaaaaaa; use that ID"
+    assert kind("Spring Server") == "the name of component-aaaaaaaaaaaaaaaa; use that ID"
+    assert kind("ext-browser") == "an external entity ID, not a component ID"
+    twins = local + [dict(local[0], id="component-bbbbbbbbbbbbbbbb")]
+    assert stage._unknown_id_kind(twins, twins, entities)("spring-server") == "matches no component ID, name or path"
 
 
 def test_architecture_correction_reports_comment_and_missing_client_interaction_together(tmp_path):

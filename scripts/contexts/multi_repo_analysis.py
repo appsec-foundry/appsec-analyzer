@@ -1917,6 +1917,42 @@ def _independent_flow_errors(artifact, endpoint_ids, local):
     )
 
 
+def _unknown_id_kind(local, inventory, entities):
+    """Describe what an unknown component ID resembles, without repeating it.
+
+    Failure summaries mask quoted values, so the wrong value itself never
+    reaches a log; this unquoted description still tells a reader, and the
+    correction turn, which mistake the model made. It names only IDs the
+    controller issued.
+    """
+    local_ids = {c["id"] for c in local}
+    foreign = {c["id"] for c in inventory} - local_ids
+    entity_ids = {e["id"] for e in entities}
+
+    def slug(text):
+        return re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")
+
+    def only(matches):
+        return matches[0] if len(set(matches)) == 1 else None
+
+    def kind(value):
+        if value in foreign:
+            return "a component of another repository"
+        if value in entity_ids:
+            return "an external entity ID, not a component ID"
+        named = only([c["id"] for c in local if value in (c.get("name"), slug(c.get("name", "")))])
+        if named:
+            return f"the name of {named}; use that ID"
+        placed = only([c["id"] for c in local for row in c["paths"] if value == row["path"]])
+        if placed:
+            return f"a source path of {placed}; use that ID"
+        if re.fullmatch(r"component-[a-f0-9]{16}", value):
+            return "a component ID in no inventory"
+        return "matches no component ID, name or path"
+
+    return kind
+
+
 def validate_local_architecture(
     scope, repository_id, components, receipt, artifact, ranges, connections=(), client_entries=None
 ):
@@ -1933,17 +1969,19 @@ def validate_local_architecture(
     allowed = source_selection(local)
     validate_retrieved_sources(scope, artifact, ranges, allowed)
     endpoint_ids = local_ids | {"external"}
+    kind = _unknown_id_kind(local, components["components"], artifact["external_entities"])
     # Every unknown ID with its field: a correction that names only the field
     # leaves the model guessing which value was wrong and which one is right.
     unknown = [
-        f"data_flows {flow['id']}.{field} is {flow[field]!r}"
+        f"data_flows {flow['id']}.{field} is {flow[field]!r} ({kind(flow[field])})"
         for flow in artifact["data_flows"]
         for field in ("from", "to")
         if flow[field] not in endpoint_ids
     ]
     unresolved_endpoints = bool(unknown)
     unknown += [
-        f"assets {asset.get('id', index)} component_refs[{ref_index}].component_id is {ref['component_id']!r}"
+        f"assets {asset.get('id', index)} component_refs[{ref_index}].component_id is {ref['component_id']!r} "
+        f"({kind(ref['component_id'])})"
         for index, asset in enumerate(artifact["assets"])
         for ref_index, ref in enumerate(asset["component_refs"])
         if ref["component_id"] not in local_ids
