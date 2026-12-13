@@ -831,6 +831,44 @@ def test_source_reading_roles_learn_that_a_mask_marker_is_a_real_secret(role):
     assert "**** (16 chars)" in assignment and "**** (N chars)" in instructions
 
 
+def test_architecture_default_host_gets_only_the_current_repository_component_ids(tmp_path):
+    roots = _inventory_checkouts(tmp_path)
+    scope = admit([str(root) for root in roots], str(tmp_path / "out"))
+    host = Host(scope)
+    seen = set()
+
+    def factory(role, ceiling):
+        transport = host.factory(role, ceiling)
+        invoke = transport.invoke
+
+        def check_schema(system, prompt, schema, timeout_s, should_stop):
+            packet = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])
+            context = packet["context"]
+            if role == "architecture_analyst" and "deterministic_inventory" in context:
+                ids = sorted(row["id"] for row in context["components"])
+                fields = schema["$defs"]["assessment_artifact"]["properties"]
+                endpoints = fields["data_flows"]["items"]["properties"]
+                refs = fields["assets"]["items"]["properties"]["component_refs"]["items"]["properties"]
+                assert endpoints["from"]["enum"] == endpoints["to"]["enum"] == [*ids, "external"]
+                assert refs["component_id"]["enum"] == ids
+                seen.add(context["repository_id"])
+            return invoke(system, prompt, schema, timeout_s, should_stop)
+
+        transport.invoke = check_schema
+        return transport
+
+    jobs = AssessmentJobs(
+        scope,
+        scope.output / ".assessment/jobs",
+        AssessmentBudget(2, 0.05, 60, 120),
+        factory,
+        lambda: False,
+        lambda: None,
+    )
+    controller._assessment_architecture(scope, jobs, progress=lambda text: None)
+    assert seen == {repo.repository_id for repo in scope.repositories}
+
+
 def test_discovery_and_architecture_receive_their_own_repository_inventories(tmp_path):
     roots = _inventory_checkouts(tmp_path)
     scope = admit([str(r) for r in roots], str(tmp_path / "out"))
@@ -843,7 +881,7 @@ def test_discovery_and_architecture_receive_their_own_repository_inventories(tmp
         lambda: False,
         lambda: None,
     )
-    architecture = controller._assessment_architecture(scope, jobs, progress=lambda text: None, constrain_output=True)
+    architecture = controller._assessment_architecture(scope, jobs, progress=lambda text: None, constrain_evidence=True)
     rid = {repo.root.name: repo.repository_id for repo in scope.repositories}
     discovery = {
         ctx["repository_id"]: ctx["deterministic_inventory"] for role, ctx in host.calls if role == "recon_scanner"

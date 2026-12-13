@@ -1587,11 +1587,155 @@ def test_architecture_model_schema_only_offers_local_endpoints_and_served_code(t
         review=lambda artifact, slices: stage.validate_local_architecture(
             scope, rid, inventory, receipt, artifact, slices
         ),
-        constrain_response=stage.local_architecture_response_constraints(local),
+        constrain_response=stage.local_architecture_response_constraints(local, constrain_evidence=True),
         prompt_capacity=prompt_capacity,
     )
     assert result.artifact == valid
     assert result.calls == len(calls) == 2
+
+
+def test_architecture_claude_schema_limits_local_ids_without_changing_evidence(tmp_path):
+    from runtime.analyst_host import ClaudeCliTransport
+    from runtime.assessment_host import host_schema, response_schema
+
+    (_, rid, inventory, _, artifact), _, comment = _commented_authentication(tmp_path)
+    local = [c for c in inventory["components"] if c["repository_ids"] == [rid]]
+    foreign = inventory["components"][-1]["id"]
+    artifact["assets"] = [_sample_asset(comment, 1)]
+    schema = host_schema(response_schema(stage.local_architecture_contract(jobs=1)))
+    constrain = stage.local_architecture_response_constraints(local)
+    scoped = constrain(schema, (), lambda candidate, values: True)
+    args = ClaudeCliTransport(tmp_path).argv("Test", scoped)
+    wire = json.loads(args[args.index("--json-schema") + 1])
+    validator = Draft202012Validator(wire)
+    reply = dict(action="complete", reads=[], artifact=artifact)
+    assert validator.is_valid(reply)
+    for side in ("from", "to"):
+        flow = artifact["data_flows"][0]
+        original = flow[side]
+        for value in ("external", "component-api", foreign):
+            flow[side] = value
+            assert validator.is_valid(reply) == (value != foreign)
+        flow[side] = original
+    for value in ("external", foreign):
+        artifact["assets"][0]["component_refs"][0]["component_id"] = value
+        assert not validator.is_valid(reply)
+        assert Draft202012Validator(schema).is_valid(reply)
+
+
+def test_architecture_schema_falls_back_for_large_inventories_and_arguments():
+    from runtime.assessment_host import host_schema, response_schema
+
+    schema = host_schema(response_schema(stage.local_architecture_contract(jobs=1)))
+    for count, width in [(401, 16), (400, 32)]:
+        constrain = stage.local_architecture_response_constraints(
+            [dict(id=f"component-{i:0{width}x}") for i in range(count)]
+        )
+        assert constrain(schema, (), lambda candidate, values: True) is schema
+    constrain = stage.local_architecture_response_constraints([dict(id="component-api")])
+    large = dict(schema, description="x" * (120 * 1024))
+    assert constrain(large, (), lambda candidate, values: True) is large
+
+
+def _sample_asset(evidence, count):
+    return dict(
+        id="asset-demo",
+        name="Demo",
+        classification="Internal",
+        description=None,
+        component_refs=[
+            dict(component_id="component-api", relation="processed", evidence=[evidence]) for _ in range(count)
+        ],
+    )
+
+
+def test_architecture_correction_keeps_independent_errors_and_rechecks_ids(tmp_path):
+    from runtime.analyst_host import HostReply
+    from runtime.assessment_host import MARKER, ModelAnswerFailure, run_exchange
+
+    scope, components, evidence, _, identity = sources(tmp_path)
+    rid = evidence[0]["repository_id"]
+    local = [dict(components[0], id="component-api")]
+    inventory = dict(components=local, source_scope_sha256=identity["source_scope_sha256"])
+    fixed = _role_architecture(evidence[0], identity, ["none", "none"], via_client=False)
+    fixed["assets"] = [_sample_asset(evidence[0], 5)]
+    sequence = copy.deepcopy(fixed)
+    for flow in sequence["data_flows"]:
+        flow["access_group"] = dict(id="login-sequence", mode="sequence", label="Login", step=1)
+    first, last = copy.deepcopy(sequence), copy.deepcopy(fixed)
+    for draft, count in [(first, 5), (last, 3)]:
+        draft["data_flows"][0]["to"] = "component-missing"
+        draft["data_flows"][1].update({"from": "component-other", "to": "component-other"})
+        for ref in draft["assets"][0]["component_refs"][:count]:
+            ref["component_id"] = "component-missing"
+
+    drafts = iter([first, sequence, last])
+    violations = []
+
+    class Model:
+        def invoke(self, system, prompt, schema, timeout_s, should_stop):
+            packet = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])
+            if not packet["source_slices"]:
+                read = dict(repository_id=rid, path="app.py", start_line=1, end_line=1)
+                return HostReply(dict(action="read", reads=[read], artifact=None), 0.01)
+            if violations:
+                reason = packet["rejected_result"]["reason"]
+                assert "sequence steps must be unique" in reason
+                assert ("outside this repository" in reason) == (len(violations) == 1)
+                assert "different sending endpoints" not in reason
+                assert "endpoint must be external" not in reason
+            return HostReply(dict(action="complete", reads=[], artifact=next(drafts)), 0.01)
+
+    def review(artifact, ranges):
+        try:
+            stage.validate_local_architecture(
+                scope, rid, inventory, dict(component_inventory_fingerprint=FP), artifact, ranges
+            )
+        except Rejection as exc:
+            violations.append(exc.errors)
+            raise
+
+    with pytest.raises(ModelAnswerFailure) as caught:
+        run_exchange(
+            Model(),
+            scope,
+            instructions="Return architecture.",
+            context={},
+            artifact_schema=stage.local_architecture_contract(jobs=1),
+            allowed_sources=stage.source_selection(local),
+            timeout_s=30,
+            should_stop=lambda: False,
+            review=review,
+            normalize=stage.local_architecture_normalizer(local),
+        )
+    assert caught.value.attempts == 3
+    assert [len(errors) for errors in violations] == [9, 1, 6]
+    assert [sum(" is 'component-" in error for error in errors) for errors in violations] == [8, 0, 6]
+
+
+def test_architecture_unresolved_endpoint_only_defers_its_own_group_side(tmp_path):
+    scope, components, evidence, ranges, identity = sources(tmp_path)
+    local = [dict(components[0], id=f"component-{name}") for name in ("api", "other")]
+    artifact = _role_architecture(evidence[0], identity, ["none"] * 4, via_client=False)
+    flows = artifact["data_flows"]
+    for flow, group in zip(flows, ("first", "first", "second", "second"), strict=True):
+        flow["access_group"] = dict(id=group, mode="alternatives", label="Login")
+    flows[0]["from"] = "component-missing"
+    flows[0]["to"] = flows[2]["to"] = "component-other"
+    original = copy.deepcopy(artifact)
+    with pytest.raises(Rejection) as raised:
+        stage.validate_local_architecture(
+            scope,
+            evidence[0]["repository_id"],
+            dict(components=local, source_scope_sha256=identity["source_scope_sha256"]),
+            dict(component_inventory_fingerprint=FP),
+            artifact,
+            ranges[:1],
+        )
+    assert "first: members have different receiving endpoints" in str(raised.value)
+    assert "second: members have different receiving endpoints" in str(raised.value)
+    assert "different sending endpoints" not in str(raised.value)
+    assert artifact == original
 
 
 def test_architecture_endpoint_review_names_the_invalid_fields_when_host_constraints_do_not_fit(tmp_path):
@@ -1605,8 +1749,11 @@ def test_architecture_endpoint_review_names_the_invalid_fields_when_host_constra
     artifact["data_flows"][0]["to"] = "component-unknown-target"
     with pytest.raises(Rejection) as raised:
         stage.validate_local_architecture(scope, rid, inventory, receipt, artifact, ranges)
-    # Each wrong value with its field, and the IDs to copy instead.
-    assert raised.value.errors == [
+    # Each wrong value with its field, plus the independent citation error.
+    assert len(raised.value.errors) == 3
+    assert "comment" in raised.value.errors[1]
+    assert not raised.value.anchors
+    assert raised.value.errors[::2] == [
         "data_flows df-001.from is 'component-unknown-origin'",
         "data_flows df-001.to is 'component-unknown-target'",
     ]

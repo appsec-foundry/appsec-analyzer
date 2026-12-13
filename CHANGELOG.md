@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- During `assess`, the Architecture phase now gives all model hosts the allowed component IDs in the response schema when space permits. If a draft uses unknown IDs, the same correction can also flag independent flow and evidence errors.
 - Express projects that create REST routes with `finale-rest` or `epilogue`, such as OWASP Juice Shop, now have these routes in the route inventory and in `score`. Before, only the verification step of `assess` saw them, and the route checks missed generated routes without a guard. See [route inventory limits](docs/security-assessment.md#configure-verification).
 - Assessment reports of Go, Ruby and PHP projects now name the route files Analyzer cannot read under "Not analysed". Before, such reports showed no routes and no hint that their routes went unchecked. See [route inventory limits](docs/security-assessment.md#configure-verification).
 - `score` no longer rates Authentication & Session and Access Control 100/100 when it could not read any route, for example in Go, Ruby and PHP projects. Without findings, these areas are now left out of the score. The overall score can change, and a project with few other checks can get `undetermined` (exit code 2). See [what is checked](docs/security-score.md#what-is-checked).
