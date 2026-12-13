@@ -68,12 +68,31 @@ class ArchitectCoverage:
         return "Review", self.detail()
 
 
-def saved_review_summary(detail: str) -> tuple[str, str]:
-    """Read the text-only coverage format used by checkpoints and older outcomes."""
+@dataclass(frozen=True)
+class _SavedReview:
+    """Keep unfamiliar historical descriptions verbatim without guessing counts."""
+
+    text: str
+
+    def detail(self) -> str:
+        return self.text
+
+    def summary(self) -> tuple[str, str]:
+        return "Review", self.text
+
+
+ReviewCoverage = AbuseCoverage | ArchitectCoverage | _SavedReview
+
+
+def restore_review_coverage(detail: str) -> ReviewCoverage:
+    """Decode coverage only at the boundary with text checkpoints and older outcomes."""
     abuse = re.fullmatch(r"abuse-case verification: (\d+) checked, (\d+) partial, (\d+) unchecked", detail)
     if abuse:
-        return AbuseCoverage(*map(int, abuse.groups())).summary()
-    return "Review", detail
+        return AbuseCoverage(*map(int, abuse.groups()))
+    architect = re.fullmatch(r"architect review: (\d+) reviewed \((\d+) unresolved\), (\d+) unreviewed", detail)
+    if architect:
+        return ArchitectCoverage(*map(int, architect.groups()))
+    return _SavedReview(detail)
 
 
 AssessmentEvent = ComponentProgress | AbuseCoverage | ArchitectCoverage

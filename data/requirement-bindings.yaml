@@ -1807,6 +1807,8 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_assessment_checkpoint.py::test_review_checkpoint_restores_counts_and_summary
+      - tests/test_assessment_checkpoint.py::test_unrecognized_review_checkpoint_keeps_the_original_description
       - tests/test_multi_repo_assessment.py::test_structured_progress_keeps_text_callbacks_and_pause_boundaries
       - tests/test_multi_repo_assessment.py::test_component_events_keep_names_and_counts_independent_of_display_text
       - tests/test_public_assessment_operations.py::test_resume_without_a_depth_keeps_the_depth_of_the_saved_run

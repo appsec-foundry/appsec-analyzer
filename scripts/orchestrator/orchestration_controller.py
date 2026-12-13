@@ -105,8 +105,9 @@ from appsec_analyzer.assessment.events import (
     AssessmentEvent,
     ComponentProgress,
     Progress,
+    ReviewCoverage,
     event_text,
-    saved_review_summary,
+    restore_review_coverage,
     send_event,
 )
 from appsec_analyzer.assessment.request import PAUSE_PHASES
@@ -5493,14 +5494,12 @@ def assess_repositories(
     if console:
         console.prepare("Reading the selected repositories")
         console.start_ticker()
-    review_coverage: dict[str, str] = {}
-    review_rows: dict[str, tuple[str, str]] = {}
+    review_coverage: dict[str, ReviewCoverage] = {}
 
     @Progress
     def say(message: str | AssessmentEvent) -> None:
         if isinstance(message, (AbuseCoverage, ArchitectCoverage)):
-            review_coverage[message.label] = message.detail()
-            review_rows[message.label] = message.summary()
+            review_coverage[message.label] = message
         if console:
             console.step(message)
         elif progress:
@@ -5811,8 +5810,8 @@ def assess_repositories(
                 fix_inputs = None
                 saved_render = assessment_checkpoint.restore(state, jobs, workspace, inputs=checkpoint_inputs)
                 if saved_render is not None:
-                    review_coverage.update(saved_render.get("review_coverage") or {})
-                    review_rows.update((label, saved_review_summary(value)) for label, value in review_coverage.items())
+                    for label, detail in (saved_render.get("review_coverage") or {}).items():
+                        review_coverage[label] = restore_review_coverage(detail)
                     say("Resuming at Management Summary: saved artifacts and accepted jobs verified")
                     original = saved_render["original"]
                     architecture = saved_render["architecture"]
@@ -5927,7 +5926,7 @@ def assess_repositories(
                                 },
                                 "settings": settings,
                                 "receipts": receipts,
-                                "review_coverage": dict(review_coverage),
+                                "review_coverage": {label: item.detail() for label, item in review_coverage.items()},
                             },
                             inputs=checkpoint_inputs,
                         )
@@ -6022,8 +6021,8 @@ def assess_repositories(
         "coverage_incomplete": bool(jobs.gaps),
         "infos": infos,
         "run_notes": run_notes,
-        "review_coverage": list(review_coverage.values()),
-        "review_rows": list(review_rows.values()),
+        "review_coverage": [item.detail() for item in review_coverage.values()],
+        "review_rows": [item.summary() for item in review_coverage.values()],
         # The kept workspace serves diagnosis; only --verbose names it.
         **({"runtime_files": str(workspace)} if workspace.is_dir() and ns.verbose else {}),
         "spent_usd": None if budget.subscription else round(budget.spent_usd, 2),
@@ -6578,7 +6577,7 @@ def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> N
     rows += [(key, value, None) for key, value in completion_rows(output)]
     reviews = outcome.get("review_rows")
     if reviews is None:
-        reviews = [saved_review_summary(value) for value in outcome.get("review_coverage") or []]
+        reviews = [restore_review_coverage(value).summary() for value in outcome.get("review_coverage") or []]
     rows.extend((label, detail, None) for label, detail in reviews)
     rows += _completion_cost_rows(outcome)
     if files:

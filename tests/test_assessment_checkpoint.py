@@ -12,11 +12,26 @@ from runtime.analyst_host import HostCancelled, HostReply
 from runtime.assessment_host import ExchangeError
 from runtime.assessment_jobs import AssessmentBudget
 
+from appsec_analyzer.assessment.events import AbuseCoverage, ArchitectCoverage, restore_review_coverage
 from tests.test_assessment_state import _accept_job, _plugin_change_jobs, lifecycle
 from tests.test_assessment_state import scope as _scope_fixture
 from tests.test_multi_repo_assessment import FullHost, _assess
 
 scope = _scope_fixture
+
+
+@pytest.mark.parametrize("event", [AbuseCoverage(4, 1, 2), ArchitectCoverage(5, 2, 0)])
+def test_review_checkpoint_restores_counts_and_summary(event):
+    restored = restore_review_coverage(event.detail())
+    assert restored == event
+    assert restored.summary() == event.summary()
+
+
+def test_unrecognized_review_checkpoint_keeps_the_original_description():
+    detail = "architect review: unavailable"
+    restored = restore_review_coverage(detail)
+    assert restored.detail() == detail
+    assert restored.summary() == ("Review", detail)
 
 
 @pytest.fixture
@@ -238,7 +253,7 @@ def test_summary_resume_skips_analysis_and_preparation_but_runs_publication_gate
     )
     assert outcome["status"] == "complete"
     assert outcome["review_coverage"] == list(coverage.values())
-    assert outcome["review_rows"] == [controller.saved_review_summary(value) for value in coverage.values()]
+    assert outcome["review_rows"] == [restore_review_coverage(value).summary() for value in coverage.values()]
     assert host.roles == (["ms_renderer"] if len(names) == 1 else [])
     assert any(text.startswith("Resuming at Management Summary") for text in progress)
     assert not any(text.startswith("Stage 2: Security Architecture") for text in progress)
