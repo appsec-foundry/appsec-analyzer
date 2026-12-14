@@ -914,9 +914,12 @@ def test_discovery_and_architecture_receive_their_own_repository_inventories(tmp
     assert "authentication" not in outbound
 
 
-def test_architecture_keeps_an_outbound_flow_when_finalized_components_share_its_file(tmp_path):
+@pytest.mark.parametrize("omitted_first", [False, True])
+def test_architecture_keeps_an_outbound_flow_when_finalized_components_share_its_file(tmp_path, omitted_first):
+    """A shared call site without a flow is a correction of the job, not a stop of the run."""
     roots = _inventory_checkouts(tmp_path)
     scope = admit([str(root) for root in roots], str(tmp_path / "out"))
+    corrections = []
 
     class SharedFileHost(Host):
         def invoke(self, role, prompt):
@@ -944,6 +947,11 @@ def test_architecture_keeps_an_outbound_flow_when_finalized_components_share_its
                         )
                     )
             elif role == "architecture_analyst" and reply.payload["action"] == "complete":
+                if "rejected_result" in packet:
+                    corrections.append(packet["rejected_result"]["reason"])
+                elif omitted_first:
+                    # The model may leave an outbound call out; here it is the shared one.
+                    return reply
                 owner = next(c["id"] for c in context["components"] if c["local_id"] == "adapter")
                 evidence = dict(
                     repository_id=repository.repository_id,
@@ -995,6 +1003,12 @@ def test_architecture_keeps_an_outbound_flow_when_finalized_components_share_its
     assert outbound["from"] == next(c["id"] for c in shared if c["local_id"] == "adapter")
     assert outbound["data_classification"] == "Restricted"
     assert outbound["evidence"][0]["file"] == "client.js"
+    if omitted_first:
+        (reason,) = corrections
+        assert "client.js:2" in reason
+        assert all(c["id"] in reason for c in shared)
+    else:
+        assert corrections == []
     calls = len(host.calls)
     assert controller._assessment_architecture(scope, jobs, progress=lambda _: None) == architecture
     assert len(host.calls) == calls

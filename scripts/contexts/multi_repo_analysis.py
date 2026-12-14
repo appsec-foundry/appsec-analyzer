@@ -1953,9 +1953,52 @@ def _unknown_id_kind(local, inventory, entities):
     return kind
 
 
+def _shared_call_site_errors(repository_id, inventory, local_ids, artifact, connections, outbound):
+    """Name each outbound call in a shared file that no flow assigns to its caller, with its read anchor.
+
+    `egress_flows.reconcile` runs after this job and stops on such a call; only
+    this job can still author the flow. Coverage is judged as reconcile will see
+    it: entity IDs namespaced as the controller does, reviewed connections included.
+    """
+    from analyzers.egress_flows import unassigned_shared_call_sites
+
+    from contexts.reconcile_multi_repo_architecture import _id
+
+    external_ids = {e["id"]: _id("ext", repository_id, e["id"]) for e in artifact["external_entities"]}
+    document = {
+        "external_entities": [{**e, "id": external_ids[e["id"]]} for e in artifact["external_entities"]],
+        "data_flows": [
+            {**flow, **{k: external_ids.get(flow[k], flow[k]) for k in ("from_entity", "to_entity") if k in flow}}
+            for flow in artifact["data_flows"]
+        ]
+        + list(connections),
+    }
+    errors, reads = [], []
+    for row, evidence, owners in unassigned_shared_call_sites(outbound, inventory, document):
+        # A component of another repository cannot be a flow endpoint of this job.
+        candidates = sorted(owners & local_ids)
+        if not candidates:
+            continue
+        destination = row.get("host") or (
+            "a configured endpoint" if row.get("kind") == "configured" else "a request-selected endpoint"
+        )
+        errors.append(
+            f"outbound call at {evidence['file']}:{evidence['line']} to {destination} is in a file that the "
+            f"components {', '.join(candidates)} share: add a data flow from the component that makes this "
+            "call to its external entity, citing this line"
+        )
+        reads.append((repository_id, evidence["file"], evidence["line"]))
+    return errors, reads
+
+
 def validate_local_architecture(
-    scope, repository_id, components, receipt, artifact, ranges, connections=(), client_entries=None
+    scope, repository_id, components, receipt, artifact, ranges, connections=(), client_entries=None, outbound=()
 ):
+    """Review one repository's architecture job; ``outbound`` is its full egress inventory.
+
+    ``outbound`` rows carry evidence with repository_id and sha256, shaped as
+    the controller passes them to `egress_flows.reconcile`.
+    """
     if not Draft202012Validator(contract("multi-repo-architecture.schema.json")).is_valid(artifact):
         raise ExchangeError("Local architecture violates its versioned contract")
     if (
@@ -2064,6 +2107,12 @@ def validate_local_architecture(
                 f"no legitimate role uses the client component(s) {', '.join(clients)}: model the people who use "
                 "each client as legitimate roles and add their interaction flows"
             )
+    shared_reads = []
+    if not unresolved_endpoints:
+        shared_errors, shared_reads = _shared_call_site_errors(
+            repository_id, components["components"], local_ids, artifact, connections, outbound
+        )
+        flow_errors.extend(shared_errors)
     if unknown:
         flow_errors.extend(other_errors)
         listed = sorted(local_ids)
@@ -2082,7 +2131,9 @@ def validate_local_architecture(
         # A citation-only edit cannot repair the graph. Give the analyst both
         # sets of violations in the same correction before the allowance runs out.
         raise Rejection(
-            "Local architecture violates repository evidence rules and flow invariants", source_errors + flow_errors
+            "Local architecture violates repository evidence rules and flow invariants",
+            source_errors + flow_errors,
+            reads=shared_reads,
         )
     if source_errors:
         raise Rejection(
@@ -2091,7 +2142,7 @@ def validate_local_architecture(
             anchors=anchors if len(anchors) == len(source_errors) else (),
         )
     if flow_errors:
-        raise Rejection("Local architecture violates flow invariants", flow_errors)
+        raise Rejection("Local architecture violates flow invariants", flow_errors, reads=shared_reads)
     validate_executable_evidence(scope, artifact, "Architecture evidence does not cite an executable implementation")
 
 

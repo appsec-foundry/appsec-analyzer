@@ -1691,6 +1691,25 @@ def _assessment_architecture(scope, jobs, *, progress, depth="standard", constra
     assets = []
     flows.setdefault("external_entities", [])
     labels = {r["repository_id"]: r["label"] for r in scope.inventory()["repositories"]}
+    # Every observed outbound call, with its admitted bytes: each architecture job's
+    # review and the egress reconciliation after the jobs judge the same rows.
+    outbound_by_repository = {
+        repository.repository_id: [
+            {
+                **destination,
+                "evidence": [
+                    {
+                        **evidence,
+                        "repository_id": repository.repository_id,
+                        "sha256": hashlib.sha256(repository.files[evidence["file"]]).hexdigest(),
+                    }
+                    for evidence in destination["evidence"]
+                ],
+            }
+            for destination in inventories[repository.repository_id]["egress_sources"]
+        ]
+        for repository in scope.repositories
+    }
     model_leads = {}
     for index, repository in enumerate(scope.repositories):
         rid = repository.repository_id
@@ -1768,7 +1787,7 @@ def _assessment_architecture(scope, jobs, *, progress, depth="standard", constra
             schema=schema,
             allowed_sources=analysis.source_selection(local),
             validate=lambda artifact, ranges: analysis.validate_local_architecture(
-                scope, rid, components, receipt, artifact, ranges, reviewed, client_entries
+                scope, rid, components, receipt, artifact, ranges, reviewed, client_entries, outbound_by_repository[rid]
             ),
             normalize=analysis.local_architecture_normalizer(
                 local,
@@ -1799,22 +1818,7 @@ def _assessment_architecture(scope, jobs, *, progress, depth="standard", constra
     # from the full frozen inventory, including those outside that projection.
     from analyzers.egress_flows import reconcile as reconcile_egress
 
-    outbound = []
-    for repository in scope.repositories:
-        for destination in inventories[repository.repository_id]["egress_sources"]:
-            outbound.append(
-                {
-                    **destination,
-                    "evidence": [
-                        {
-                            **evidence,
-                            "repository_id": repository.repository_id,
-                            "sha256": hashlib.sha256(repository.files[evidence["file"]]).hexdigest(),
-                        }
-                        for evidence in destination["evidence"]
-                    ],
-                }
-            )
+    outbound = [row for rows in outbound_by_repository.values() for row in rows]
     flows = reconcile_egress(components["components"], flows, outbound)
     flows = _assessment_client_api_flows(scope, components, flows, inventories)
     flows = _assessment_database_flows(scope, components, flows)

@@ -29,14 +29,8 @@ def destination_key(row: dict, owner: str | None = None) -> str:
     return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()[:20]
 
 
-def _owners(row, evidence, components, flows, entities, anchors) -> set[str]:
-    """Resolve shared source paths from flows that cover this destination and call site.
-
-    Finalized components may share files, for example a server and one of its
-    specialized surfaces. A covering authored flow establishes its caller;
-    several evidenced callers may legitimately use the same shared source.
-    Without such a flow, overlapping paths still cannot select an owner.
-    """
+def _path_owners(evidence: dict, components: list[dict]) -> set[str]:
+    """Every component whose paths contain the call site's file."""
     owners = set()
     for component in components:
         for entry in component.get("paths") or []:
@@ -46,6 +40,20 @@ def _owners(row, evidence, components, flows, entities, anchors) -> set[str]:
                 evidence["file"], stdlib_pattern(path)
             ):
                 owners.add(component["id"])
+    return owners
+
+
+def _owners(row, evidence, components, flows, entities, anchors) -> set[str]:
+    """Resolve shared source paths from flows that cover this destination and call site.
+
+    Finalized components may share files, for example a server and one of its
+    specialized surfaces. A covering authored flow establishes its caller;
+    several evidenced callers may legitimately use the same shared source.
+    Without such a flow, overlapping paths still cannot select an owner.
+    The architecture job's review asks for that flow through
+    `unassigned_shared_call_sites`, so this error stays a last-resort invariant.
+    """
+    owners = _path_owners(evidence, components)
     if len(owners) > 1:
         covered = {owner for owner in owners if _covering(row, owner, [evidence], flows, entities, anchors)}
         if covered:
@@ -76,6 +84,30 @@ def _covering(row, owner, evidence, flows, entities, anchors):
         if row.get("host") and entity and name == entity.get("name"):
             return flow
     return None
+
+
+def unassigned_shared_call_sites(destinations: list[dict], components: list[dict], document: dict) -> list:
+    """Call sites in a file several components share that no flow of ``document`` assigns to a caller.
+
+    `reconcile` cannot choose an owner for them and stops. The architecture
+    job's review reports each as (destination, evidence, candidate owners), so
+    the model can still author the flow from the component that makes the call.
+    """
+    flows = document.get("data_flows") or []
+    entities = {e["id"]: e for e in document.get("external_entities") or []}
+    anchors = defaultdict(set)
+    for row in destinations:
+        for evidence in row.get("evidence") or []:
+            anchors[_anchor(evidence)].add(destination_key(row))
+    sites = []
+    for row in destinations:
+        for evidence in row.get("evidence") or []:
+            owners = _path_owners(evidence, components)
+            if len(owners) > 1 and not any(
+                _covering(row, owner, [evidence], flows, entities, anchors) for owner in owners
+            ):
+                sites.append((row, evidence, owners))
+    return sites
 
 
 def reconcile(components: list[dict], document: dict, destinations: list[dict]) -> dict:
