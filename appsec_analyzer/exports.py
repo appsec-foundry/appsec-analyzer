@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import shutil
 import signal
@@ -40,19 +39,17 @@ def _run(arguments: list[str], work: Path) -> None:
 
 
 def _documents(work: Path, stem: str, files: dict[str, bytes], formats: tuple[str, ...]) -> None:
-    from exporters.export_pdf import PANDOC_FORMAT, light_images, rewrite_vscode_links
+    from exporters.export_pdf import light_images, rewrite_vscode_links
 
     from appsec_analyzer.export_assets import validate_document
 
-    for tool in ("pandoc", *(("weasyprint",) if "pdf" in formats else ())):
-        if not shutil.which(tool):
-            raise ExportError(f"{tool} is required for the selected document export; install it and retry")
-    # Validate the same image/link normalization used by the retained converters.
+    # The HTML conversion runs in Python; only the PDF needs an external program.
+    if "pdf" in formats and not shutil.which("weasyprint"):
+        raise ExportError("weasyprint is required for the PDF export; install it and retry")
+    # Validate the same image/link normalization used by the converters.
     markdown = light_images(rewrite_vscode_links(files[stem + ".md"].decode("utf-8")))
     (work / (stem + ".md")).write_text(markdown, encoding="utf-8")
-    ast_path = work / "report-ast.json"
-    _run(["pandoc", stem + ".md", "-f", PANDOC_FORMAT, "-t", "json", "-o", str(ast_path)], work)
-    validate_document(json.loads(read_bounded(ast_path, MAX_CONVERSION_BYTES)), files, markdown)
+    validate_document(files, markdown)
 
 
 def export_assessment(assessment: str, output: str, formats: tuple[str, ...]) -> dict:

@@ -9,7 +9,10 @@ import subprocess
 import sys
 import tarfile
 import zipfile
+from importlib.metadata import distributions
 from pathlib import Path
+
+from packaging.requirements import Requirement
 
 ROOT = Path(__file__).resolve().parents[1]
 GUIDES = (
@@ -32,13 +35,21 @@ GUIDES = (
 
 def test_reused_build_drops_retired_resources_and_keeps_guide_links(tmp_path: Path) -> None:
     source = tmp_path / "source"
-    shutil.copytree(
-        ROOT,
-        source,
-        ignore=shutil.ignore_patterns(
-            ".git", ".venv", "build", "dist", "__pycache__", "*.egg-info", ".pytest_cache", ".coverage-data"
-        ),
-    )
+    # Stage setup.py and MANIFEST.in inputs without copying unrelated local checkouts.
+    source.mkdir()
+    for name in ("setup.py", "pyproject.toml", "MANIFEST.in", "LICENSE", "README.md", "SECURITY.md", "engine.json"):
+        shutil.copy2(ROOT / name, source / name)
+    for name in ("appsec_analyzer", "scripts", "agents", "data", "schemas", "templates", "examples", "skills", "docs"):
+        shutil.copytree(
+            ROOT / name,
+            source / name,
+            ignore=shutil.ignore_patterns(
+                ".git", ".venv", "build", "dist", "__pycache__", "*.egg-info", ".pytest_cache", ".coverage-data"
+            ),
+        )
+    # Keep a real test file so a missing "prune tests" directive is observable.
+    (source / "tests").mkdir()
+    shutil.copy2(__file__, source / "tests")
     build = tmp_path / "build"
     package = build / "appsec_analyzer"
     retired = package / "scripts" / "runtime" / "version_status.py"
@@ -171,6 +182,15 @@ def test_reused_build_drops_retired_resources_and_keeps_guide_links(tmp_path: Pa
         env={**os.environ, "PIP_CONFIG_FILE": os.devnull, "PIP_NO_INPUT": "1"},
     )
     assert result.returncode == 0, result.stderr
+    (distribution,) = distributions(path=[str(installed)])
+    tools = {"pytest", "pytest-cov", "pytest-xdist", "coverage", "ruff", "build", "setuptools", "wheel"}
+    dependencies = [Requirement(item) for item in distribution.requires or []]
+    assert tools <= {dep.name for dep in dependencies if dep.marker and dep.marker.evaluate({"extra": "dev"})}
+    for extra in ("", "requirements"):
+        active = {dep.name for dep in dependencies if not dep.marker or dep.marker.evaluate({"extra": extra})}
+        assert tools.isdisjoint(active)
+        assert ("requests" in active) == (extra == "requirements")
+
     # Exercise the installed adapter, not imports from the checkout. This must
     # catch a stale packaged decoder even when source-tree tests are green.
     codex_probe = """
@@ -403,6 +423,7 @@ print(json.dumps(result))
     assert "appsec_analyzer/scoring.py" in source_files
     assert "appsec_analyzer/authnz_review.py" in wheel_files
     assert "appsec_analyzer/authnz_review.py" in source_files
+    assert "tests/test_analyzer_distribution.py" not in source_files
     assert "SECURITY.md" in source_files
     assert "appsec_analyzer/codex_cli.py" in source_files
     assert "appsec_analyzer/scripts/runtime/multi_repo_scope.py" in wheel_files

@@ -51,10 +51,11 @@ import sys
 import threading
 import time
 from collections import Counter
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import yaml
 
@@ -97,6 +98,17 @@ from appsec_analyzer.assessment.console import (
     _count_noun,
     _elapsed,
     stop_message,
+)
+from appsec_analyzer.assessment.events import (
+    AbuseCoverage,
+    ArchitectCoverage,
+    AssessmentEvent,
+    ComponentProgress,
+    Progress,
+    ReviewCoverage,
+    event_text,
+    restore_review_coverage,
+    send_event,
 )
 from appsec_analyzer.assessment.request import PAUSE_PHASES
 from appsec_analyzer.model_roles import (
@@ -1094,10 +1106,11 @@ def _assessment_session(
             if failure_debug is not None and failure_debug.written:
                 _RunDebug.path = str(failure_debug.path)
 
-        from model.assessment_scanner_findings import use_scanner_cache
         from runtime.analyst_host import HostCancelled, HostTimeout
         from runtime.assessment_state import DERIVED_NAME
         from runtime.multi_repo_discovery import BudgetExhausted, TimeBudgetExhausted
+
+        from appsec_analyzer.scanners.snapshot import use_scanner_cache
 
         # A later start reuses the scanner results of an identical source and plugin. Not inside the
         # analyzed checkout: a repository could plant results there.
@@ -1235,7 +1248,7 @@ _STRIDE_TIER_RULE = (
 # MR-22, stated because the host strips conditional schema rules (MR-17).
 _STRIDE_CRITICAL_RULE = (
     "A Critical finding carries at least two attack_steps leading from the attacker's entry to the impact; "
-    "a finding you cannot back with such steps is not Critical."
+    "one action and its direct consequence can supply both steps."
 )
 
 
@@ -1624,7 +1637,7 @@ def _assessment_flow_route_auth(scope, flows: dict, route_inventories: dict) -> 
     return result
 
 
-def _assessment_architecture(scope, jobs, *, progress, depth="standard", constrain_output=False):
+def _assessment_architecture(scope, jobs, *, progress, depth="standard", constrain_evidence=False):
     """Sequence fresh per-root discovery and the existing architecture handoff.
 
     This is an internal controller stage, not a separate assessment pipeline.
@@ -1678,6 +1691,25 @@ def _assessment_architecture(scope, jobs, *, progress, depth="standard", constra
     assets = []
     flows.setdefault("external_entities", [])
     labels = {r["repository_id"]: r["label"] for r in scope.inventory()["repositories"]}
+    # Every observed outbound call, with its admitted bytes: each architecture job's
+    # review and the egress reconciliation after the jobs judge the same rows.
+    outbound_by_repository = {
+        repository.repository_id: [
+            {
+                **destination,
+                "evidence": [
+                    {
+                        **evidence,
+                        "repository_id": repository.repository_id,
+                        "sha256": hashlib.sha256(repository.files[evidence["file"]]).hexdigest(),
+                    }
+                    for evidence in destination["evidence"]
+                ],
+            }
+            for destination in inventories[repository.repository_id]["egress_sources"]
+        ]
+        for repository in scope.repositories
+    }
     model_leads = {}
     for index, repository in enumerate(scope.repositories):
         rid = repository.repository_id
@@ -1755,7 +1787,7 @@ def _assessment_architecture(scope, jobs, *, progress, depth="standard", constra
             schema=schema,
             allowed_sources=analysis.source_selection(local),
             validate=lambda artifact, ranges: analysis.validate_local_architecture(
-                scope, rid, components, receipt, artifact, ranges, reviewed, client_entries
+                scope, rid, components, receipt, artifact, ranges, reviewed, client_entries, outbound_by_repository[rid]
             ),
             normalize=analysis.local_architecture_normalizer(
                 local,
@@ -1765,7 +1797,9 @@ def _assessment_architecture(scope, jobs, *, progress, depth="standard", constra
                     "component_inventory_fingerprint": receipt["component_inventory_fingerprint"],
                 },
             ),
-            constrain_response=analysis.local_architecture_response_constraints(local) if constrain_output else None,
+            constrain_response=analysis.local_architecture_response_constraints(
+                local, constrain_evidence=constrain_evidence
+            ),
         )
         artifact = analysis.add_client_use(artifact, client_entries)
         external_ids = {row["id"]: _id("ext", rid, row["id"]) for row in artifact["external_entities"]}
@@ -1784,22 +1818,7 @@ def _assessment_architecture(scope, jobs, *, progress, depth="standard", constra
     # from the full frozen inventory, including those outside that projection.
     from analyzers.egress_flows import reconcile as reconcile_egress
 
-    outbound = []
-    for repository in scope.repositories:
-        for destination in inventories[repository.repository_id]["egress_sources"]:
-            outbound.append(
-                {
-                    **destination,
-                    "evidence": [
-                        {
-                            **evidence,
-                            "repository_id": repository.repository_id,
-                            "sha256": hashlib.sha256(repository.files[evidence["file"]]).hexdigest(),
-                        }
-                        for evidence in destination["evidence"]
-                    ],
-                }
-            )
+    outbound = [row for rows in outbound_by_repository.values() for row in rows]
     flows = reconcile_egress(components["components"], flows, outbound)
     flows = _assessment_client_api_flows(scope, components, flows, inventories)
     flows = _assessment_database_flows(scope, components, flows)
@@ -2168,6 +2187,69 @@ def _assessment_controls(scope, jobs, architecture, *, progress, platform=None):
     return [control for controls in results for control in controls]
 
 
+def _unsupported_route_info(route_inventories: dict, qualify) -> dict | None:
+    """REQ-003: a route file in a language without route extraction adds no route, so no route check reaches it."""
+    files = [
+        qualify(rid, path)
+        for rid, inventory in route_inventories.items()
+        for path in inventory.get("coverage", {}).get("unsupported_route_files", [])
+    ]
+    if not files:
+        return None
+    return {
+        "unsupported_routes": {"files": len(files), "examples": files[:10]},
+        "text": f"{_count_noun(len(files), 'route file')} in Go, Ruby or PHP could not be read, so their routes "
+        "had no route checks",
+    }
+
+
+class _DeferredReview(NamedTuple):
+    order: int
+    position: int
+    batch: int
+    selector: str
+    name: str
+    run: Callable[[Any], dict]
+
+
+class _RemainingSurvey(NamedTuple):
+    order: int
+    files: int
+    run: Callable[[Any], dict]
+
+
+class _ComponentSurveyResult(NamedTuple):
+    document: dict
+    review: dict
+    envelope: dict | None
+    evidence_parts: tuple[dict, ...]
+    deferred: tuple[_DeferredReview, ...]
+    remaining: _RemainingSurvey | None
+
+
+def _retry_deferred_reviews(jobs, results: list[_ComponentSurveyResult], progress) -> None:
+    """Retry in deferral order, then apply replacements in each component's batch order."""
+    deferred = sorted((item for result in results for item in result.deferred), key=lambda item: item.order)
+    if not deferred:
+        return
+    selectors = {item.selector for item in deferred}
+    jobs.gaps[:] = [gap for gap in jobs.gaps if not (gap.get("budget") and gap["selector"] in selectors)]
+
+    def retry(_, item, view):
+        send_event(progress, ComponentProgress("review", item.name))
+        return item.run(view)
+
+    replies = _assessment_components_concurrently(jobs, deferred, retry)
+    replacements = {(item.position, item.batch): reply for item, reply in zip(deferred, replies, strict=True)}
+    for position, result in enumerate(results, 1):
+        if result.deferred:
+            result.review["decisions"] = [
+                row
+                for index, part in enumerate(result.evidence_parts)
+                for row in replacements.get((position, index), part)["decisions"]
+            ]
+
+
 def _assessment_stride(
     scope,
     jobs,
@@ -2232,6 +2314,9 @@ def _assessment_stride(
                 "code site checks",
             }
         )
+    unsupported_routes = _unsupported_route_info(architecture["route_inventories"], Namespaces(scope).qualify)
+    if unsupported_routes:
+        jobs.infos.append(unsupported_routes)
 
     if captured is not None and assessment_context.requirement_ids(captured):
         requirement_rule = (
@@ -2255,8 +2340,8 @@ def _assessment_stride(
     tally: dict[str, int] = {}
     scanned = assessment_scanner_findings.scan(scope, components, depth=depth, tally=tally)
     # REQ-040 pilot: its jobs reuse each component's STRIDE context envelope.
-    envelopes = {} if pilot is not None and isinstance(test_cases, dict) and test_cases["aspects"] else None
-    if envelopes is not None:
+    verify = pilot is not None and isinstance(test_cases, dict) and bool(test_cases["aspects"])
+    if verify:
         from orchestrator import assessment_test_cases
 
         # Decided before the survey, so the live progress weighs the verification from the start.
@@ -2270,6 +2355,9 @@ def _assessment_stride(
     import itertools
 
     finished = itertools.count(1)
+    # The worker pool returns component order. Preserve the order in which work
+    # became available as well, since later jobs share the remaining budget.
+    pending_order = itertools.count()
     for component in components["components"]:
         # Before a worker has built its exact batches, keep one job allowance
         # for that component. Replace it by the batch count before dispatch.
@@ -2281,7 +2369,7 @@ def _assessment_stride(
     def label(component):
         return component["name"] + (f" [{component['id'][-6:]}]" if names[component["name"]] > 1 else "")
 
-    def analyze(position, component, jobs):
+    def analyze(position, component, jobs) -> _ComponentSurveyResult:
         """Analyze and review one component; `jobs` is its own view (MR-16)."""
         neighborhood = analysis.component_neighborhood(components, flows, component["id"])
         incident = [flow for flow in flows["data_flows"] if component["id"] in (flow["from"], flow["to"])]
@@ -2311,7 +2399,7 @@ def _assessment_stride(
             context["declared_context"] = assessment_context.component_context(captured, component)
         if platform is not None:
             context["platform_settings"] = platform
-        progress(f"Surveying component: {label(component)} ({position}/{len(components['components'])})")
+        send_event(progress, ComponentProgress("start", label(component), (position, len(components["components"]))))
         targets = analysis.analysis_targets(scope, component, architecture, scanned[component["id"]], depth=depth)
         unexamined = analysis.unexamined_files(component, targets)
         if unexamined:
@@ -2335,9 +2423,10 @@ def _assessment_stride(
         # another component owns that file.
         job_allowed = allowed | analysis.related_sources(targets)
         context["readable_sources"] = analysis.owned_sources(neighborhood, job_allowed)
-        if envelopes is not None:
+        envelope = None
+        if verify:
             # Recorded, never changed: the STRIDE requests stay the same with and without the pilot.
-            envelopes[component["id"]] = {
+            envelope = {
                 "context": {key: value for key, value in context.items() if key != "lens_ids"},
                 "neighborhood": neighborhood,
                 "incident": incident,
@@ -2547,7 +2636,7 @@ def _assessment_stride(
             # jobs, because the jobs after the first finish in any order.
             with jobs_done_lock:
                 jobs_done.append(index)
-                progress(f"Finished survey job: {label(component)} ({len(jobs_done)}/{len(target_batches)})")
+                send_event(progress, ComponentProgress("job", label(component), (len(jobs_done), len(target_batches))))
             return part
 
         lead_workers = [
@@ -2571,24 +2660,29 @@ def _assessment_stride(
         # Every finding is reviewed.
         reviewers = evidence_reviewers(findings, "evidence:", review_sources, targets)
         if findings:
-            progress("Independently verifying evidence: " + label(component))
-        parts = evidence_parts[position] = []
-        parts.extend(_assessment_review_batches(jobs, [review_batch for _, review_batch in reviewers]))
+            send_event(progress, ComponentProgress("review", label(component)))
+        parts = _assessment_review_batches(jobs, [review_batch for _, review_batch in reviewers])
+        deferred = []
         for index, (selector, review_batch) in enumerate(reviewers):
             # The reserve for components not yet analyzed blocked this review;
             # it is retried once their STRIDE work has released that reserve.
             if any(gap["selector"] == selector and gap.get("budget") for gap in jobs.gaps):
-                deferred.append((position, index, selector, label(component), review_batch))
+                deferred.append(
+                    _DeferredReview(next(pending_order), position, index, selector, label(component), review_batch)
+                )
         if parts:
             review = {**parts[0], "decisions": [row for part in parts for row in part["decisions"]]}
         else:
             review = {"schema_version": 2, **identity, "decisions": []}
-        reused = _AssessmentConsole.REUSED if jobs.reused and not jobs.ran else ""
-        # What the component's survey found, counted as the survey's closing line counts it (REQ-040).
-        found = _count_noun(len(document["threats"]), "finding")
-        progress(
-            f"Analyzed component: {label(component)} · {found} "
-            f"({next(finished)}/{len(components['components'])}){reused}"
+        send_event(
+            progress,
+            ComponentProgress(
+                "done",
+                label(component),
+                (next(finished), len(components["components"])),
+                findings=len(document["threats"]),
+                reused=bool(jobs.reused and not jobs.ran),
+            ),
         )
 
         def survey_remaining(view):
@@ -2669,27 +2763,21 @@ def _assessment_stride(
                 "decisions": [row for part in decided for row in part["decisions"]],
             }
 
-        if coverage_targets:
-            remaining[position] = (len(coverage_targets), survey_remaining)
-        return document, review
+        remaining = (
+            _RemainingSurvey(next(pending_order), len(coverage_targets), survey_remaining) if coverage_targets else None
+        )
+        return _ComponentSurveyResult(document, review, envelope, tuple(parts), tuple(deferred), remaining)
 
-    evidence_parts, deferred, remaining = {}, [], {}
     results = _assessment_components_concurrently(jobs, components["components"], analyze)
-    documents = [document for document, _ in results]
-    reviews = [review for _, review in results]
-    if deferred:
-        # Every STRIDE job is accepted now, so only the report's reserve remains.
-        selectors = {selector for _, _, selector, _, _ in deferred}
-        jobs.gaps[:] = [gap for gap in jobs.gaps if not (gap.get("budget") and gap["selector"] in selectors)]
-
-        def retry(_, item, view):
-            position, index, _selector, name, review_batch = item
-            progress("Independently verifying evidence: " + name)
-            evidence_parts[position][index] = review_batch(view)
-
-        _assessment_components_concurrently(jobs, deferred, retry)
-        for position in {item[0] for item in deferred}:
-            reviews[position - 1]["decisions"] = [row for part in evidence_parts[position] for row in part["decisions"]]
+    _retry_deferred_reviews(jobs, results, progress)
+    documents = [result.document for result in results]
+    reviews = [result.review for result in results]
+    envelopes = (
+        {component["id"]: result.envelope for component, result in zip(components["components"], results, strict=True)}
+        if verify
+        else None
+    )
+    remaining = sorted((result.remaining for result in results if result.remaining), key=lambda item: item.order)
     scope.verify_unchanged()
     # With verification to follow, the survey is its own step and says what it found (REQ-040).
     if envelopes is not None and planned["work"]:
@@ -2722,13 +2810,11 @@ def _assessment_stride(
             None if jobs.budget.subscription else held * CONSOLIDATION_USD_PER_COMPONENT,
             held * CONSOLIDATION_CALLS_PER_COMPONENT,
         )
-        files = sum(count for count, _ in remaining.values())
+        files = sum(item.files for item in remaining)
         progress(
             f"Remaining files · surveying {_count_noun(files, 'program file')} without a lead while the budget lasts"
         )
-        results = _assessment_components_concurrently(
-            jobs, list(remaining.values()), lambda _, item, view: item[1](view)
-        )
+        results = _assessment_components_concurrently(jobs, remaining, lambda _, item, view: item.run(view))
         jobs.budget.release(CONSOLIDATION_HOLD)
         for result in results:
             if "document" in result:
@@ -3527,11 +3613,14 @@ def _requested_depth(rest: list[str]) -> str:
 def _assessment_budget(ns, rest: list[str] = (), *, subscription=False, subscription_label="ChatGPT subscription"):
     from runtime.assessment_jobs import MAX_ASSESSMENT_CALLS, MAX_ASSESSMENT_SECONDS, AssessmentBudget
 
-    from appsec_analyzer.execution_limits import DEFAULT_MAX_PARALLEL, SUBSCRIPTION_MAX_PARALLEL
+    from appsec_analyzer.execution_limits import COPILOT_MAX_PARALLEL, DEFAULT_MAX_PARALLEL
 
     if subscription:
         if ns.hard_budget is not None or ns.soft_budget is not None:
             raise CallError("CLI subscription profiles do not accept a USD budget; use --max-calls and --max-duration")
+        default_parallel = (
+            COPILOT_MAX_PARALLEL if getattr(ns, "model_host", None) == "copilot-cli" else DEFAULT_MAX_PARALLEL
+        )
         return AssessmentBudget(
             None,
             None,
@@ -3539,7 +3628,7 @@ def _assessment_budget(ns, rest: list[str] = (), *, subscription=False, subscrip
             ns.max_duration if ns.max_duration is not None else ASSESSMENT_DEFAULT_SECONDS,
             spent_usd=None,
             subscription=True,
-            max_parallel=ns.max_parallel if ns.max_parallel is not None else SUBSCRIPTION_MAX_PARALLEL,
+            max_parallel=ns.max_parallel if ns.max_parallel is not None else default_parallel,
             subscription_label=subscription_label,
         )
     if ns.max_calls is not None:
@@ -3611,7 +3700,7 @@ def _coverage_infos(entries: list[dict], verbose: bool) -> list[str]:
         for directory, files, paths in entry.get("listing") or []:
             more = f", … {files - len(paths)} more" if files > len(paths) else ""
             unowned.append(f"  {field(directory)} {files}: {', '.join(field(path) for path in paths)}{more}")
-    unowned += [entry["text"] for entry in entries if "not_built" in entry]
+    unowned += [entry["text"] for entry in entries if "not_built" in entry or "unsupported_routes" in entry]
     if not verbose:
         return unowned
     undecided = [entry["text"] for entry in entries if "undecided" in entry]
@@ -3756,15 +3845,18 @@ def _pausing_progress(progress, after: str, plan: list[str], console):
     boundary = next(index for index, name in enumerate(order) if name.lower().replace(" ", "-") == after)
     done = [name for name in plan if order.index(name) <= boundary]
 
-    def step(text: str) -> None:
-        phase = next((name for prefix, name in _AssessmentConsole.PHASES if text.startswith(prefix)), None)
+    def step(text: str | AssessmentEvent) -> None:
+        if isinstance(text, str):
+            phase = next((name for prefix, name in _AssessmentConsole.PHASES if text.startswith(prefix)), None)
+        else:
+            phase = "Threat analysis" if isinstance(text, ComponentProgress) else None
         if phase in plan and order.index(phase) > boundary:
             if console:
                 console.close()
             raise AssessmentPaused(len(done), len(plan), done[-1])
         progress(text)
 
-    return step
+    return Progress(step) if isinstance(progress, Progress) else step
 
 
 def _phase_result(progress, phase: str, text: str) -> None:
@@ -3942,6 +4034,27 @@ def _assessment_role_models(cfg: dict[str, Any]) -> dict[str, str]:
     return models
 
 
+def _assessment_role_effort(cfg: dict[str, Any], role: str) -> str:
+    """The reasoning effort a role's calls send, as the run header names it: ``medium effort``.
+
+    Mirrors the host factories: the Claude CLI falls back to ``ASSESSMENT_EFFORT``;
+    API and other CLI hosts send the profile value, Bedrock sends none.
+    """
+    profile = cfg.get("operator_profile") or {}
+    host = cfg.get("host_profile") or {}
+    adapter = profile.get("adapter") or host.get("kind") or "claude-cli"
+    settings = profile.get("models", {}).get(role, {})
+    if adapter == "bedrock":
+        effort = None
+    elif adapter == "claude-cli":
+        effort = settings.get("reasoning_effort", ASSESSMENT_EFFORT)
+    elif profile:
+        effort = settings.get("reasoning_effort")
+    else:
+        effort = host.get("reasoning_effort")
+    return f"{effort} effort" if effort else "provider default effort"
+
+
 # The console phase, or threat analysis method, each role works in; its start line names the models of its roles.
 _PHASE_ROLES = {
     "Reconnaissance": ("recon_scanner",),
@@ -3982,16 +4095,18 @@ def _assessment_model_lines(cfg: dict[str, Any], *, compact: bool = False) -> tu
     result, is warned about. `compact` counts the roles of each model; verbose
     output names every role.
     """
-    by_model: dict[str, list[str]] = {}
+    by_model: dict[tuple[str, str], list[str]] = {}
     for role, selected in _assessment_role_models(cfg).items():
-        by_model.setdefault(selected, []).append(role)
+        by_model.setdefault((selected, _assessment_role_effort(cfg, role)), []).append(role)
 
-    def roles_of(roles: list[str]) -> str:
+    def roles_of(effort: str, roles: list[str]) -> str:
         if compact:
-            return f"{len(roles)} role" + ("" if len(roles) == 1 else "s")
-        return ", ".join(roles)
+            return f"{effort}, {len(roles)} role" + ("" if len(roles) == 1 else "s")
+        return f"{effort}: " + ", ".join(roles)
 
-    lineup = "Models: " + "; ".join(f"{model} ({roles_of(roles)})" for model, roles in sorted(by_model.items()))
+    lineup = "Models: " + "; ".join(
+        f"{model} ({roles_of(effort, roles)})" for (model, effort), roles in sorted(by_model.items())
+    )
     warning = None
     if cfg.get("stride_model") == resolve_config.SONNET46:
         warning = (
@@ -4932,6 +5047,9 @@ def _assessment_prepare_render(
             model["meta"]["unexamined_source"] = unexamined
         unanalysed = _unanalysed_source(scope, workspace)
         unanalysed += [{"reason": "not-built", **e["not_built"]} for e in jobs.infos if "not_built" in e]
+        unanalysed += [
+            {"reason": "unsupported-routes", **e["unsupported_routes"]} for e in jobs.infos if "unsupported_routes" in e
+        ]
         if unanalysed:
             model["meta"]["unanalysed_source"] = unanalysed
         unowned = next((e["unowned"] for e in jobs.infos if "unowned" in e), None)
@@ -5132,17 +5250,14 @@ def _assessment_publish(
             delivered[basename] = hashlib.sha256((staging / basename).read_bytes()).hexdigest()
     if cfg.get("write_pentest_tasks") and "pentest-tasks.yaml" not in delivered:
         raise ControllerError("pentest tasks were requested but could not be produced")
-    # Document exports need pandoc and a browser; like the single-repository
-    # completion they are non-fatal, but a failure stays visible.
+    # Document exports are non-fatal like the single-repository completion, but a
+    # failure stays visible.
     warnings: list[str] = []
     for key, script, basename, extra in _DOCUMENT_EXPORTS:
         if not cfg.get(key):
             continue
         if key == "write_html":
-            extra, notes = _html_export_args(extra, output)
-            warnings.extend(notes)
-            if extra is None:
-                continue
+            extra = _html_export_args(extra)
         args = ["--input", str(staging / REPORT), "--output", str(staging / basename)]
         if key == "write_html":
             failure, cli_failure = _html_with_fallback(script, extra, args)
@@ -5193,19 +5308,17 @@ def _assessment_publish(
     return delivered
 
 
-def _html_export_args(extra: list[str], output: Path) -> tuple[list[str] | None, list[str]]:
-    """The HTML export's arguments on this machine, or None to skip it, and what the run says about it.
+def _html_export_args(extra: list[str]) -> list[str]:
+    """The HTML export's arguments on this machine.
 
-    REQ-014: the default HTML report never fails the run. Without Pandoc the run
-    says how to create it later. Without the Mermaid CLI, Figures 1 and 2 are
-    still embedded (they are SVG files) and the built-in renderer draws the
-    Mermaid diagrams it supports.
+    REQ-014: the default HTML report never fails the run; it is converted in Python
+    (decision RE-1). Without the Mermaid CLI, Figures 1 and 2 are still embedded
+    (they are SVG files) and the built-in renderer draws the Mermaid diagrams it
+    supports.
     """
-    if shutil.which("pandoc") is None:
-        return None, [f"The HTML report was not written because Pandoc is not installed. {_html_later(output)}"]
     if shutil.which("mmdc") is None:
-        return ["--no-mermaid"], []
-    return extra, []
+        return ["--no-mermaid"]
+    return extra
 
 
 def _html_with_fallback(script: str, extra: list[str], args: list[str]) -> tuple[str | None, str | None]:
@@ -5411,14 +5524,16 @@ def assess_repositories(
     if console:
         console.prepare("Reading the selected repositories")
         console.start_ticker()
-    emit = progress or (console.step if console else (lambda text: None))
-    review_coverage: dict[str, str] = {}
+    review_coverage: dict[str, ReviewCoverage] = {}
 
-    def say(text: str) -> None:
-        if text.startswith("Review coverage: "):
-            detail = text.removeprefix("Review coverage: ")
-            review_coverage[detail.partition(":")[0]] = detail
-        emit(text)
+    @Progress
+    def say(message: str | AssessmentEvent) -> None:
+        if isinstance(message, (AbuseCoverage, ArchitectCoverage)):
+            review_coverage[message.label] = message
+        if console:
+            console.step(message)
+        elif progress:
+            progress(message if isinstance(message, str) else event_text(message))
 
     def report_retry(message: str) -> None:
         _AssessmentProgress.note_retry(message)
@@ -5725,13 +5840,14 @@ def assess_repositories(
                 fix_inputs = None
                 saved_render = assessment_checkpoint.restore(state, jobs, workspace, inputs=checkpoint_inputs)
                 if saved_render is not None:
-                    review_coverage.update(saved_render.get("review_coverage") or {})
+                    for label, detail in (saved_render.get("review_coverage") or {}).items():
+                        review_coverage[label] = restore_review_coverage(detail)
                     say("Resuming at Management Summary: saved artifacts and accepted jobs verified")
                     original = saved_render["original"]
                     architecture = saved_render["architecture"]
                 else:
                     architecture = _assessment_architecture(
-                        scope, jobs, progress=say, depth=depth, constrain_output=ns.model_host == "codex-cli"
+                        scope, jobs, progress=say, depth=depth, constrain_evidence=ns.model_host == "codex-cli"
                     )
                     jobs.budget.components = len(architecture["components"]["components"])
                     if console:
@@ -5840,7 +5956,7 @@ def assess_repositories(
                                 },
                                 "settings": settings,
                                 "receipts": receipts,
-                                "review_coverage": dict(review_coverage),
+                                "review_coverage": {label: item.detail() for label, item in review_coverage.items()},
                             },
                             inputs=checkpoint_inputs,
                         )
@@ -5935,7 +6051,8 @@ def assess_repositories(
         "coverage_incomplete": bool(jobs.gaps),
         "infos": infos,
         "run_notes": run_notes,
-        "review_coverage": list(review_coverage.values()),
+        "review_coverage": [item.detail() for item in review_coverage.values()],
+        "review_rows": [item.summary() for item in review_coverage.values()],
         # The kept workspace serves diagnosis; only --verbose names it.
         **({"runtime_files": str(workspace)} if workspace.is_dir() and ns.verbose else {}),
         "spent_usd": None if budget.subscription else round(budget.spent_usd, 2),
@@ -6488,15 +6605,10 @@ def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> N
     if outcome.get("coverage_incomplete"):
         rows.append(("Status", "Completed; some checks are incomplete", "warn"))
     rows += [(key, value, None) for key, value in completion_rows(output)]
-    for value in outcome.get("review_coverage") or []:
-        abuse = re.fullmatch(r"abuse-case verification: (\d+) checked, (\d+) partial, (\d+) unchecked", value)
-        if abuse:
-            checked, partial, unchecked = map(int, abuse.groups())
-            value = (
-                f"{checked + partial + unchecked} planned · {checked} checked · "
-                f"{partial} partial checks · {unchecked} unchecked"
-            )
-        rows.append(("Abuse checks" if abuse else "Review", value, None))
+    reviews = outcome.get("review_rows")
+    if reviews is None:
+        reviews = [restore_review_coverage(value).summary() for value in outcome.get("review_coverage") or []]
+    rows.extend((label, detail, None) for label, detail in reviews)
     rows += _completion_cost_rows(outcome)
     if files:
         # Keep full filenames: slug-stamped copies of different formats share a stem.

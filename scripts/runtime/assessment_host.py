@@ -1154,6 +1154,16 @@ def run_exchange(
                     "for this reason. Correct that result and return it complete, or read more source first.",
                     "result": artifact,
                 }
+                # Calls are stateless: a correction that sees only the latest
+                # reason can undo what an earlier correction fixed, so the
+                # result swings between two rejections until none is left.
+                earlier = [r for r in dict.fromkeys(reasons[:-1]) if r not in (str(exc), ENVELOPE_REASON)]
+                if earlier:
+                    feedback["earlier_reasons"] = [r[:MAX_FEEDBACK_CHARS] for r in earlier]
+                    feedback["instruction"] += (
+                        " Earlier corrections addressed `earlier_reasons`; the corrected result must not "
+                        "violate them again."
+                    )
                 trail[-1]["corrections"].append("full correction")
                 if isinstance(exc, Rejection) and _serve_anchors(
                     scope,

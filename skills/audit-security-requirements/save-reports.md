@@ -126,7 +126,7 @@ The PDF is converted from the Markdown report, so this runs **after** Step 4a
 (which always runs when `save_pdf` is set, because `--pdf` implies `save_md`).
 Convert it with the shared, deterministic exporter — the requirements report has
 no Mermaid diagrams, so pass `--no-mermaid` (skips mmdc/Chrome; needs only
-pandoc + weasyprint):
+weasyprint):
 
 ```bash
 python3 "$CLAUDE_PLUGIN_ROOT/scripts/exporters/export_pdf.py" \
@@ -138,8 +138,8 @@ PDF_EXIT=$?
 
 Handle the result by exit code (the exporter is self-describing on stderr):
 - `0` — print `✓ PDF report written to $AUDIT_OUTPUT_DIR/appsec-requirements-report.pdf`.
-- `1` — a hard dependency (pandoc or weasyprint) is missing. This is **non-fatal**: the Markdown report was still written. Print:
-  `⚠ PDF skipped — install pandoc + weasyprint (the Markdown report was saved).`
+- `1` — the hard dependency weasyprint is missing. This is **non-fatal**: the Markdown report was still written. Print:
+  `⚠ PDF skipped — install weasyprint (the Markdown report was saved).`
 - `2` / `3` — input/conversion error. Print `⚠ PDF conversion failed (see message above); the Markdown report was saved.`
 
 Never abort the audit because the PDF step failed — the console findings and the

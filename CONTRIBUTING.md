@@ -8,10 +8,11 @@ Use an isolated environment. Python 3.12+ and Git are required. Runtime dependen
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install -e '.[requirements]' pytest pytest-cov build
+source .venv/bin/activate
+python -m pip install -e '.[requirements,dev]'
 ```
 
-The Makefile prefers `.venv/bin/python3`. Ruff is configured in `pyproject.toml`; use the project's existing Ruff installation for lint and format checks. No test dependency lock or `tests/requirements-test.txt` is supplied. The inherited shell test wrapper references that missing file when bootstrapping, so use explicit commands below.
+The `dev` extra installs the same test, lint and build tools as CI. Activate the environment in each new shell so Make can find Ruff. The Makefile prefers `.venv/bin/python3`. Use the commands below because the inherited shell wrapper expects a missing `tests/requirements-test.txt` file.
 
 To replace your installed `appsec-analyzer` command with a build from GitHub, run `make install` for the latest release on `main` or `make install-dev` for the current `dev` branch. Both use pipx with Python 3.12. Afterwards, `appsec-analyzer update` follows the branch you installed last. These targets do not install your local checkout; to install local changes, see [Install](README.md#install).
 
@@ -32,11 +33,15 @@ Choose additional explicit test files for changed producers and consumers. Requi
 | Change | Additional verification |
 | --- | --- |
 | CLI, source selection, state, or provider boundary | Public CLI tests and affected source, state, host, cancellation, and negative-input tests. |
-| Controller or deterministic stages | Affected controller tests, selected by name from `tests/test_controller_fixture.py` (each is a full controller run of 45 to 100 seconds); `make test-controller` runs all of them (about 15 minutes) and runs only on request; `make e2e-controller` exercises the CLI with a fake Claude executable and runs only on request. |
+| Controller or deterministic stages | Affected controller tests, selected by name from `tests/test_controller_fixture.py`. Each runs the full controller. Run the entire file with `make test-controller` or exercise the CLI with a fake Claude executable using `make e2e-controller` only on request. |
 | Agent or skill instructions | Relevant prompt contracts and tests of the behavior they influence. These files are runtime inputs. |
 | Report, schema, or export | Producer and consumer tests, schema validation, and applicable golden replay. |
 | Requirements | Catalog, audit, and affected producer tests; record the change in `specs/changes/<name>/proposal.md`. |
 | Documentation or contributor instructions | Review the diff, formatting, local links, and consistency. For changed command examples, compare CLI help or implementation and run only affected documentation contract tests. Editorial changes and historical command references need no broad gate. |
+
+Preview a focused run with `python3 scripts/run_tests.py --list --path appsec_analyzer/scanners/service.py`. Repeat `--path` for more files. Use `make test-for FILES="appsec_analyzer/scanners/service.py"` to run the selection. If a file lacks a reviewed route, this command stops before pytest. Follow the [verification guidance](AGENTS.md#verification) for those files.
+
+With `pytest-xdist` installed by the `dev` extra, `make test-analyzer`, `make check-analyzer` and `make test-controller` use four workers. Without it, they run serially. Append `LOCAL_PARALLEL=` to run serially or `LOCAL_PARALLEL="-n 2"` to use two workers with the plugin.
 
 The test-group catalog in `scripts/run_tests.py` assigns every test to a group and every script to a reviewed route. Some inherited tools still refer to missing Advisor files: `make lint` and `make release-check` invoke missing files. Use `make release-check-analyzer BASE=<base-commit>` for the standalone offline distribution gate. These are open extraction defects, not instructions to recreate excluded features. The [coverage workflow](.github/workflows/coverage.yml) runs the offline suite directly. This repository has no CODEOWNERS.
 

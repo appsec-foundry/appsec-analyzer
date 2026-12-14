@@ -799,6 +799,22 @@ def test_coverage_statements_reach_the_console_with_verbose_and_unassigned_code_
     not_built = {"not_built": {"files": 2, "examples": ["a.ts"]}, "text": "2 TypeScript files the build leaves out"}
     assert controller._coverage_infos([not_built, *entries], verbose=False) == [not_built["text"]]
     assert controller._coverage_infos([not_built, listed], verbose=False) == [unowned["text"], not_built["text"]]
+    # Route files in Go, Ruby or PHP yield no route, so no route check reaches them (REQ-003).
+    unsupported = {"unsupported_routes": {"files": 1, "examples": ["r.go"]}, "text": "1 route file in Go"}
+    assert controller._coverage_infos([unsupported, *entries], verbose=False) == [unsupported["text"]]
+
+
+def test_route_files_without_route_extraction_become_a_coverage_info():
+    inventories = {
+        "api": {"routes": [], "coverage": {"unsupported_route_files": [f"r{i}.go" for i in range(12)]}},
+        "web": {"routes": [], "coverage": {"unsupported_route_files": ["config/routes.rb"]}},
+        "old": {"routes": []},
+    }
+    info = controller._unsupported_route_info(inventories, lambda rid, path: f"{rid}:{path}")
+    assert info["unsupported_routes"]["files"] == 13
+    assert info["unsupported_routes"]["examples"] == [f"api:r{i}.go" for i in range(10)]
+    assert info["text"] == "13 route files in Go, Ruby or PHP could not be read, so their routes had no route checks"
+    assert controller._unsupported_route_info({"api": {"routes": []}}, lambda rid, path: path) is None
 
 
 @pytest.mark.parametrize("role", ["stride_analyzer", "evidence_verifier"])
@@ -815,6 +831,44 @@ def test_source_reading_roles_learn_that_a_mask_marker_is_a_real_secret(role):
     assert "**** (16 chars)" in assignment and "**** (N chars)" in instructions
 
 
+def test_architecture_default_host_gets_only_the_current_repository_component_ids(tmp_path):
+    roots = _inventory_checkouts(tmp_path)
+    scope = admit([str(root) for root in roots], str(tmp_path / "out"))
+    host = Host(scope)
+    seen = set()
+
+    def factory(role, ceiling):
+        transport = host.factory(role, ceiling)
+        invoke = transport.invoke
+
+        def check_schema(system, prompt, schema, timeout_s, should_stop):
+            packet = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])
+            context = packet["context"]
+            if role == "architecture_analyst" and "deterministic_inventory" in context:
+                ids = sorted(row["id"] for row in context["components"])
+                fields = schema["$defs"]["assessment_artifact"]["properties"]
+                endpoints = fields["data_flows"]["items"]["properties"]
+                refs = fields["assets"]["items"]["properties"]["component_refs"]["items"]["properties"]
+                assert endpoints["from"]["enum"] == endpoints["to"]["enum"] == [*ids, "external"]
+                assert refs["component_id"]["enum"] == ids
+                seen.add(context["repository_id"])
+            return invoke(system, prompt, schema, timeout_s, should_stop)
+
+        transport.invoke = check_schema
+        return transport
+
+    jobs = AssessmentJobs(
+        scope,
+        scope.output / ".assessment/jobs",
+        AssessmentBudget(2, 0.05, 60, 120),
+        factory,
+        lambda: False,
+        lambda: None,
+    )
+    controller._assessment_architecture(scope, jobs, progress=lambda text: None)
+    assert seen == {repo.repository_id for repo in scope.repositories}
+
+
 def test_discovery_and_architecture_receive_their_own_repository_inventories(tmp_path):
     roots = _inventory_checkouts(tmp_path)
     scope = admit([str(r) for r in roots], str(tmp_path / "out"))
@@ -827,7 +881,7 @@ def test_discovery_and_architecture_receive_their_own_repository_inventories(tmp
         lambda: False,
         lambda: None,
     )
-    architecture = controller._assessment_architecture(scope, jobs, progress=lambda text: None, constrain_output=True)
+    architecture = controller._assessment_architecture(scope, jobs, progress=lambda text: None, constrain_evidence=True)
     rid = {repo.root.name: repo.repository_id for repo in scope.repositories}
     discovery = {
         ctx["repository_id"]: ctx["deterministic_inventory"] for role, ctx in host.calls if role == "recon_scanner"
@@ -860,9 +914,12 @@ def test_discovery_and_architecture_receive_their_own_repository_inventories(tmp
     assert "authentication" not in outbound
 
 
-def test_architecture_keeps_an_outbound_flow_when_finalized_components_share_its_file(tmp_path):
+@pytest.mark.parametrize("omitted_first", [False, True])
+def test_architecture_keeps_an_outbound_flow_when_finalized_components_share_its_file(tmp_path, omitted_first):
+    """A shared call site without a flow is a correction of the job, not a stop of the run."""
     roots = _inventory_checkouts(tmp_path)
     scope = admit([str(root) for root in roots], str(tmp_path / "out"))
+    corrections = []
 
     class SharedFileHost(Host):
         def invoke(self, role, prompt):
@@ -890,6 +947,11 @@ def test_architecture_keeps_an_outbound_flow_when_finalized_components_share_its
                         )
                     )
             elif role == "architecture_analyst" and reply.payload["action"] == "complete":
+                if "rejected_result" in packet:
+                    corrections.append(packet["rejected_result"]["reason"])
+                elif omitted_first:
+                    # The model may leave an outbound call out; here it is the shared one.
+                    return reply
                 owner = next(c["id"] for c in context["components"] if c["local_id"] == "adapter")
                 evidence = dict(
                     repository_id=repository.repository_id,
@@ -941,6 +1003,12 @@ def test_architecture_keeps_an_outbound_flow_when_finalized_components_share_its
     assert outbound["from"] == next(c["id"] for c in shared if c["local_id"] == "adapter")
     assert outbound["data_classification"] == "Restricted"
     assert outbound["evidence"][0]["file"] == "client.js"
+    if omitted_first:
+        (reason,) = corrections
+        assert "client.js:2" in reason
+        assert all(c["id"] in reason for c in shared)
+    else:
+        assert corrections == []
     calls = len(host.calls)
     assert controller._assessment_architecture(scope, jobs, progress=lambda _: None) == architecture
     assert len(host.calls) == calls
@@ -2764,6 +2832,45 @@ def test_components_run_concurrently_within_the_limit_and_keep_order(tmp_path, c
     assert peak[0] == max_parallel
     assert results == [(f"document {n}", f"review {n}") for n in names]
     assert jobs.notes == [f"note {n}" for n in names]
+
+
+def test_deferred_reviews_retry_in_queue_order_and_update_only_their_own_batches(tmp_path):
+    roots = [tmp_path / "edge", tmp_path / "service"]
+    for root in roots:
+        checkout(root)
+    scope = admit([str(root) for root in roots], str(tmp_path / "out"))
+    jobs = AssessmentJobs(
+        scope,
+        scope.output / ".assessment/jobs",
+        AssessmentBudget(2, 0.05, 60, 120, max_parallel=1),
+        Host(scope).factory,
+        lambda: False,
+        lambda: None,
+    )
+    jobs.gaps.extend(
+        [
+            {"selector": "a", "budget": True},
+            {"selector": "b", "budget": True},
+            {"selector": "other", "budget": True},
+            {"selector": "a", "budget": False},
+        ]
+    )
+
+    def result(order, position, batch, name):
+        def retry(view):
+            view.notes.append(name)
+            return {"decisions": [name]}
+
+        parts = ({"decisions": ["first"]}, {"decisions": ["second"]})
+        deferred = controller._DeferredReview(order, position, batch, name, name, retry)
+        return controller._ComponentSurveyResult({}, {}, None, parts, (deferred,), None)
+
+    results = [result(1, 1, 1, "a"), result(0, 2, 0, "b")]
+    controller._retry_deferred_reviews(jobs, results, lambda _: None)
+    assert jobs.notes == ["b", "a"]
+    assert jobs.gaps == [{"selector": "other", "budget": True}, {"selector": "a", "budget": False}]
+    assert results[0].review["decisions"] == ["first", "a"]
+    assert results[1].review["decisions"] == ["b", "second"]
 
 
 def test_a_components_review_batches_run_side_by_side_and_keep_their_order(tmp_path):

@@ -53,7 +53,7 @@ Use `local_id` values `<COMPONENT_ID>-001`, `-002`, and so on. Set `threat_categ
 
 Every finding needs a specific attacker action and consequence, a base or variant primary CWE (never a pillar such as CWE-284), likelihood, impact, derived risk, existing controls in `controls_in_place`, an action-style `mitigation_title`, at least two remediation steps, `remediation.verification`, and `verification_context` when an input path reaches it (see Runtime verification context). For Critical and High findings the verification is executable. Use one CWE, RFC, or OWASP `remediation.reference`. Add a short project-language code example only when the correct implementation is non-obvious and evidenced dependencies support it.
 
-Critical findings require two to four chronological attacker-voice `attack_steps` leading from entry to impact, one sentence and at most 200 characters each. A finding that cannot support two actual attacker actions is not Critical; reduce its rating.
+Critical findings require two to four chronological `attack_steps` leading from entry to impact, one sentence and at most 200 characters each. When one action directly causes the harm, describe the action and the resulting impact as separate steps. Rate the demonstrated risk independently of the number of actions.
 
 Leave `cvss_v4` null; this analysis assigns no CVSS score.
 

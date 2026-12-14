@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -66,7 +65,7 @@ def test_internal_report_id_links_are_atomic():
 
 class TestPreflight:
     def test_all_tools_available(self):
-        """When pandoc + weasyprint + mmdc all run, preflight passes."""
+        """When weasyprint + mmdc run, preflight passes."""
         with (
             patch.object(ep, "check_tool", return_value="/usr/bin/fake"),
             patch.object(ep, "probe_runs", return_value=(True, "fake 1.2.3")),
@@ -74,7 +73,9 @@ class TestPreflight:
             ok, _ = ep.preflight(require_mermaid=False)
         assert ok is True
 
-    def test_missing_pandoc_fails(self):
+    def test_pandoc_is_not_needed(self):
+        """Decision RE-1: the HTML step runs in Python, so only WeasyPrint is a hard dependency."""
+
         def which(name):
             return None if name == "pandoc" else "/usr/bin/" + name
 
@@ -83,9 +84,8 @@ class TestPreflight:
             patch.object(ep, "probe_runs", return_value=(True, "ok")),
         ):
             ok, msgs = ep.preflight(require_mermaid=False)
-        assert ok is False
-        assert any("pandoc" in m and "not found" in m for m in msgs)
-        assert any("install:" in m for m in msgs)
+        assert ok is True
+        assert not any("pandoc" in m for m in msgs)
 
     def test_missing_weasyprint_fails(self):
         def which(name):
@@ -360,38 +360,6 @@ class TestVscodeLinkRewrite:
 
 
 # ---------------------------------------------------------------------------
-# pandoc_supports_embed_resources()
-# ---------------------------------------------------------------------------
-
-
-class TestPandocVersion:
-    def _mock_pandoc(self, version_line: str, returncode: int = 0):
-        return subprocess.CompletedProcess([], returncode, version_line, "")
-
-    def test_modern_version_supports_embed(self):
-        with patch("subprocess.run", return_value=self._mock_pandoc("pandoc 3.1.3\n...")):
-            assert ep.pandoc_supports_embed_resources() is True
-
-    def test_old_version_does_not(self):
-        with patch("subprocess.run", return_value=self._mock_pandoc("pandoc 2.9.2.1\n...")):
-            assert ep.pandoc_supports_embed_resources() is False
-
-    def test_threshold_2_19(self):
-        with patch("subprocess.run", return_value=self._mock_pandoc("pandoc 2.19.0\n")):
-            assert ep.pandoc_supports_embed_resources() is True
-        with patch("subprocess.run", return_value=self._mock_pandoc("pandoc 2.18.5\n")):
-            assert ep.pandoc_supports_embed_resources() is False
-
-    def test_garbage_output_returns_false(self):
-        with patch("subprocess.run", return_value=self._mock_pandoc("not-pandoc-at-all\n")):
-            assert ep.pandoc_supports_embed_resources() is False
-
-    def test_missing_binary_returns_false(self):
-        with patch("subprocess.run", side_effect=FileNotFoundError):
-            assert ep.pandoc_supports_embed_resources() is False
-
-
-# ---------------------------------------------------------------------------
 # main() integration via mocked subprocesses
 # ---------------------------------------------------------------------------
 
@@ -408,12 +376,12 @@ class TestMainCli:
         assert rc == 0
 
     def test_check_only_fails_when_preflight_bad(self):
-        with patch.object(ep, "preflight", return_value=(False, ["[miss] pandoc"])):
+        with patch.object(ep, "preflight", return_value=(False, ["[miss] weasyprint"])):
             rc = ep.main(["--check-only"])
         assert rc == 1
 
     def test_aborts_when_only_mermaid_broken(self, tmp_path):
-        """ "Right or nothing" (2026-06-06): pandoc + weasyprint present but
+        """ "Right or nothing" (2026-06-06): weasyprint present but
         mmdc/Chrome broken must ABORT, NOT silently ship a diagram-less PDF.
         First preflight (require_mermaid=True) fails on mmdc; the re-probe
         (require_mermaid=False) passes, signalling only mermaid is broken — the
@@ -440,7 +408,7 @@ class TestMainCli:
         assert seen == []
 
     def test_aborts_when_hard_dependency_missing(self, tmp_path):
-        """A genuine pandoc/weasyprint failure still aborts — the no-mermaid
+        """A genuine weasyprint failure still aborts — the no-mermaid
         re-probe also fails, so there is no degrade path."""
         md = tmp_path / "threat-model.md"
         md.write_text("# T\n")
@@ -448,8 +416,8 @@ class TestMainCli:
             ep,
             "preflight",
             side_effect=[
-                (False, ["  [miss] pandoc not found"]),
-                (False, ["  [miss] pandoc not found"]),
+                (False, ["  [miss] weasyprint not found"]),
+                (False, ["  [miss] weasyprint not found"]),
             ],
         ):
             rc = ep.main(["--input", str(md), "--output", str(tmp_path / "o.pdf")])
@@ -458,13 +426,12 @@ class TestMainCli:
     @staticmethod
     def _pipeline_fake_run(
         seen_programs: list[str] | None = None,
-        pandoc_writes: str = "<html><body>x</body></html>",
-        svg_content: str = "<svg/>",
+        svg_content: str = '<svg xmlns="http://www.w3.org/2000/svg"/>',
     ):
         """Build a fake subprocess.run that handles the full pipeline.
 
-        Recognises: `mmdc -i ... -o ...`, `pandoc --version`, `pandoc ... -o ...`,
-        `weasyprint <input> <output>`. Records each program name in seen_programs
+        Recognises: `mmdc -i ... -o ...` and `weasyprint <input> <output>`; the
+        HTML step runs in Python. Records each program name in seen_programs
         if provided.
         """
 
@@ -475,12 +442,6 @@ class TestMainCli:
             if program == "mmdc":
                 Path(cmd[cmd.index("-o") + 1]).write_text(svg_content)
                 return subprocess.CompletedProcess(cmd, 0, b"", b"")
-            if program == "pandoc":
-                if "--version" in cmd:
-                    return subprocess.CompletedProcess(cmd, 0, "pandoc 3.0.1\n", "")
-                out_idx = cmd.index("-o") + 1
-                Path(cmd[out_idx]).write_text(pandoc_writes)
-                return subprocess.CompletedProcess(cmd, 0, "", "")
             if program == "weasyprint":
                 Path(cmd[2]).write_bytes(b"%PDF-1.7\n%fake\n")
                 return subprocess.CompletedProcess(cmd, 0, "", "")
@@ -507,12 +468,12 @@ class TestMainCli:
 
     def test_keep_html_writes_intermediate(self, tmp_path):
         md = tmp_path / "in.md"
-        md.write_text("# Doc\n\nNo mermaid.\n")
+        md.write_text("# Doc\n\nNo mermaid. marker-12345\n")
         pdf = tmp_path / "in.pdf"
 
         with (
             patch.object(ep, "preflight", return_value=(True, [])),
-            patch("subprocess.run", side_effect=self._pipeline_fake_run(pandoc_writes="<html>marker-12345</html>")),
+            patch("subprocess.run", side_effect=self._pipeline_fake_run()),
         ):
             rc = ep.main(["--input", str(md), "--output", str(pdf), "--keep-html"])
 
@@ -537,18 +498,14 @@ class TestMainCli:
         assert rc == 0
         assert "mmdc" not in seen_programs
 
-    def test_pandoc_failure_returns_3(self, tmp_path):
+    def test_missing_image_returns_3(self, tmp_path):
+        """A report without one of its figures is not converted, and WeasyPrint never runs."""
         md = tmp_path / "in.md"
-        md.write_text("# Doc\n")
+        md.write_text("# Doc\n\n![Figure 1](appsec-assessment.figure1.svg)\n")
         pdf = tmp_path / "in.pdf"
 
         def fake_run(cmd, **kw):
-            program = Path(cmd[0]).name
-            if program == "pandoc":
-                if "--version" in cmd:
-                    return subprocess.CompletedProcess(cmd, 0, "pandoc 3.0\n", "")
-                return subprocess.CompletedProcess(cmd, 6, "", "Unknown option --foo")
-            raise AssertionError(f"weasyprint should not run after pandoc fails: {cmd}")
+            raise AssertionError(f"weasyprint should not run after the conversion fails: {cmd}")
 
         with (
             patch.object(ep, "preflight", return_value=(True, [])),
@@ -568,7 +525,7 @@ class TestMainCli:
 
 @pytest.mark.skipif(
     ep.preflight(require_mermaid=False)[0] is False,
-    reason="hard dependencies (pandoc/weasyprint) not fully functional in this environment",
+    reason="weasyprint is not fully functional in this environment",
 )
 def test_real_pdf_generation(tmp_path):
     md = tmp_path / "threat-model.md"
@@ -694,7 +651,7 @@ class TestCoverPage:
         assert "Generated by tool." in cover
         assert "Scan date:" in cover
 
-    def test_drops_duplicate_pandoc_title_header(self):
+    def test_drops_a_legacy_pandoc_title_header(self):
         out = ep._wrap_cover_page(_REPORT_HTML)
         assert "title-block-header" not in out
         assert "From Filename" not in out
@@ -730,7 +687,7 @@ class TestCoverPage:
         assert "Jane Doe" in cover
 
     def test_no_cover_region_returns_unchanged(self):
-        # No <hr> → no cover; pandoc header preserved so a title still shows.
+        # No <hr> → no cover; the page is returned unchanged.
         html = (
             '<body>\n<header id="title-block-header"><h1 class="title">T</h1></header>\n<h1>Doc</h1>\n<p>x</p>\n</body>'
         )
@@ -795,35 +752,26 @@ class TestTocPageNumbers:
 
 
 # ---------------------------------------------------------------------------
-# md_to_html — resource-path so pandoc can embed rendered Mermaid SVGs
+# md_to_html — embeds images that sit next to the (temp) Markdown
 # ---------------------------------------------------------------------------
 
 
-def test_md_to_html_passes_resource_path(tmp_path):
+def test_md_to_html_embeds_images_next_to_the_markdown(tmp_path):
     """Rendered Mermaid SVGs sit next to the (temp) Markdown and are referenced
-    relatively; pandoc must get --resource-path=<md dir> or it cannot embed
-    them (exit 99). Regression guard for the latent crash."""
+    relatively; the page embeds them and runs no external program."""
     md = tmp_path / "pre.md"
     md.write_text("# Doc\n\n![Diagram 1](diagram-1.svg)\n")
+    (tmp_path / "diagram-1.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
     html = tmp_path / "out.html"
     css = tmp_path / "print.css"
-    css.write_text("body{}")
-    captured: dict = {}
+    css.write_text("body{color:red}")
 
-    def fake_run(cmd, **kw):
-        program = Path(cmd[0]).name
-        if program == "pandoc" and "--version" in cmd:
-            return subprocess.CompletedProcess(cmd, 0, "pandoc 3.0\n", "")
-        if program == "pandoc":
-            captured["cmd"] = cmd
-            Path(cmd[cmd.index("-o") + 1]).write_text("<html></html>")
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-        raise AssertionError(f"unexpected: {cmd}")
-
-    with patch("subprocess.run", side_effect=fake_run):
+    with patch("subprocess.run", side_effect=AssertionError("no external program")):
         ep.md_to_html(md, html, css, "Title")
 
-    assert any(a == f"--resource-path={md.parent}" for a in captured["cmd"])
+    page = html.read_text()
+    assert '<img src="data:image/svg+xml;base64,' in page
+    assert "body{color:red}" in page and "<title>Title</title>" in page
 
 
 # ---------------------------------------------------------------------------
@@ -1061,8 +1009,7 @@ def test_report_without_detail_link_is_unchanged(tmp_path):
     assert ep._append_architecture_detail(md, tmp_path) == md
 
 
-@pytest.mark.skipif(not shutil.which("pandoc"), reason="pandoc is not installed")
-def test_appendix_anchor_matches_pandoc_heading_id(tmp_path):
+def test_appendix_anchor_matches_the_heading_id(tmp_path):
     _, md, _ = _detail_md(tmp_path, 3, "star", "orders", stem="report", embedded=True)
     src = tmp_path / "in.md"
     src.write_text(ep._append_architecture_detail(md, tmp_path))

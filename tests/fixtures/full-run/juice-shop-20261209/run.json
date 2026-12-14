@@ -1,0 +1,16 @@
+{
+  "name": "juice-shop",
+  "repositories": [
+    "https://github.com/juice-shop/juice-shop.git"
+  ],
+  "depth": "standard",
+  "budget": "20",
+  "base_url": "http://localhost:3000",
+  "profile": "claude",
+  "accounts": [
+    "jim@juice-sh.op",
+    "bender@juice-sh.op"
+  ],
+  "source": null,
+  "start_target": "docker run --rm --init -p 127.0.0.1:3000:3000 bkimminich/juice-shop"
+}

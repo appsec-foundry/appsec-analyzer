@@ -54,8 +54,14 @@ def validate_svg(body: bytes) -> None:
                 _css(value)
 
 
-def validate_document(ast: dict, files: dict[str, bytes], markdown: str = "") -> None:
-    """Validate Pandoc's actual parsed input before an embedding converter runs."""
+def validate_document(files: dict[str, bytes], markdown: str) -> None:
+    """Validate the parsed report before the converter embeds anything (decision RE-1).
+
+    The check reads the tokens of the parser that writes the page, so what it accepts is
+    exactly what the page contains.
+    """
+    from exporters.markdown_html import tokens
+
     checked = set()
 
     def asset(value: str) -> None:
@@ -114,25 +120,19 @@ def validate_document(ast: dict, files: dict[str, bytes], markdown: str = "") ->
         for match in pattern.finditer(markdown):
             asset(match.group(1))
 
-    pending = [ast]
+    pending = tokens(markdown)
     nodes = 0
     while pending:
         nodes += 1
         if nodes > 500_000:
             raise ValueError("report structure exceeds its limit")
-        value = pending.pop()
-        if isinstance(value, dict):
-            kind, content = value.get("t"), value.get("c")
-            if kind == "Image":
-                asset(content[-1][0])
-            elif kind == "Link":
-                link(content[-1][0])
-            elif kind in ("RawInline", "RawBlock"):
-                if content[0] != "html":
-                    raise ValueError("unsupported raw report format")
-                parser = Markup(convert_charrefs=True)
-                parser.feed(content[1])
-                parser.close()
-            pending.extend(value.values())
-        elif isinstance(value, list):
-            pending.extend(value)
+        token = pending.pop()
+        if token.type == "image":
+            asset(str(token.attrGet("src") or ""))
+        elif token.type == "link_open":
+            link(str(token.attrGet("href") or ""))
+        elif token.type in ("html_block", "html_inline"):
+            parser = Markup(convert_charrefs=True)
+            parser.feed(token.content)
+            parser.close()
+        pending.extend(token.children or ())

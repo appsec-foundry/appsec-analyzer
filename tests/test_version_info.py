@@ -108,7 +108,8 @@ def test_read_git_reports_commit_date_tag_and_local_changes(tmp_path):
     clean = version_info.read_git(tmp_path / "repo")
     assert clean["commit"] == git("rev-parse", "HEAD").stdout.strip()
     assert (clean["date"], clean["tag"], clean["branch"], clean["dirty"]) == ("2026-03-04", None, "dev", False)
-    assert clean["timestamp"] == "2026-03-04T12:00:00+00:00"
+    # Newer Git writes UTC as "Z", older Git as "+00:00"; both name the same moment.
+    assert clean["timestamp"] in ("2026-03-04T12:00:00+00:00", "2026-03-04T12:00:00Z")
 
     git("tag", "v0.3.0")
     (tmp_path / "repo" / "file.txt").write_text("two")

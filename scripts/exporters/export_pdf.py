@@ -9,14 +9,14 @@ Pipeline:
      PNG via mmdc (mermaid-cli), replace the block with an <img> reference.
      Skipped when mmdc is not installed or --no-mermaid is passed; diagrams
      then remain as code blocks in the PDF.
-  2. Pandoc Markdown → standalone HTML5 with print.css embedded.
+  2. Markdown → standalone HTML5 with print.css and images embedded
+     (exporters/markdown_html.py, in Python).
   3. Post-process the HTML: content-aware table column widths, a dedicated
      cover page (title + metadata), and a page-numbered table of contents
      (WeasyPrint target-counter; broken TOC anchors degrade gracefully).
   4. WeasyPrint HTML → PDF (atomic write).
 
 Hard dependencies (preflight aborts if missing):
-  - pandoc          (apt install pandoc / brew install pandoc)
   - weasyprint      (pip install weasyprint)
   - mmdc + Chrome   (npm install -g @mermaid-js/mermaid-cli, plus a Chrome/
                     Chromium for Puppeteer). Required by default so diagrams
@@ -25,9 +25,9 @@ Hard dependencies (preflight aborts if missing):
 
 Exit codes:
   0  success
-  1  missing hard dependency (pandoc, weasyprint, or mmdc/Chrome)
+  1  missing hard dependency (weasyprint or mmdc/Chrome)
   2  input file not found / bad arguments
-  3  conversion error (pandoc, weasyprint, or mmdc failure)
+  3  conversion error (missing image, weasyprint, or mmdc failure)
 """
 
 from __future__ import annotations
@@ -71,7 +71,6 @@ except ImportError:
 # ---------------------------------------------------------------------------
 
 INSTALL_HINTS = {
-    "pandoc": "apt install pandoc   |   brew install pandoc   |   https://pandoc.org/installing.html",
     "weasyprint": "pip install weasyprint   (also needs Pango/Cairo system libs on Linux)",
     "mmdc": (
         "npm install -g @mermaid-js/mermaid-cli   AND a Chrome/Chromium for Puppeteer "
@@ -266,7 +265,7 @@ def preflight(require_mermaid: bool) -> tuple[bool, list[str]]:
     messages: list[str] = []
     ok = True
 
-    for hard in ("pandoc", "weasyprint"):
+    for hard in ("weasyprint",):
         path = check_tool(hard)
         if not path:
             ok = False
@@ -507,12 +506,10 @@ def rewrite_vscode_links(md_text: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Pandoc + WeasyPrint
+# HTML conversion + WeasyPrint
 # ---------------------------------------------------------------------------
 
-PANDOC_FORMAT = "gfm+pipe_tables+task_lists+autolink_bare_uris"
-
-# Table column-width injection. Pandoc's `gfm` reader (correctly) ignores the
+# Table column-width injection. A GFM reader (correctly) ignores the
 # relative dash widths in a pipe-table separator, so the compose-stage width
 # hints have no effect on the HTML/PDF on their own. We therefore compute each
 # table's column widths HERE — directly from the rendered HTML cell content —
@@ -628,9 +625,9 @@ def _inject_table_colgroups(html: str) -> str:
 # Cover page + Table-of-Contents page numbers
 # ---------------------------------------------------------------------------
 
-# Pandoc emits a <header id="title-block-header"> with the (filename-derived)
-# --metadata title. The report body already carries its own real <h1> + a
-# subtitle blockquote + a metadata line, so the pandoc header is a duplicate.
+# Pandoc, the earlier converter, emitted a <header id="title-block-header"> with
+# the filename-derived title. The current converter writes none; removing it stays
+# harmless. The report body carries its own <h1>, subtitle and metadata line.
 _TITLE_BLOCK_RE = re.compile(
     r"<header[^>]*id=\"title-block-header\"[^>]*>.*?</header>\s*",
     re.DOTALL | re.IGNORECASE,
@@ -651,13 +648,12 @@ def _wrap_cover_page(html: str) -> str:
 
     The cover holds the title, the generator subtitle, and the metadata table
     (everything before the first <h2>). Best-effort: with no body <h1>+<h2> the
-    HTML is returned unchanged — including pandoc's own title header, so the
-    document still shows a title.
+    HTML is returned unchanged.
     """
     stripped = _TITLE_BLOCK_RE.sub("", html, count=1)
     m = _COVER_REGION_RE.search(stripped)
     if not m:
-        # No body-h1 + h2 cover region — keep the original (pandoc header intact).
+        # No body-h1 + h2 cover region — keep the original.
         return html
     cover = '<div class="cover-page">\n' + m.group(1).strip() + "\n</div>\n"
     return stripped[: m.start()] + cover + m.group(2) + stripped[m.end() :]
@@ -729,7 +725,7 @@ _EMOJI_FALLBACKS: dict[str, tuple[str, str]] = {
 
 _SVG_BLOCK_RE = re.compile(r"<svg\b.*?</svg>", re.DOTALL | re.IGNORECASE)
 
-# A Figure 1, 1a or 1b region as pandoc emits it: an optional section heading, the bold
+# A Figure 1, 1a or 1b region as the converter emits it: an optional section heading, the bold
 # caption paragraph, the intro paragraph(s), and the image paragraph whose alt
 # text names the figure. Matching on the caption/alt text — not on the image
 # path — covers both the file reference and the base64 data URI that
@@ -872,36 +868,15 @@ def _replace_unsupported_emoji(html: str) -> str:
     return "".join(parts)
 
 
-def pandoc_supports_embed_resources() -> bool:
-    """`--embed-resources` was added in pandoc 2.19.0 (Aug 2022).
-
-    Older versions need the deprecated-but-equivalent `--self-contained`.
-    Probe once, cache the result implicitly via the caller.
-    """
-    try:
-        result = subprocess.run(["pandoc", "--version"], capture_output=True, text=True, timeout=5)
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return False
-    if result.returncode != 0:
-        return False
-    first_line = result.stdout.strip().splitlines()[0] if result.stdout else ""
-    match = re.search(r"pandoc\s+(\d+)\.(\d+)", first_line)
-    if not match:
-        return False
-    major, minor = int(match.group(1)), int(match.group(2))
-    return (major, minor) >= (2, 19)
-
-
 _MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(\s*<?([^)\s>]+)>?")
 
 
 def stage_relative_images(md_text: str, src_dir: Path, work: Path) -> int:
     """Copy relative image assets referenced by the Markdown (e.g. the
     hand-built ``figure1.svg``) from the document's own directory into the temp
-    work dir, so pandoc — whose ``--resource-path`` points at the work dir —
-    can embed them. Mermaid PNGs already live in ``work``; this covers every
-    other relative ``![...](path)`` image. External/absolute refs are skipped.
-    Returns the number of assets staged.
+    work dir, where the converter resolves and embeds them. Mermaid images
+    already live in ``work``; this covers every other relative ``![...](path)``
+    image. External/absolute refs are skipped. Returns the number of assets staged.
     """
     staged = 0
     for ref in {m.group(1).strip() for m in _MD_IMAGE_RE.finditer(md_text)}:
@@ -919,32 +894,21 @@ def stage_relative_images(md_text: str, src_dir: Path, work: Path) -> int:
 
 
 def md_to_html(md_path: Path, html_path: Path, css_path: Path, title: str) -> None:
-    embed_flag = "--embed-resources" if pandoc_supports_embed_resources() else "--self-contained"
-    cmd = [
-        "pandoc",
-        str(md_path),
-        "-f",
-        PANDOC_FORMAT,
-        "-t",
-        "html5",
-        "--standalone",
-        embed_flag,
-        # Mermaid PNGs are written next to the (temp) Markdown and referenced
-        # relatively as `diagram-N.png`. Pandoc resolves image paths against
-        # its CWD, not the input file, so without this it fails to embed them
-        # ("File diagram-1.png not found in resource path", exit 99). css_path
-        # is absolute, so replacing the default search path here is safe.
-        f"--resource-path={md_path.parent}",
-        f"--css={css_path}",
-        "--metadata",
-        f"title={title}",
-        "-o",
-        str(html_path),
-    ]
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if result.returncode != 0:
-        raise RuntimeError(f"pandoc failed (exit {result.returncode}):\n{result.stderr.strip()}")
-    # Post-process the pandoc HTML (best-effort; any failure leaves it as-is):
+    """Write the standalone HTML page for a Markdown report (decision RE-1).
+
+    Images are resolved next to ``md_path``; a missing image raises ConversionError,
+    which callers report as a conversion failure.
+    """
+    from exporters.markdown_html import markdown_to_page
+
+    page = markdown_to_page(
+        md_path.read_text(encoding="utf-8"),
+        title=title,
+        css=css_path.read_text(encoding="utf-8"),
+        base_dir=md_path.parent,
+    )
+    html_path.write_text(page, encoding="utf-8")
+    # Post-process the HTML (best-effort; any failure leaves it as-is):
     #  - inject content-aware <colgroup> widths (gfm drops pipe-table dash hints)
     #  - wrap the title block into a dedicated cover page
     #  - tag the TOC list so print CSS can add target-counter page numbers
@@ -1000,7 +964,7 @@ def export_pdf(
             sys.stderr.write(f"[export_pdf] mermaid: {rendered} rendered, {failed} failed\n")
 
         # Stage relative image assets (e.g. figure1.svg) next to the work-dir md
-        # so pandoc's --resource-path={work} can embed them.
+        # so the converter can embed them.
         staged = stage_relative_images(md_text, input_md.parent, work)
         if staged:
             sys.stderr.write(f"[export_pdf] staged {staged} relative image asset(s)\n")
@@ -1013,7 +977,7 @@ def export_pdf(
         md_to_html(pre_md, html_path, css_path, title)
 
         # PDF-only: swap emoji WeasyPrint can't render for DejaVu-safe glyphs.
-        # Best-effort — any failure leaves the pandoc HTML untouched.
+        # Best-effort — any failure leaves the HTML untouched.
         try:
             html_path.write_text(
                 _replace_unsupported_emoji(html_path.read_text(encoding="utf-8")),

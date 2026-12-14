@@ -807,7 +807,8 @@ def test_a_location_without_a_route_runs_only_the_site_check(catalog):
             "reason": SITE_LINE,
         }
     ]
-    assert records[0]["confirmed"]
+    assert not records[0]["confirmed"]
+    assert tcr.component_outcome(_case(catalog, "TC-INPUT-01"), "api", records)["evidence_basis"] == "model"
     # The route checks of an owner test case still need a route.
     owner = {**answer, "test_case_id": "TC-AUTHZ-01"}
     assert tcr.assess_candidates(_case(catalog, "TC-AUTHZ-01"), owner, location, facts)[1] == []
@@ -838,6 +839,7 @@ def test_investigation_results_drop_contradicted_findings_and_list_unreviewed_va
     row = result["results"][0]
     # R-003 compares the owner, so its weakness claim is contradicted and its finding leaves the merge input.
     assert result["dropped_finding_ids"] == ["api-002"]
+    assert result["findings"]["api-001"]["post_check_confirmed"] is True
     assert (row["outcome"], row["finding_ids"], row["proposed_outcome"]) == ("finding", ["api-001"], "control")
     assert row["candidates"]["unexamined"] == 1 and row["candidates"]["undecidable"] == 1
     assert row["unreviewed_variants"] == {"count": 1, "route_ids": ["R-002"]}
@@ -1306,3 +1308,12 @@ def test_a_finding_without_an_exploit_path_has_no_exploit_card(threat):
     from renderers import compose_threat_model as compose
 
     assert compose._exploit_path_card(threat) == ""
+
+
+def test_mixed_candidate_confirmation_needs_review(catalog):
+    answer = _answer({"status": "weakness"}, {"status": "weakness", "finding_ids": ["api-001"]}, ["api-001"])
+    finding = {"local_id": "api-001", "test_case_ids": ["TC-AUTHZ-01"], "candidate_ids": [PC1, PC3]}
+    reply = {"test_cases": [answer], "findings": [finding]}
+    result = tcr.investigation_results(reply, "api", precheck={"TC-AUTHZ-01": _PRECHECK}, facts=_FACTS)
+    assert result["findings"]["api-001"]["post_check_confirmed"] is False
+    assert result["dropped_finding_ids"] == []

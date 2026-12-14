@@ -718,6 +718,23 @@ def test_a_correction_turn_carries_the_rejected_result_and_its_full_reason(tmp_p
     assert packet["rejected_result"]["reason"] == reason
 
 
+def test_a_correction_turn_keeps_the_reasons_earlier_corrections_addressed(tmp_path):
+    """A stateless correction that sees only the latest reason can reintroduce an earlier defect."""
+    reasons = {"a": "unknown component IDs", "b": "flow invariants"}
+
+    def review(artifact, slices):
+        if artifact["summary"] in reasons:
+            raise ValueError(reasons[artifact["summary"]])
+
+    model = Model([_result("a"), _result("b"), _result("fixed")])
+    assert _reviewed(model, tmp_path, review).artifact["summary"] == "fixed"
+    first, second = (json.loads(p.split("\n", 4)[4].rsplit("\n", 2)[0])["rejected_result"] for p in model.prompts[1:3])
+    assert "earlier_reasons" not in first
+    assert second["reason"] == "flow invariants"
+    assert second["earlier_reasons"] == ["unknown component IDs"]
+    assert "earlier_reasons" in second["instruction"]
+
+
 def test_read_feedback_preserves_the_rejected_draft_and_validation_reason(tmp_path):
     def review(artifact, slices):
         if artifact["summary"] == "draft":

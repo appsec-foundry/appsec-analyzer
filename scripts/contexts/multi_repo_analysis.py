@@ -1801,32 +1801,46 @@ def local_architecture_normalizer(local_components: list[dict], identity: dict |
     return normalize
 
 
-def local_architecture_response_constraints(components):
-    """Constrain generation to references the controller already admitted."""
+def _component_schema(schema, component_ids, *, shared_refs):
+    scoped = copy.deepcopy(schema)
+    artifact = scoped["$defs"]["assessment_artifact"]
+    fields = artifact["properties"]
+    endpoints = fields["data_flows"]["items"]["properties"]
+    refs = fields["assets"]["items"]["properties"]["component_refs"]["items"]["properties"]
+    if shared_refs:
+        # Count the enum only once against the Codex structured output limits.
+        component_ref = {"$ref": "#/$defs/local_component"}
+        artifact.setdefault("$defs", {}).update(
+            local_component={"type": "string", "enum": component_ids},
+            local_endpoint={"anyOf": [component_ref, {"type": "string", "const": "external"}]},
+        )
+        for side in ("from", "to"):
+            endpoints[side] = {"$ref": "#/$defs/local_endpoint"}
+        refs["component_id"] = component_ref
+    else:
+        # Other hosts need not resolve references relative to the nested artifact.
+        for side in ("from", "to"):
+            endpoints[side]["enum"] = [*component_ids, "external"]
+        refs["component_id"]["enum"] = component_ids
+    return scoped
+
+
+def local_architecture_response_constraints(components, *, constrain_evidence=False):
+    """Offer local IDs on every host and bind evidence to served lines on Codex."""
     from validators.validate_fragment import _cited_line_problem
 
     component_ids = sorted({row["id"] for row in components})
-    # Leave room for the static schema's enums and the per-file constants.
-    # Large enums also have a separate provider limit on total string length.
     bound_components = 0 < len(component_ids) <= 400 and sum(map(len, component_ids)) <= 15_000
-    component_ref = {"$ref": "#/$defs/local_component"}
-    endpoint_ref = {"$ref": "#/$defs/local_endpoint"}
 
     def constrain(schema, slices, fits):
         if bound_components:
-            scoped = copy.deepcopy(schema)
-            artifact = scoped["$defs"]["assessment_artifact"]
-            artifact["$defs"] = {
-                "local_component": {"type": "string", "enum": component_ids},
-                "local_endpoint": {"anyOf": [component_ref, {"type": "string", "const": "external"}]},
-            }
-            fields = artifact["properties"]
-            endpoints = fields["data_flows"]["items"]["properties"]
-            endpoints.update({"from": endpoint_ref, "to": endpoint_ref})
-            asset = fields["assets"]["items"]["properties"]
-            asset["component_refs"]["items"]["properties"]["component_id"] = component_ref
-            if fits(scoped, component_ids):
+            scoped = _component_schema(schema, component_ids, shared_refs=constrain_evidence)
+            # Claude passes the serialized schema as one argv entry. Leave
+            # headroom below the Linux 128 KiB per-argument limit.
+            if (constrain_evidence or len(json.dumps(scoped)) <= 120 * 1024) and fits(scoped, component_ids):
                 schema = scoped
+        if not constrain_evidence:
+            return schema
 
         # Union the served code lines by source identity. The range schema
         # binds line numbers to their file, repository and captured bytes.
@@ -1876,9 +1890,115 @@ def local_architecture_response_constraints(components):
     return constrain
 
 
+def _independent_flow_errors(artifact, endpoint_ids, local):
+    """Check intact flows and group structure without inferring any missing endpoint."""
+    from renderers.figure1_security import access_groups
+    from validators.validate_fragment import architecture_reference_errors
+
+    intact, groups = [], []
+    unresolved = {}
+    for flow in artifact["data_flows"]:
+        missing = [side for side in ("from", "to") if flow[side] not in endpoint_ids]
+        if not missing:
+            intact.append({k: v for k, v in flow.items() if k != "access_group"})
+        if "access_group" in flow:
+            groups.append(flow.copy())
+            fields = unresolved.setdefault(flow["access_group"]["id"], set())
+            for side in missing:
+                fields.update((side, f"{side}_entity"))
+    # Omit only the unresolved side from comparisons within its group.
+    # Other groups, the opposite side and sequence rules remain checkable.
+    for member in groups:
+        for field in unresolved[member["access_group"]["id"]]:
+            member.pop(field, None)
+    _, errors = access_groups(groups)
+    return errors + architecture_reference_errors(
+        {"components": local, "data_flows": intact, "external_entities": artifact["external_entities"]}
+    )
+
+
+def _unknown_id_kind(local, inventory, entities):
+    """Describe what an unknown component ID resembles, without repeating it.
+
+    Failure summaries mask quoted values, so the wrong value itself never
+    reaches a log; this unquoted description still tells a reader, and the
+    correction turn, which mistake the model made. It names only IDs the
+    controller issued.
+    """
+    local_ids = {c["id"] for c in local}
+    foreign = {c["id"] for c in inventory} - local_ids
+    entity_ids = {e["id"] for e in entities}
+
+    def slug(text):
+        return re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")
+
+    def only(matches):
+        return matches[0] if len(set(matches)) == 1 else None
+
+    def kind(value):
+        if value in foreign:
+            return "a component of another repository"
+        if value in entity_ids:
+            return "an external entity ID, not a component ID"
+        named = only([c["id"] for c in local if value in (c.get("name"), slug(c.get("name", "")))])
+        if named:
+            return f"the name of {named}; use that ID"
+        placed = only([c["id"] for c in local for row in c["paths"] if value == row["path"]])
+        if placed:
+            return f"a source path of {placed}; use that ID"
+        if re.fullmatch(r"component-[a-f0-9]{16}", value):
+            return "a component ID in no inventory"
+        return "matches no component ID, name or path"
+
+    return kind
+
+
+def _shared_call_site_errors(repository_id, inventory, local_ids, artifact, connections, outbound):
+    """Name each outbound call in a shared file that no flow assigns to its caller, with its read anchor.
+
+    `egress_flows.reconcile` runs after this job and stops on such a call; only
+    this job can still author the flow. Coverage is judged as reconcile will see
+    it: entity IDs namespaced as the controller does, reviewed connections included.
+    """
+    from analyzers.egress_flows import unassigned_shared_call_sites
+
+    from contexts.reconcile_multi_repo_architecture import _id
+
+    external_ids = {e["id"]: _id("ext", repository_id, e["id"]) for e in artifact["external_entities"]}
+    document = {
+        "external_entities": [{**e, "id": external_ids[e["id"]]} for e in artifact["external_entities"]],
+        "data_flows": [
+            {**flow, **{k: external_ids.get(flow[k], flow[k]) for k in ("from_entity", "to_entity") if k in flow}}
+            for flow in artifact["data_flows"]
+        ]
+        + list(connections),
+    }
+    errors, reads = [], []
+    for row, evidence, owners in unassigned_shared_call_sites(outbound, inventory, document):
+        # A component of another repository cannot be a flow endpoint of this job.
+        candidates = sorted(owners & local_ids)
+        if not candidates:
+            continue
+        destination = row.get("host") or (
+            "a configured endpoint" if row.get("kind") == "configured" else "a request-selected endpoint"
+        )
+        errors.append(
+            f"outbound call at {evidence['file']}:{evidence['line']} to {destination} is in a file that the "
+            f"components {', '.join(candidates)} share: add a data flow from the component that makes this "
+            "call to its external entity, citing this line"
+        )
+        reads.append((repository_id, evidence["file"], evidence["line"]))
+    return errors, reads
+
+
 def validate_local_architecture(
-    scope, repository_id, components, receipt, artifact, ranges, connections=(), client_entries=None
+    scope, repository_id, components, receipt, artifact, ranges, connections=(), client_entries=None, outbound=()
 ):
+    """Review one repository's architecture job; ``outbound`` is its full egress inventory.
+
+    ``outbound`` rows carry evidence with repository_id and sha256, shaped as
+    the controller passes them to `egress_flows.reconcile`.
+    """
     if not Draft202012Validator(contract("multi-repo-architecture.schema.json")).is_valid(artifact):
         raise ExchangeError("Local architecture violates its versioned contract")
     if (
@@ -1892,36 +2012,32 @@ def validate_local_architecture(
     allowed = source_selection(local)
     validate_retrieved_sources(scope, artifact, ranges, allowed)
     endpoint_ids = local_ids | {"external"}
+    kind = _unknown_id_kind(local, components["components"], artifact["external_entities"])
     # Every unknown ID with its field: a correction that names only the field
     # leaves the model guessing which value was wrong and which one is right.
     unknown = [
-        f"data_flows {flow['id']}.{field} is {flow[field]!r}"
+        f"data_flows {flow['id']}.{field} is {flow[field]!r} ({kind(flow[field])})"
         for flow in artifact["data_flows"]
         for field in ("from", "to")
         if flow[field] not in endpoint_ids
     ]
+    unresolved_endpoints = bool(unknown)
     unknown += [
-        f"assets {asset.get('id', index)} component_refs[{ref_index}].component_id is {ref['component_id']!r}"
+        f"assets {asset.get('id', index)} component_refs[{ref_index}].component_id is {ref['component_id']!r} "
+        f"({kind(ref['component_id'])})"
         for index, asset in enumerate(artifact["assets"])
         for ref_index, ref in enumerate(asset["component_refs"])
         if ref["component_id"] not in local_ids
     ]
-    if unknown:
-        listed = sorted(local_ids)
-        shown = ", ".join(listed[:30]) + (f" and {len(listed) - 30} more" if len(listed) > 30 else "")
-        raise Rejection(
-            "Local architecture names component IDs outside this repository's inventory. Copy each ID "
-            f"exactly from context.components: {shown}; a flow endpoint may also be external",
-            unknown[:12] + ([f"{len(unknown) - 12} more unknown IDs"] if len(unknown) > 12 else []),
-        )
     # Name each flow and what to do with it: a rule alone left the model
     # repeating the same flow in every correction turn.
-    detached = [flow["id"] for flow in artifact["data_flows"] if flow["from"] == flow["to"] == "external"]
-    if detached:
-        raise Rejection(
-            "Local architecture must attach each flow to a selected component",
-            [f"data_flows {flow_id}: set from or to to a component of context.components" for flow_id in detached],
-        )
+    detached = [
+        f"data_flows {flow['id']}: set from or to to a component of context.components"
+        for flow in artifact["data_flows"]
+        if flow["from"] == flow["to"] == "external"
+    ]
+    if detached and not unknown:
+        raise Rejection("Local architecture must attach each flow to a selected component", detached)
     # The job schema does not offer the field; this guards results from any other source.
     marked = [flow["id"] for flow in artifact["data_flows"] if "connection_id" in flow]
     if marked:
@@ -1945,13 +2061,17 @@ def validate_local_architecture(
                 for flow_id, ids in duplicated.items()
             ],
         )
+    other_errors = list(detached)
     # The model needs at least one asset. Only a sole repository must supply
     # it; in a combined assessment another repository may hold the assets.
     if not artifact["assets"] and len(scope.repositories) == 1:
-        raise ExchangeError(
+        missing_asset = (
             "Local architecture names no protected asset; name the data, credentials or capabilities "
             "these components store, process or guard, each with its component_refs"
         )
+        if not unknown:
+            raise ExchangeError(missing_asset)
+        other_errors.append(missing_asset)
     # The combined flow handoff applies the single-root evidence guards later;
     # apply them here too, so this job can still correct its own result.
     from validators.validate_assessment_architecture import flow_invariant_errors, legacy_source_errors
@@ -1964,30 +2084,56 @@ def validate_local_architecture(
         repository_ids={repository_id},
         anchors=anchors,
     )
-    # The combined flow gate enforces these invariants too, but no job can
-    # still correct its result there; checking them here lets the analyst
-    # repair it in the exchange.
-    # Flows the controller adds after the job count as present: the model is
-    # never asked for a client use the controller writes itself.
-    completed = add_client_use(copy.deepcopy(artifact), client_entries or {})
-    flow_errors = flow_invariant_errors(
-        {"data_flows": completed["data_flows"], "external_entities": completed["external_entities"]},
-        {"components": local},
-    )
-    # A client is used by people. Without any legitimate role the report would
-    # show attackers only; only this job can still name them, so the rule is
-    # not part of the combined gate.
-    clients = sorted(c["id"] for c in local if c.get("tier") == "client")
-    if clients and not any(e.get("kind") == "legitimate-role" for e in completed["external_entities"]):
-        flow_errors.append(
-            f"no legitimate role uses the client component(s) {', '.join(clients)}: model the people who use "
-            "each client as legitimate roles and add their interaction flows"
+    if unresolved_endpoints:
+        # Missing endpoints can themselves cause missing role paths or invalid interactions.
+        flow_errors = _independent_flow_errors(artifact, endpoint_ids, local)
+    else:
+        # The combined flow gate enforces these invariants too, but no job can
+        # still correct its result there; checking them here lets the analyst
+        # repair it in the exchange.
+        # Flows the controller adds after the job count as present: the model is
+        # never asked for a client use the controller writes itself.
+        completed = add_client_use(copy.deepcopy(artifact), client_entries or {})
+        flow_errors = flow_invariant_errors(
+            {"data_flows": completed["data_flows"], "external_entities": completed["external_entities"]},
+            {"components": local},
+        )
+        # A client is used by people. Without any legitimate role the report would
+        # show attackers only; only this job can still name them, so the rule is
+        # not part of the combined gate.
+        clients = sorted(c["id"] for c in local if c.get("tier") == "client")
+        if clients and not any(e.get("kind") == "legitimate-role" for e in completed["external_entities"]):
+            flow_errors.append(
+                f"no legitimate role uses the client component(s) {', '.join(clients)}: model the people who use "
+                "each client as legitimate roles and add their interaction flows"
+            )
+    shared_reads = []
+    if not unresolved_endpoints:
+        shared_errors, shared_reads = _shared_call_site_errors(
+            repository_id, components["components"], local_ids, artifact, connections, outbound
+        )
+        flow_errors.extend(shared_errors)
+    if unknown:
+        flow_errors.extend(other_errors)
+        listed = sorted(local_ids)
+        shown = ", ".join(listed[:30]) + (f" and {len(listed) - 30} more" if len(listed) > 30 else "")
+        # Put independent errors before a potentially long list of repeated bad IDs.
+        details = list(dict.fromkeys(flow_errors + source_errors))
+        raise Rejection(
+            "Local architecture names component IDs outside this repository's inventory. Copy each ID "
+            f"exactly from context.components: {shown}; a flow endpoint may also be external",
+            unknown[:1]
+            + details[:6]
+            + unknown[1:12]
+            + ([f"{len(unknown) - 12} more unknown IDs"] if len(unknown) > 12 else []),
         )
     if source_errors and flow_errors:
         # A citation-only edit cannot repair the graph. Give the analyst both
         # sets of violations in the same correction before the allowance runs out.
         raise Rejection(
-            "Local architecture violates repository evidence rules and flow invariants", source_errors + flow_errors
+            "Local architecture violates repository evidence rules and flow invariants",
+            source_errors + flow_errors,
+            reads=shared_reads,
         )
     if source_errors:
         raise Rejection(
@@ -1996,7 +2142,7 @@ def validate_local_architecture(
             anchors=anchors if len(anchors) == len(source_errors) else (),
         )
     if flow_errors:
-        raise Rejection("Local architecture violates flow invariants", flow_errors)
+        raise Rejection("Local architecture violates flow invariants", flow_errors, reads=shared_reads)
     validate_executable_evidence(scope, artifact, "Architecture evidence does not cite an executable implementation")
 
 

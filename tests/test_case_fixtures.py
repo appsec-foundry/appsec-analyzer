@@ -61,3 +61,48 @@ def test_the_test_case_applies_to_its_fixture_by_its_own_signal(case, variant, t
 def test_the_vulnerable_fixture_gives_the_test_case_candidates(case, tmp_path):
     facts = _facts(case, "vulnerable", tmp_path)
     assert cc.starting_candidates(case, "app", facts, [])["candidates"]
+
+
+@pytest.mark.parametrize("case_id", ["TC-INPUT-01", "TC-DATA-01", "TC-AI-03"])
+def test_location_alone_cannot_bypass_review(case_id, tmp_path):
+    from model import case_outcomes, merge_threats
+
+    case = next(row for row in VERIFIED if row["id"] == case_id)
+    facts = _facts(case, "safe", tmp_path)
+    (start,) = cc.starting_candidates(case, "app", facts, [])["candidates"]
+    # Supply a deliberately incorrect classification on an actual safe site.
+    claim = {
+        "candidate_id": start["candidate_id"],
+        "origin": "pre-check",
+        "status": "weakness",
+        "finding_ids": ["TCF-001"],
+    }
+    answer = {"test_case_id": case_id, "candidates": [claim], "proposed_outcome": "finding", "reason": "test"}
+    finding = {"local_id": "TCF-001", "candidate_ids": [claim["candidate_id"]], "test_case_ids": [case_id]}
+    result = case_outcomes.investigation_results(
+        {"test_cases": [answer], "findings": [finding]}, "app", precheck={case_id: [start]}, facts=facts
+    )
+    row = result["results"][0]
+    assert row["post_checks"][0]["result"] == "confirmed"
+    assert row["evidence_basis"] == "model"
+    pending = {
+        **result["findings"]["TCF-001"],
+        "local_id": "TCF-001",
+        "evidence_tier": "confirmed-exploitable",
+        "cvss_v4": {"score": 8.0},
+        "component_id": "app",
+        "found_by": ["verification"],
+        "cwe": case["cwe"][0],
+        "evidence": start["anchor"],
+        "verification": {"finding_ids": ["TCF-001"], "test_case_ids": [case_id]},
+    }
+    calls = []
+
+    def review(ids):
+        calls.extend(ids)
+        return {}
+
+    (merged,) = merge_threats._join_verification([], [pending], review=review)
+    assert calls == ["TCF-001"]
+    assert merged["evidence_check"] == "ambiguous"
+    assert merged["evidence_tier"] == "insecure-practice" and "cvss_v4" not in merged

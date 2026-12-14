@@ -139,3 +139,11 @@ def test_backfill_second_pass_is_idempotent():
     }
     assert bf.backfill(data, CHECKS) == 1
     assert bf.backfill(data, CHECKS) == 0
+
+
+def test_credential_checks_supply_their_catalog_remediation():
+    for key in ("AUTHN-001", "AUTHN-002"):
+        threat = {"source_check_id": key}
+        assert bf.backfill({"threats": [threat]}, CHECKS) == 1
+        assert threat["remediation"]["steps"][0] == CHECKS[key]["remediation"]
+        assert bf.backfill({"threats": [threat]}, CHECKS) == 0

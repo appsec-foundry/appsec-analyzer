@@ -358,7 +358,7 @@ def _publication_without_markdown(tmp_path, monkeypatch, *, html):
         Path(args[args.index("--output") + 1]).write_text("<html>report</html>")
         return None
 
-    monkeypatch.setattr(controller, "_html_export_args", lambda extra, output: (extra, []))
+    monkeypatch.setattr(controller, "_html_export_args", lambda extra: extra)
     monkeypatch.setattr(controller, "_script_failure", convert)
     warnings = []
     cfg = {"write_html": True, "no_markdown": True, "slug": "copy"}
@@ -1088,6 +1088,45 @@ def test_the_verified_aspects_weigh_the_run_until_the_verification_plan():
     other.step("Running deterministic source scanners")
     other.step("Surveying component: API (1/2)")
     assert other._verify_jobs() == 0
+
+
+def test_component_events_keep_names_and_counts_independent_of_display_text(monkeypatch):
+    from appsec_analyzer.assessment.events import ComponentProgress
+
+    console = controller._AssessmentConsole(False, [].append, clock=_Clock())
+    console.plan_components(1)
+    console.step("Running deterministic source scanners")
+    name = "API · 2 findings (3/4)"
+    monkeypatch.setattr(ComponentProgress, "text", lambda self: "Translated status")
+    console.step(ComponentProgress("start", name, (1, 1)))
+    console.step(ComponentProgress("job", name, (3, 5)))
+    assert console.units[name]["done"] == 3
+    assert console.survey_jobs[name] == 5
+    console.step(ComponentProgress("review", name))
+    assert console.units[name]["stage"] == "review"
+    console.step(ComponentProgress("done", name, (1, 1), findings=1, reused=True))
+    assert console.surveyed == [name] and not console.units
+    assert console.method_reused["Survey"] == 1
+
+
+def test_structured_progress_keeps_text_callbacks_and_pause_boundaries():
+    from runtime.assessment_state import AssessmentPaused
+
+    from appsec_analyzer.assessment.events import AbuseCoverage, ComponentProgress, Progress, send_event
+
+    messages = []
+    event = ComponentProgress("done", "Store", (1, 2), 1, True)
+    send_event(messages.append, event)
+    assert messages == ["Analyzed component: Store · 1 finding (1/2) · reused"]
+    receive = Progress(messages.append)
+    paused = controller._pausing_progress(receive, "controls", list(controller._AssessmentConsole.WEIGHTS), None)
+    with pytest.raises(AssessmentPaused):
+        send_event(paused, event)
+    assert len(messages) == 1
+    coverage = AbuseCoverage(2, 1, 3)
+    send_event(receive, coverage)
+    assert messages[-1] is coverage
+    assert coverage.summary() == ("Abuse checks", "6 planned · 2 checked · 1 partial checks · 3 unchecked")
 
 
 def test_the_survey_weighs_each_component_by_its_jobs():
@@ -2631,10 +2670,15 @@ def test_analyzed_and_generated_routes_keep_their_identity_through_publication(t
     Draft202012Validator(schema).validate(projected)
     ids = [row["route_id"] for row in projected["routes"]]
     assert len(ids) == len(set(ids))
+    # A generated route the inventory lists is published once, under its inventory ID.
+    places = [(row["method"], row["path"], row["handler_file"]) for row in projected["routes"]]
+    assert len(places) == len(set(places))
     assert projected["coverage"]["route_count"] == len(ids)
     surface, _ = build_attack_surface(projected)
     for rid, repository in facts.items():
         update = next(row for row in repository["routes"].values() if row["method"] == "PUT")
+        listed = {row["route_id"] for row in cases._inventory_rows(architecture["route_inventories"][rid])}
+        assert update["generated"] and update["route_id"] in listed
         emitted = next(row for row in projected["routes"] if row["route_id"] == update["route_id"])
         assert emitted["handler_file"] == names.qualify(rid, "server.js")
         assert emitted["path"] == "/api/Items/:id"
@@ -4367,8 +4411,27 @@ def test_a_compact_lineup_counts_the_roles_of_each_model_and_a_verbose_one_names
     compact, _ = controller._assessment_model_lines(cfg, compact=True)
     assert "stride_analyzer" in full and "threat_merger" in full and "recon_scanner" in full
     assert "stride_analyzer" not in compact and "threat_merger" not in compact and "recon_scanner" not in compact
-    assert "big (1 role)" in compact and "haiku (1 role)" in compact
-    assert "small (3 roles)" in compact
+    assert "big (medium effort, 1 role)" in compact and "haiku (medium effort, 1 role)" in compact
+    assert "small (medium effort, 3 roles)" in compact
+    assert "small (medium effort: " in full
+
+
+def test_the_lineup_names_the_effort_each_host_sends():
+    profile = {
+        "adapter": "claude-cli",
+        "models": {
+            "stride_analyzer": {"model": "big", "reasoning_effort": "high"},
+            "threat_merger": {"model": "big"},
+        },
+    }
+    cfg = {"stride_model": "big", "merger_model": "big", "operator_profile": profile}
+    compact, _ = controller._assessment_model_lines(cfg, compact=True)
+    assert "big (high effort, 1 role)" in compact and "big (medium effort, 1 role)" in compact
+    profile["adapter"] = "bedrock"
+    compact, _ = controller._assessment_model_lines(cfg, compact=True)
+    assert "big (provider default effort, 2 roles)" in compact
+    api = {"stride_model": "gpt", "host_profile": {"kind": "openai", "reasoning_effort": "low"}}
+    assert "gpt (low effort, 1 role)" in controller._assessment_model_lines(api, compact=True)[0]
 
 
 def test_pipeline_names_the_phases_and_optional_steps_this_run_executes():
@@ -5848,23 +5911,11 @@ def test_the_completion_names_the_html_report_first(tmp_path):
     assert report.index("appsec-assessment.html") < report.index("appsec-assessment.md")
 
 
-@pytest.mark.parametrize(
-    ("tools", "args", "note"),
-    [
-        ({"pandoc", "mmdc"}, ["--require-mermaid"], None),
-        ({"pandoc"}, ["--no-mermaid"], None),
-        ({"mmdc"}, None, "Pandoc is not installed"),
-    ],
-)
-def test_the_default_html_report_never_fails_the_run(tmp_path, monkeypatch, tools, args, note):
-    """REQ-014: without Pandoc the run names the later export; without mmdc the built-in renderer draws."""
+@pytest.mark.parametrize(("tools", "args"), [({"mmdc"}, ["--require-mermaid"]), (set(), ["--no-mermaid"])])
+def test_the_default_html_report_never_fails_the_run(monkeypatch, tools, args):
+    """REQ-014: the HTML report needs no program; without mmdc the built-in renderer draws the diagrams."""
     monkeypatch.setattr(controller.shutil, "which", lambda name: f"/usr/bin/{name}" if name in tools else None)
-    result, notes = controller._html_export_args(["--require-mermaid"], tmp_path / "out")
-    assert result == args
-    assert [n for n in notes if note and note in n] == notes and len(notes) == (1 if note else 0)
-    if args is None:
-        assert f"appsec-analyzer export --assessment {tmp_path / 'out'} --output {tmp_path / 'out'}-html" in notes[0]
-        assert notes[0].endswith("--formats html")
+    assert controller._html_export_args(["--require-mermaid"]) == args
 
 
 def test_a_failing_diagram_renderer_keeps_the_html_report_with_its_diagrams(monkeypatch):

@@ -514,6 +514,7 @@ GROUPS = {
         e2e_fixture_script
         e2e_spring_fixture_script
         full_run_e2e_driver
+        full_run_fixture
         integration
         single_repo_no_cross_repo_regression
         threat_fixture
@@ -614,6 +615,40 @@ _AGENT_FILE_TESTS = (
 _SKILL_FILE_TESTS = "check_target_specificity context_routing requirements_verification"
 
 SOURCE_TESTS = {
+    "ARCHITECTURE.md": _tests("requirements_verification module_boundaries"),
+    "Makefile": _tests("run_tests check_specs full_run_e2e_driver requirements_verification"),
+    # Public dispatch includes module entry, installed commands, and subprocess callers.
+    "appsec_analyzer/cli.py": _tests("""
+        public_cli_help public_scan_cli public_export_cli public_review_cli public_score_cli
+        public_update_cli public_repo_profile_cli public_abuse_cases_cli public_assessment_operations
+        requirements_audit_cli authnz_review_cli threat_analysis_cli module_boundaries
+        analyzer_distribution organization_distribution distribution runtime_doc_cli_contract
+        assessment_host analyst_isolation review_sources remote_repositories plain_directory
+        multi_repo_controller single_repo_controller controller_e2e profiles startup_preflight
+        score_summary console_log console_cost_display assess_depth_prompt depth_settings
+        claude_token_env model_secrets provider_backends codex_cli_wire codex_schema copilot_cli
+        codex_cli version_info repository_link_check several_catalogs result_robustness
+        platform_security_settings https_check full_run_e2e_driver
+    """),
+    "appsec_analyzer/assessment/console.py": _tests("""
+        console_log console_cost_display assess_depth_prompt version_info codex_cli analyst_host
+        assessment_review multi_repo_controller multi_repo_assessment single_repo_controller
+        public_assessment_operations threat_analysis_cli module_boundaries analyzer_distribution
+        failure_debug assessment_diagnostics profiles render_completion_summary
+    """),
+    "appsec_analyzer/assessment/events.py": _tests("""
+        console_log console_cost_display assessment_review multi_repo_controller multi_repo_assessment
+        single_repo_controller public_assessment_operations module_boundaries analyzer_distribution
+    """),
+    "appsec_analyzer/scanners/service.py": _tests("""
+        public_scan_cli remote_repositories plain_directory module_boundaries organization_distribution
+        runtime_doc_cli_contract claude_token_env
+    """),
+    "appsec_analyzer/scanners/snapshot.py": _tests("""
+        public_scan_cli remote_repositories plain_directory module_boundaries organization_distribution
+        assessment_scanner_findings assessment_posture assessment_declarations scanner_cache
+        multi_repo_controller multi_repo_assessment single_repo_controller check_target_specificity
+    """),
     "scripts/runtime/remote_repositories.py": _tests("remote_repositories"),
     "scripts/poc/exploit_path_report.py": _tests("finding_state"),
     "scripts/orchestrator/assessment_context.py": _tests("assessment_context check_target_specificity"),
@@ -1764,6 +1799,13 @@ SOURCE_TESTS = {
         run_path_guard
         runtime_doc_cli_contract
         stride_outputs
+    """),
+    "scripts/exporters/markdown_html.py": _tests("""
+        e2e_pipeline
+        export_html
+        export_pdf
+        export_threat_model_skill
+        report_markup
     """),
     "scripts/exporters/export_threat_dragon.py": _tests("""
         check_target_specificity
@@ -5493,6 +5535,11 @@ SOURCE_TESTS = {
         assessment_posture
         source_usage
         source_usage_delegated
+    """),
+    "scripts/analyzers/rest_generators.py": _tests("""
+        route_inventory
+        case_candidates
+        case_postchecks
     """),
     "scripts/analyzers/source_usage.py": _tests("""
         source_usage

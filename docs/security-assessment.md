@@ -114,7 +114,7 @@ Use `standard` as a starting point, also for business logic analysis. `thorough`
 
 For `claude` and `codex`, the spending limit for `assess` is USD 12, 20, or 40 by default for `quick`, `standard`, or `thorough`. Change it with `--budget USD`; `--hard-budget` is an alias. The CLI prints the selected limit before it starts. The controller reserves the cost of completion work before optional model calls, and it records an unavailable cost as a conservative charge.
 
-Control analysis, trust-boundary review, the survey, verification, and abuse-case checks each run up to four jobs in parallel by default. The default is three when the number of components divides by three, and two on Codex and Copilot subscriptions. Set `max_parallel` in a scan profile or pass `--max-parallel N` (1 to 16). The CLI value wins and applies as given. The run header shows the value, and the time reserve uses it. Near the spending limit, calls reserve what their kind of job has cost in this run instead of the full per-call amount, so jobs keep running side by side. The limit itself stays fixed.
+Control analysis, trust-boundary review, the survey, verification, and abuse-case checks each run up to four jobs in parallel by default. Codex CLI keeps four even when the number of components divides by three. Other non-subscription profiles use three in that case. The built-in Copilot profile sets one. Set `max_parallel` in a scan profile or pass `--max-parallel N` (1 to 16). The CLI value wins and applies as given. The run header shows the value, and the time reserve uses it. Near the spending limit, calls reserve what their kind of job has cost in this run instead of the full per-call amount, so jobs keep running side by side. The limit itself stays fixed.
 
 For the OpenAI API, use `--profile codex` with `--assessment-depth`. The profile supplies the connection, model, reasoning, and output cap for that depth, so `--host` is not needed. Claude role overrides do not apply. Older `--host` and depth-profile calls still work; see [model selection](model-selection.md).
 
@@ -197,7 +197,7 @@ Report writing completes the required Security Architecture section first. It th
 
 ### Output and continuation
 
-Directories without Git require `--output`. For local Git checkouts and Git URLs without `--output`, results go to the private user-data directory under `appsec-analyzer/assessments`. An explicit output directory must be outside the selected checkouts and private (mode 0700). A missing directory is created that way, unless its path leads through a link or into a source checkout. The main files are `appsec-assessment.html`, `appsec-assessment.md`, and `appsec-assessment.yaml`; the completion message names the HTML report first. The HTML report needs Pandoc. Without it, the run still completes and names the [`export`](#exports-and-compatibility) command that creates the HTML report later. `--no-html` skips the HTML report for one run. `--no-markdown` leaves out `appsec-assessment.md` and its figure files for one run; the HTML report embeds the figures. If the HTML report cannot be written, the run keeps the Markdown report and says so. `--no-markdown` cannot be combined with `--no-html`. Optional exports run after model and report validation. Missing tools are reported.
+Directories without Git require `--output`. For local Git checkouts and Git URLs without `--output`, results go to the private user-data directory under `appsec-analyzer/assessments`. An explicit output directory must be outside the selected checkouts and private (mode 0700). A missing directory is created that way, unless its path leads through a link or into a source checkout. The main files are `appsec-assessment.html`, `appsec-assessment.md`, and `appsec-assessment.yaml`; the completion message names the HTML report first. The HTML report needs no additional program. `--pdf` needs WeasyPrint; if it is missing or does not start, `assess` stops before any model call, also on `--resume`, and names the install command. `--no-html` skips the HTML report for one run; a report left out can be created later with [`export`](#exports-and-compatibility) without model calls. `--no-markdown` leaves out `appsec-assessment.md` and its figure files for one run; the HTML report embeds the figures. If the HTML report cannot be written, the run keeps the Markdown report and says so. `--no-markdown` cannot be combined with `--no-html`. Optional exports run after model and report validation.
 
 Recognized tool metadata may already exist in the output directory: directories named `.git`, `.claude`, `.codex`, `.cursor`, `.vscode`, or `.idea`, and regular files named `.git`, `.gitignore`, `.gitattributes`, `.editorconfig`, `AGENTS.md`, or `CLAUDE.md`. Analyzer leaves these entries untouched and does not use their contents as analysis input. The `.git` file form supports Git worktrees. Links and entries of the wrong type do not qualify. This applies to a first run, a new scan, and `--rebuild`. Other unrelated files and edited reports still block a new scan; move the named conflicts or choose another `--output`.
 
@@ -223,7 +223,7 @@ To use your ChatGPT plan allowance, install Codex CLI 0.163.0 or newer on Linux 
 appsec-analyzer assess --repo /path/to/project --profile codex-cli --max-calls 1000 --max-duration 14400
 ```
 
-This experimental profile runs at most two components at a time, rejects USD budgets, and reports monetary cost as unavailable. A plan limit stops the run and keeps accepted work. Wait for allowance, then resume with the same output. See [Codex CLI setup and recovery](profiles.md#use-your-chatgpt-plan-with-codex-cli) for model access, data use, local limits, and qualification status.
+This experimental profile defaults to four parallel jobs, rejects USD budgets, and reports monetary cost as unavailable. A plan limit stops the run and keeps accepted work. Wait for allowance, then resume with the same output. See [Codex CLI setup and recovery](profiles.md#use-your-chatgpt-plan-with-codex-cli) for model access, data use, local limits, and qualification status.
 
 ### Stop after a phase
 
@@ -263,7 +263,7 @@ Because the survey is open, it also finds weaknesses that no list foresees. In t
 
 ### Verification
 
-The [verification catalog](../data/test-cases.yaml) lists verification items per security aspect. Each item is one question. For authorization, `TC-AUTHZ-01` asks whether access to an object checks its owner, and `TC-AUTHZ-02` whether privileged operations check the caller's role. Each aspect also has a goal item, such as `TC-AUTHZ-06`, which asks whether a caller can read or change data beyond their rights by any path.
+The [verification catalog](../data/test-cases.yaml) lists verification items per security aspect. Each item is one question. For authorization, `TC-AUTHZ-01` asks whether access to an object checks its owner, and `TC-AUTHZ-02` whether privileged operations check the caller's role. Authorization, input handling, data protection and AI also have broader questions, such as `TC-AUTHZ-06`, which asks whether a caller can read or change data beyond their rights by any path.
 
 Verification takes two steps for each aspect:
 
@@ -291,7 +291,11 @@ The survey and verification work independently. Verification starts from routes 
 | Only verification found the weakness. | A finding of its own, with an ID, a priority, and a mitigation like any other. Its card's reliability line says "found by verification". If no post-check confirmed it, it passes the same evidence review as a survey finding. Confirmed there, it is scored like a survey finding. Refuted there, it stays unscored and is marked "Contradicted by the evidence review" with the review's reason; check the code before you close it. If the review leaves it open, or the budget does not cover the review, it is labelled as unproven and left unscored. |
 | Only the survey found the weakness, or verification did not examine the location. | The survey finding stays unchanged. |
 
-Findings reported only by verification receive an evidence review during consolidation. It uses one or more calls per affected component, with the evidence-review model and the same source that verification used.
+A route registration or a matching code pattern confirms where to look. A finding reported only by verification still needs evidence review unless automatic checks establish the control failure for every linked candidate. This can use more of the assessment budget. An unresolved finding stays unscored.
+
+When several operations share a source line, each selected operation keeps its own route ID. For client restrictions, Analyzer uses evidence of calls to the server in the same repository to start the check at the receiving route. If the sources do not establish the connection or the server check, the result can remain undecidable.
+
+Findings reported only by verification that still need review receive it during consolidation. It uses one or more calls per affected component, with the evidence-review model and the same source that verification used.
 
 Repeated verification findings share one evidence review when they identify the same component, code location, weakness family, routes and mechanism. The report retains every linked verification item and finding ID. Findings with different routes or traces stay separate. Automatically confirmed findings stay separate from unconfirmed ones, so they neither need another review nor confirm an unreviewed finding.
 
@@ -304,8 +308,8 @@ Findings on neighboring lines stay separate, as do findings about different rout
 | Depth | Survey | Verification |
 | --- | --- | --- |
 | quick | yes | none |
-| standard | yes | `AuthN`, `AuthZ`, `InputVal`, `AI` |
-| thorough | yes | `AuthN`, `AuthZ`, `InputVal`, `DataProt`, `AI` |
+| standard | yes | `AuthN`, `SessionMgmt`, `AuthZ`, `InputVal`, `AI` |
+| thorough | yes | `AuthN`, `SessionMgmt`, `AuthZ`, `InputVal`, `DataProt`, `AI` |
 
 These defaults come from [data/assessment-depths.yaml](../data/assessment-depths.yaml). No depth verifies `AuthNRoutes`, the check of every route's authentication. In Juice Shop measurements, authorization verification reported the same unguarded routes, so almost all of its own findings repeated another finding. Standard depth also omits `DataProt`, whose findings mostly overlap the survey's, with few new findings of high severity.
 
@@ -328,6 +332,10 @@ Verification also skips TypeScript files that the build leaves out of the progra
 README files and common JSON, YAML or TOML configuration do not prevent this classification merely by being present. Their file references still count as evidence of other uses, including unquoted launch paths. Grouping candidates by source locality falls back to the previous packing when it would add jobs for the same candidates.
 
 The route inventory includes these documentation and configuration files when checking source use. If it cannot read them within its limits, it keeps the route candidates. Absolute JavaScript import paths, URL imports other than `node:` built-ins, encoded paths, URL queries or fragments, and package aliases beginning with `#` also keep candidates because their targets remain unresolved. Relative imports must resolve within the selected sources too.
+
+The route inventory reads routes from JavaScript and TypeScript, Python, Java, Kotlin, Scala, C# and GraphQL. For FastAPI, it combines the prefixes of `APIRouter(prefix=...)` and of every `include_router` call above it. A prefix that is not a literal or a constant set once in the repository, such as one read from an environment variable, is marked as unresolved. It cannot read routes from Go, Ruby or PHP. Files in these languages that register routes in a common way, such as Gin or Chi routers, Rails `config/routes.rb` or Laravel `Route::` calls, have no routes in the inventory. The same applies to plain PHP pages that read request input, such as `$_GET` or `$_POST`. Checks that work route by route do not cover these files. The report names them under "Not analysed", and the closing message of `assess` gives their count. Test, mock and example code is left out of this list. `scan-sources` and `score` do not name these files.
+
+The inventory also lists the routes that `finale-rest` and `epilogue` create with `resource()` calls, at the line of the call. It reads the endpoint paths from the call, also when a `for ... of` loop over a list in the same file fills in the names. A path built from values the file does not state as plain strings is left out. A route the file also registers itself keeps that registration's row. Guards that `app.use()` attaches to a path before the call count for these routes, as for other Express routes. Guards are recognized by common names such as `isAuthorized` or `requireAuth`; a guard with another name, such as a role check, leaves authentication unknown.
 
 You choose the verified aspects per depth in a scan profile, and an organization can set its own defaults in an organization profile. Analyzer starts from the shipped file, applies the organization profile, and then the scan profile. There is no command-line option for it.
 
@@ -389,10 +397,11 @@ Analyzer reconstructs annotated Java MVC and WebFlux routes from class and metho
 | Enabled `@PreAuthorize`, `@Secured` and JSR-250 roles | Class rules and method overrides, within supported literal expressions |
 | Form login, Basic and evidenced bearer checks | Separate credential alternatives in architecture |
 | Servlet form-login processing | Framework-provided POST endpoint, when its active chain matches the login URL |
+| Actuator dependency and `management.endpoints.web.*` settings in `application` properties or YAML files | Exposed Actuator endpoints as management routes, with the profile that exposes them |
 | Profiles, conditional beans, custom matchers and custom authorization expressions | Unresolved when activation or meaning cannot be established |
 | Global web-security customizers and legacy security adapters | Unresolved until their effect on the selected chain is reviewed |
 
-These are static checks, not a complete Spring interpreter. Functional router DSLs, composed application annotations and external configuration are not comprehensively resolved. A configured check does not prove password quality, token lifecycle, object ownership, input validation or production behavior. The survey and selected verification items still examine those concerns separately. Tests use secure and insecure examples; they do not establish complete framework coverage. Spring's [filter-chain endpoint documentation](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html#_securityfilterchain_endpoints) explains the login endpoint and chain-matching constraint.
+These are static checks, not a complete Spring interpreter. Functional router DSLs, composed application annotations and external configuration are not comprehensively resolved. Actuator exposure set by environment variables, command-line arguments or a configuration server is not read. A configured check does not prove password quality, token lifecycle, object ownership, input validation or production behavior. The survey and selected verification items still examine those concerns separately. Tests use secure and insecure examples; they do not establish complete framework coverage. Spring's [filter-chain endpoint documentation](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html#_securityfilterchain_endpoints) explains the login endpoint and chain-matching constraint.
 
 Analysis version 6 records unresolved route authentication as `auth_required: null` in YAML and lists it separately in the report. Earlier boolean models remain readable. Update external consumers that assume this field is always a boolean. Re-exporting an old result does not repeat source analysis or repair its recorded route evidence.
 
@@ -506,7 +515,7 @@ appsec-analyzer export --assessment /path/to/assessment \
 
 A saved assessment can contain up to 64 MiB per published file and 128 MiB across all published files, including optional exports and stamped copies. Analyzer checks these limits before publishing and when opening the result for export or review.
 
-The default formats are `markdown yaml`. Markdown, HTML and PDF require the recorded Markdown report, which a run with `--no-markdown` does not keep. HTML requires Pandoc; PDF also requires WeasyPrint. Document conversion embeds only recorded local images, validated embedded SVG, and diagrams that the built-in renderer draws from shapes and encoded text; it rejects active markup and external image resources. HTML draws Mermaid diagrams with that renderer, without a browser; a diagram it cannot draw stays a code block, with a warning. PDF keeps Mermaid source as a code block, with a warning. SARIF and pentest tasks retain the existing evidence and CWE filters, and Threat Dragon is a lossy diagram projection. Keep YAML for the complete model. Missing tools, modified inputs or failed validation cause exit 2 without a success result; success returns JSON with artifact digests and `model_calls: 0`.
+The default formats are `markdown yaml`. Markdown, HTML and PDF require the recorded Markdown report, which a run with `--no-markdown` does not keep. HTML needs no additional program; PDF requires WeasyPrint. Document conversion embeds only recorded local images, validated embedded SVG, and diagrams that the built-in renderer draws from shapes and encoded text; it rejects active markup and external image resources. HTML draws Mermaid diagrams with that renderer, without a browser; a diagram it cannot draw stays a code block, with a warning. PDF keeps Mermaid source as a code block, with a warning. SARIF and pentest tasks retain the existing evidence and CWE filters, and Threat Dragon is a lossy diagram projection. Keep YAML for the complete model. Missing tools, modified inputs or failed validation cause exit 2 without a success result; success returns JSON with artifact digests and `model_calls: 0`.
 
 `results` checks the hashes of already published files. The published model is `appsec-assessment.yaml`.
 

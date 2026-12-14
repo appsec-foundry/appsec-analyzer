@@ -65,7 +65,7 @@ def test_version_runs_as_a_random_user_on_a_read_only_root():
     assert result.stdout.strip()
 
 
-@pytest.mark.parametrize("tool", ["claude", "git", "pandoc"])
+@pytest.mark.parametrize("tool", ["claude", "git"])
 def test_bundled_tools_start(tool):
     result = _run("--version", entrypoint=tool)
     assert result.returncode == 0, result.stderr

@@ -504,6 +504,63 @@ def test_read_lines_and_extract_file_handle_empty_and_unsupported_files(tmp_path
     assert ri._extract_file(tmp_path, unsupported) == []
 
 
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        ("router/router.go", 'r := gin.Default()\nr.GET("/health", h)\n'),
+        ("cmd/server.go", 'http.HandleFunc("/login", login)\n'),
+        ("internal/api.go", 'r.Route("/api", func(r chi.Router) {})\n'),
+        ("config/routes.rb", "Rails.application.routes.draw do\n  resources :users\nend\n"),
+        ("app.rb", "get '/hello' do\n  'hi'\nend\n"),
+        ("routes/web.php", "<?php\nRoute::get('/home', [HomeController::class, 'index']);\n"),
+        ("src/Controller/Home.php", "<?php\nclass Home {\n    #[Route('/home')]\n    public function index() {}\n}\n"),
+        ("src/Controller/Old.php", '<?php\n/**\n * @Route("/old")\n */\nfunction old() {}\n'),
+        ("public/index.php", "<?php\n$app->post('/orders', $handler);\n"),
+        ("login.php", "<?php\n$user = $_POST['username'];\n"),
+        ("api/upload.php", "<?php\n$body = file_get_contents('php://input');\n"),
+    ],
+)
+def test_route_files_without_extractor_are_listed_as_unsupported(tmp_path: Path, name: str, source: str) -> None:
+    path = tmp_path / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+    inv = _run(tmp_path)
+    jsonschema.validate(inv, SCHEMA)
+    assert inv["routes"] == []
+    assert inv["coverage"]["unsupported_route_files"] == [name]
+
+
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        ("client/fetch.go", "resp, err := client.Get(url)\nhttp.Get(base + path)\n"),
+        ("router/old.go", '// r.GET("/disabled", h)\n'),
+        ("lib/http.rb", "response = Net::HTTP.get(URI('/x'))\n# get '/commented'\n"),
+        ("src/Client.php", "<?php\n$response = $client->get($url);\n// Route::get('/x', $h);\n"),
+        ("templates/page.php", "<?php echo $title; ?>\n"),
+        ("src/app.ts", "fetch('/api/users');\n"),
+        ("router/router_test.go", 'r.GET("/health", h)\n'),
+        ("models/unittest/mock_http.go", 'mux.HandleFunc("/", h)\n'),
+        ("plugin/example/echo.go", 'g.GET("/echo", h)\n'),
+        ("spec/routing_spec.rb", "get '/users'\n"),
+        ("tests/Feature/LoginTest.php", "<?php\n$_POST['x'] = 1;\n"),
+    ],
+)
+def test_files_without_route_registration_are_not_listed(tmp_path: Path, name: str, source: str) -> None:
+    path = tmp_path / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+    assert _run(tmp_path)["coverage"]["unsupported_route_files"] == []
+
+
+def test_unsupported_route_files_skip_excluded_directories_and_stay_sorted(tmp_path: Path) -> None:
+    for name in ("b/routes.go", "a/routes.go", "vendor/lib/routes.go"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('e.GET("/x", h)\n', encoding="utf-8")
+    assert _run(tmp_path)["coverage"]["unsupported_route_files"] == ["a/routes.go", "b/routes.go"]
+
+
 def test_route_inventory_writes_to_output_dir(tmp_path: Path) -> None:
     (tmp_path / "src").mkdir()
     (tmp_path / "src/app.ts").write_text("app.get('/x', h);")
@@ -1129,3 +1186,271 @@ def test_each_method_of_a_route_chain_is_a_route_with_its_own_guard(tmp_path: Pa
     assert rows[("GET", "/items/:id")]["authn_signal"] == "unknown"
     assert rows[("PATCH", "/items/:id")]["authn_signal"] == "middleware_present"
     assert rows[("PATCH", "/items/:id")]["handler_line"] == 6
+
+
+GENERATOR_SERVER = (
+    "import express from 'express'\n"
+    "import * as finale from 'finale-rest'\n"
+    "const server = express()\n"
+    "server.use('/api/Notes/:id', security.isAuthorized())\n"
+    "server.get('/api/Notes', listNotes)\n"
+    "finale.initialize({ app: server, sequelize })\n"
+    "const models = [{ name: 'Note' }, { name: 'Tag' }]\n"
+    "for (const { name } of models) {\n"
+    "  finale.resource({ model: name, endpoints: [`/api/${name}s`, `/api/${name}s/:id`] })\n"
+    "}\n"
+    "// finale.resource({ endpoints: ['/api/Hidden'] })\n"
+)
+
+
+def test_generator_resource_calls_register_their_routes_with_the_mount_guards(tmp_path: Path) -> None:
+    (tmp_path / "server.ts").write_text(GENERATOR_SERVER)
+    rows = {(row["method"], row["path"]): row for row in _run(tmp_path)["routes"]}
+    generated = {key for key, row in rows.items() if "rest-generator" in row["notes"]}
+    crud = [("GET", ""), ("POST", ""), ("GET", "/:id"), ("PUT", "/:id"), ("DELETE", "/:id")]
+    # The explicit GET /api/Notes keeps its own row; a comment registers nothing.
+    assert generated == {(method, f"/api/{name}s{suffix}") for name in ("Note", "Tag") for method, suffix in crud} - {
+        ("GET", "/api/Notes")
+    }
+    assert "rest-generator" not in rows[("GET", "/api/Notes")]["notes"]
+    assert all(rows[key]["handler_line"] == 9 and rows[key]["framework"] == "express" for key in generated)
+    # The mount guard on the app the generator is initialized with protects the parameter routes.
+    deleted = rows[("DELETE", "/api/Notes/:id")]
+    assert deleted["authn_signal"] == "middleware_present" and deleted["guard_lines"] == [4]
+    assert not deleted["missing_auth_suspect"]
+    assert rows[("DELETE", "/api/Tags/:id")]["authn_signal"] == "unknown"
+    assert rows[("DELETE", "/api/Tags/:id")]["missing_auth_suspect"]
+
+
+def test_generator_routes_need_the_generator_import_and_stay_bounded(tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / "store.js").write_text(
+        "const store = { resource: () => {} }\nstore.resource({ endpoints: ['/api/Ghosts'] })\n"
+    )
+    (tmp_path / "server.js").write_text(
+        "const epilogue = require('epilogue')\n"
+        "epilogue.resource({ endpoints: ['/api/Ones'], actions: ['list'] })\n"
+        "epilogue.resource({ endpoints: ['/api/Twos/:id'], actions: ['update'], updateMethod: 'patch' })\n"
+        "epilogue.resource({ endpoints: ['/api/Threes'], actions: ['create'] })\n"
+        "const text = \"epilogue.resource({ endpoints: ['/api/Quoted'] })\"\n"
+    )
+    assert {(row["method"], row["path"]) for row in _run(tmp_path)["routes"]} == {
+        ("GET", "/api/Ones"),
+        ("PATCH", "/api/Twos/:id"),
+        ("POST", "/api/Threes"),
+    }
+    monkeypatch.setattr(ri, "MAX_GENERATOR_CALLS", 2)
+    monkeypatch.setattr(ri, "MAX_GENERATED_ROUTES", 1)
+    assert [row["path"] for row in ri.build_inventory(tmp_path)["routes"]] == ["/api/Ones"]
+
+
+# ---------------------------------------------------------------------------
+# FastAPI routers: multi-line decorators and composed prefixes
+# ---------------------------------------------------------------------------
+
+
+def _paths(inv: dict) -> set[tuple[str, str]]:
+    return {(r["method"], r["path"]) for r in inv["routes"]}
+
+
+def test_fastapi_routes_take_router_and_include_prefixes(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "backend/app/core/config.py": 'class Settings:\n    API_V1_STR: str = "/api/v1"\n',
+            "backend/app/main.py": "from fastapi import FastAPI\n"
+            "from app.api.main import api_router\n"
+            "from app.core.config import settings\n"
+            "app = FastAPI()\n"
+            "app.include_router(api_router, prefix=settings.API_V1_STR)\n",
+            "backend/app/api/main.py": "from fastapi import APIRouter\n"
+            "from app.api.routes import users\n"
+            "api_router = APIRouter()\n"
+            "api_router.include_router(users.router)\n",
+            "backend/app/api/routes/__init__.py": "",
+            "backend/app/api/routes/users.py": "from fastapi import APIRouter, Depends\n"
+            'router = APIRouter(prefix="/users", tags=["users"])\n'
+            "\n"
+            "@router.get(\n"
+            '    "/",\n'
+            "    response_model=list,\n"
+            ")\n"
+            "def read_users(): ...\n"
+            '@router.delete("/{user_id}")\n'
+            "def delete_user(user_id: int): ...\n",
+            "backend/app/api/routes/items.py": "from fastapi import APIRouter\n"
+            "items = APIRouter()\n"
+            "cache = object()\n"
+            '@items.post("/{id}")\n'
+            "def create(id: int): ...\n"
+            '@cache.get("/not-a-route")\n'
+            "def cached(): ...\n",
+        },
+    )
+    inv = _run(tmp_path)
+    paths = _paths(inv)
+    assert ("GET", "/api/v1/users/") in paths  # literal concatenation keeps the trailing slash
+    assert ("DELETE", "/api/v1/users/{user_id}") in paths
+    assert not any(p.endswith("/not-a-route") for _m, p in paths)  # not a router object
+    delete = _route(inv, "DELETE", "/api/v1/users/{user_id}")
+    assert (delete["handler_file"], delete["handler_line"]) == ("backend/app/api/routes/users.py", 9)
+    assert delete["confidence"] == "medium" and delete["missing_auth_suspect"] is True
+
+
+def test_fastapi_router_included_twice_and_by_alias_yields_each_path(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "app/main.py": "from fastapi import FastAPI\n"
+            "from app.routes import router as items_router\n"
+            "app = FastAPI()\n"
+            'app.include_router(items_router, prefix="/items")\n'
+            'app.include_router(items_router, prefix="/archive")\n',
+            "app/__init__.py": "",
+            "app/routes.py": "from fastapi import APIRouter\n"
+            "router = APIRouter()\n"
+            '@router.post("/{id}")\n'
+            "def create(id: int): ...\n",
+        },
+    )
+    paths = _paths(_run(tmp_path))
+    assert {("POST", "/items/{id}"), ("POST", "/archive/{id}")} <= paths
+    assert ("POST", "/{id}") not in paths
+
+
+def test_fastapi_unresolved_prefix_is_named_and_lowers_confidence(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "main.py": "import os\n"
+            "from fastapi import FastAPI, APIRouter\n"
+            'router = APIRouter(prefix=os.environ["API_PREFIX"])\n'
+            '@router.get("/status")\n'
+            "def status(): ...\n"
+            "app = FastAPI()\n"
+            "app.include_router(router, prefix=VERSION)\n",
+            "a.py": 'VERSION = "/v1"\n',
+            "b.py": 'VERSION = "/v2"\n',
+        },
+    )
+    route = _route(_run(tmp_path), "GET", "/status")
+    assert route["confidence"] == "low"
+    assert any("router prefix unresolved" in n and "VERSION" in n for n in route["notes"])
+
+
+# Spring Boot Actuator endpoints from build and application configuration
+# ---------------------------------------------------------------------------
+
+_ACTUATOR_POM = "<project><dependencies><dependency>\n<artifactId>spring-boot-starter-actuator</artifactId>\n</dependency></dependencies></project>\n"
+
+
+def _actuator(inv: dict) -> dict[tuple[str, str], dict]:
+    return {
+        (r["method"], r["path"]): r for r in inv["routes"] if any(n.startswith("spring-actuator") for n in r["notes"])
+    }
+
+
+def _actuator_inventory(root: Path, files: dict[str, str]) -> dict:
+    _write(root, files)
+    inv = ri.build_inventory(root)
+    schema = json.loads((Path(ri.__file__).resolve().parents[2] / "schemas/route-inventory.schema.json").read_text())
+    jsonschema.validate(inv, schema)
+    return inv
+
+
+def test_actuator_wildcard_exposes_core_endpoints_at_the_configured_line(tmp_path: Path) -> None:
+    inv = _actuator_inventory(
+        tmp_path,
+        {
+            "pom.xml": _ACTUATOR_POM,
+            "src/main/resources/application.properties": "spring.application.name=demo\n"
+            "# expose everything\nmanagement.endpoints.web.exposure.include=*\n"
+            "management.endpoints.web.exposure.exclude=beans\n",
+        },
+    )
+    routes = _actuator(inv)
+    assert ("GET", "/actuator/env") in routes and ("GET", "/actuator/heapdump") in routes
+    assert ("GET", "/actuator") in routes
+    assert ("GET", "/actuator/beans") not in routes
+    assert ("POST", "/actuator/shutdown") not in routes  # off unless explicitly enabled
+    env = routes[("GET", "/actuator/env")]
+    assert (env["handler_file"], env["handler_line"]) == ("src/main/resources/application.properties", 3)
+    assert env["management_surface"] is True and env["framework"] == "spring"
+    assert env["authn_signal"] == "unknown" and env["missing_auth_suspect"] is True
+    health = routes[("GET", "/actuator/health")]
+    assert health["missing_auth_suspect"] is False  # public by design
+    assert "spring" in inv["coverage"]["frameworks_detected"]
+
+
+def test_actuator_defaults_to_health_and_needs_the_dependency(tmp_path: Path) -> None:
+    config = {"src/main/resources/application.properties": "server.port=8080\n"}
+    assert _actuator(_actuator_inventory(tmp_path / "plain", config)) == {}
+    inv = _actuator_inventory(
+        tmp_path / "boot",
+        {"build.gradle": "implementation 'org.springframework.boot:spring-boot-starter-actuator'\n", **config},
+    )
+    assert set(_actuator(inv)) == {("GET", "/actuator"), ("GET", "/actuator/health")}
+
+
+def test_actuator_yaml_profiles_paths_and_switches(tmp_path: Path) -> None:
+    inv = _actuator_inventory(
+        tmp_path,
+        {
+            "pom.xml": _ACTUATOR_POM,
+            "src/main/resources/application.yml": "management:\n"
+            "  endpoints:\n"
+            "    web:\n"
+            "      base-path: /manage\n"
+            "      path-mapping:\n"
+            "        health: status\n"
+            "      exposure:\n"
+            "        include: [health, prometheus, shutdown, env]\n"
+            "  endpoint:\n"
+            "    env:\n"
+            "      enabled: false\n"
+            "    shutdown:\n"
+            "      access: unrestricted\n"
+            "---\n"
+            "spring:\n"
+            "  config:\n"
+            "    activate:\n"
+            "      on-profile: dev\n"
+            "management:\n"
+            "  endpoints:\n"
+            "    web:\n"
+            "      exposure:\n"
+            "        include: '*'\n",
+            "src/test/resources/application.properties": "management.endpoints.web.exposure.include=*\n",
+        },
+    )
+    routes = _actuator(inv)
+    assert ("GET", "/manage/status") in routes and ("GET", "/manage/prometheus") in routes
+    assert ("POST", "/manage/shutdown") in routes
+    assert ("GET", "/manage/env") not in routes  # disabled in every profile
+    assert routes[("GET", "/manage/prometheus")]["handler_line"] == 8
+    assert routes[("GET", "/manage/prometheus")]["notes"][0] == "spring-actuator"
+    beans = routes[("GET", "/manage/beans")]
+    assert beans["notes"][0] == "spring-actuator: active in profile dev"
+    assert not any(p.startswith("/actuator") for _m, p in routes)  # test configuration is not read
+
+
+def test_actuator_routes_take_spring_security_rules(tmp_path: Path) -> None:
+    inv = _actuator_inventory(
+        tmp_path,
+        {
+            "pom.xml": _ACTUATOR_POM,
+            "src/main/resources/application.properties": "management.endpoints.web.exposure.include=*\n",
+            "src/main/java/demo/SecurityConfig.java": "import org.springframework.security.web.SecurityFilterChain;\n"
+            "@Configuration\n"
+            "class SecurityConfig {\n"
+            " @Bean\n"
+            " SecurityFilterChain web(HttpSecurity http) throws Exception {\n"
+            '  http.authorizeHttpRequests(auth -> auth.requestMatchers("/actuator/**").hasRole("ADMIN")'
+            ".anyRequest().authenticated()).httpBasic(Customizer.withDefaults());\n"
+            "  return http.build();\n"
+            " }\n"
+            "}\n",
+        },
+    )
+    env = _actuator(inv)[("GET", "/actuator/env")]
+    assert env["authn_signal"] == "middleware_present" and env["authz_signal"] == "middleware_present"
+    assert env["missing_auth_suspect"] is False

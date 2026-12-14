@@ -13,6 +13,21 @@ depths:
   standard:
     defaults:
       reasoning_effort: medium
+    roles:
+      trust_boundary_analyst:
+        reasoning_effort: low
+      control_analyst:
+        reasoning_effort: low
+      evidence_verifier:
+        reasoning_effort: low
+      post_stride_synthesizer:
+        reasoning_effort: low
+      threat_merger:
+        reasoning_effort: low
+      ms_renderer:
+        reasoning_effort: low
+      secarch_renderer:
+        reasoning_effort: low
   thorough:
     defaults:
       reasoning_effort: high

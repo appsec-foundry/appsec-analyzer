@@ -11,7 +11,7 @@
 #
 # unmapped_rules lists scanner rules that are deliberately not a starting point.
 version: 1
-catalog_version: '7'
+catalog_version: '8'
 aspects:
 - id: AuthN
   title: Authentication
@@ -522,9 +522,12 @@ test_cases:
   objective: Determine whether restrictions that the client interface implies, such as hidden buttons or disabled forms, are also enforced by the server.
   applies_when:
   - signal: frontend_code
+  - signal: client_route
   starting_points:
     rules: []
-  guidance: Start from client code that hides or disables functions by role and follow each to its server endpoint.
+    facts:
+    - route_inventory.client_call
+  guidance: Follow role-dependent client restrictions to their server endpoints. For a server candidate, use client_calls and the cited flows to find the client restriction. A call alone proves no restriction. Anchor a weakness at the server decision. If the mapping or enforcing source is unavailable, report the gap.
   scope: component
   controls:
   - Role-Based Access Control
@@ -588,8 +591,6 @@ test_cases:
     - MOBILE-AND-001
     - MOBILE-DART-001
     - ARCH-SQLI-001
-    abuse_cases:
-    - AC-T-001
     facts:
     - code_sites.raw_query
   guidance: 'Trace persisted input to its sink: a value stored earlier and used in a query later is request-derived. Give input, sink, and connection for injection findings. The candidates are code sites that fixed patterns found; examine other sites of the component too.'
@@ -660,7 +661,7 @@ test_cases:
     - INJ-NODE-008
     - ARCH-INPUT-001
     abuse_cases:
-    - AC-T-001
+    - AC-T-006
     facts:
     - code_sites.command
   guidance: Trace persisted input to its sink. Give input, sink, and connection. A sandbox counts only where the repository enforces it and the payload cannot leave it. The candidates are code sites that fixed patterns found; examine other sites of the component too.
@@ -692,6 +693,8 @@ test_cases:
     rules:
     - ARCH-XSS-001
     - ARCH-XSS-002
+    abuse_cases:
+    - AC-T-001
     facts:
     - code_sites.html_output
   guidance: Check template bypasses, raw HTML insertion, DOM sinks such as innerHTML, and values that are stored and rendered later. The candidates are code sites that fixed patterns found; examine other sites of the component too.

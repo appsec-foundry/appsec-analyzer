@@ -188,24 +188,16 @@ def test_export_secret_rejection_does_not_disclose_input(tmp_path):
     ],
 )
 def test_document_export_rejects_external_resources_before_embedding(tmp_path, monkeypatch, markdown):
-    if not shutil.which("pandoc"):
-        pytest.skip("Pandoc is not installed")
+    """Decision RE-1: the check reads the converter's own tokens and refuses before any converter runs."""
     from appsec_analyzer import exports
 
     source = _bundle(tmp_path, markdown=markdown)
     calls = []
-    real_run = exports._run
-
-    def checked_run(arguments, work):
-        calls.append(arguments)
-        assert arguments[0] == "pandoc" and "json" in arguments
-        real_run(arguments, work)
-
-    monkeypatch.setattr(exports, "_run", checked_run)
+    monkeypatch.setattr(exports, "_run", lambda arguments, work: calls.append(arguments))
     output = tmp_path / "export"
     with pytest.raises(ExportError):
         export_assessment(str(source), str(output), ("html",))
-    assert len(calls) == 1
+    assert calls == []
     assert not list(output.glob("*.html"))
 
 
@@ -225,8 +217,8 @@ def test_export_rejects_active_svg(tmp_path, svg):
 
 @pytest.mark.parametrize("format_", ["html", "pdf"])
 def test_document_export_with_recorded_svg(tmp_path, format_):
-    if not shutil.which("pandoc") or (format_ == "pdf" and not shutil.which("weasyprint")):
-        pytest.skip("Document converter is not installed")
+    if format_ == "pdf" and not shutil.which("weasyprint"):
+        pytest.skip("WeasyPrint is not installed")
     svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text x="10" y="20">Saved diagram</text></svg>'
     source = _bundle(tmp_path, markdown="# Saved assessment\n\n![Figure](figure.svg)\n", extra={"figure.svg": svg})
     output = tmp_path / "export"
@@ -260,13 +252,14 @@ def test_export_rejects_git_destination_and_missing_document_tool(tmp_path, monk
     with pytest.raises(ExportError, match="outside Git"):
         export_assessment(str(source), str(checkout / "export"), ("yaml",))
     monkeypatch.setattr(shutil, "which", lambda _: None)
-    with pytest.raises(ExportError, match="pandoc is required"):
-        export_assessment(str(source), str(tmp_path / "export"), ("html",))
+    with pytest.raises(ExportError, match="weasyprint is required"):
+        export_assessment(str(source), str(tmp_path / "export"), ("pdf",))
+    # Decision RE-1: the HTML export needs no program.
+    public = export_assessment(str(source), str(tmp_path / "export-html"), ("html",))
+    assert public["export_status"] == "complete"
 
 
 def test_current_composed_report_exports_to_html(tmp_path):
-    if not shutil.which("pandoc"):
-        pytest.skip("Pandoc is not installed")
     from tests.test_report_anatomy import DETERMINISTIC_FRAGMENTS, QUICK_RUN, _render
 
     markdown = _render(QUICK_RUN, tmp_path, DETERMINISTIC_FRAGMENTS)
@@ -280,8 +273,6 @@ def test_current_composed_report_exports_to_html(tmp_path):
 
 def test_html_export_draws_diagrams_and_names_only_those_left_as_text(tmp_path):
     """REQ-014: the HTML export draws Mermaid diagrams without the Mermaid CLI or a browser."""
-    if not shutil.which("pandoc"):
-        pytest.skip("Pandoc is not installed")
     markdown = (
         "# Saved assessment\n\n```mermaid\nsequenceDiagram\n    A->>B: hello\n```\n\n"
         "```mermaid\ngantt\n    title Plan\n```\n"

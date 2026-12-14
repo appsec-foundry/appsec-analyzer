@@ -1,0 +1,569 @@
+  Selection  : 32 findings, severity high and above (--min-severity to change)
+  Categories : SQL injection 2 · NoSQL injection 2 · Access control 16 · Code injection 2 · Path traversal 3 · Cross-Site Scripting (XSS) 4 · Server-Side Request Forgery (SSRF) 1
+               Template injection 1 · Session cookies 1
+  Target     : http://localhost:3000 (no scope file: only this host and port)
+  Mode       : safe: only GET, HEAD and OPTIONS
+  Profile    : claude · claude-sonnet-5-5 · Claude CLI 2.1.340 (Claude Code) · login
+  Limits     : ≤ $10.00 · ≤ 500 model calls · ≤ 2000 requests · ≤ 30 min · 5 requests/s
+  Parallel   : 4 findings at the same time
+  Accounts   : account-1, account-2 · sign in at POST /rest/user/login (from the assessment)
+  Browser    : unavailable; XSS findings cannot be confirmed and no finding gets screenshots or HTTP images
+  Callback   : 127.0.0.1:51777 (the target must reach this machine's loopback, not via docker -p)
+  Report     : <run-dir>/verification/verification.html
+  Access     : restrictions assumed where the scope declares none
+  Results    : verified: a weakness to fix · undecided: check again · not verified: not shown by the tests, may still exist
+
+Test plan     9 of 32 findings will be tested (11 runs with their variants)
+
+  SQL injection · 1 finding
+  T-008  critical  SQL injection in product search query — routes/search.ts:23 · GET /rest/products/search · 2 variants
+
+  NoSQL injection · 2 findings
+  T-037  high      NoSQL $where injection in product reviews lookup · GET /rest/products/:id/reviews
+  T-038  high      NoSQL $where injection in order tracking — routes/trackOrder.ts:18 · GET /rest/track-order/:id · 2 variants
+
+  Access control · 5 findings
+  T-043  high      Unauthenticated memories endpoint leaks user records — routes/memory.ts:24 · GET /rest/memories
+  T-054  high      User list endpoint lacks role check — routes/authenticatedUsers.ts:12 · GET /rest/user/authentication-details
+  T-058  high      Any authenticated user can read any user record — server.ts:395 · GET /api/Users/:id, POST /api/Users (prepares)
+  T-064  high      Encryption keys served without authentication — server.ts:301 · GET /encryptionkeys/:file
+  T-065  high      Server logs served without authentication — server.ts:306 · GET /support/logs/:file
+
+  Code injection · 1 finding
+  T-033  high      Code injection — routes/userProfile.ts:65 · GET /profile
+
+Not testable  23 findings, and variants of 1 finding it tests, need what this run does not have (--test-all tries anyway)
+  access request       T-005, T-055, T-056, T-057, T-062, T-063, T-067, T-068 → a test_resources entry in a scope file
+  intrusive mode       T-007, T-005, T-033 (1 variant), T-032, T-051 → run with --allow-intrusive
+  proof browser        T-025, T-026, T-027, T-028 → Playwright is not installed; run `pipx inject appsec-verifier playwright==1.64.1`
+  request information  T-001, T-044, T-045 → --source, if the finding's file declares its route; for access control a test_resources entry
+  marker file          T-042, T-030, T-031 → a marker_file in a scope file
+  injection contract   T-039 → the finding names no read request, so needs an injection_inputs entry
+  test resource        T-041 → a test_resources entry in a scope file, two --account with --allow-intrusive, or an --admin-account for a privileged function
+  how to provide each, with lines to copy: appsec-verifier preflight, or docs/cli.md (Scope file)
+
+The same run without questions, e.g. in CI:
+  appsec-verifier verify --assessment <run-dir>/assessment/appsec-assessment.yaml --url http://localhost:3000 --output <run-dir>/verification --min-severity high --profile claude --console-log plain --account jim@juice-sh.op --account bender@juice-sh.op --annotate --non-interactive --yes
+
+Preflight
+  ✓ Target       http://localhost:3000 answers · HTTP 200
+  ✓ Login fields email/password, username/password proposed by the model; email/password worked
+  ✓ account-1    form: logged in
+  ✓ account-2    form: logged in
+  ✓ Model test   claude-sonnet-5-5 answered with a valid step
+
+TIME      FINDING    EVENT    PROGRESS  ELAPSED    LEFT  DETAIL
+Up to 4 findings are tested at the same time. The entries of each finding stand together, with the times they happened.
+
+SQL injection: testing 1 finding
+────────────────────────────────
+18:54:41  1/9 T-008  start          0%       0s    ≤29m  SQL injection in product search query — routes/search.ts:23
+                                                         critical · variant-001 · GET /rest/products/search
+18:54:41  1/9 T-008  agent          0%       0s    ≤29m  ▶ test agent started · Sonnet 5.5 via Claude CLI · ≤12 steps · identities
+                                                         account-1, account-2
+[4A[J18:54:43  1/9 T-008  plan           0%       2s    ≤29m  test plan · /rest/products/search
+18:54:43  1/9 T-008  ·              0%       2s    ≤29m  engine-error test of q (query), each control twice:
+                                                         does a syntax-breaking character raise an engine error that its balanced
+                                                         counterpart does not?
+18:54:43  1/9 T-008  ·              0%       2s    ≤29m  step 2 · break · apple' → 500 · body withheld
+[4A[J18:54:43  1/9 T-008  ·              0%       3s    ≤29m  step 3 · balanced · apple'' → 200 · body withheld
+[4A[J18:54:43  1/9 T-008  ·              0%       3s    ≤29m  step 4 · break · apple" → 200 · body withheld
+[4A[J18:54:44  1/9 T-008  ·              0%       3s    ≤29m  step 5 · balanced · apple"" → 200 · body withheld
+[4A[J18:54:44  1/9 T-008  ·              0%       3s    ≤29m  step 6 · break · apple` → 200 · body withheld
+[4A[J18:54:44  1/9 T-008  ·              0%       3s    ≤29m  step 7 · balanced · apple`` → 200 · body withheld
+[4A[J18:54:45  1/9 T-008  ·              0%       5s    ≤29m  steps 8–13 · round 2: same answers as round 1
+18:54:45  1/9 T-008  check          0%       5s    ≤29m  step 14 · ✓ the controls confirm the weakness
+[4A[J18:54:49  1/9 T-008  ·              0%       8s    ≤29m  step 15 · Asking the test agent to present its evidence
+[4A[J18:54:56  1/9 T-008  agent          0%      16s    ≤29m  ■ test agent finished · 16 steps · 16s
+18:54:56  1/9 T-008  result         0%      16s    ≤29m  ✓ verified: engine error only for the syntax break · steps 2, 3, 4, 5, 6, 7, 8, 9,
+                                                         10, 11, 12, 13
+18:54:56  1/9 T-008  done           9%      16s     ~2m  ! verified (medium) · 16s
+                                                         An unbalanced single quote in q caused a 500 with a backend engine error, twice.
+SQL injection: 1 of 1 verified · 16s
+
+NoSQL injection: testing 2 findings
+───────────────────────────────────
+18:54:41  2/9 T-037  start          9%       0s     <1m  NoSQL $where injection in product reviews lookup
+                                                         high · variant-001 · GET /rest/products/:id/reviews
+18:54:41  2/9 T-037  agent          9%       0s     <1m  ▶ test agent started · Sonnet 5.5 via Claude CLI · ≤12 steps · identities
+                                                         account-1, account-2
+18:54:47  2/9 T-037  ·              9%       6s     ~1m  step 1 · Baseline fetch of reviews for product 1
+                                                                  GET /rest/products/1/reviews as account-1 → 200 · 369 B · model 6s
+18:54:49  2/9 T-037  plan           9%       9s     ~1m  test plan · /rest/products/:id/reviews
+18:54:50  2/9 T-037  ·              9%       9s     ~1m  boolean test of id (path) as account-1, each control twice:
+                                                         do the true and false conditions answer differently, each alike in every round?
+18:54:50  2/9 T-037  ·              9%       9s     ~1m  step 3 · normal · 1 → 200 · 369 B
+18:54:50  2/9 T-037  ·              9%       9s     ~1m  step 4 · true · 1 && (376586===376586) → 200 · 30 B
+18:54:50  2/9 T-037  ·              9%       9s     ~1m  step 5 · false · 1 && (376586===380590) → 200 · 30 B
+18:54:50  2/9 T-037  ·              9%       9s     ~1m  step 6 · true · 1 && (380590!==376586) → 200 · 30 B
+18:54:50  2/9 T-037  ·              9%      10s     ~1m  step 7 · false · 1 && (380590!==380590) → 200 · 30 B
+18:54:51  2/9 T-037  ·              9%      11s     ~1m  steps 8–12 · round 2: same answers as round 1
+18:54:51  2/9 T-037  check          9%      11s     ~1m  step 13 · ✗ the controls do not confirm it: the true predicates produced an empty
+                                                         observation; choose a signal present when the condition holds
+[4A[J18:55:01  2/9 T-037  plan           9%      20s     ~3m  plan revised · /rest/products/:id/reviews
+18:55:01  2/9 T-037  ·              9%      20s     ~3m  boolean test of id (path) as account-1, each control twice:
+                                                         do the true and false conditions answer differently, each alike in every round?
+18:55:01  2/9 T-037  ·              9%      20s     ~3m  step 15 · normal · 1 → 200 · 369 B
+[4A[J18:55:01  2/9 T-037  ·              9%      21s     ~3m  step 16 · true · 1' && (617370===617370) && '1'=='1 → 200 · 30 B
+[4A[J18:55:02  2/9 T-037  ·              9%      21s     ~3m  step 17 · false · 1' && (617370===623023) && '1'=='1 → 200 · 30 B
+[4A[J18:55:02  2/9 T-037  ·              9%      21s     ~3m  step 18 · true · 1' && (623023!==617370) && '1'=='1 → 200 · 30 B
+[4A[J18:55:02  2/9 T-037  ·              9%      21s     ~3m  step 19 · false · 1' && (623023!==623023) && '1'=='1 → 200 · 30 B
+[4A[J18:55:03  2/9 T-037  ·              9%      22s     ~3m  steps 20–24 · round 2: same answers as round 1
+18:55:03  2/9 T-037  check          9%      22s     ~3m  step 25 · ✗ the controls do not confirm it: the true predicates produced an empty
+                                                         observation; choose a signal present when the condition holds
+[4A[J18:55:11  2/9 T-037  plan           9%      30s     ~5m  plan revised · /rest/products/:id/reviews
+18:55:11  2/9 T-037  ·              9%      30s     ~5m  timing test of id (path) with values the agent chose as account-1, each control
+                                                         twice:
+                                                         does the delayed value answer later?
+18:55:11  2/9 T-037  ·              9%      30s     ~5m  step 27 · normal · 1 → 200 · 369 B · 0.0s
+[4A[J18:55:11  2/9 T-037  ·              9%      30s     ~5m  step 28 · delayed · 1 && sleep(2500) → 200 · 30 B · 0.0s
+[4A[J18:55:12  2/9 T-037  ·              9%      31s     ~5m  steps 29–30 · round 2: same answers as round 1
+18:55:12  2/9 T-037  check          9%      31s     ~5m  step 31 · the controls can support a negative verdict only: the agent chose their
+                                                         values
+[4A[J18:55:18  2/9 T-037  check          9%      37s     ~6m  step 32 · ✗ verdict not accepted: step 1 precedes every plan; cite the controls of
+                                                         declared experiments · back to the agent
+[4A[J18:55:25  2/9 T-037  check         18%      44s     ~3m  step 33 · ✗ verdict not accepted: the experiment of step 26 has no true and false
+                                                         controls; a negative verdict cites boolean experiments · back to the agent
+[4A[J18:56:22  2/9 T-037  ·             18%    1m41s     ~7m  step 34 · Technical QA requests a follow-up
+[4A[J18:57:18  2/9 T-037  ·             27%    2m37s     ~6m  step 35 · Asking the test agent to present its evidence
+[4A[J18:57:52  2/9 T-037  qa            27%    3m11s     ~8m  Technical QA: needs-attention · The proposed verdict's proof object still cites
+                                                         the step-26 timing experiment, which proof_feedback already rejected twice (steps
+                                                         32-33) because it has only a positive control. The rationale text does narrate the
+                                                         boolean experiments at pla…
+18:57:52  2/9 T-037  agent         27%    3m11s     ~8m  ■ test agent finished · 36 steps · 3m11s
+18:57:52  2/9 T-037  result        27%    3m11s     ~8m  ✗ undecided: the experiment of step 26 has no true and false controls; a negative
+                                                         verdict cites boolean experiments
+18:57:52  2/9 T-037  quality       27%    3m11s     ~8m  correction 0/2 · not-reviewed: Review not started: no confirmed variant to
+                                                         present.
+18:57:52  2/9 T-037  done          36%    3m11s     ~5m  ? undecided (low) · 3m11s
+                                                         No proof: the test ran, but the true predicates produced an empty observation;
+                                                         choose a signal present when the condition holds.
+
+18:54:41  3/9 T-038  start         36%       0s     <1m  NoSQL $where injection in order tracking — routes/trackOrder.ts:18
+                                                         high · variant-001 · GET /rest/track-order/:id
+18:54:41  3/9 T-038  agent         36%       0s     <1m  ▶ test agent started · Sonnet 5.5 via Claude CLI · ≤12 steps · identities
+                                                         account-1, account-2
+18:55:07  3/9 T-038  ·             36%      26s     <1m  step 1 · Technical QA requests a follow-up
+18:55:14  3/9 T-038  ·             36%      33s     <1m  step 2 · Check recorded details on challenge flag controls before testing. ·
+                                                         model 7s
+18:55:26  3/9 T-038  ·             36%      45s     ~1m  step 3 · Fetch account-1's order history to find a valid order id for baseline.
+                                                                  GET /rest/order-history as account-1 → 200 · 30 B · model 12s
+18:55:35  3/9 T-038  ·             36%      55s     ~1m  step 4 · Check if account-2 has any orders to get a valid order id.
+                                                                  GET /rest/order-history as account-2 → 200 · 30 B · model 9s
+18:55:48  3/9 T-038  ·             36%    1m07s     ~1m  step 5 · Baseline track-order request with placeholder id to observe response
+                                                                  shape
+                                                                  GET /rest/track-order/testorder123 → 200 · 56 B · model 12s
+18:55:56  3/9 T-038  ·             36%    1m16s     ~2m  step 6 · Testing whether order id is injectable into server-side JS predicate. →
+                                                                  failed
+                                                                  error: declare the observation: pointer for a JSON field, or text for a
+                                                                  literal text a recorded page or text answer shows · model 9s
+18:56:06  3/9 T-038  plan          36%    1m25s     ~2m  test plan · /rest/track-order/:id
+18:56:06  3/9 T-038  ·             36%    1m25s     ~2m  boolean test of id (path), each control twice:
+                                                         do the true and false conditions answer differently, each alike in every round?
+18:56:06  3/9 T-038  ·             36%    1m25s     ~2m  step 8 · normal · testorder123 → 200 · 56 B
+18:56:06  3/9 T-038  ·             36%    1m25s     ~2m  step 9 · true · testorder123' && (164208===164208) && 'x'=='x → 200 · 70 B
+18:56:06  3/9 T-038  ·             36%    1m25s     ~2m  step 10 · false · testorder123' && (164208===168403) && 'x'=='x → 200 · 70 B
+18:56:06  3/9 T-038  ·             36%    1m26s     ~2m  step 11 · true · testorder123' && (168403!==164208) && 'x'=='x → 200 · 70 B
+18:56:07  3/9 T-038  ·             36%    1m26s     ~2m  step 12 · false · testorder123' && (168403!==168403) && 'x'=='x → 200 · 70 B
+18:56:08  3/9 T-038  ·             36%    1m27s     ~2m  steps 13–17 · round 2: same answers as round 1
+18:56:08  3/9 T-038  check         36%    1m27s     ~2m  step 18 · ✗ the controls do not confirm it: the complementary true predicates did
+                                                         not produce the same observation
+18:56:22  3/9 T-038  ·             36%    1m41s     ~2m  step 19 · Recheck using full data array instead of echoed id field.
+18:56:22  3/9 T-038  check         36%    1m41s     ~2m  step 20 · ✗ the controls do not confirm it: the complementary true predicates did
+                                                         not produce the same observation
+18:56:40  3/9 T-038  check         36%    1m59s     ~3m  step 21 · ✗ verdict not accepted: step 5 precedes every plan; cite the controls of
+                                                         declared experiments · back to the agent
+18:57:02  3/9 T-038  check         36%    2m22s     ~4m  step 22 · ✗ verdict not accepted: step 5 precedes every plan; cite the controls of
+                                                         declared experiments · back to the agent
+[4A[J18:58:27  3/9 T-038  ·             36%    3m47s     ~6m  step 23 · Asking the test agent to present its evidence
+[4A[J18:58:59  3/9 T-038  qa            45%    4m18s     ~5m  Technical QA: needs-attention · Variant requires the challenge flag enabled
+                                                         (truncation-only, no word-stripping). Steps 8-17 show every special char (', &, (,
+                                                         ), =) stripped from the id, leaving alphanumeric fragments concatenated verbatim
+                                                         (e.g. 'testorder123164208164208…
+18:58:59  3/9 T-038  agent         45%    4m18s     ~5m  ■ test agent finished · 24 steps · 4m18s
+18:58:59  3/9 T-038  result        45%    4m18s     ~5m  ✗ undecided: step 5 precedes every plan; cite the controls of declared experiments
+18:58:59  3/9 T-038  done          55%    4m18s     ~3m  ? undecided (low) · 4m18s
+                                                         No proof: the test ran, but the complementary true predicates did not produce the
+                                                         same observation.
+
+18:58:59  3/9 T-038  start         55%    4m18s     ~3m  NoSQL $where injection in order tracking — routes/trackOrder.ts:18
+                                                         high · variant-002 · GET /rest/track-order/:id
+18:58:59  3/9 T-038  agent         55%    4m18s     ~3m  ▶ test agent started · Sonnet 5.5 via Claude CLI · ≤12 steps · identities
+                                                         account-1, account-2
+[4A[J18:59:16  3/9 T-038  ·             55%    4m35s     ~3m  step 1 · Read variant details before testing · model 17s
+[4A[J18:59:49  3/9 T-038  ·             55%    5m08s     ~4m  step 2 · Baseline request with a plain alphanumeric order id
+                                                                  GET /rest/track-order/abc123 → 200 · 50 B · model 33s
+[4A[J19:00:18  3/9 T-038  ·             55%    5m37s     ~4m  step 3 · Testing NoSQL $where predicate injection via order id path parameter. →
+                                                                  failed
+                                                                  error: a JavaScript predicate proof needs a template with exactly one
+                                                                  {{predicate}} placeholder · model 29s
+[4A[J19:00:30  3/9 T-038  plan          55%    5m50s     ~4m  test plan · /rest/track-order/:id
+19:00:31  3/9 T-038  ·             55%    5m50s     ~4m  boolean test of id (path), each control twice:
+                                                         do the true and false conditions answer differently, each alike in every round?
+19:00:31  3/9 T-038  ·             55%    5m50s     ~4m  step 5 · normal · abc123 → 200 · 50 B
+[4A[J19:00:31  3/9 T-038  ·             55%    5m50s     ~4m  step 6 · true · abc123' && (488645===488645) && 'x'=='x → 200 · 64 B
+[4A[J19:00:31  3/9 T-038  ·             55%    5m50s     ~4m  step 7 · false · abc123' && (488645===490204) && 'x'=='x → 200 · 64 B
+[4A[J19:00:31  3/9 T-038  ·             55%    5m50s     ~4m  step 8 · true · abc123' && (490204!==488645) && 'x'=='x → 200 · 64 B
+[4A[J19:00:31  3/9 T-038  ·             55%    5m51s     ~4m  step 9 · false · abc123' && (490204!==490204) && 'x'=='x → 200 · 64 B
+[4A[J19:00:32  3/9 T-038  ·             55%    5m52s     ~4m  steps 10–14 · round 2: same answers as round 1
+19:00:32  3/9 T-038  check         55%    5m52s     ~4m  step 15 · ✗ the controls do not confirm it: the complementary true predicates did
+                                                         not produce the same observation
+[4A[J19:02:12  3/9 T-038  check         64%    7m31s     ~4m  step 16 · ✗ verdict not accepted: the true and false controls answer differently,
+                                                         so this is no negative result (experiment of step 4) · back to the agent
+[3A[J19:02:38  3/9 T-038  ·             73%    7m57s     ~2m  step 17 · Inspect actual response bodies for true and false controls.
+[3A[J19:03:09  3/9 T-038  ·             73%    8m28s     ~3m  step 18 · Checking whether special characters survived in the response, proving no
+                                                         stripp…
+[2A[J19:03:46  3/9 T-038  check         82%    9m05s     ~2m  step 19 · ✗ verdict not accepted: step 17 is not an answered request; cite only
+                                                         the experiments' requests (steps 5-14) · back to the agent
+[2A[J19:04:10  3/9 T-038  ·             82%    9m29s     ~2m  step 20 · Checking if special characters were stripped, blocking injection.
+[1A[J19:05:28  3/9 T-038  ·             91%   10m47s     ~1m  step 21 · Technical QA requests a follow-up
+[1A[J19:05:47  3/9 T-038  ·             91%   11m06s     ~1m  step 22 · Asking the test agent to present its evidence
+[1A[J19:06:03  3/9 T-038  qa            91%   11m22s     ~1m  Technical QA: needs-attention · Boolean-control responses (steps 6-9, 11-14) show
+                                                         every quote, parenthesis, &, =, ! stripped from the payload, leaving only
+                                                         digits/letters echoed as orderId. That matches the finding's flag-OFF
+                                                         word-character-stripping branch, not the flag…
+19:06:03  3/9 T-038  agent         91%   11m22s     ~1m  ■ test agent finished · 23 steps · 7m04s
+19:06:03  3/9 T-038  result        91%   11m22s     ~1m  ✗ undecided: the true and false controls answer differently, so this is no
+                                                         negative result (experiment of step 4)
+19:06:03  3/9 T-038  quality       91%   11m22s     ~1m  correction 0/2 · not-reviewed: Review not started: no confirmed variant to
+                                                         present.
+19:06:03  3/9 T-038  done         100%   11m22s          ? undecided (low) · 7m04s
+                                                         Prerequisite not met: the target did not show that The id is passed through to the
+                                                         $where predicate unsanitized (only truncated), matching the challenge-flag-on
+                                                         behavior described in the finding.
+NoSQL injection: 0 of 2 verified · 2 undecided · 11m22s
+
+Access control: testing 5 findings
+──────────────────────────────────
+18:54:41  4/9 T-043  start        100%       0s          Unauthenticated memories endpoint leaks user records — routes/memory.ts:24
+                                                         high · GET /rest/memories
+18:54:41  4/9 T-043  agent        100%       0s          ▶ test agent started · Sonnet 5.5 via Claude CLI · ≤12 steps · identities
+                                                         account-1, account-2
+18:54:45  4/9 T-043  plan         100%       5s          test plan · /rest/memories
+18:54:46  4/9 T-043  ·            100%       5s          comparison of /rest/memories signed in and without credentials:
+                                                         does the request without credentials get the account's answer, unlike a random
+                                                         path?
+18:54:46  4/9 T-043  ·            100%       5s          step 2 · signed in as account-1 · /rest/memories → 200 · 6183 B
+18:54:46  4/9 T-043  ·            100%       5s          step 3 · without credentials · /rest/memories → 200 · 6183 B
+18:54:46  4/9 T-043  ·            100%       5s          step 4 · random path · /rest/vrf39e478c4a26b7c68 → 500 · 2450 B
+18:54:46  4/9 T-043  check        100%       5s          step 5 · ✓ the controls confirm the weakness
+18:54:56  4/9 T-043  ·            100%      16s          step 6 · Asking the test agent to present its evidence
+18:55:01  4/9 T-043  ·            100%      20s          step 7 · Sending the presentation back for correction
+18:55:06  4/9 T-043  qa           100%      25s          Technical QA: clear
+18:55:06  4/9 T-043  agent        100%      25s          ■ test agent finished · 8 steps · 25s
+18:55:06  4/9 T-043  result       100%      25s          ✓ verified: same answer without credentials, unlike a random path · steps 2, 3, 4
+18:55:06  4/9 T-043  agent        100%      25s          ▶ evidence reviewer started · Checking evidence text and layout metadata; no
+                                                         screenshot shown to the model: no application screenshot or HTTP image composed by
+                                                         the test agent to show.
+18:55:08  4/9 T-043  revise       100%      28s          correction 1/2 · Original test agent: The restriction ("requires a signed-in
+                                                         account") is assumed by the Verifier, and no declared rule exists.
+18:55:17  4/9 T-043  revise       100%      36s          correction 1/2 · Proof of concept presented again: rendered.
+18:55:17  4/9 T-043  review       100%      36s          correction 1/2 · Checking evidence text and layout metadata; no screenshot shown
+                                                         to the model: no application screenshot or HTTP image composed by the test agent
+                                                         to show.
+18:55:20  4/9 T-043  agent        100%      39s          ■ evidence reviewer finished · clear: Evidence text and layout checks passed; no
+                                                         screenshot shown to the model (no application screenshot or HTTP image composed by
+                                                         the test agent to show). · 14s
+18:55:20  4/9 T-043  done         100%      39s          ! verified (medium) · 25s
+                                                         GET /rest/memories returned 200 with identical 6183-byte content both for
+                                                         account-1 and without credentials, while a random path returned a 500 error page.
+
+18:54:56  5/9 T-054  start        100%      16s          User list endpoint lacks role check — routes/authenticatedUsers.ts:12
+                                                         high · v1 · GET /rest/user/authentication-details
+18:54:56  5/9 T-054  agent        100%      16s          ▶ test agent started · Sonnet 5.5 via Claude CLI · ≤12 steps · identities
+                                                         account-1, account-2
+18:55:00  5/9 T-054  ·            100%      19s          step 1 · Call the endpoint as a normal logged-in account
+                                                                  GET /rest/user/authentication-details as account-1 → 200 · 8947 B ·
+                                                                  model 4s
+18:55:08  5/9 T-054  ·            100%      27s          step 2 · Repeat read as the second normal account
+                                                                  GET /rest/user/authentication-details as account-2 → 200 · 8947 B ·
+                                                                  model 8s
+18:55:12  5/9 T-054  ·            100%      31s          step 3 · Control: same request without credentials
+                                                                  GET /rest/user/authentication-details → 401 · 972 B · model 3s
+18:55:17  5/9 T-054  check        100%      36s          step 4 · ✗ verdict not accepted: declare an access-control plan using an
+                                                         operator-supplied test resource · back to the agent
+18:55:24  5/9 T-054  check        100%      43s          step 5 · ✗ verdict not accepted: declare an access-control plan using an
+                                                         operator-supplied test resource · back to the agent
+18:55:31  5/9 T-054  ·            100%      50s          step 6 · Declare access-control comparison for the user list endpoint → failed
+                                                                  error: a privileged comparison needs a privileged and a normal account
+                                                                  (VER-041) · model 7s
+18:55:55  5/9 T-054  ·            100%    1m15s          step 7 · Technical QA requests a follow-up
+18:55:59  5/9 T-054  plan         100%    1m18s          test plan · /rest/user/authentication-details
+18:55:59  5/9 T-054  ·            100%    1m18s          comparison of /rest/user/authentication-details signed in and without credentials:
+                                                         does the request without credentials get the account's answer, unlike a random
+                                                         path?
+18:55:59  5/9 T-054  ·            100%    1m18s          step 9 · signed in as account-1 · /rest/user/authentication-details → 200 · 8947 B
+18:55:59  5/9 T-054  ·            100%    1m18s          step 10 · without credentials · /rest/user/authentication-details → 401 · 972 B
+18:55:59  5/9 T-054  ·            100%    1m19s          step 11 · random path · /rest/user/vrf9235064e616bcd2b → 500 · 2460 B
+18:55:59  5/9 T-054  check        100%    1m19s          step 12 · ✗ the controls do not confirm it: the request without credentials did
+                                                         not receive the identical answer account-1 received; an answer that changes
+                                                         between requests or names the signed-in user is never identical
+18:56:22  5/9 T-054  ·            100%    1m41s          step 13 · Asking the test agent to present its evidence
+18:56:29  5/9 T-054  qa           100%    1m49s          Technical QA: clear
+18:56:29  5/9 T-054  agent        100%    1m49s          ■ test agent finished · 14 steps · 1m33s
+18:56:29  5/9 T-054  result       100%    1m49s          ✗ undecided: declare an access-control plan using an operator-supplied test
+                                                         resource
+18:56:29  5/9 T-054  quality      100%    1m49s          correction 0/2 · not-reviewed: Review not started: no confirmed variant to
+                                                         present.
+18:56:29  5/9 T-054  done         100%    1m49s          ? undecided (low) · 1m33s
+                                                         No proof: the agent's confirmation failed the proof check: declare an
+                                                         access-control plan using an operator-supplied test resource.
+
+18:55:20  6/9 T-058  start        100%      39s          Any authenticated user can read any user record — server.ts:395
+                                                         high · v1 · GET /api/Users/:id
+18:55:20  6/9 T-058  agent        100%      39s          ▶ test agent started · Sonnet 5.5 via Claude CLI · ≤12 steps · identities
+                                                         account-1, account-2
+18:55:24  6/9 T-058  plan         100%      44s          test plan · /api/Users/:id
+18:55:28  6/9 T-058  ·            100%      47s          step 2 · List users as account-1 to find record ids
+                                                                  GET /api/Users as account-1 → 200 · 6911 B · model 4s
+18:55:31  6/9 T-058  ·            100%      50s          step 3 · List users as the second account
+                                                                  GET /api/Users as account-2 → 200 · 6911 B · model 3s
+18:55:53  6/9 T-058  ·            100%    1m12s          step 4 · Get account-1's own user id for comparison
+                                                                  GET /rest/user/whoami as account-1 → 200 · 11 B · model 22s
+18:56:15  6/9 T-058  ·            100%    1m34s          step 5 · Reading full user list to find account identities · model 22s
+18:56:27  6/9 T-058  ·            100%    1m47s          step 6 · Check scenario details for account identifiers to use. · model 13s
+18:57:09  6/9 T-058  ·            100%    2m28s          step 7 · Create test user record as account-1 to establish ownership for
+                                                                  access-control … → failed
+                                                                  POST /api/Users
+                                                                  {"email":"vrfb65e972e-owner@example.com","password":"Vrfb65… as account-1
+                                                                  → error: request has no matching route in this finding or its
+                                                                  operator-declared resources; allowed: GET /api/Users/:id, GET /api/Users
+                                                                  · model 42s
+18:57:31  6/9 T-058  ·            100%    2m50s          step 8 · Reading more of users list to find account ids and emails. · model 22s
+18:59:16  6/9 T-058  ·            100%    4m35s          step 9 · Plan to create a test user record then verify cross-account read access.
+                                                                  → failed
+                                                                  error: change must be a write request this finding names · model 1m45s
+18:59:59  6/9 T-058  ·            100%    5m19s          step 10 · Check if account-1 can read admin user's own record
+                                                                   GET /api/Users/1 as account-1 → 200 · 301 B · model 43s
+19:01:01  6/9 T-058  check        100%    6m21s          step 11 · ✗ verdict not accepted: cite account-1's answered read of its own
+                                                         record, one whose complete answer names its user name and no other account's, or
+                                                         one whose identifier account-1's GET of /api/Users lists while the other acc… ·
+                                                         back to the agent
+19:02:20  6/9 T-058  qa           100%    7m40s          Technical QA: clear
+19:02:20  6/9 T-058  agent        100%    7m40s          ■ test agent finished · 12 steps · 7m00s
+19:02:20  6/9 T-058  result       100%    7m40s          ✗ undecided: cite account-1's answered read of its own record, one whose complete
+                                                         answer names its user name and no other account's, or one whose identifier
+                                                         account-1's GET of /api/Users lists while the other acc…
+19:02:20  6/9 T-058  quality      100%    7m40s          correction 0/2 · not-reviewed: Review not started: no confirmed variant to
+                                                         present.
+19:02:20  6/9 T-058  done         100%    7m40s          ? undecided (low) · 7m00s
+                                                         No proof: the agent's confirmation failed the proof check: cite account-1's
+                                                         answered read of its own record, one whose complete answer names its user name and
+                                                         no other account's, or one whose identifier account-1's GET of /api/Users lists
+                                                         while the other account's GET of it does not hold it; cite both.
+
+18:56:29  7/9 T-064  start        100%    1m49s          Encryption keys served without authentication — server.ts:301
+                                                         high · v-keys · GET /encryptionkeys/:file
+18:56:29  7/9 T-064  agent        100%    1m49s          ▶ test agent started · Sonnet 5.5 via Claude CLI · ≤12 steps · identities
+                                                         account-1, account-2
+18:56:32  7/9 T-064  ·            100%    1m51s          step 1 · List key directory without credentials to find file names
+                                                                  GET /encryptionkeys/ → 200 · 7911 B · model 2s
+18:56:35  7/9 T-064  ·            100%    1m55s          step 2 · Read directory listing to find key file names · model 4s
+18:56:37  7/9 T-064  ·            100%    1m57s          step 3 · Find key file names in directory listing · model 2s
+18:56:39  7/9 T-064  ·            100%    1m59s          step 4 · Fetch key file without credentials
+                                                                  GET /encryptionkeys/premium.key → 200 · 50 B · model 2s
+18:56:44  7/9 T-064  plan         100%    2m03s          test plan · /encryptionkeys/premium.key
+18:56:44  7/9 T-064  ·            100%    2m03s          comparison of /encryptionkeys/premium.key signed in and without credentials:
+                                                         does the request without credentials get the account's answer, unlike a random
+                                                         path?
+18:56:44  7/9 T-064  ·            100%    2m03s          step 6 · signed in as account-1 · /encryptionkeys/premium.key → 200 · 50 B
+18:56:44  7/9 T-064  ·            100%    2m03s          step 7 · without credentials · /encryptionkeys/premium.key → 200 · 50 B
+18:56:44  7/9 T-064  ·            100%    2m03s          step 8 · random path · /encryptionkeys/vrf60febb64b0ec92fd → 404 · 1074 B
+18:56:44  7/9 T-064  check        100%    2m03s          step 9 · ✓ the controls confirm the weakness
+18:57:15  7/9 T-064  ·            100%    2m34s          step 10 · Asking the test agent to present its evidence
+18:57:21  7/9 T-064  qa           100%    2m40s          Technical QA: clear
+18:57:21  7/9 T-064  agent        100%    2m40s          ■ test agent finished · 11 steps · 52s
+18:57:21  7/9 T-064  result       100%    2m40s          ✓ verified: same answer without credentials, unlike a random path · steps 6, 7, 8
+18:57:21  7/9 T-064  agent        100%    2m40s          ▶ evidence reviewer started · Checking evidence text and layout metadata; no
+                                                         screenshot shown to the model: no application screenshot or HTTP image composed by
+                                                         the test agent to show.
+18:57:26  7/9 T-064  revise       100%    2m45s          correction 1/2 · Original test agent: The HTTP proof of concept was composed by
+                                                         the Verifier because the test agent composed no presentation.
+18:57:32  7/9 T-064  revise       100%    2m51s          correction 1/2 · Proof of concept presented again: rendered.
+18:57:32  7/9 T-064  review       100%    2m51s          correction 1/2 · Checking evidence text and layout metadata; no screenshot shown
+                                                         to the model: no application screenshot or HTTP image composed by the test agent
+                                                         to show.
+18:58:32  7/9 T-064  agent        100%    3m51s          ■ evidence reviewer finished · clear: Evidence text and layout checks passed; no
+                                                         screenshot shown to the model (no application screenshot or HTTP image composed by
+                                                         the test agent to show). · 1m11s
+18:58:32  7/9 T-064  done         100%    3m51s          ! verified (medium) · 52s
+                                                         Unauthenticated GET /encryptionkeys/premium.key returned 200 with key material (50
+                                                         bytes), identical in length to the signed-in account's answer, while a rando…
+
+18:57:52  8/9 T-065  start        100%    3m11s          Server logs served without authentication — server.ts:306
+                                                         high · v-logs · GET /support/logs/:file
+18:57:52  8/9 T-065  agent        100%    3m11s          ▶ test agent started · Sonnet 5.5 via Claude CLI · ≤12 steps · identities
+                                                         account-1, account-2
+18:58:30  8/9 T-065  ·            100%    3m49s          step 1 · List log files without credentials
+                                                                  GET /support/logs → 200 · 8889 B · model 38s
+18:59:19  8/9 T-065  ·            100%    4m38s          step 2 · Find log file names in listing · model 49s
+19:00:04  8/9 T-065  ·            100%    5m23s          step 3 · Read file names in the listing · model 45s
+19:00:12  8/9 T-065  ·            100%    5m31s          step 4 · Fetch the log file without credentials
+                                                                  GET /support/logs/access.log.2026-12-09 → 200 · 10161 B · model 8s
+19:00:55  8/9 T-065  plan         100%    6m15s          test plan · /support/logs/access.log.2026-12-09
+19:00:55  8/9 T-065  ·            100%    6m15s          comparison of /support/logs/access.log.2026-12-09 signed in and without
+                                                         credentials:
+                                                         does the request without credentials get the account's answer, unlike a random
+                                                         path?
+19:00:55  8/9 T-065  ·            100%    6m15s          step 6 · signed in as account-1 · /support/logs/access.log.2026-12-09 → 200 ·
+                                                                  11969 B
+19:00:56  8/9 T-065  ·            100%    6m15s          step 7 · without credentials · /support/logs/access.log.2026-12-09 → 200 · 11969 B
+19:00:56  8/9 T-065  ·            100%    6m15s          step 8 · random path · /support/logs/vrf9f0ad8273693da38 → 404 · 1054 B
+19:00:56  8/9 T-065  check        100%    6m15s          step 9 · ✓ the controls confirm the weakness
+19:01:37  8/9 T-065  ·            100%    6m57s          step 10 · Asking the test agent to present its evidence
+19:01:56  8/9 T-065  qa           100%    7m15s          Technical QA: clear
+19:01:56  8/9 T-065  agent        100%    7m15s          ■ test agent finished · 11 steps · 4m04s
+19:01:56  8/9 T-065  result       100%    7m15s          ✓ verified: same answer without credentials, unlike a random path · steps 6, 7, 8
+19:01:56  8/9 T-065  agent        100%    7m15s          ▶ evidence reviewer started · Checking evidence text and layout metadata; no
+                                                         screenshot shown to the model: no application screenshot or HTTP image composed by
+                                                         the test agent to show.
+19:02:29  8/9 T-065  revise       100%    7m48s          correction 1/2 · Original test agent: The first anonymous fetch of the log (step
+                                                         4) was 10161 bytes.
+19:02:50  8/9 T-065  revise       100%    8m10s          correction 1/2 · Proof of concept presented again: rendered.
+19:02:50  8/9 T-065  review       100%    8m10s          correction 1/2 · Checking evidence text and layout metadata; no screenshot shown
+                                                         to the model: no application screenshot or HTTP image composed by the test agent
+                                                         to show.
+19:03:11  8/9 T-065  agent        100%    8m30s          ■ evidence reviewer finished · clear: Evidence text and layout checks passed; no
+                                                         screenshot shown to the model (no application screenshot or HTTP image composed by
+                                                         the test agent to show). · 1m15s
+19:03:11  8/9 T-065  done         100%    8m30s          ! verified (medium) · 4m04s
+                                                         The access log file /support/logs/access.log.2026-12-09 is served with HTTP 200
+                                                         and no credentials.
+Access control: 3 of 5 verified · 2 undecided · 8m30s
+
+Code injection: testing 1 finding
+─────────────────────────────────
+18:58:32  9/9 T-033  start        100%    3m51s          Code injection — routes/userProfile.ts:65
+                                                         high · variant-002 · GET /profile
+18:58:32  9/9 T-033  agent        100%    3m51s          ▶ test agent started · Sonnet 5.5 via Claude CLI · ≤12 steps · identities
+                                                         account-1, account-2
+18:58:42  9/9 T-033  ·            100%    4m02s          step 1 · Review variant-002 details before planning the test. · model 11s
+18:59:14  9/9 T-033  ·            100%    4m33s          step 2 · Check current profile page before any write, as baseline.
+                                                                  GET /profile as account-1 → 500 · 1043 B · model 32s
+18:59:46  9/9 T-033  ·            100%    5m06s          step 3 · Testing whether eval sink computes arithmetic from stored username
+                                                                  expression. → failed
+                                                                  error: an experiment sends every control twice; a write needs
+                                                                  --allow-intrusive · model 32s
+19:00:09  9/9 T-033  ·            100%    5m29s          step 4 · Try setting username to harmless eval expression to test write
+                                                                  permission. → failed
+                                                                  POST /profile as account-1 → error: POST is disabled in safe/read-only
+                                                                  mode (VER-014/030); the assessment names this write for the finding
+                                                                  before the run, so --allow-intrusive decides it and the … · model 23s
+19:00:51  9/9 T-033  ·            100%    6m10s          step 5 · Asking the test agent to present its evidence
+19:01:09  9/9 T-033  ·            100%    6m29s          step 6 · Sending the presentation back for correction
+19:01:52  9/9 T-033  qa           100%    7m11s          Technical QA: clear
+19:01:52  9/9 T-033  agent        100%    7m11s          ■ test agent finished · 7 steps · 3m20s
+19:01:52  9/9 T-033  result       100%    7m11s          ✗ no checked proof: stopped by the safe-mode limit
+19:01:52  9/9 T-033  done         100%    7m11s          not attempted (low) · 3m20s
+                                                         Needs an option: --allow-intrusive (its test needs POST /profile).
+Code injection: 0 of 1 verified · 1 not attempted · 3m20s
+
+Confirmed findings: 1 further variant not tested
+────────────────────────────────────────────────
+19:01:52  1/9 T-008  start        100%    7m11s          SQL injection in product search query — routes/search.ts:23
+                                                         critical · injection · variant-002 · GET /rest/products/search
+19:01:52  1/9 T-008  agent        100%    7m12s          ▶ evidence reviewer started · Checking evidence text and layout metadata; no
+                                                         screenshot shown to the model: no application screenshot or HTTP image composed by
+                                                         the test agent to show.
+19:02:57  1/9 T-008  revise       100%    8m16s          correction 1/2 · Original test agent: The HTTP proof of concept was composed by
+                                                         the Verifier because the test agent composed no presentation.
+19:03:27  1/9 T-008  review       100%    8m47s          correction 1/2 · Checking evidence text and layout metadata; no screenshot shown
+                                                         to the model: no application screenshot or HTTP image composed by the test agent
+                                                         to show.
+19:03:49  1/9 T-008  revise       100%    9m08s          correction 2/2 · Original test agent: The HTTP proof of concept was composed by
+                                                         the Verifier because the test agent composed no presentation.
+19:03:57  1/9 T-008  revise       100%    9m16s          correction 2/2 · Proof of concept presented again: rendered.
+19:03:57  1/9 T-008  review       100%    9m16s          correction 2/2 · Checking evidence text and layout metadata; no screenshot shown
+                                                         to the model: no application screenshot or HTTP image composed by the test agent
+                                                         to show.
+19:04:15  1/9 T-008  agent        100%    9m34s          ■ evidence reviewer finished · clear: Evidence text and layout checks passed; no
+                                                         screenshot shown to the model (no application screenshot or HTTP image composed by
+                                                         the test agent to show). · 2m23s
+19:04:15  1/9 T-008  done         100%    9m34s          not attempted · 0s
+                                                         Not tested: the finding was already confirmed through variant-001.
+
+Results
+  ! T-008  critical  injection       verified (medium)          SQL injection in product search query — routes/search.ts:23
+    An unbalanced single quote in q caused a 500 with a backend engine error, twice.
+  ! T-043  high      access-control  verified (medium)          Unauthenticated memories endpoint leaks user records — routes/memory.ts:24
+    GET /rest/memories returned 200 with identical 6183-byte content both for account-1 and without credentials, while a random path returned a 500 error page.
+  ! T-064  high      access-control  verified (medium)          Encryption keys served without authentication — server.ts:301
+    Unauthenticated GET /encryptionkeys/premium.key returned 200 with key material (50 bytes), identical in length to the signed-in account's answer, while a random path returned 404.
+  ! T-065  high      access-control  verified (medium)          Server logs served without authentication — server.ts:306
+    The access log file /support/logs/access.log.2026-12-09 is served with HTTP 200 and no credentials.
+  ? T-037  high      injection       undecided (low)            NoSQL $where injection in product reviews lookup
+    No proof: the test ran, but the true predicates produced an empty observation; choose a signal present when the condition holds.
+  ? T-038  high      injection       undecided (low)            NoSQL $where injection in order tracking — routes/trackOrder.ts:18
+    No proof: the test ran, but the complementary true predicates did not produce the same observation.
+  ? T-038  high      injection       undecided (low)            NoSQL $where injection in order tracking — routes/trackOrder.ts:18
+    Prerequisite not met: the target did not show that The id is passed through to the $where predicate unsanitized (only truncated), matching the challenge-flag-on behavior described in the
+    finding.
+  ? T-054  high      access-control  undecided (low)            User list endpoint lacks role check — routes/authenticatedUsers.ts:12
+    No proof: the agent's confirmation failed the proof check: declare an access-control plan using an operator-supplied test resource.
+  ? T-058  high      access-control  undecided (low)            Any authenticated user can read any user record — server.ts:395
+    No proof: the agent's confirmation failed the proof check: cite account-1's answered read of its own record, one whose complete answer names its user name and no other account's, or one whose
+    identifier account-1's GET of /api/Users lists while the other account's GET of it does not hold it; cite both.
+  · T-007  critical  injection       needs intrusive mode       SQL injection in login query allows authentication bypass — routes/login.ts:34
+    run with --allow-intrusive · 2 variants
+  · T-005  critical  access-control  needs intrusive mode       Missing object ownership checks across basket, basket item, address, coupon
+    run with --allow-intrusive
+  · T-005  critical  access-control  needs access request       Missing object ownership checks across basket, basket item, address, coupon
+    a test_resources entry in a scope file · 6 variants
+  · T-055  critical  access-control  needs access request       Product update endpoint lacks authentication — server.ts:538
+    a test_resources entry in a scope file
+  · T-001  critical  access-control  needs request information  Client-Supplied Owner ID Authorization Bypass
+    --source, if the finding's file declares its route
+  · T-056  high      access-control  needs access request       Basket item ownership check bypass — routes/basketItems.ts:42
+    a test_resources entry in a scope file
+  · T-057  high      access-control  needs access request       Passkey registration overwrites another user's — routes/passkey.ts:142
+    a test_resources entry in a scope file
+  · T-062  high      access-control  needs access request       IDOR / broken object-level authorization — server.ts:512
+    a test_resources entry in a scope file
+  · T-063  high      access-control  needs access request       IDOR / broken object-level authorization — server.ts:642
+    a test_resources entry in a scope file
+  · T-067  high      access-control  needs access request       Sensitive Routes Registered Without Authentication Middleware
+    a test_resources entry in a scope file
+  · T-068  high      access-control  needs access request       Product catalog writes lack role-based authorization — server.ts:399
+    a test_resources entry in a scope file
+  · T-044  high      access-control  needs request information  Encryption key files publicly served — routes/keyServer.ts:14
+    --source, if the finding's file declares its route
+  · T-045  high      access-control  needs request information  Application log files publicly served — routes/logfileServer.ts:14
+    --source, if the finding's file declares its route
+  · T-033  high      injection       needs intrusive mode       Code injection — routes/userProfile.ts:65
+    run with --allow-intrusive · 2 variants
+  · T-032  high      injection       needs intrusive mode       Attacker input evaluated by notevil in a vm context — routes/b2bOrder.ts:23
+    run with --allow-intrusive
+  · T-042  high      path-traversal  needs marker file          Key, log and quarantine directories served — routes/keyServer.ts:14
+    a marker_file in a scope file
+  · T-030  high      path-traversal  needs marker file          Request body controls rendered layout file in POST /dataerasure
+    a marker_file in a scope file
+  · T-031  high      path-traversal  needs marker file          Zip entry path traversal on complaint upload — routes/fileUpload.ts:34
+    a marker_file in a scope file
+  · T-025  high      xss             needs proof browser        Stored DOM XSS from feedback rendered as trusted HTML — about.component.ts:120
+    Playwright is not installed; run `pipx inject appsec-verifier playwright==1.64.1`
+  · T-026  high      xss             needs proof browser        Stored XSS — administration.component.ts:74
+    Playwright is not installed; run `pipx inject appsec-verifier playwright==1.64.1`
+  · T-027  high      xss             needs proof browser        Stored XSS — administration.component.ts:92
+    Playwright is not installed; run `pipx inject appsec-verifier playwright==1.64.1`
+  · T-028  high      xss             needs proof browser        DOM XSS — search-result.component.ts:146
+    Playwright is not installed; run `pipx inject appsec-verifier playwright==1.64.1`
+  · T-051  high      ssrf            needs intrusive mode       Server-side request forgery — routes/profileImageUrlUpload.ts:24
+    run with --allow-intrusive · 2 variants
+  · T-039  high      injection       needs injection contract   Input compiled as template source — routes/userProfile.ts:90
+    the finding names no read request, so needs an injection_inputs entry
+  · T-041  high      session         needs test resource        Session token cookie set without HttpOnly, Secure — lib/insecurity.ts:192
+    a test_resources entry in a scope file, two --account with --allow-intrusive, or an --admin-account for a privileged function
+  23 unsupported or incomplete findings not listed (--print lists them)
+
+Done
+  Report           : <run-dir>/verification/verification.html (HTML; Markdown: verification.md)
+  Data             : <run-dir>/verification/verification.yaml (YAML, for --resume and export)
+  Evidence         : <run-dir>/verification/evidence/
+  Run              : 11m24s · 111 model calls · 90 requests
+  Action log       : <run-dir>/verification/agent-log.jsonl
+  Debug file       : <run-dir>/verification/failed-findings.json (private: why the test of 1 finding failed)
+  Console          : <run-dir>/verification/console.log
+  Annotated        : <run-dir>/verification/appsec-assessment.annotated.yaml
+  Annotated report : <run-dir>/verification/appsec-assessment.annotated.html,
+                     <run-dir>/verification/appsec-assessment.annotated.md (may show target data; review before sharing)
+  Verdicts         : 4 verified · 5 undecided · 34 not tested · 23 unsupported or incomplete

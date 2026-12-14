@@ -615,10 +615,13 @@ def _repository_facts(scope, architecture, components, findings) -> dict[str, di
             facts[rid] = case_candidates.route_facts(
                 root, architecture["route_inventories"][rid], findings[rid], components=owned, architecture=shown
             )
-        # Generated IDs follow all repositories' inventory IDs, not just this repository's.
+        _link_client_routes(facts[rid], rid, components, architecture.get("data_flows") or {})
+        # Generated IDs follow all repositories' inventory IDs, not just this repository's. A generated route
+        # the inventory lists keeps its inventory ID.
+        listed = {row.get("route_id") for row in _inventory_rows(architecture["route_inventories"][rid])}
         remap = {}
         for key, row in facts[rid]["routes"].items():
-            if row["generated"]:
+            if row["generated"] and key not in listed:
                 number += 1
                 if number > 99_999:
                     raise ValueError("Too many assessment routes")
@@ -630,6 +633,54 @@ def _repository_facts(scope, architecture, components, findings) -> dict[str, di
     return facts
 
 
+def _link_client_routes(facts, rid, components, flows):
+    """Use admitted client evidence and the receiving component's own routes as leads only."""
+    clients = {c["id"] for c in components if c.get("tier") == "client" and c["repository_ids"] == [rid]}
+    owners = facts["components"]
+    for flow in flows.get("data_flows", []):
+        sender, target = flow.get("from"), flow.get("to")
+        if sender not in clients or sender not in owners or target not in owners or target == sender:
+            continue
+        evidence = [
+            (row["file"], row["line"])
+            for row in flow.get("evidence") or []
+            if isinstance(row, dict)
+            and isinstance(row.get("file"), str)
+            and row.get("repository_id") == rid
+            and type(row.get("line")) is int
+            and row["line"] > 0
+        ]
+        calls = [(file, line) for file, line in evidence if file in owners[sender]["files"]]
+        if not calls:
+            continue
+        refs = set(flow.get("route_refs") or [])
+        # Without a method/path reference a shared line cannot identify the called operation.
+        locations = (
+            Counter(
+                (facts["routes"][key]["handler_file"], facts["routes"][key]["handler_line"])
+                for key in owners[target]["route_ids"]
+            )
+            if not refs
+            else {}
+        )
+        for key in owners[target]["route_ids"]:
+            route = facts["routes"][key]
+            if refs:
+                if f"{route['method']} {route['path']}" not in refs:
+                    continue
+            else:
+                anchor = (route["handler_file"], route["handler_line"])
+                if anchor not in evidence or locations[anchor] != 1:
+                    continue
+            route["client_calls"] = sorted(set(route.get("client_calls", ())).union(calls))[:3]
+
+
+def _inventory_rows(inventory) -> list:
+    """The route rows of an inventory document or list."""
+    rows = inventory.get("routes") if isinstance(inventory, dict) else inventory
+    return [row for row in rows or [] if isinstance(row, dict)]
+
+
 def publication_inventories(inventories: dict, facts: dict) -> dict:
     """Carry deterministic generated routes to the report without guessing authentication (REQ-014)."""
     import copy
@@ -638,8 +689,9 @@ def publication_inventories(inventories: dict, facts: dict) -> dict:
 
     result = copy.deepcopy(inventories)
     for rid, repository in facts.items():
+        listed = {row.get("route_id") for row in result[rid]["routes"]}
         for row in repository["routes"].values():
-            if not row["generated"]:
+            if not row["generated"] or row["route_id"] in listed:
                 continue
             result[rid]["routes"].append(
                 _serialize_route(
@@ -677,7 +729,16 @@ def _context_candidates(precheck, rid: str, facts, readable=frozenset()) -> list
             candidate = {**row, "anchor": {"repository_id": rid, **row["anchor"]}}
             if "route_id" in row:
                 candidate["route"] = _route(facts, row["route_id"])
-                model = facts["routes"][row["route_id"]].get("data_model")
+                route = facts["routes"][row["route_id"]]
+                if case_id == "TC-AUTHZ-05":
+                    calls = [
+                        {"repository_id": rid, "file": file, "line": line}
+                        for file, line in route.get("client_calls", ())
+                        if (rid, file) in readable
+                    ]
+                    if calls:
+                        candidate["client_calls"] = calls
+                model = route.get("data_model")
                 if model and (rid, model[0]) in readable:
                     candidate["route"]["data_model"] = {"repository_id": rid, "file": model[0], "line": model[1]}
             if "reached_by" in row:

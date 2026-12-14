@@ -56,7 +56,7 @@ Each requirement keeps its `REQ-NNN` ID when it moves or is reworded. Retired ID
 
 - **REQ-049:** **Prepare targeted runtime checks.** For findings that can be tested, users receive the evidenced input processing, existing controls, prerequisites, and expected observations so they can plan a suitable runtime test.
 
-- **REQ-014:** **Use results in other tools.** Results come as an HTML report for reading, in Markdown, and in structured YAML, with optional PDF, SARIF, Threat Dragon, and penetration-test task exports. Users can leave out the Markdown file for a run when the HTML report is written. Exports retain the relevant evidence references and conclusions. Analyzer explains any format limitations or missing export tools.
+- **REQ-014:** **Use results in other tools.** Results come as an HTML report for reading, in Markdown, and in structured YAML, with optional PDF, SARIF, Threat Dragon, and penetration-test task exports. Users can leave out the Markdown file for a run when the HTML report is written. Exports retain the relevant evidence references and conclusions. Analyzer explains any format limitations. If a tool needed for a report the run will write is missing, the assessment stops before any model call and says how to install the tool or leave that report out.
 
 - **REQ-015:** **Export without running the analysis again.** A saved, validated assessment can be exported without repeating the analysis or paying for new model calls.
 
@@ -86,7 +86,7 @@ Each requirement keeps its `REQ-NNN` ID when it moves or is reworded. Retired ID
 
 - **REQ-022:** **Run unattended.** Assessments can run without waiting for answers from a person. Automation can tell a completed run from an interruption, an operational error, or a failed policy gate. Advisory results do not become blocking failures unless a gate was explicitly selected.
 
-- **REQ-023:** **Control time and spending.** Model calls run within documented spending or subscription-use limits and execution limits. The user can set the applicable spending or call limit, which Analyzer shows before a full assessment or separate audit starts. If the limits prevent completion, it keeps validated progress and clearly reports what remains unfinished.
+- **REQ-023:** **Control time and spending.** When using a ChatGPT subscription, users can run up to four assessment jobs in parallel by default. At standard depth, selected tasks use less reasoning while architecture, threat analysis and test case investigation retain their usual reasoning effort. Model calls run within documented spending or subscription-use limits and execution limits. The user can set the applicable spending or call limit, which Analyzer shows before a full assessment or separate audit starts. If the limits prevent completion, it keeps validated progress and clearly reports what remains unfinished.
 
 ## Ask focused security questions
 

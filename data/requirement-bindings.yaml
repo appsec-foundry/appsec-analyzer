@@ -114,6 +114,8 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_module_boundaries.py::test_feature_imports_do_not_require_or_import_the_public_cli
+      - tests/test_module_boundaries.py::test_local_scan_rejects_unknown_settings
       - tests/test_public_scan_cli.py::test_scan_without_provider_or_claude_reports_only_scanner_coverage
       - tests/test_public_scan_cli.py::test_scan_output_writes_complete_json_and_prints_summary
       - tests/test_public_scan_cli.py::test_entry_skill_scanner_example_runs_without_a_model_host
@@ -435,6 +437,7 @@ requirements:
       - scripts/model/build_threat_model_yaml.py
       - schemas/threat-model.output.schema.yaml
       - scripts/runtime/multi_repo_scope.py
+      - scripts/analyzers/route_inventory.py
       - docs/internal/contracts/requirement-acceptance.md
     decisions: []
     documents:
@@ -450,9 +453,13 @@ requirements:
       - tests/test_profiles.py::test_controller_dispatches_models_and_publishes_attributes
       - tests/test_build_threat_model_yaml.py::test_business_context_trace_records_safe_provenance_without_prose
       - tests/test_multi_repo_assessment.py::test_combined_assessment_publishes_one_qualified_model
+      - tests/test_route_inventory.py::test_route_files_without_extractor_are_listed_as_unsupported
+      - tests/test_multi_repo_controller.py::test_route_files_without_route_extraction_become_a_coverage_info
+      - tests/test_pregenerate_fragments.py::TestSystemOverview::test_scope_names_route_files_without_route_extraction
 
   REQ-004:
     applies_to:
+      - appsec_analyzer/scanners/snapshot.py
       - appsec_analyzer/depth_prompt.py
       - scripts/orchestrator/build_stride_dispatch_manifest.py
       - scripts/runtime/aggregate_run_issues.py
@@ -493,6 +500,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_multi_repo_controller.py::test_deferred_reviews_retry_in_queue_order_and_update_only_their_own_batches
       - tests/test_multi_repo_analysis.py::test_unowned_coverage_uses_the_existing_assignment_exclusions
       - tests/test_multi_repo_analysis.py::test_thorough_depth_gives_every_signal_free_program_file_a_coverage_target
       - tests/test_multi_repo_controller.py::test_thorough_surveys_files_without_a_lead_after_verification_and_reviews_what_it_found
@@ -529,6 +537,7 @@ requirements:
 
   REQ-040:
     applies_to:
+      - appsec_analyzer/assessment/events.py
       - scripts/model/emit_verdict_to_model.py
       - data/source-auth-checks.yaml
       - data/config-iac-checks.yaml
@@ -540,6 +549,7 @@ requirements:
       - scripts/model/case_outcomes.py
       - scripts/model/case_candidates.py
       - scripts/analyzers/route_inventory.py
+      - scripts/analyzers/rest_generators.py
       - scripts/analyzers/source_usage.py
       - scripts/model/case_postchecks.py
       - scripts/contexts/case_analysis.py
@@ -550,6 +560,7 @@ requirements:
       - schemas/test-case-investigation.schema.json
       - schemas/open-review.schema.json
       - scripts/analyzers/config_iac_scanner.py
+      - scripts/analyzers/iac_resource_checks.py
       - scripts/orchestrator/orchestration_controller.py
       - scripts/orchestrator/assessment_test_cases.py
       - scripts/renderers/compose_threat_model.py
@@ -626,6 +637,13 @@ requirements:
       - tests/test_controller_fixture.py::test_a_control_cited_from_a_comment_never_becomes_a_control
       - tests/test_controller_fixture.py::test_resume_replays_accepted_investigations_without_new_model_calls
       - tests/test_config_iac_scanner.py::test_repository_checks_are_not_applicable_without_their_precondition
+      - tests/test_config_iac_scanner.py::test_docker_checks_use_individual_instructions
+      - tests/test_config_iac_scanner.py::test_workflow_event_expression_is_scoped_to_the_current_run_value
+      - tests/test_case_fixtures.py::test_location_alone_cannot_bypass_review
+      - tests/test_case_outcomes.py::test_mixed_candidate_confirmation_needs_review
+      - tests/test_case_candidates.py::test_shared_registration_keeps_selected_method
+      - tests/test_case_candidates.py::test_separate_client_starts_only_its_server_route
+      - tests/test_case_candidates.py::test_unqualified_client_flow_cannot_choose_between_shared_operations
       - tests/test_export_sarif.py::test_linked_findings_share_the_rule_of_their_test_case
       - tests/test_export_sarif.py::test_unknown_test_case_ids_leave_the_finding_as_its_own_rule
       - tests/test_compose_threat_model.py::test_classification_line_links_the_test_cases_and_rules_behind_a_finding
@@ -652,6 +670,8 @@ requirements:
       - tests/test_case_candidates.py::test_a_route_chain_gives_each_generated_route_the_guards_of_its_own_method
       - tests/test_case_candidates.py::test_a_guard_registered_after_a_generator_does_not_protect_its_routes
       - tests/test_case_candidates.py::test_quoted_generator_calls_are_candidates_only_when_execution_is_uncertain
+      - tests/test_route_inventory.py::test_generator_resource_calls_register_their_routes_with_the_mount_guards
+      - tests/test_route_inventory.py::test_generator_routes_need_the_generator_import_and_stay_bounded
       - tests/test_route_inventory.py::test_route_shaped_literal_examples_are_not_live_registrations
       - tests/test_route_inventory.py::test_a_quoted_guard_never_protects_an_actual_route
       - tests/test_route_inventory.py::test_potentially_executed_string_routes_remain_candidates
@@ -844,6 +864,7 @@ requirements:
       - scripts/analyzers/egress_flows.py
       - schemas/architecture-egress-context.schema.json
       - scripts/orchestrator/orchestration_controller.py
+      - scripts/contexts/multi_repo_analysis.py
       - scripts/contexts/build_architecture_analysis_context.py
       - scripts/model/build_threat_model_yaml.py
       - schemas/threat-model.output.schema.yaml
@@ -893,6 +914,13 @@ requirements:
       - tests/test_egress_flows.py::test_ambiguous_ownership_and_contract_exhaustion_never_drop_destinations_silently
       - tests/test_aggregate_run_issues.py::test_an_authored_egress_flow_from_a_shared_file_needs_no_warning
       - tests/test_aggregate_run_issues.py::test_an_unrelated_external_login_does_not_hide_a_missing_rest_destination
+      - tests/test_multi_repo_analysis.py::test_architecture_model_schema_only_offers_local_endpoints_and_served_code
+      - tests/test_multi_repo_analysis.py::test_architecture_claude_schema_limits_local_ids_without_changing_evidence
+      - tests/test_multi_repo_analysis.py::test_architecture_schema_falls_back_for_large_inventories_and_arguments
+      - tests/test_multi_repo_analysis.py::test_architecture_correction_keeps_independent_errors_and_rechecks_ids
+      - tests/test_multi_repo_analysis.py::test_architecture_unresolved_endpoint_only_defers_its_own_group_side
+      - tests/test_multi_repo_controller.py::test_architecture_default_host_gets_only_the_current_repository_component_ids
+      - tests/test_multi_repo_analysis.py::test_architecture_endpoint_review_names_the_invalid_fields_when_host_constraints_do_not_fit
       - tests/test_multi_repo_controller.py::test_architecture_keeps_an_outbound_flow_when_finalized_components_share_its_file
       - tests/test_multi_repo_controller.py::test_discovery_and_architecture_receive_their_own_repository_inventories
       - tests/test_discover_identity_providers.py::test_oauth_client_setups_draw_the_steps_their_code_evidences
@@ -1187,6 +1215,7 @@ requirements:
 
   REQ-011:
     applies_to:
+      - appsec_analyzer/assessment/events.py
       - scripts/orchestrator/assessment_review.py
       - appsec_analyzer/assessment/scope.py
       - scripts/orchestrator/orchestration_controller.py
@@ -1214,6 +1243,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_assessment_review.py::test_abuse_coverage_distinguishes_checked_partial_and_missing_results
       - tests/test_multi_repo_assessment.py::test_closing_summary_aligns_values_keeps_extensions_and_names_review_gaps
       - tests/test_assessment_scope.py::test_resolved_organization_settings_reach_startup_and_downstream_case_consumers
       - tests/test_depth_settings.py::test_the_option_checks_business_cases_at_quick_depth_within_a_set_limit
@@ -1596,11 +1626,14 @@ requirements:
       - scripts/renderers/mermaid_svg.py
       - scripts/assets/report-html.css
       - appsec_analyzer/cli.py
+      - appsec_analyzer/exports.py
+      - appsec_analyzer/export_assets.py
       - scripts/model/build_threat_model_yaml.py
       - schemas/threat-model.output.schema.yaml
       - docs/threat-dragon-export.md
       - docs/internal/contracts/requirement-acceptance.md
-    decisions: []
+    decisions:
+      - RE-1
     documents:
       - README.md
       - docs/authnz-review.md
@@ -1633,6 +1666,10 @@ requirements:
       - tests/test_public_review_cli.py::test_preview_of_a_result_without_markdown_names_only_the_yaml_model
       - tests/test_controller_fixture.py::test_generated_routes_reach_pilot_and_report_with_the_same_identity
       - tests/test_public_assessment_operations.py::test_assess_writes_the_html_report_unless_the_run_switches_it_off
+      - tests/test_public_assessment_operations.py::test_assess_stops_before_the_run_when_a_report_tool_is_missing
+      - tests/test_export_html.py::test_a_missing_remote_or_unsupported_image_stops_the_conversion
+      - tests/test_export_html.py::test_fenced_code_is_highlighted_and_stays_inert
+      - tests/test_public_export_cli.py::test_document_export_rejects_external_resources_before_embedding
       - tests/test_multi_repo_assessment.py::test_the_default_html_report_never_fails_the_run
       - tests/test_multi_repo_assessment.py::test_a_failing_diagram_renderer_keeps_the_html_report_with_its_diagrams
       - tests/test_multi_repo_assessment.py::test_the_run_names_only_diagrams_left_as_text
@@ -1728,6 +1765,8 @@ requirements:
 
   REQ-016:
     applies_to:
+      - appsec_analyzer/scanners/snapshot.py
+      - appsec_analyzer/assessment/events.py
       - scripts/orchestrator/assessment_checkpoint.py
       - scripts/orchestrator/assessment_stage2.py
       - schemas/multi-repo-state.schema.json
@@ -1776,6 +1815,10 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_assessment_checkpoint.py::test_review_checkpoint_restores_counts_and_summary
+      - tests/test_assessment_checkpoint.py::test_unrecognized_review_checkpoint_keeps_the_original_description
+      - tests/test_multi_repo_assessment.py::test_structured_progress_keeps_text_callbacks_and_pause_boundaries
+      - tests/test_multi_repo_assessment.py::test_component_events_keep_names_and_counts_independent_of_display_text
       - tests/test_public_assessment_operations.py::test_resume_without_a_depth_keeps_the_depth_of_the_saved_run
       - tests/test_public_assessment_operations.py::test_assess_forwards_the_pause_phase_by_name_outside_the_run_settings
       - tests/test_public_assessment_operations.py::test_assess_refuses_an_unknown_pause_phase_before_the_run
@@ -2034,6 +2077,7 @@ requirements:
       - EX-1
       - EX-2
     documents:
+      - specs/changes/codex-cli-defaults/proposal.md
       - docs/providers.md
       - docs/organization-distributions.md
       - docs/profiles.md
@@ -2050,6 +2094,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_profiles.py::test_codex_cli_standard_reasoning_overrides
       - tests/test_resolve_config.py::test_recon_defaults_to_sonnet_at_every_depth_and_reasoning_tier
       - tests/test_resolve_config.py::test_an_explicit_recon_environment_model_overrides_sonnet
       - tests/test_profiles.py::test_claude_recon_default_agrees_in_inspection_runtime_and_snapshot
@@ -2218,6 +2263,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_backfill_scanner_remediation.py::test_credential_checks_supply_their_catalog_remediation
       - tests/test_multi_repo_assessment.py::test_publication_keeps_the_rendered_figure_1a_detail_and_its_stamped_link
       - tests/test_architect_review_runtime.py::test_tampered_transaction_and_foreign_run_are_rejected
       - tests/test_compose_threat_model.py::TestSecurityPostureV2::test_v2_invalid_figure_data_stops_publication
@@ -2281,6 +2327,7 @@ requirements:
       - appsec_analyzer/codex_cli.py
       - appsec_analyzer/copilot_cli.py
       - appsec_analyzer/codex_schema.py
+      - data/model-profiles/codex-cli.yaml
       - data/scan-profiles/codex-cli.yaml
       - data/model-profiles/copilot-cli.yaml
       - data/scan-profiles/copilot-cli.yaml
@@ -2308,6 +2355,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     decisions: []
     documents:
+      - specs/changes/codex-cli-defaults/proposal.md
       - specs/changes/shared-provider-outage-pause/proposal.md
       - specs/changes/console-cost-display/proposal.md
       - docs/providers.md
@@ -2321,6 +2369,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_profiles.py::test_codex_cli_standard_reasoning_overrides
       - tests/test_single_repo_controller.py::test_nonpositive_duration_is_rejected_by_cli_and_controller
       - tests/test_rate_limit_pause.py::test_only_one_pending_call_checks_recovery_before_other_workers_restart
       - tests/test_rate_limit_pause.py::test_a_success_from_before_the_outage_cannot_release_waiting_workers

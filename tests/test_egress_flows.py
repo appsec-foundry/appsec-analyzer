@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from analyzers.egress_clients import scan
-from analyzers.egress_flows import reconcile, uncovered
+from analyzers.egress_flows import reconcile, unassigned_shared_call_sites, uncovered
 from contexts.build_architecture_analysis_context import project_egress
 from jsonschema import Draft202012Validator
 
@@ -180,6 +180,8 @@ def test_existing_flows_resolve_shared_call_site_ownership(tmp_path, qualified, 
     assert reconcile(components, original, destinations) == before
     assert reconcile(list(reversed(components)), original, destinations) == before
     assert uncovered(destinations, components, original) == []
+    # The architecture review asks for nothing that reconcile can resolve.
+    assert unassigned_shared_call_sites(destinations, components, original) == []
     assert original == before
 
 
@@ -191,6 +193,7 @@ def test_shared_call_site_can_use_a_generic_flow_or_reviewed_internal_connection
     if reviewed_internal:
         flow.update(to="billing", connection_id="conn-reviewed")
     original = {"data_flows": [flow]}
+    assert unassigned_shared_call_sites(destinations, components, original) == []
     result = reconcile(components, original, destinations)
     assert len(result["data_flows"]) == 1
     assert result["data_flows"][0]["from"] == "adapter"
@@ -236,6 +239,9 @@ def test_shared_ownership_cannot_borrow_an_unrelated_flow(tmp_path, mismatch):
     ):
         with pytest.raises(ValueError, match="ambiguous"):
             operation()
+    # Every call site reconcile stops on reaches the architecture review, with both candidates.
+    sites = unassigned_shared_call_sites(destinations, components, original)
+    assert (destinations[0], destinations[0]["evidence"][0], {"api", "adapter"}) in sites
     assert original == before
 
 
@@ -260,6 +266,12 @@ def test_shared_ownership_is_resolved_separately_for_each_call_site(tmp_path):
     }
     assert reconcile(components, original, destinations) == original
     assert uncovered(destinations, components, original) == []
+    assert unassigned_shared_call_sites(destinations, components, original) == []
+    # Without the flow for the shared file only that call site is reported, not the one in src/other.ts.
+    (site,) = unassigned_shared_call_sites(
+        destinations, components, {**original, "data_flows": original["data_flows"][1:]}
+    )
+    assert site[1:] == (destinations[0]["evidence"][0], {"api", "adapter"})
 
 
 def test_ambiguous_ownership_and_contract_exhaustion_never_drop_destinations_silently(tmp_path):

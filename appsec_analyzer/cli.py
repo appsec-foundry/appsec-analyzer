@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -12,7 +11,6 @@ import runpy
 import shutil
 import stat
 import sys
-import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -1136,6 +1134,38 @@ def _distribution(ns: argparse.Namespace) -> int:
     return 0
 
 
+def _require_report_tools(ns: argparse.Namespace) -> None:
+    """Stop before any model call when a report this run writes cannot be converted (REQ-014).
+
+    The HTML report is converted in Python and needs no program (decision RE-1). The PDF needs
+    WeasyPrint; one that is found but does not start stops the run too. The Mermaid CLI stays
+    optional: the built-in renderer draws without it.
+    """
+    if not getattr(ns, "pdf", False):
+        return
+    from exporters.export_pdf import INSTALL_HINTS, check_tool, probe_runs
+
+    if not check_tool("weasyprint"):
+        state = "is not installed"
+    elif not (runs := probe_runs("weasyprint"))[0]:
+        state = f"is installed but does not start ({runs[1]})"
+    else:
+        return
+    advice = "To run without it, drop --pdf."
+    if getattr(ns, "resume", None):
+        advice += " A report left out now can be created later with appsec-analyzer export, without model calls."
+    raise ValueError(
+        "\n".join(
+            [
+                "the run stopped before any model call.",
+                f"The PDF report needs weasyprint, which {state}.",
+                f"  Install: {INSTALL_HINTS['weasyprint']}",
+                advice,
+            ]
+        )
+    )
+
+
 def _validate_deployment(ns: argparse.Namespace) -> None:
     """REQ-053: --expected-exposure needs --base-url, and --base-url names a URL the check may contact."""
     from appsec_analyzer.https_check.target import validate_options
@@ -1199,104 +1229,16 @@ def _platform_settings(ns: argparse.Namespace) -> int:
 
 
 def _scan_local(ns: argparse.Namespace) -> int:
-    _engine_imports()
-    from jsonschema import Draft202012Validator
-    from model.assessment_scanner_findings import SIDECARS, _scanner_outputs
-    from runtime.multi_repo_scope import ScopeError, admit
-    from runtime.source_preflight import check_repositories as _assessment_preflight
+    from appsec_analyzer.scanners.service import scan_local
 
-    if ns.trust_mode == "untrusted":
-        _assessment_preflight(ns.repo, trust_option=True)
-    with tempfile.TemporaryDirectory(prefix="appsec-scan-output-") as temporary:
-        requested_output = ns.output or temporary
-        # The scan never writes into a checkout. This avoids changing the
-        # admitted source while checking it and makes output authority explicit.
-        if ns.output:
-            selected = Path(ns.output)
-            if not selected.is_dir() or selected.resolve() != selected.absolute():
-                raise ValueError("--output must name an existing real directory")
-        try:
-            scope = admit(ns.repo, requested_output, minimum=1)
-        except ScopeError as exc:
-            raise ValueError(f"repository selection rejected: {exc}") from exc
-        if scope.output_in_checkout():
-            raise ValueError("scan output must be outside every selected checkout")
-        inventory = scope.inventory()
-        sidecar_schema = yaml.safe_load(
-            (resource_root() / "schemas/source-auth-findings.schema.yaml").read_text(encoding="utf-8")
-        )
-        validator = Draft202012Validator(sidecar_schema)
-        repositories = []
-        for view in sorted(scope.repositories, key=lambda row: row.repository_id):
-            documents, config = _scanner_outputs(scope, view.repository_id, ns.assessment_depth)
-            records = []
-            for name, document in zip(SIDECARS, documents, strict=True):
-                if list(validator.iter_errors(document)) or "parse_error" in document:
-                    scanner = name.removeprefix(".").removesuffix("-findings.json")
-                    raise ValueError(f"the {scanner} scanner produced an invalid sidecar; no scan result was written")
-                for finding in document["findings"]:
-                    path = finding["file"]
-                    if path not in view.files or type(finding.get("line")) is not int or finding["line"] < 1:
-                        raise ValueError("a scanner finding cites source outside the admitted snapshot")
-                    records.append(
-                        {
-                            "scanner": name.removeprefix(".").removesuffix("-findings.json"),
-                            "source_sha256": hashlib.sha256(view.files[path]).hexdigest(),
-                            "finding": finding,
-                        }
-                    )
-            if config is not None:
-                for finding in config["findings"]:
-                    paths = (
-                        finding.get("searched_files")
-                        if finding.get("evidence_kind") == "absence"
-                        else [finding["file"]]
-                    )
-                    if not isinstance(paths, list) or any(p not in view.files for p in paths):
-                        raise ValueError("a config finding cites source outside the admitted snapshot")
-                    records.append({"scanner": "config-iac", "finding": finding})
-            repositories.append(
-                {
-                    "repository_id": view.repository_id,
-                    "label": view.root.name,
-                    "head": view.head,
-                    **({"without_git": True} if view.without_git else {}),
-                    "state_sha256": view.state_sha256,
-                    "captured_files": len(view.files),
-                    "excluded_files": list(view.exclusions),
-                    "config_iac_applicable": config is not None,
-                    **(
-                        {"unparsed_config_files": config["unparsed_iac"]} if config and "unparsed_iac" in config else {}
-                    ),
-                    "findings": records,
-                }
-            )
-        scope.verify_unchanged()
-        result = {
-            "interface_version": INTERFACE_VERSION,
-            "kind": "deterministic-scan",
-            "scan_status": "completed",
-            "assessment_status": "not_run",
-            "scope_sha256": inventory["scope_sha256"],
-            "depth": ns.assessment_depth,
-            "coverage": {
-                "scanners": ["source-auth", "authz-confirm", "mass-assignment", "config-iac"],
-                "semantic_analysis": False,
-                "component_assignment": False,
-                "evidence_verification": False,
-            },
-            "repositories": repositories,
-        }
-        schema = json.loads((resource_root() / "schemas/deterministic-scan-result.schema.json").read_text())
-        if list(Draft202012Validator(schema).iter_errors(result)):
-            raise ValueError("deterministic scan result failed its public schema")
-        payload = json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
-        if ns.output:
-            _write_result(Path(ns.output), payload)
-        if ns.json:
-            sys.stdout.write(payload)
-        else:
-            sys.stdout.write(_scan_summary(result, output=ns.output))
+    result = scan_local(ns.repo, output=ns.output, depth=ns.assessment_depth, trust_mode=ns.trust_mode)
+    payload = json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
+    if ns.output:
+        _write_result(Path(ns.output), payload)
+    if ns.json:
+        sys.stdout.write(payload)
+    else:
+        sys.stdout.write(_scan_summary(result, output=ns.output))
     return 0
 
 
@@ -1550,6 +1492,7 @@ def _assess(ns: argparse.Namespace) -> int:
     if getattr(ns, "platform_token_env", None) and not os.environ.get(ns.platform_token_env, "").strip():
         raise ValueError(f"--platform-token-env {ns.platform_token_env} names an unset or empty environment variable")
     _validate_deployment(ns)
+    _require_report_tools(ns)
     # The host-specific preflight runs only after resolving the selected profile.
     from orchestrator.orchestration_controller import assess_main
     from runtime.remote_repositories import checkout_arguments

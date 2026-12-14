@@ -267,6 +267,56 @@ def test_assess_writes_the_html_report_unless_the_run_switches_it_off(tmp_path: 
     assert (observed["profile"]["origins"]["settings"]["outputs"] == "CLI export flags") is (flags == ["--html"])
 
 
+@pytest.mark.parametrize(
+    ("flags", "tools", "stopped", "advice"),
+    [
+        # Decision RE-1: the HTML report needs no program.
+        ([], {}, None, None),
+        (["--pdf"], {}, "The PDF report needs weasyprint, which is not installed.", "drop --pdf"),
+        (
+            ["--pdf"],
+            {"weasyprint": False},
+            "weasyprint, which is installed but does not start (libgmp missing)",
+            "drop --pdf",
+        ),
+        (["--pdf"], {"weasyprint": True}, None, None),
+    ],
+)
+def test_assess_stops_before_the_run_when_a_report_tool_is_missing(
+    tmp_path: Path, monkeypatch, capsys, flags, tools, stopped, advice
+) -> None:
+    """REQ-014: a missing or broken report converter stops the run before any model call unless the report is off."""
+    from appsec_analyzer import cli, hosts
+
+    cli._engine_imports()
+    from exporters import export_pdf
+    from orchestrator import orchestration_controller
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    output = tmp_path / "output"
+    output.mkdir(mode=0o700)
+    # tools maps an installed tool to whether it starts; a tool not named is not installed.
+    monkeypatch.setattr(export_pdf, "check_tool", lambda name: f"/usr/bin/{name}" if name in tools else None)
+    monkeypatch.setattr(
+        export_pdf, "probe_runs", lambda name: (True, "1.0") if tools[name] else (False, "libgmp missing")
+    )
+    started = []
+    monkeypatch.setattr(hosts, "claude_preflight", lambda: started.append("preflight"))
+    monkeypatch.setattr(orchestration_controller, "assess_main", lambda arguments, **kwargs: started.append("run") or 0)
+    command = ["assess", "--repo", str(repo), "--output", str(output), "--assessment-depth", "quick", *flags]
+    code = cli.main(command)
+    err = capsys.readouterr().err
+    if stopped is None:
+        assert code == 0 and started == ["preflight", "run"]
+        assert "before any model call" not in err
+    else:
+        assert code != 0 and started == []
+        assert "the run stopped before any model call" in err and stopped in err and advice in err
+        assert "Install: " in err
+
+
 def test_assess_forwards_the_pause_phase_by_name_outside_the_run_settings(tmp_path: Path, monkeypatch) -> None:
     """REQ-016: --pause-after reaches the run, but a resume without it keeps the run's settings."""
     from appsec_analyzer import cli, hosts
@@ -381,6 +431,8 @@ def test_assess_starts_full_assessment_with_headless_defaults(tmp_path: Path, mo
     output = tmp_path / "output"
     output.mkdir(mode=0o700)
     observed = []
+    # The run asks for --pdf; this test covers the forwarded arguments, not the converters on this machine.
+    monkeypatch.setattr(cli, "_require_report_tools", lambda ns: None)
     monkeypatch.setattr(hosts, "claude_preflight", lambda: None)
     monkeypatch.setattr(
         orchestration_controller, "assess_main", lambda arguments, **kwargs: observed.extend(arguments) or 0

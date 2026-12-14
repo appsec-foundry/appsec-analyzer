@@ -32,6 +32,7 @@ Keep workflow coordination, calculation, and presentation separate. Reusable mod
 
 | Area | Responsibility |
 | --- | --- |
+| Local source scan | [scanners/service.py](appsec_analyzer/scanners/service.py) admits local checkouts and validates the scan result. The CLI handles remote checkouts, output files and terminal display. |
 | Score workflow | [score/service.py](appsec_analyzer/score/service.py) checks source admission, runs collection, checks evidence, and validates the result. |
 | Score collection | [score/collection.py](appsec_analyzer/score/collection.py) selects scanners, runs them, and collects their results. |
 | Score calculation | [score/calculation.py](appsec_analyzer/score/calculation.py) calculates scores from rules, findings, and a `ScoringPolicy`. Pass a loaded policy to calculate without file access or process execution. |
@@ -41,7 +42,7 @@ Keep workflow coordination, calculation, and presentation separate. Reusable mod
 | Analyst jobs | [analyst_controller.py](scripts/orchestrator/analyst_controller.py) owns job state and the `waiting_job`, `run`, `answer`, and `cancel` interfaces. The terminal reads pending questions through this interface, not checkpoint files. Analyst state has its own directory. |
 | Host assessment preparation | [assessment_entry.py](appsec_analyzer/assessment_entry.py) provides launch, dialogue, active-run tracking, and stale-state cleanup to installed hosts. Hosts do not need to parse private state. |
 | Assessment requests | [assessment/request.py](appsec_analyzer/assessment/request.py) passes validated CLI options to the controller as an `AssessmentRequest`. It preserves original configuration arguments and argument-list support for direct script callers. |
-| Assessment execution | [orchestration_controller.py](scripts/orchestrator/orchestration_controller.py) runs the pipeline. [assessment/console.py](appsec_analyzer/assessment/console.py) displays progress. |
+| Assessment execution | [orchestration_controller.py](scripts/orchestrator/orchestration_controller.py) runs the pipeline. [assessment/console.py](appsec_analyzer/assessment/console.py) displays progress. [events.py](appsec_analyzer/assessment/events.py) carries component progress and review counts and adapts them for text callbacks. |
 | Platform security settings | [platform_settings/](appsec_analyzer/platform_settings/) reads GitHub and GitLab settings. `service.py` runs checks, `phase.py` stores results, and `projection.py` prepares fixed-value summaries for models and reports. This phase runs after context capture and before architecture analysis. |
 | Deployment HTTPS check | [https_check/](appsec_analyzer/https_check/) checks one HTTPS address. `target.py` validates the URL and options before network access, `transport.py` connects only to checked addresses and sends one GET, `evaluate.py` rates the headers, `service.py` builds the result, and `phase.py` stores it for `assess` and prepares the report block. The controller adds that block to the model only after all model work. |
 | Organization distributions | [distribution.py](appsec_analyzer/distribution.py) creates an organization distribution from the packaged example and sets its engine versions. It reads and writes only the named directory. [organization.py](appsec_analyzer/organization.py) loads installed distributions at runtime. |
@@ -50,6 +51,8 @@ Keep workflow coordination, calculation, and presentation separate. Reusable mod
 | Copilot CLI connection | [copilot_cli.py](appsec_analyzer/copilot_cli.py) runs exchanges in private temporary directories with tools disabled and execution limits. It validates JSON before the controller accepts a result. |
 
 ### Survey and verification
+
+Each worker returns its component document, review, verification context and pending work to the controller. The controller collects results in component order and retries deferred work in the order it became available. The console receives counters directly. Saved checkpoints retain their existing text format for review coverage.
 
 [analysis_contributions.py](scripts/model/analysis_contributions.py) compares receipted source anchors, evidence-review decisions, and before/after abuse-check results without model calls. The controller records the before-abuse snapshot and adds the optional comparison to the published YAML after report authoring; the composer renders it in the run-statistics appendix. Source-location counts do not establish semantic novelty. Abuse-case jobs receive bounded current source preloads and scoped prior claims; explicit finding reviews preserve the original claim identity and unresolved conditions before the promotion consumer changes a finding.
 
@@ -62,6 +65,8 @@ Survey, investigation and open-review normalizers record omitted runtime context
 Verification uses a model-facing contract that permits omitted job identity fields and citation hashes. The existing normalizer restores them from the job and admitted source bytes, then the canonical investigation contract and source retrieval checks validate the complete artifact. Saved results retain their existing format.
 
 Verification groups candidate locations by priority, source file and shared model or handler sources before splitting them into jobs. It compares this layout with the original location order and keeps the original packing when locality would add jobs, scheduling jobs containing scanner leads and flagged routes first. Every candidate and whole location remains in the plan, and the first job retains applicable items without pre-check candidates. Overlapping preload windows are coalesced without adding unread lines. Guards of routes that reach a candidate receive the same preload priority as guards of a candidate anchored at a route registration. Inventory routes that also pass through a REST resource generator retain their anchors and receive the generator's model and preceding middleware context.
+
+Route candidates retain their method and route ID even at shared registrations. The client authorization item uses existing same-repository flow evidence to select receiving routes. A job sees client call locations only within its readable sources. Registration and code-site checks establish location only. Automatic confirmation requires a successful guard check for every linked weakness candidate.
 
 Before evidence review, identical verification findings are combined only when their component, location, CWE family, route set, mechanism trace and automatic confirmation status agree. Their item and finding links remain intact. The highest-risk unconfirmed member is reviewed. Automatically confirmed findings stay separate from unconfirmed ones and need no further review.
 
@@ -97,6 +102,7 @@ Workflows share the code that executes scanners. Each workflow still decides whi
 | Version shown by `--version`: a release tag, else commit and date, from the build stamp written by `setup.py` or from Git in a checkout | [version_info.py](appsec_analyzer/version_info.py) |
 | Requirements catalog checks | [catalogs.py](appsec_analyzer/catalogs.py) |
 | Safe terminal fields and export targets | [terminal.py](appsec_analyzer/terminal.py), [targets.py](appsec_analyzer/targets.py) |
+| Source and configuration scans on frozen snapshots for `scan-sources` and `assess` | [scanners/snapshot.py](appsec_analyzer/scanners/snapshot.py) |
 | Scanner execution and result validation | [scanners/execution.py](appsec_analyzer/scanners/execution.py) |
 | Codex structured output | [codex_schema.py](appsec_analyzer/codex_schema.py) converts analysis contracts to CLI output schemas and decodes JSON. The controller still validates the canonical result and authorizes actions. |
 | Repository checks before analysis | [runtime/source_preflight.py](scripts/runtime/source_preflight.py) |
@@ -107,6 +113,8 @@ Runtime and controller code enforce source access, model permissions, budgets, a
 [assessment_checkpoint.py](scripts/orchestrator/assessment_checkpoint.py) saves the controller's prepared report after Security Architecture, before Management Summary. The lifecycle state records the snapshot manifest hash. Only the same run, sources, captured context, platform context, settings and runtime may restore it; artifacts and accepted job hashes are checked before skipping analysis and report preparation. The controller still owns model admission, quality gates and publication. Missing snapshots fall back to normal replay.
 
 Active architecture and STRIDE jobs use [architecture-analysis-policy.md](data/architecture-analysis-policy.md) and [stride-analysis-policy.md](data/stride-analysis-policy.md), selected by [model_roles.py](appsec_analyzer/model_roles.py). Architecture receives finalized components and returns flows, external entities, and assets. Its policy does not allow discovery, shell tools, file writes, or publication. The model host reserves correction exchanges within each job's fixed limit. Retained agent files describe earlier procedures and must not replace these active policies.
+
+[rest_generators.py](scripts/analyzers/rest_generators.py) reads the routes that `finale-rest` and `epilogue` `resource()` calls register, from literal endpoint paths and simple `for ... of` loops in the same file. The route inventory lists them at the call with the guards earlier `use` calls attach, and [case_candidates.py](scripts/model/case_candidates.py) adds their registration chains and data models. Case candidates still find such routes in an inventory saved before it listed them.
 
 [spring_security.py](scripts/analyzers/spring_security.py) resolves bounded literal Spring mappings and configured request or method security without executing Java. [spring_flows.py](scripts/analyzers/spring_flows.py) retains omitted, source-evidenced credential alternatives before the existing architecture validation. Control jobs receive only the exact admitted shared enforcement files their routes cite; component ownership, source hashes and retrieval checks still apply. Analysis version 6 preserves unresolved route authentication as null through model, report and query consumers.
 

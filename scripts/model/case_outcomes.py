@@ -53,7 +53,7 @@ _RULE_KEYS = ("source_check_id", "config_check_id", "rule_id")
 # when it finds no bad pattern, which says nothing about a control: a repository whose workflows start
 # no coding agent has no sandboxed agent. A structured check counts only when named here.
 _CONTROL_EXPECTATIONS = frozenset({"present", "any_of", "any_of_present", "file_exists", "repository"})
-_CONTROL_EVALUATORS = frozenset({"github_workflow_permissions_missing"})
+_CONTROL_EVALUATORS = frozenset({"github_workflow_permissions_missing", "docker_base_unpinned", "docker_runtime_user"})
 
 
 def load_catalog(path: Path = CATALOG) -> dict[str, Any]:
@@ -426,7 +426,11 @@ def assess_candidates(
         if contradiction:
             record.update(status="undecidable", reason=contradiction["reason"], contradicted=True)
         else:
-            record["confirmed"] = all(result["result"] == CONFIRMED for result in results)
+            # A registration or site confirms the location only. The guard check
+            # must establish the actual claim before we can skip evidence review.
+            record["confirmed"] = any(entry["check"] == "handler-chain-lacks-guard" for entry in usable) and all(
+                result["result"] == CONFIRMED for result in results
+            )
     return records, rows
 
 
@@ -569,7 +573,7 @@ def investigation_results(
     every weakness candidate it reports was contradicted by a post-check.
     ``finding_ids`` of a result are the reply's local IDs of the findings
     kept for it. ``findings`` maps each kept finding's local ID to the routes
-    its candidates name and whether a post-check confirmed one of them, which
+    its candidates name and whether post-checks confirmed all of them, which
     the merge reads (REQ-040).
     """
     from model.case_postchecks import variant_search
@@ -635,7 +639,11 @@ def investigation_results(
             "route_ids": sorted(
                 {records[c]["route_id"] for c in finding["candidate_ids"] if records.get(c, {}).get("route_id")}
             ),
-            "post_check_confirmed": any(records.get(c, {}).get("confirmed") for c in finding["candidate_ids"]),
+            "post_check_confirmed": bool(finding["candidate_ids"])
+            and all(
+                records.get(c, {}).get("status") == "weakness" and records[c]["confirmed"]
+                for c in finding["candidate_ids"]
+            ),
         }
         for finding in reply["findings"]
         if finding["local_id"] not in dropped

@@ -1583,8 +1583,8 @@ def render_files(output_dir: Path, cfg: dict) -> list[str]:
     return lines
 
 
-# PDF and HTML need pandoc and a headless Chrome, which a sandboxed session may
-# not start. The summary prints the command itself so the closing message never
+# The PDF needs WeasyPrint, and Mermaid graphics need a headless Chrome, which a
+# sandboxed session may not start. The summary prints the command itself so the closing message never
 # needs wording of its own.
 _REEXPORT_SCRIPTS: dict[str, tuple[str, ...]] = {
     "threat-model.pdf": ("exporters/export_pdf.py",),
