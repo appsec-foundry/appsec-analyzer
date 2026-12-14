@@ -65,7 +65,12 @@ _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 # Check libraries keyed by check id. source-auth-checks.yaml holds AUTHZ-* and
 # INJ-* entries; crypto-checks.yaml holds CRYPTO-*; config-iac-checks.yaml holds
 # IAC-*. All share `{id, remediation, name}` shape under a top-level `checks`.
-_LIBRARY_FILES = ("source-auth-checks.yaml", "crypto-checks.yaml", "config-iac-checks.yaml")
+_LIBRARY_FILES = (
+    "source-auth-checks.yaml",
+    "credential-lifecycle-checks.yaml",
+    "crypto-checks.yaml",
+    "config-iac-checks.yaml",
+)
 
 _REGRESSION_STEP = (
     "Add a regression test (or CI check) that fails on the vulnerable pattern and passes once the fix is in place."

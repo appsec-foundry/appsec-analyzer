@@ -16,6 +16,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- A matching code pattern or route registration could cause a finding to skip evidence review. [Verification](docs/security-assessment.md#survey-and-verification) now checks those findings within the existing budget and can use more of it.
+- Permission checks now distinguish operations registered on one line and follow recorded client calls to the server in the same repository.
+- Docker checks now distinguish build stages and installation commands. GitHub Actions checks no longer mistake an event field in a step name for a script.
 - `score` no longer rates Authentication & Session and Access Control 100/100 when it could not read any route, for example in Go, Ruby and PHP projects. The overall score can change, and a project with few other checks can get `undetermined` (exit code 2). See [what is checked](docs/security-score.md#what-is-checked).
 - Route checks, `score` and reports now find more routes: REST routes that Express projects generate with `finale-rest` or `epilogue`, Spring Boot Actuator endpoints that the configuration exposes, and FastAPI routes with router prefixes or multi-line decorators. Reports of Go, Ruby and PHP projects name the route files Analyzer cannot read under "Not analysed". See [route inventory limits](docs/security-assessment.md#configure-verification).
 - `assess` needs fewer model correction rounds in the Architecture phase when a draft names unknown components.

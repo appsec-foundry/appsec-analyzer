@@ -595,3 +595,57 @@ def test_development_only_configuration_is_labelled(tmp_path, name, release_file
 
     (row,) = [row for row in result["findings"] if row["check_id"] == "IAC-020" and row["file"] == name]
     assert row.get("development_only", False) is expected
+
+
+@pytest.mark.parametrize(
+    ("check_id", "text", "line"),
+    [
+        ("IAC-001", "FROM base@sha256:" + "a" * 64 + " AS build\nFROM other:1", 2),
+        ("IAC-001", "FROM --platform=linux/amd64 base@sha256:" + "b" * 64 + " AS build\nFROM build", None),
+        ("IAC-001", "FROM scratch", None),
+        ("IAC-001", "FROM base@sha256:abc", 1),
+        ("IAC-002", "FROM base\nUSER app\nUSER root", 3),
+        ("IAC-002", "FROM base\nUSER   root", 2),
+        ("IAC-002", "FROM base\nUSER 0:100", 2),
+        ("IAC-002", "FROM base\nUSER app\nFROM runtime", 3),
+        ("IAC-002", "FROM base AS build\nUSER app\nFROM build", None),
+        ("IAC-002", "FROM base\nUSER root\nUSER 100:100", None),
+        ("IAC-002", "FROM base\nUSER $USER", 2),
+        ("IAC-005", "RUN npm ci\nRUN npm install --ignore-scripts", 1),
+        ("IAC-005", "RUN npm ci && npm install --ignore-scripts", 1),
+        ("IAC-005", "RUN npm ci --ignore-scripts && npm install", 1),
+        ("IAC-005", "RUN yarn install --ignore-scripts=false", 1),
+        ("IAC-005", "RUN pnpm install " + chr(92) + "\n  --ignore-scripts", None),
+        ("IAC-005", "# RUN npm ci\nRUN npm ci --ignore-scripts", None),
+    ],
+)
+def test_docker_checks_use_individual_instructions(check_id, text, line):
+    check = next(c for c in scanner._catalog(scanner.DEFAULT_CHECKS) if c["id"] == check_id)
+    result = scanner._violation(check, Path("Dockerfile"), text)
+    assert (result[0] if result else None) == line
+
+
+def test_workflow_event_expression_is_scoped_to_the_current_run_value():
+    check = next(c for c in scanner._catalog(scanner.DEFAULT_CHECKS) if c["id"] == "IAC-013")
+    expression = "$" + "{{ github.event.issue.title }}"
+    workflow = (
+        "jobs:\n  build:\n    steps:\n      - run: echo ok\n      - name: "
+        + expression
+        + "\n        run: |\n          echo ok\n"
+    )
+    assert scanner._violation(check, Path("build.yml"), workflow) is None
+    result = scanner._violation(check, Path("build.yml"), workflow + "          echo " + expression + "\n")
+    assert result[0] == 6
+
+
+@pytest.mark.parametrize("check_id", ["IAC-001", "IAC-002"])
+def test_docker_absence_is_rechecked_in_the_selected_repository(tmp_path, check_id):
+    root = tmp_path / "source"
+    root.mkdir()
+    path = root / "Dockerfile"
+    path.write_text("COPY . .\n")
+    assert scanner.absence_still_holds(root, check_id, ["Dockerfile"]) is True
+    path.write_text("FROM scratch\nUSER app\n")
+    assert scanner.absence_still_holds(root, check_id, ["Dockerfile"]) is False
+    (tmp_path / "outside").write_text("COPY . .\n")
+    assert scanner.absence_still_holds(root, check_id, ["../outside"]) is None

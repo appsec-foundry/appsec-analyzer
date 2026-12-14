@@ -55,7 +55,7 @@ from shared._atomic_io import atomic_write_json
 
 from analyzers import supply_chain_facts
 from analyzers.iac_resource_checks import EVALUATORS as RESOURCE_EVALUATORS
-from analyzers.iac_resource_checks import UnparsableFile
+from analyzers.iac_resource_checks import UnparsableFile, docker_instructions
 from analyzers.scan_excludes import INVENTORY_GIT, RepoInventory, repo_inventory
 
 EVALUATORS = {**AGENT_EVALUATORS, **RESOURCE_EVALUATORS}
@@ -326,6 +326,11 @@ def _violation(check: dict[str, Any], path: Path, text: str) -> tuple[int, str] 
     pattern = (
         re.compile(pattern_text, re.MULTILINE | re.DOTALL) if isinstance(pattern_text, str) and pattern_text else None
     )
+    if check.get("scope") == "docker_run" and pattern is not None:
+        for line, directive, args in docker_instructions(text):
+            if directive == "RUN" and pattern.search(args):
+                return line, "Package installation without --ignore-scripts"
+        return None
     match = pattern.search(text) if pattern is not None else None
     if expect == "present":
         return None if match else _missing_in_file(check, text)
@@ -525,15 +530,17 @@ def absence_still_holds(
         return supply_chain_facts.capability_gap(facts, check) is not None
     if expect == "file_exists":
         return not _matches_for_check(repo_root, check, repo_inventory(repo_root))
-    if expect not in {"present", "any_of", "any_of_present"} or not searched_files:
+    docker_absence = check.get("evaluator") in {"docker_runtime_user", "docker_base_unpinned"}
+    if not searched_files or (not docker_absence and expect not in {"present", "any_of", "any_of_present"}):
         return None
     for rel in searched_files:
-        path = repo_root / rel
         try:
+            path = _canonical_file(repo_root, repo_root / rel)
             text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            violation = _violation(check, path, text)
+        except (ConfigScanError, OSError, UnparsableFile):
             return None
-        if _violation(check, path, text) is None:
+        if violation is None or (docker_absence and violation[0] != 0):
             return False
     return True
 

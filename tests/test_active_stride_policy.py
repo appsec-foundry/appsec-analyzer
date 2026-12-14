@@ -10,6 +10,7 @@ def test_active_stride_prompt_has_evidence_rules_and_no_removed_tool_procedure()
     prompt = _assessment_role_instructions("stride_analyzer", "Assess the supplied component.")
     assert role["tools"] == ()
     assert "all six categories" in prompt.lower()
+    assert "one action directly causes the harm" in prompt
     assert "source evidence served by the controller" in prompt
     assert "agent_progress.sh" not in prompt
     assert "stride_attempt_writer.py" not in prompt
