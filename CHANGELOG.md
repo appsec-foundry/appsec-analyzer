@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `score` no longer rates Authentication & Session and Access Control 100/100 when it could not read any route, for example in Go, Ruby and PHP projects. The overall score can change, and a project with few other checks can get `undetermined` (exit code 2). See [what is checked](docs/security-score.md#what-is-checked).
 - Route checks, `score` and reports now find more routes: REST routes that Express projects generate with `finale-rest` or `epilogue`, Spring Boot Actuator endpoints that the configuration exposes, and FastAPI routes with router prefixes or multi-line decorators. Reports of Go, Ruby and PHP projects name the route files Analyzer cannot read under "Not analysed". See [route inventory limits](docs/security-assessment.md#configure-verification).
 - `assess` needs fewer model correction rounds in the Architecture phase when a draft names unknown components.
+- `assess` no longer stops in the Architecture phase with "Outbound call has ambiguous component ownership" when two components share the file of an outbound call; the model is asked which component makes the call.
 
 ## 0.2.1 (2026-12-10)
 
