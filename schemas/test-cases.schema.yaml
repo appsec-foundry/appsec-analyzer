@@ -116,6 +116,7 @@ properties:
                   - uploads_or_archives
                   - crypto_usage
                   - frontend_code
+                  - client_route
                   - mobile_code
                   - llm_features
                   - tenant_identifier

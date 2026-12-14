@@ -212,6 +212,7 @@ def test_investigation_prompt_has_evidence_rules_and_only_catalog_text():
     assert "is never control evidence" in prompt and "documentation" in prompt
     assert "`CWE-89`" in prompt and "mechanism_trace" in prompt
     assert "cite the executable consumer that trusts attacker-controlled identity" in prompt
+    assert "one action directly causes the harm" in prompt
     assert "at least two `attack_steps`" in prompt and "`confirmed-exploitable` only when" in prompt
     assert "discovery_escapes" in prompt and "at most 15" in prompt
     assert "bound to the authenticated caller or tenant" in prompt  # TC-AUTHZ-01's objective
@@ -238,6 +239,7 @@ def test_open_review_prompt_targets_uncovered_business_logic():
     for topic in ("business rules", "state transitions", "race conditions", "quantity and price manipulation"):
         assert topic in prompt
     assert "Use only source evidence served by the controller" in prompt
+    assert "one action directly causes the harm" in prompt
     assert "at least two `attack_steps`" in prompt and "No finding is a valid result" in prompt
 
 

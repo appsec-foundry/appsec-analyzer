@@ -1549,3 +1549,80 @@ def test_webhook_signature_checks_apply_only_to_webhook_routes(catalog, tmp_path
     root = write_repo(tmp_path / "without", files)
     facts = cc.route_facts(root, build_inventory(root), [], components={"api": list(files)})
     assert cc.applies(case, facts, "api") == (False, cc.NOT_APPLICABLE_REASON)
+
+
+@pytest.mark.parametrize(
+    "calls",
+    [
+        "app.get('/list', list); app.post('/save', save);",
+        "app.post('/save', save); app.get('/list', list);",
+        "app.route('/items/:id').get(view).post(save);",
+    ],
+)
+def test_shared_registration_keeps_selected_method(tmp_path, catalog, calls):
+    root = write_repo(tmp_path, {"server.js": "const app = require('express')();\n" + calls + "\n"})
+    hit = {"check_id": "AUTHZ-301", "file": "server.js", "line": 2}
+    facts = cc.route_facts(root, build_inventory(root), [hit], components={"api": ["server.js"]})
+    routes = facts["routes"]
+    assert len(routes) == 2 and not any(r["scanner_rules"] for r in routes.values())
+
+    def selected(case):
+        return cc.starting_candidates(_case(catalog, case), "api", facts, [])["candidates"]
+
+    assert [routes[c["route_id"]]["method"] for c in selected("TC-AUTHZ-03")] == ["POST"]
+    both = selected("TC-AUTHN-01")
+    assert {c["route_id"] for c in both} == set(routes)
+    assert len({c["candidate_id"] for c in both}) == 2
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_separate_client_starts_only_its_server_route(catalog, tmp_path, linked):
+    from orchestrator import assessment_test_cases as pilot
+
+    root = write_repo(
+        tmp_path,
+        {
+            "server.js": "const app = require('express')();\napp.get('/list', list); app.post('/save', save);\n",
+            "web.jsx": "export const save = () => fetch('/save', {method:'POST'})",
+        },
+    )
+    files = {"api": ["server.js"], "web": ["web.jsx"]}
+    facts = cc.route_facts(root, build_inventory(root), [], components=files)
+    components = [{"id": "web", "tier": "client", "repository_ids": ["one"]}]
+    call = {"repository_id": "one" if linked else "two", "file": "web.jsx", "line": 1}
+    flow = {"from": "web", "to": "api", "route_refs": ["POST /save"], "evidence": [call]}
+    pilot._link_client_routes(facts, "one", components, {"data_flows": [flow]})
+    case = _case(catalog, "TC-AUTHZ-05")
+    assert cc.applies(case, facts, "api")[0] is linked
+    rows = cc.starting_candidates(case, "api", facts, [])["candidates"]
+    if not linked:
+        assert not rows
+        return
+    (candidate,) = rows
+    assert facts["routes"][candidate["route_id"]]["method"] == "POST"
+    assert candidate["anchor"]["file"] == "server.js"
+    share = {case["id"]: rows}
+    assert "client_calls" not in pilot._context_candidates(share, "one", facts)[0]["candidates"][0]
+    context = pilot._context_candidates(share, "one", facts, {("one", "web.jsx")})
+    assert context[0]["candidates"][0]["client_calls"] == [call]
+
+
+def test_unqualified_client_flow_cannot_choose_between_shared_operations(tmp_path):
+    from orchestrator import assessment_test_cases as pilot
+
+    root = write_repo(
+        tmp_path,
+        {
+            "server.js": "const app = require('express')();\napp.get('/list', list); app.post('/save', save);\napp.get('/one', one);\n",
+            "web.jsx": "export const list = () => fetch('/list')",
+        },
+    )
+    facts = cc.route_facts(root, build_inventory(root), [], components={"api": ["server.js"], "web": ["web.jsx"]})
+    components = [{"id": "web", "tier": "client", "repository_ids": ["one"]}]
+    evidence = [
+        {"repository_id": "one", "file": file, "line": line}
+        for file, line in [("web.jsx", 1), ("server.js", 2), ("server.js", 3)]
+    ]
+    flow = {"from": "web", "to": "api", "evidence": evidence}
+    pilot._link_client_routes(facts, "one", components, {"data_flows": [flow]})
+    assert [r["path"] for r in facts["routes"].values() if r.get("client_calls")] == ["/one"]

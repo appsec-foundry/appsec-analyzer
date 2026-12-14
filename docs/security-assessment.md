@@ -263,7 +263,7 @@ Because the survey is open, it also finds weaknesses that no list foresees. In t
 
 ### Verification
 
-The [verification catalog](../data/test-cases.yaml) lists verification items per security aspect. Each item is one question. For authorization, `TC-AUTHZ-01` asks whether access to an object checks its owner, and `TC-AUTHZ-02` whether privileged operations check the caller's role. Each aspect also has a goal item, such as `TC-AUTHZ-06`, which asks whether a caller can read or change data beyond their rights by any path.
+The [verification catalog](../data/test-cases.yaml) lists verification items per security aspect. Each item is one question. For authorization, `TC-AUTHZ-01` asks whether access to an object checks its owner, and `TC-AUTHZ-02` whether privileged operations check the caller's role. Authorization, input handling, data protection and AI also have broader questions, such as `TC-AUTHZ-06`, which asks whether a caller can read or change data beyond their rights by any path.
 
 Verification takes two steps for each aspect:
 
@@ -291,7 +291,11 @@ The survey and verification work independently. Verification starts from routes 
 | Only verification found the weakness. | A finding of its own, with an ID, a priority, and a mitigation like any other. Its card's reliability line says "found by verification". If no post-check confirmed it, it passes the same evidence review as a survey finding. Confirmed there, it is scored like a survey finding. Refuted there, it stays unscored and is marked "Contradicted by the evidence review" with the review's reason; check the code before you close it. If the review leaves it open, or the budget does not cover the review, it is labelled as unproven and left unscored. |
 | Only the survey found the weakness, or verification did not examine the location. | The survey finding stays unchanged. |
 
-Findings reported only by verification receive an evidence review during consolidation. It uses one or more calls per affected component, with the evidence-review model and the same source that verification used.
+A route registration or a matching code pattern confirms where to look. A finding reported only by verification still needs evidence review unless automatic checks establish the control failure for every linked candidate. This can use more of the assessment budget. An unresolved finding stays unscored.
+
+When several operations share a source line, each selected operation keeps its own route ID. For client restrictions, Analyzer uses evidence of calls to the server in the same repository to start the check at the receiving route. If the sources do not establish the connection or the server check, the result can remain undecidable.
+
+Findings reported only by verification that still need review receive it during consolidation. It uses one or more calls per affected component, with the evidence-review model and the same source that verification used.
 
 Repeated verification findings share one evidence review when they identify the same component, code location, weakness family, routes and mechanism. The report retains every linked verification item and finding ID. Findings with different routes or traces stay separate. Automatically confirmed findings stay separate from unconfirmed ones, so they neither need another review nor confirm an unreviewed finding.
 
@@ -304,8 +308,8 @@ Findings on neighboring lines stay separate, as do findings about different rout
 | Depth | Survey | Verification |
 | --- | --- | --- |
 | quick | yes | none |
-| standard | yes | `AuthN`, `AuthZ`, `InputVal`, `AI` |
-| thorough | yes | `AuthN`, `AuthZ`, `InputVal`, `DataProt`, `AI` |
+| standard | yes | `AuthN`, `SessionMgmt`, `AuthZ`, `InputVal`, `AI` |
+| thorough | yes | `AuthN`, `SessionMgmt`, `AuthZ`, `InputVal`, `DataProt`, `AI` |
 
 These defaults come from [data/assessment-depths.yaml](../data/assessment-depths.yaml). No depth verifies `AuthNRoutes`, the check of every route's authentication. In Juice Shop measurements, authorization verification reported the same unguarded routes, so almost all of its own findings repeated another finding. Standard depth also omits `DataProt`, whose findings mostly overlap the survey's, with few new findings of high severity.
 

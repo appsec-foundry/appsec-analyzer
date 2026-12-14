@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Structured evaluators for the Compose, Kubernetes, Helm values, Terraform
+"""Structured evaluators for the Dockerfile, Compose, Kubernetes, Helm values, Terraform
 and GitHub Actions checks in the Config/IaC catalog.
 
 The deployment inventory marks some configuration facts ``weak`` for the
@@ -995,6 +995,72 @@ def terraform_wildcard_iam_policy(text: str, path: Path) -> tuple[int, str] | No
     return min(_wildcard_policies(_Hcl(text)), default=None)
 
 
+def docker_instructions(text: str) -> Iterator[tuple[int, str, str]]:
+    """Yield the first physical line, directive and joined arguments of Docker instructions."""
+    parts = []
+    first = 0
+    escape = "\\"
+    for number, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            if number == 1 and re.fullmatch(r"#\s*escape\s*=\s*\x60", line, re.I):
+                escape = chr(96)
+            continue
+        if not parts:
+            first = number
+        if line.endswith(escape):
+            parts.append(line[:-1])
+            continue
+        fields = "".join([*parts, line]).split(None, 1)
+        parts.clear()
+        if len(fields) == 2:
+            yield first, fields[0].upper(), fields[1]
+
+
+def _docker_base(args: str) -> tuple[str, str | None]:
+    fields = args.split()
+    if fields[0].lower().startswith("--platform="):
+        fields = fields[1:]
+    if not fields:
+        raise UnparsableFile
+    alias = fields[2].lower() if len(fields) == 3 and fields[1].lower() == "as" else None
+    return fields[0], alias
+
+
+def docker_base_unpinned(text: str, path: Path) -> tuple[int, str] | None:
+    stages = {"scratch"}
+    found = False
+    for line, directive, args in docker_instructions(text):
+        if directive == "FROM":
+            found = True
+            base, alias = _docker_base(args)
+            if base.lower() not in stages and not re.search(r"@sha256:[0-9a-fA-F]{64}$", base):
+                return line, "External base image has no fixed SHA-256 digest"
+            if alias:
+                stages.add(alias)
+    return None if found else (0, "No base image declaration found")
+
+
+def docker_runtime_user(text: str, path: Path) -> tuple[int, str] | None:
+    """A local FROM inherits the previous stage's USER. An external image has unknown defaults."""
+    stages: dict[str, tuple[bool, int]] = {}
+    alias = None
+    protected, anchor = False, 0
+    for line, directive, args in docker_instructions(text):
+        if directive == "FROM":
+            if alias:
+                stages[alias] = protected, anchor
+            base, alias = _docker_base(args)
+            protected, anchor = stages.get(base.lower(), (False, line))
+        elif directive == "USER":
+            user = args.split(":", 1)[0].strip()
+            protected = bool(re.fullmatch(r"[a-zA-Z_][\w.-]*|[0-9]+", user)) and not re.fullmatch(
+                r"root|0+", user, re.I
+            )
+            anchor = line
+    return None if protected else (anchor, "No explicit non-root user for the final stage")
+
+
 # --------------------------------------------------------------------------- GitHub Actions
 #
 # GitHub applies the workflow-root ``permissions`` to every job and lets a job
@@ -1007,6 +1073,22 @@ def terraform_wildcard_iam_policy(text: str, path: Path) -> tuple[int, str] | No
 def _workflow(text: str) -> _Map | None:
     documents = _documents(text)
     return documents[0] if len(documents) == 1 and isinstance(documents[0], _Map) else None
+
+
+def github_workflow_event_in_run(text: str, path: Path) -> tuple[int, str] | None:
+    """Inspect the script value of each step, keeping expressions in other fields separate."""
+    jobs = _get(_workflow(text), "jobs")
+    for job in jobs.values() if isinstance(jobs, dict) else ():
+        steps = _get(job, "steps")
+        for step in steps if isinstance(steps, list) else ():
+            script = _get(step, "run")
+            if isinstance(script, str) and re.search(
+                r"\$\{\{[^}]*\bgithub\.event\.(?:pull_request\.title|issue\.title|comment\.body|head_ref|review\.body)\b[^}]*\}\}",
+                script,
+                re.I,
+            ):
+                return _line_of(step, "run"), "Workflow script interpolates an event field"
+    return None
 
 
 def github_workflow_permissions_missing(text: str, path: Path) -> tuple[int, str] | None:
@@ -1040,6 +1122,9 @@ def github_workflow_token_scope_broad(text: str, path: Path) -> tuple[int, str] 
 
 
 EVALUATORS: dict[str, Callable[[str, Path], tuple[int, str] | None]] = {
+    "github_workflow_event_in_run": github_workflow_event_in_run,
+    "docker_base_unpinned": docker_base_unpinned,
+    "docker_runtime_user": docker_runtime_user,
     "github_workflow_permissions_missing": github_workflow_permissions_missing,
     "github_workflow_token_scope_broad": github_workflow_token_scope_broad,
     "compose_environment_secret_literal": compose_environment_secret_literal,

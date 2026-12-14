@@ -45,6 +45,7 @@ def _shipped_rules():
     for name in (
         "config-iac-checks.yaml",
         "source-auth-checks.yaml",
+        "credential-lifecycle-checks.yaml",
         "crypto-checks.yaml",
         "architecture-coverage-rules.yaml",
     ):
@@ -159,3 +160,10 @@ def test_schema_rejects_malformed_cases(catalog, validator, change):
     broken = copy.deepcopy(catalog)
     change(next(case for case in broken["test_cases"] if case["id"] == "TC-AUTHZ-01"))
     assert list(validator.iter_errors(broken))
+
+
+def test_injection_items_reference_the_matching_abuse_cases(catalog):
+    links = {case["id"]: case["starting_points"].get("abuse_cases", []) for case in catalog["test_cases"]}
+    assert links["TC-INPUT-01"] == []
+    assert links["TC-INPUT-03"] == ["AC-T-006"]
+    assert links["TC-INPUT-04"] == ["AC-T-001"]

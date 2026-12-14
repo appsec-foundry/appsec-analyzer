@@ -1248,7 +1248,7 @@ _STRIDE_TIER_RULE = (
 # MR-22, stated because the host strips conditional schema rules (MR-17).
 _STRIDE_CRITICAL_RULE = (
     "A Critical finding carries at least two attack_steps leading from the attacker's entry to the impact; "
-    "a finding you cannot back with such steps is not Critical."
+    "one action and its direct consequence can supply both steps."
 )
 
 

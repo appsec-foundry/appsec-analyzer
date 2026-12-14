@@ -153,9 +153,8 @@ checks:
     violation_title: "Unpinned Container Base Image"
     iac_type: Dockerfile
     file_pattern: "Dockerfile"
-    pattern: "^FROM\\s+\\S+@sha256:"
-    expect: present
-    anchor: "^FROM\\s"
+    expect: structured
+    evaluator: docker_base_unpinned
     severity_if_violated: Medium
     cwe: CWE-1104
     finding_type: FT-140
@@ -165,14 +164,11 @@ checks:
   - id: IAC-002
     stride: Elevation of Privilege
     name: "Dockerfile USER directive (non-root)"
-    violation_title: "Container Runs as Root"
+    violation_title: "Final Container Stage Lacks a Known Non-Root User"
     iac_type: Dockerfile
     file_pattern: "Dockerfile"
-    pattern: "^USER\\s+(?!root)(?!0\\b)"
-    expect: present
-    # The runtime user is set in the final stage; cite its FROM.
-    anchor: "^FROM\\s"
-    anchor_occurrence: last
+    expect: structured
+    evaluator: docker_runtime_user
     severity_if_violated: Medium
     cwe: CWE-250
     finding_type: FT-160
@@ -222,7 +218,8 @@ checks:
     # (false positive, insecure-spring-app T-054, 2026-07-15). The negative
     # lookahead + `expect: absent` fires only when an npm/pnpm/yarn install is
     # actually present but unhardened, mirroring IAC-004 (--unsafe-perm).
-    pattern: "(npm (ci|install)|pnpm install|yarn install)(?!.*--ignore-scripts)"
+    scope: docker_run
+    pattern: '(?:\bnpm\s+(?:ci|install)|\b(?:pnpm|yarn)\s+install)\b(?![^;&|\n#]*\s--ignore-scripts(?:=true)?(?=\s|[;&|]|$))'
     expect: absent
     severity_if_violated: Medium
     cwe: CWE-506
@@ -279,8 +276,8 @@ checks:
     violation_title: "Workflow Script Injection from Event Data"
     iac_type: github_workflow
     file_pattern: ".github/workflows/*.yml"
-    pattern: "run:.*\\$\\{\\{\\s*github\\.event\\.(pull_request\\.title|issue\\.title|comment\\.body|head_ref|review\\.body).*\\}\\}"
-    expect: absent
+    expect: structured
+    evaluator: github_workflow_event_in_run
     severity_if_violated: High
     cwe: CWE-78
     finding_type: FT-144

@@ -37,6 +37,7 @@ import hashlib
 import json
 import os
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -272,6 +273,7 @@ _SIGNAL_PATHS: dict[str, re.Pattern] = {
 # Signals the route rows decide rather than file content, with the routes that show each.
 _ROUTE_SIGNALS = {
     "routes": lambda row: True,
+    "client_route": lambda row: bool(row.get("client_calls")),
     "object_id_routes": lambda row: _object_route(row),
     "webhook_routes": lambda row: bool(_WEBHOOK_PATH.search(row["path"])),
 }
@@ -280,6 +282,7 @@ _ROUTE_SIGNALS = {
 APPLIES_REASONS = {
     "always": "the test case applies to every component",
     "routes": "the component registers routes",
+    "client_route": "a client calls a route of the component",
     "object_id_routes": "the component registers routes that take an object identifier in the path or a request body",
     "webhook_routes": "the component registers routes that receive webhooks",
     "jwt_usage": "the code issues, verifies or decodes JSON Web Tokens",
@@ -315,6 +318,7 @@ _BODY_METHODS = frozenset({"POST", "PUT", "PATCH", "ALL"})
 # changes state is selected whatever its guards: a guard known only by name proves no role or field check.
 _ROUTE_FACTS = {
     "route_inventory.authn_signal": lambda row: True,
+    "route_inventory.client_call": _ROUTE_SIGNALS["client_route"],
     "route_inventory.missing_auth_suspect": lambda row: row["missing_auth_suspect"],
     "route_inventory.missing_authz_suspect": lambda row: row["missing_authz_suspect"],
     "route_inventory.state_changing": lambda row: row["method"].upper() in _STATE_CHANGING,
@@ -462,6 +466,11 @@ def route_facts(
             "guards": [],
         }
     routes.update(_generated_routes(root, files, routes, rows, rules_at, resolver, text_files=text_files))
+    # A line-only scanner hit cannot establish which co-located operation lacks a guard.
+    registrations = Counter((row["handler_file"], row["handler_line"]) for row in routes.values())
+    for route in routes.values():
+        if registrations[route["handler_file"], route["handler_line"]] > 1:
+            route["scanner_rules"] = []
     # A file the build leaves out runs nowhere, so it starts no item; scanner hits there still do.
     signals, sites = _code_facts(root, [file for file in files if usage.get(file, {}).get("kind") != "not-built"])
     owners = None if components is None else _component_routes(components, routes, admitted)
@@ -531,20 +540,18 @@ def starting_candidates(
     owned = set(component["files"])
     admitted = set(facts["files"])
     rules = set(case["starting_points"].get("rules") or [])
-    # One candidate per location; the first route registered there names it.
-    registered: dict[tuple[str, int], str] = {}
+    # A bare file and line identify a route only at an unshared registration.
+    registered: dict[tuple[str, int], str | None] = {}
     for route_id in component["route_ids"]:
         row = facts["routes"][route_id]
-        registered.setdefault((row["handler_file"], row["handler_line"]), route_id)
+        anchor = (row["handler_file"], row["handler_line"])
+        registered[anchor] = None if anchor in registered else route_id
     located: dict[tuple, dict] = {}
     for route_id in _selected_routes(case, facts, component):
         row = facts["routes"][route_id]
         anchor = (row["handler_file"], row["handler_line"])
-        if row["generated"]:
-            # The routes of one generator call share its anchor, but each is its own candidate.
-            located.setdefault((*anchor, route_id), _route_entry(route_id, facts))
-        else:
-            located.setdefault(anchor, _route_entry(registered[anchor], facts))
+        key = (*anchor, route_id) if registered[anchor] is None else anchor
+        located[key] = _route_entry(route_id, facts)
     # As for routes: the entry point is the candidate and carries the sinks its handler reaches;
     # a site that no route of the component reaches is a candidate of its own.
     kinds = site_kinds()[0]
@@ -575,8 +582,8 @@ def starting_candidates(
             if not sinks:
                 continue
             anchor = (row["handler_file"], row["handler_line"])
-            key, named = ((*anchor, route_id), route_id) if row["generated"] else (anchor, registered[anchor])
-            located.setdefault(key, _route_entry(named, facts)).setdefault("sinks", set()).update(sinks)
+            key = (*anchor, route_id) if registered[anchor] is None else anchor
+            located.setdefault(key, _route_entry(route_id, facts)).setdefault("sinks", set()).update(sinks)
             reached |= sinks
         for site in sites:
             if site not in reached and site not in located:
@@ -599,9 +606,9 @@ def starting_candidates(
         located[anchor]["rule_ids"].add(hit["rule_id"])
     ordered = sorted(located.items(), key=lambda item: (not item[1]["rule_ids"], not item[1]["flagged"], item[0]))
     candidates = []
-    for (file, line, *_), entry in ordered[:cap]:
+    for (file, line, *disambiguator), entry in ordered[:cap]:
         candidate = {
-            "candidate_id": _candidate_id(case["id"], component_id, entry["key"]),
+            "candidate_id": _candidate_id(case["id"], component_id, [*entry["key"], *disambiguator]),
             "origin": "pre-check",
             "anchor": {"file": file, "line": line},
         }
@@ -1099,6 +1106,11 @@ def _selected_routes(case: Mapping[str, Any], facts: Mapping[str, Any], componen
     object_only = any(
         isinstance(entry, Mapping) and entry.get("signal") == "object_id_routes" for entry in case["applies_when"]
     )
+    # A component containing both UI and server code has no inter-component flow.
+    if "route_inventory.client_call" in case["starting_points"].get("facts", []) and set(
+        component["files"]
+    ).intersection(facts["signals"].get("frontend_code", [])):
+        return list(component["route_ids"])
     selected = []
     for route_id in component["route_ids"]:
         row = facts["routes"][route_id]
