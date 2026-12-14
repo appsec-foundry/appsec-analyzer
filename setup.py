@@ -143,7 +143,7 @@ class StampedSdist(sdist):
 
 setup(
     name="appsec-analyzer",
-    version="0.2.2",
+    version="0.2.3.dev0",
     description="Standalone deterministic AppSec scanning and assessment engine",
     long_description=(ROOT / "README.md").read_text(encoding="utf-8"),
     long_description_content_type="text/markdown",
