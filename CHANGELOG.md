@@ -8,21 +8,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+## 0.2.2 (2026-12-14)
+
 ### Changed
 
-- [Codex CLI assessments](docs/model-selection.md#codex-cli-profile) now default to four parallel jobs and use less reasoning for selected tasks at standard depth. If you hit plan limits, try `--max-parallel 2`.
-- The HTML report no longer needs Pandoc; Analyzer converts it itself, and the container image no longer contains Pandoc. See [reports and exports](README.md#reports-and-exports).
-- `assess --pdf` now stops before any model call when WeasyPrint is missing. Before, the run finished and spent its budget without the PDF.
+- [Codex CLI assessments](docs/model-selection.md#codex-cli-profile) now run four jobs in parallel by default. If you hit plan limits, use `--max-parallel 2`.
+- The HTML report no longer needs Pandoc. See [reports and exports](README.md#reports-and-exports).
+- `assess --pdf` now stops before any model call when WeasyPrint is missing.
 
 ### Fixed
 
-- A matching code pattern or route registration could cause a finding to skip evidence review. [Verification](docs/security-assessment.md#survey-and-verification) now checks those findings within the existing budget and can use more of it.
-- Permission checks now distinguish operations registered on one line and follow recorded client calls to the server in the same repository.
-- Docker checks now distinguish build stages and installation commands. GitHub Actions checks no longer mistake an event field in a step name for a script.
-- `score` no longer rates Authentication & Session and Access Control 100/100 when it could not read any route, for example in Go, Ruby and PHP projects. The overall score can change, and a project with few other checks can get `undetermined` (exit code 2). See [what is checked](docs/security-score.md#what-is-checked).
-- Route checks, `score` and reports now find more routes: REST routes that Express projects generate with `finale-rest` or `epilogue`, Spring Boot Actuator endpoints that the configuration exposes, and FastAPI routes with router prefixes or multi-line decorators. Reports of Go, Ruby and PHP projects name the route files Analyzer cannot read under "Not analysed". See [route inventory limits](docs/security-assessment.md#configure-verification).
-- `assess` needs fewer model correction rounds in the Architecture phase when a draft names unknown components.
-- `assess` no longer stops in the Architecture phase with "Outbound call has ambiguous component ownership" when two components share the file of an outbound call; the model is asked which component makes the call.
+- `assess` no longer stops in the Architecture phase with "Outbound call has ambiguous component ownership".
+- Findings based only on a matching code pattern or route registration no longer skip [evidence review](docs/security-assessment.md#survey-and-verification).
+- `score` no longer rates Authentication & Session and Access Control 100/100 when it found no routes. Scores can change.
+- Route checks find more routes in Express, Spring Boot and FastAPI projects.
+- Permission, Docker and GitHub Actions checks give more accurate results.
 
 ## 0.2.1 (2026-12-10)
 
