@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
-- When a LiteLLM gateway budget is used up, `assess` now stops at once and says so, instead of reporting an unnamed host error. Stop messages also show the HTTP status and exit code.
+- When a LiteLLM gateway budget is used up, `assess` now stops at once and says so, instead of reporting an unnamed host error. Stop messages also show the HTTP status, the exit code and, with Claude CLI, the provider's own error message.
 
 ## 0.2.2 (2026-12-14)
 

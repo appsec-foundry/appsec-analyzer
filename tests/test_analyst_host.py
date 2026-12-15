@@ -617,6 +617,41 @@ def test_a_gateway_budget_refusal_is_reported_without_the_gateway_text(tmp_path)
     message = str(caught.value)
     assert caught.value.reason == "billing_error" and caught.value.http_status == 422
     assert "gateway" in message and "PRIVATE" not in message and "150.0" not in message
+    # Only the stop message shows the gateway's own words, from their own attribute.
+    assert caught.value.provider_message == GATEWAY_BUDGET
+
+
+def test_a_refused_call_keeps_the_providers_cleaned_message():
+    token = "ghp_" + "a1B2" * 9
+    text = f"API Error: 422\x1b[2J Budget\u202e has\nbeen exceeded! key {token} " + "x" * 400
+    message = host.provider_message(_gateway_envelope(result=text), "unknown")
+    assert message.startswith("API Error: 422 [2J Budget has been exceeded! key ghp_")
+    assert token not in message and not any(c in message for c in "\x1b\u202e\n")
+    assert len(message) == host.MAX_PROVIDER_MESSAGE_CHARS and message.endswith("…")
+
+
+@pytest.mark.parametrize(
+    "envelope",
+    [
+        # A model answer.
+        {"is_error": False, "terminal_reason": None, "api_error_status": None},
+        # Analyzer's own per-call limit.
+        {"subtype": "error_max_budget_usd", "terminal_reason": None, "api_error_status": None},
+        # A failed call the API did not refuse.
+        {"terminal_reason": None, "api_error_status": None},
+        # No text.
+        {"result": None},
+        {"result": " \x1b \n"},
+    ],
+)
+def test_no_provider_message_comes_from_a_model_answer_a_host_limit_or_an_empty_text(envelope):
+    assert host.provider_message(_gateway_envelope(**envelope)) is None
+
+
+def test_a_declined_turn_has_no_provider_message(tmp_path):
+    with pytest.raises(host.TransportError) as caught:
+        _streaming(tmp_path, _declined("cyber"), tmp_path / "e.jsonl").invoke("s", "p", {}, 30, lambda: False)
+    assert caught.value.reason == "model_refusal" and caught.value.provider_message is None
 
 
 def _declined(category: object, *, notice: bool = True) -> str:

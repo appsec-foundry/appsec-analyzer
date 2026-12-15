@@ -2107,6 +2107,40 @@ def test_a_host_failure_ends_with_a_message_not_a_traceback(tmp_path, monkeypatc
     assert "Assessment stopped" in err and "host returned no parseable result" in err and "unpublished" not in err
 
 
+@pytest.mark.parametrize(
+    ("reason", "headline"),
+    [
+        ("billing_error", "Assessment stopped"),
+        ("rate_limit", "Assessment paused"),
+        ("server_error", "Assessment paused"),
+    ],
+)
+def test_a_refused_call_shows_the_providers_message_in_its_own_row(monkeypatch, capsys, reason, headline):
+    from runtime.analyst_host import TransportError
+
+    def fail(*args, **kwargs):
+        raise TransportError("host call failed", reason=reason, http_status=422, provider_message="Budget exceeded")
+
+    monkeypatch.setattr(controller, "assess_repositories", fail)
+    controller.assess_main(["--repo", "a", "--repo", "b"])
+    err = capsys.readouterr().err
+    assert headline in err
+    assert [line.split() for line in err.splitlines() if "Budget exceeded" in line] == [
+        ["Provider", "Budget", "exceeded", "(provider", "text)"]
+    ]
+
+
+def test_a_stop_without_a_provider_message_has_no_provider_row(monkeypatch, capsys):
+    from runtime.analyst_host import TransportError
+
+    def fail(*args, **kwargs):
+        raise TransportError("host call failed", reason="error", http_status=500)
+
+    monkeypatch.setattr(controller, "assess_repositories", fail)
+    assert controller.assess_main(["--repo", "a", "--repo", "b"]) == 1
+    assert "provider text" not in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("dependency", ["jsonschema", "yaml"])
 @pytest.mark.parametrize("failure", ["interrupt", "error"])
 def test_controller_startup_interrupt_is_quiet_without_hiding_import_failures(tmp_path, dependency, failure):

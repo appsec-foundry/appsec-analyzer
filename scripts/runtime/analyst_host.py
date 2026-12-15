@@ -279,6 +279,8 @@ class TransportError(Exception):
     allowance, which more parallelism or a shorter wait does not change.
     `refusal_category` names the provider's category for a declined request
     (reason ``model_refusal``), reduced by `refusal_category`.
+    `provider_message` is the provider's own short error message of a call the
+    API refused (`provider_message`); only the console's stop message shows it.
     """
 
     def __init__(
@@ -293,9 +295,11 @@ class TransportError(Exception):
         usage_window: bool = False,
         response_issue: dict | None = None,
         refusal_category: str | None = None,
+        provider_message: str | None = None,
     ):
         super().__init__(message)
         self.reason = reason
+        self.provider_message = provider_message
         self.refusal_category = refusal_category if reason == "model_refusal" else None
         self.response_issue = response_issue
         self.usage_window = usage_window
@@ -423,6 +427,39 @@ def _gateway_budget_exceeded(outcome: object) -> bool:
         return False
     text = diagnostic[-16384:].lower()
     return any(marker in text for marker in _GATEWAY_BUDGET_MARKERS)
+
+
+# How many characters of a provider's error message the console shows (REQ-016).
+MAX_PROVIDER_MESSAGE_CHARS = 300
+
+
+def provider_message(outcome: object, api_error: str | None = None) -> str | None:
+    """The provider's own error message of a call the API refused, cleaned for the console, or None.
+
+    Only the failed result envelope of a refused API call counts, never a model answer, a host limit or
+    stderr. Control and formatting characters become spaces, recognizable secrets are masked, and the
+    text is bounded. It is shown in the stop message and kept in the private debug file, never in the
+    shared diagnostic feed, the progress file, reports or saved results.
+    """
+    if not isinstance(outcome, dict) or not outcome.get("is_error") or outcome.get("subtype") in HOST_RESULT_ERRORS:
+        return None
+    status = outcome.get("api_error_status")
+    refused_by_api = (
+        outcome.get("terminal_reason") == "api_error"
+        or type(status) is int
+        or api_error in API_ERROR_CODES
+        or outcome.get("api_error") in API_ERROR_CODES
+    )
+    text = outcome.get("result")
+    if not refused_by_api or not isinstance(text, str):
+        return None
+    from validators.secret_scan import mask_text
+
+    text = " ".join("".join(c if c.isprintable() else " " for c in text[:4096]).split())
+    text = mask_text(text)[0]
+    if len(text) > MAX_PROVIDER_MESSAGE_CHARS:
+        text = text[: MAX_PROVIDER_MESSAGE_CHARS - 1] + "…"
+    return text or None
 
 
 def _failure_reason(outcome: object, api_error: str | None) -> str:
@@ -874,6 +911,8 @@ class ClaudeCliTransport:
                 exit_code=proc.returncode,
                 usage_window=usage_window,
                 refusal_category=refused,
+                # A declined turn's result text is model output, never a provider message.
+                provider_message=provider_message(outcome, api_error) if refused is None else None,
                 http_status=(
                     outcome["api_error_status"]
                     if isinstance(outcome, dict)
