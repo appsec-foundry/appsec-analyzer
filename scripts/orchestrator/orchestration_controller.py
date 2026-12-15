@@ -187,6 +187,12 @@ def _failure_rows(exc: BaseException) -> list[tuple[str, str]]:
     return rows
 
 
+def _provider_rows(exc: BaseException) -> list[tuple[str, str]]:
+    """The provider's own short error message of a refused call, marked as such; only the console shows it."""
+    text = getattr(exc, "provider_message", None)
+    return [("Provider", f"{text} (provider text)")] if isinstance(text, str) and text else []
+
+
 def _cap_reason(reason: str) -> str:
     """Keep a failure reason inside the action schema's ceiling.
 
@@ -3723,7 +3729,10 @@ def _assessment_gap_message(gap: dict) -> str:
             f"Coverage gap: {role}{subject} job incomplete: the model declined the request under its usage policy"
             f"{named}; deterministic replacement used"
         )
-    return f"Coverage gap: {role}{subject} job incomplete: no accepted model result; deterministic replacement used"
+    return (
+        f"Coverage gap: {role}{subject} job incomplete: no accepted model result ({_assessment_gap_code(gap)}); "
+        "deterministic replacement used"
+    )
 
 
 def _assessment_gap_code(gap: dict) -> str:
@@ -6953,6 +6962,7 @@ def _assess_main(argv: list[str], *, api_profile=None, run_profile=None) -> int:
                 until = f"after {time.strftime('%H:%M', time.localtime(time.time() + exc.retry_after_s))}, "
             # The allowance is used up; fewer parallel jobs would not change the wait.
             rows = [("Reason", "Claude usage limit reached" if exc.usage_window else "provider rate limit")]
+            rows += _provider_rows(exc)
             rows += _resume_rows(until)
             # The setting is part of the run's identity, so a lower value needs a new run, which reuses accepted steps.
             if not exc.usage_window and (parallel := _AssessmentProgress.max_parallel or 1) > 1:
@@ -6970,12 +6980,14 @@ def _assess_main(argv: list[str], *, api_profile=None, run_profile=None) -> int:
             _stop(
                 "⏸ Assessment paused",
                 ("Reason", f"provider connection lost ({exc.reason})" if connection else "provider server failures"),
+                *_provider_rows(exc),
                 *_resume_rows("check your connection, then " if connection else "wait for provider recovery, then "),
             )
             return ASSESS_PAUSED_EXIT
         from appsec_analyzer.assessment.console import model_failure_rows
 
         rows = model_failure_rows(exc) or _failure_rows(exc)
+        rows[1:1] = _provider_rows(exc)
         draft = _unpublished_draft(argv, before)
         if draft:
             rows.append(("Draft", f"unpublished, kept for diagnosis in {draft}; it did not pass publication"))

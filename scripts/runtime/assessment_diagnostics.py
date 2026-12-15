@@ -263,7 +263,10 @@ FAILURE_HINTS = {
         "the API rejected the credential; renew an external token such as ANTHROPIC_AUTH_TOKEN "
         "or sign in again (Claude, Codex CLI, or Copilot CLI)"
     ),
-    "billing_error": "the account has no usage left; check provider billing",
+    "billing_error": (
+        "the account or its gateway budget has no usage left; check provider billing "
+        "or ask the gateway administrator to raise or reset the budget"
+    ),
     "quota_exhausted": "wait for the subscription allowance to reset",
     "host_arguments": "check that the installed host CLI supports Analyzer's required options",
     "host_configuration": "check the operator-owned host configuration",
@@ -293,24 +296,35 @@ FAILURE_HINTS = {
 }
 
 
+def status_suffix(fields: dict) -> str:
+    """The HTTP status and a non-zero host exit code of a classified failure, as `` (HTTP 422, exit 1)``."""
+    parts = []
+    if type(fields.get("http_status")) is int:
+        parts.append(f"HTTP {fields['http_status']}")
+    if type(fields.get("exit_code")) is int and fields["exit_code"] != 0:
+        parts.append(f"exit {fields['exit_code']}")
+    return f" ({', '.join(parts)})" if parts else ""
+
+
 def transport_summary(error: TransportError) -> str:
     """Operator recovery advice from fixed codes, never from provider prose."""
     fields = failure_fields(error)
     reason = fields["reason"]
+    label = reason + status_suffix(fields)
     if reason in ("request_too_large", "invalid_request"):
-        return f"{reason}; {FAILURE_HINTS[reason]}; --resume alone does not fix it"
+        return f"{label}; {FAILURE_HINTS[reason]}; --resume alone does not fix it"
     if reason == "model_refusal":
         from runtime.analyst_host import refusal_hint
 
-        return f"{reason}; {refusal_hint(fields.get('refusal_category'))}; --resume repeats the same request"
+        return f"{label}; {refusal_hint(fields.get('refusal_category'))}; --resume repeats the same request"
     if reason == "no_result":
         from runtime.analyst_host import no_result_hint
 
-        return f"{reason}; {no_result_hint(fields.get('exit_code'))}; then continue compatible work with --resume"
-    issue = failure_fields(error).get("response_issue")
+        return f"{label}; {no_result_hint(fields.get('exit_code'))}; then continue compatible work with --resume"
+    issue = fields.get("response_issue")
     detail = f"; {issue['kind']} ({issue.get('rule', 'decode')}) at {issue['path']}" if issue else ""
     return (
-        reason
+        label
         + "; "
         + FAILURE_HINTS.get(reason, "check the selected host")
         + detail

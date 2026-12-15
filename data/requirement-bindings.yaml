@@ -1806,6 +1806,7 @@ requirements:
       - specs/changes/https-check-in-startup-scope/proposal.md
       - specs/changes/pause-after-phase/proposal.md
       - specs/changes/shared-provider-outage-pause/proposal.md
+      - specs/changes/provider-error-text-on-stop/proposal.md
       - docs/internal/contracts/orchestration-actions.md
       - docs/providers.md
       - docs/profiles.md
@@ -1834,6 +1835,13 @@ requirements:
       - tests/test_analyst_host.py::test_only_valid_http_status_is_exposed_in_transport_metadata
       - tests/test_analyst_host.py::test_claude_stderr_network_errors_keep_fixed_causes_and_unknown_text_stays_unknown
       - tests/test_analyst_host.py::test_successful_model_text_with_network_words_is_not_a_connection_failure
+      - tests/test_analyst_host.py::test_a_refused_call_keeps_the_providers_cleaned_message
+      - tests/test_analyst_host.py::test_no_provider_message_comes_from_a_model_answer_a_host_limit_or_an_empty_text
+      - tests/test_analyst_host.py::test_a_declined_turn_has_no_provider_message
+      - tests/test_analyst_host.py::test_a_gateway_budget_refusal_is_reported_without_the_gateway_text
+      - tests/test_multi_repo_assessment.py::test_a_refused_call_shows_the_providers_message_in_its_own_row
+      - tests/test_multi_repo_assessment.py::test_a_stop_without_a_provider_message_has_no_provider_row
+      - tests/test_failure_debug.py::test_a_provider_message_is_kept_in_the_debug_file_but_not_in_the_shared_feed
       - tests/test_assessment_jobs.py::test_an_outage_pauses_optional_work_and_keeps_accepted_jobs_for_retry
       - tests/test_multi_repo_assessment.py::test_closing_keeps_concrete_coverage_and_run_notes_separate
       - tests/test_multi_repo_assessment.py::test_pipeline_wraps_between_phases_and_merge_details_align_with_their_content

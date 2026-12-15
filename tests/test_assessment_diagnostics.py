@@ -32,7 +32,7 @@ def test_a_host_limit_is_reported_by_its_own_name_not_as_a_transport_failure(rea
     error = TransportError("PRIVATE_PROVIDER_TEXT", reason=reason, usd=2.08, exit_code=1)
     assert diagnostics.failure_fields(error) == {"reason": reason, "exit_code": 1}
     message = diagnostics.transport_summary(error)
-    assert message.startswith(reason + "; ") and "check the selected host" not in message
+    assert message.startswith(reason + " (exit 1); ") and "check the selected host" not in message
     assert message.endswith("--resume") and "PRIVATE" not in message
 
 
@@ -40,12 +40,33 @@ def test_a_host_limit_is_reported_by_its_own_name_not_as_a_transport_failure(rea
 def test_a_missing_result_summary_names_a_signal_only_when_the_exit_code_shows_one(exit_code, named):
     error = TransportError("PRIVATE_PROVIDER_TEXT", reason="no_result", exit_code=exit_code)
     message = diagnostics.transport_summary(error)
-    assert message.startswith("no_result; ") and message.endswith("then continue compatible work with --resume")
+    assert message.startswith("no_result") and message.endswith("then continue compatible work with --resume")
     assert "PRIVATE" not in message
     if named:
         assert named in message and "login" not in message
     else:
         assert diagnostics.FAILURE_HINTS["no_result"] in message
+
+
+@pytest.mark.parametrize(
+    ("fields", "label"),
+    [
+        ({"http_status": 422, "exit_code": 1}, "billing_error (HTTP 422, exit 1); "),
+        ({"http_status": 422}, "billing_error (HTTP 422); "),
+        ({"exit_code": 0}, "billing_error; "),
+        ({}, "billing_error; "),
+    ],
+)
+def test_the_summary_names_the_http_status_and_a_non_zero_exit_code(fields, label):
+    error = TransportError("PRIVATE_PROVIDER_TEXT Budget has been exceeded", reason="billing_error", **fields)
+    message = diagnostics.transport_summary(error)
+    assert message.startswith(label) and "gateway" in message
+    assert "PRIVATE" not in message and "exceeded" not in message
+
+
+def test_an_invalid_http_status_is_not_shown():
+    error = TransportError("PRIVATE_PROVIDER_TEXT", reason="error", http_status=999)
+    assert diagnostics.transport_summary(error).startswith("error; ")
 
 
 def test_a_failure_code_nobody_declared_is_reported_as_unclassified():

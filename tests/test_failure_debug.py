@@ -101,6 +101,27 @@ def test_stopped_call_keeps_code_timing_retries_and_a_masked_host_message(tmp_pa
     assert "login rejected" not in log.path.read_text()
 
 
+def test_a_provider_message_is_kept_in_the_debug_file_but_not_in_the_shared_feed(tmp_path):
+    jobs, host, kwargs, log = debugged(tmp_path)
+
+    def fail(*args):
+        raise TransportError(
+            "host call failed: billing_error",
+            reason="billing_error",
+            usd=0,
+            http_status=422,
+            provider_message="API Error: 422 Budget has been exceeded!",
+        )
+
+    host.invoke = fail
+    with pytest.raises(TransportError):
+        jobs.execute(**kwargs)
+    data = json.loads((log.directory / failure_debug.FILE_NAME).read_text(encoding="utf-8"))
+    failure = data["jobs"][0]["calls"][0]["failure"]
+    assert failure["provider_message"] == "API Error: 422 Budget has been exceeded!"
+    assert "Budget has been exceeded" not in log.path.read_text()
+
+
 def test_masked_answers_keep_their_shape(tmp_path):
     answer = {"action": "complete", "reads": [], "artifact": {"result": f"key {TOKEN}"}}
 
