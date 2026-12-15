@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+### Changed
+
+- Verification now also checks Java code that evaluates expressions or templates, such as SpEL, OGNL, Groovy or FreeMarker, and Java code that deserializes data with Jackson default typing, XStream, SnakeYAML, Kryo, Hessian or Fastjson. Results for Java projects can contain more findings, and assessments can make more model calls.
+
 ### Fixed
 
 - When a LiteLLM gateway budget is used up, `assess` now stops at once and says so, instead of reporting an unnamed host error. Stop messages also show the HTTP status, the exit code and, with Claude CLI, the provider's own error message.

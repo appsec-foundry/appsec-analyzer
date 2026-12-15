@@ -6,6 +6,13 @@ Each directory holds code for one verification item in `data/test-cases.yaml`: `
 
 When a depth starts to verify another aspect, add a pair for each of its items.
 
+An item can have further pairs in other languages, each in a subdirectory named after the language, such as `TC-INPUT-03/java/`, with its own `vulnerable/` and `safe/`. The same tests apply to them.
+
+| Item | Language | `vulnerable/` | `safe/` |
+| --- | --- | --- | --- |
+| TC-INPUT-03 | `java/` | Runs `ping` through `sh -c` with the host appended, and evaluates a SpEL formula from the request body. | Validates an IPv4 address and runs `ping` without a shell; evaluates only fixed formulas in a read-only SpEL context. |
+| TC-INPUT-06 | `java/` | Reads any class with `ObjectInputStream` and binds JSON with Jackson default typing for any type. | Allows only the order list in an `ObjectInputFilter` and binds JSON to a fixed type. |
+
 | Item | `vulnerable/` | `safe/` |
 | --- | --- | --- |
 | TC-AUTHN-02 | Decodes the bearer token without verifying it. | Verifies the token with RS256 and a server-held key. |

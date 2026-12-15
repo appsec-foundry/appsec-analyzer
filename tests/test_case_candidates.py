@@ -1444,6 +1444,20 @@ def test_sign_in_signals_take_linear_time_on_hostile_files(signal):
         assert time.perf_counter() - started < 0.5, (signal, text[:8])
 
 
+@pytest.mark.parametrize(
+    ("signal", "opening"), [("command_execution", "new Template("), ("xml_or_deserialization", "@JsonTypeInfo(")]
+)
+def test_java_call_signals_take_linear_time_on_long_lines(signal, opening):
+    # A pattern that looks ahead on the line stays bounded when the opening repeats without its end.
+    import time
+
+    pattern = cc._SIGNAL_CODE[signal]
+    for text in (opening * 5_000, (opening + "a" * 1990 + "\n") * 10):
+        started = time.perf_counter()
+        pattern.search(text)
+        assert time.perf_counter() - started < 0.5, (signal, text[:16])
+
+
 # A checkout route under a prefix guard whose handler writes the wallet of the caller the guard set,
 # and a helper no route reaches.
 REACHED = {

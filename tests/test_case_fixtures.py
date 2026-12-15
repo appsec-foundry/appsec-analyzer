@@ -31,9 +31,19 @@ def _verified_cases() -> list[dict]:
 VERIFIED = _verified_cases()
 
 
-def _facts(case: dict, variant: str, tmp_path: Path) -> dict:
+def _language_variants() -> list[tuple[dict, str]]:
+    """Further languages of a pair, each a subdirectory of the item's fixtures with its own pair."""
+    return [
+        (case, language.name)
+        for case in VERIFIED
+        for language in sorted((ROOT / case["fixtures"]).iterdir())
+        if language.is_dir() and language.name not in VARIANTS
+    ]
+
+
+def _facts(case: dict, variant: str, tmp_path: Path, language: str = "") -> dict:
     # The scanners skip directories named tests or fixtures, so each fixture is read from a copy.
-    root = shutil.copytree(ROOT / case["fixtures"] / variant, tmp_path / variant)
+    root = shutil.copytree(ROOT / case["fixtures"] / language / variant, tmp_path / language / variant)
     files = sorted(path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file())
     return cc.route_facts(root, build_inventory(root), [], components={"app": files})
 
@@ -61,6 +71,47 @@ def test_the_test_case_applies_to_its_fixture_by_its_own_signal(case, variant, t
 def test_the_vulnerable_fixture_gives_the_test_case_candidates(case, tmp_path):
     facts = _facts(case, "vulnerable", tmp_path)
     assert cc.starting_candidates(case, "app", facts, [])["candidates"]
+
+
+LANGUAGES = _language_variants()
+
+
+def test_java_pairs_exist_for_commands_and_deserialization():
+    assert {(case["id"], language) for case, language in LANGUAGES} >= {
+        ("TC-INPUT-03", "java"),
+        ("TC-INPUT-06", "java"),
+    }
+
+
+@pytest.mark.parametrize("variant", VARIANTS)
+@pytest.mark.parametrize(
+    ("case", "language"), LANGUAGES, ids=lambda value: value["id"] if isinstance(value, dict) else value
+)
+def test_a_language_variant_applies_by_its_own_signal(case, language, variant, tmp_path):
+    applies, reason = cc.applies(case, _facts(case, variant, tmp_path, language), "app")
+    assert applies and reason in {cc.APPLIES_REASONS[entry["signal"]] for entry in case["applies_when"]}, reason
+
+
+@pytest.mark.parametrize(
+    ("case", "language"), LANGUAGES, ids=lambda value: value["id"] if isinstance(value, dict) else value
+)
+def test_a_vulnerable_language_variant_gives_the_test_case_candidates(case, language, tmp_path):
+    facts = _facts(case, "vulnerable", tmp_path, language)
+    assert cc.starting_candidates(case, "app", facts, [])["candidates"]
+
+
+@pytest.mark.parametrize(
+    ("case_id", "kind", "call"),
+    [("TC-INPUT-03", "command", "parseExpression("), ("TC-INPUT-06", "parser", "activateDefaultTyping(")],
+)
+def test_java_evaluators_and_polymorphic_binding_are_starting_points(case_id, kind, call, tmp_path):
+    """SpEL and Jackson default typing mark a site of their own, not only through a neighbouring call."""
+    case = next(row for row in VERIFIED if row["id"] == case_id)
+    facts = _facts(case, "vulnerable", tmp_path, "java")
+    (source,) = (ROOT / case["fixtures"] / "java" / "vulnerable").glob("*.java")
+    lines = source.read_text(encoding="utf-8").splitlines()
+    expected = [source.name, next(number for number, line in enumerate(lines, 1) if call in line)]
+    assert expected in facts["sites"][kind]
 
 
 @pytest.mark.parametrize("case_id", ["TC-INPUT-01", "TC-DATA-01", "TC-AI-03"])
