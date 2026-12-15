@@ -285,6 +285,19 @@ def test_an_exited_hosts_inherited_stderr_cannot_delay_diagnostics(tmp_path):
             os.kill(int(pid_file.read_text()), signal.SIGKILL)
 
 
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # A killed orphan stays a zombie where PID 1 does not reap; it is gone for our purpose.
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return True
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
+
+
 def test_timeouts_and_cancellation_stop_the_whole_process_group(tmp_path, monkeypatch):
     monkeypatch.setattr(host, "TERMINATE_GRACE_SECONDS", 1)
     pid_file = tmp_path / "child.pid"
@@ -299,8 +312,7 @@ def test_timeouts_and_cancellation_stop_the_whole_process_group(tmp_path, monkey
     assert time.monotonic() - started < 15
     child = int(pid_file.read_text())
     time.sleep(0.2)
-    with pytest.raises(ProcessLookupError):
-        os.kill(child, 0)
+    assert not _alive(child)
     stop_at = time.monotonic() + 1
     with pytest.raises(host.HostCancelled, match="cancelled"):
         transport(tmp_path, "time.sleep(60)\n").invoke("s", "p", {}, 30, lambda: time.monotonic() > stop_at)
