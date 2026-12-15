@@ -659,7 +659,7 @@ class AssessmentJobs:
             }
 
     def exchange(self, **kwargs):
-        from runtime.assessment_diagnostics import failure_fields, safe_reason, transport_summary
+        from runtime.assessment_diagnostics import failure_fields, job_failure_summary, safe_reason
 
         trace = self.diagnostics.job(kwargs["role"], kwargs["selector"]) if self.diagnostics else None
         if trace:
@@ -683,9 +683,13 @@ class AssessmentJobs:
                     error.diagnostic_path = self.diagnostics.path
             if trace:
                 trace.emit("job_failed", **failure_fields(error))
-                if isinstance(error, (ExchangeError, TransportError, HostCancelled)):
-                    # Keep exception type, accounting and retry metadata intact.
-                    detail = transport_summary(error) if isinstance(error, TransportError) else safe_reason(str(error))
+                # A spent budget names the limit, not the job that reached it.
+                if isinstance(error, (ExchangeError, TransportError, HostCancelled)) and not isinstance(
+                    error, BudgetExhausted
+                ):
+                    # Keep exception type, accounting and retry metadata intact. The job id finds the job
+                    # in the diagnostics and the debug file.
+                    detail = job_failure_summary(error, trace.fields["selector"])
                     error.args = (
                         f"{trace.fields['job_id']} {trace.fields['role']} {trace.fields['selector']}: {detail}",
                     )

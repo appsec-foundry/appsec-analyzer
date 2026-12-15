@@ -1842,6 +1842,13 @@ requirements:
       - tests/test_multi_repo_assessment.py::test_a_refused_call_shows_the_providers_message_in_its_own_row
       - tests/test_multi_repo_assessment.py::test_a_stop_without_a_provider_message_has_no_provider_row
       - tests/test_failure_debug.py::test_a_provider_message_is_kept_in_the_debug_file_but_not_in_the_shared_feed
+      - tests/test_failure_debug.py::test_a_stopped_job_names_its_id_role_selector_and_code
+      - tests/test_multi_repo_assessment.py::test_a_stop_names_the_failures_the_run_absorbed_before_it
+      - tests/test_multi_repo_assessment.py::test_a_new_run_forgets_the_last_runs_failures
+      - tests/test_multi_repo_assessment.py::test_a_gap_message_names_the_classified_cause
+      - tests/test_assessment_diagnostics.py::test_a_transport_failure_names_analyzers_own_cause_but_never_host_text
+      - tests/test_assessment_diagnostics.py::test_a_timeout_names_its_code_once_and_the_selector_not_twice
+      - tests/test_assessment_diagnostics.py::test_an_invalid_reply_names_its_code
       - tests/test_assessment_jobs.py::test_an_outage_pauses_optional_work_and_keeps_accepted_jobs_for_retry
       - tests/test_multi_repo_assessment.py::test_closing_keeps_concrete_coverage_and_run_notes_separate
       - tests/test_multi_repo_assessment.py::test_pipeline_wraps_between_phases_and_merge_details_align_with_their_content
