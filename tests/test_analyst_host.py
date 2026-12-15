@@ -221,6 +221,35 @@ def test_claude_stderr_network_errors_keep_fixed_causes_and_unknown_text_stays_u
     assert host._stderr_failure(b"EPIPE: local host output pipe closed")[0] == "no_result"
 
 
+@pytest.mark.parametrize(
+    ("exit_code", "expected"),
+    [(-9, "SIGKILL"), (137, "SIGKILL"), (-15, "SIGTERM"), (143, "SIGTERM"), (1, None), (0, None), (None, None)],
+)
+def test_a_missing_result_names_the_signal_that_ended_the_host(exit_code, expected):
+    hint = host.no_result_hint(exit_code)
+    if expected is None:
+        assert hint == host.NO_RESULT_HINT and "no known cause" in hint
+    else:
+        assert expected in hint and "check the host installation and login" not in hint
+    assert ("--max-parallel" in hint) == (expected == "SIGKILL")
+
+
+def test_a_host_killed_without_a_result_is_reported_as_killed_not_as_a_login_problem(tmp_path):
+    t = transport(tmp_path, "sys.stderr.write('PRIVATE_DIAGNOSTIC partial')\nos.kill(os.getpid(), 9)\n")
+    with pytest.raises(host.TransportError) as caught:
+        t.invoke("s", "p", {}, 30, lambda: False)
+    assert caught.value.reason == "no_result" and caught.value.exit_code == -9
+    message = str(caught.value)
+    assert "SIGKILL" in message and "login" not in message and "PRIVATE" not in message
+
+
+def test_a_host_that_exits_without_a_result_keeps_the_unknown_cause(tmp_path):
+    t = transport(tmp_path, "sys.exit(1)\n")
+    with pytest.raises(host.TransportError) as caught:
+        t.invoke("s", "p", {}, 30, lambda: False)
+    assert caught.value.reason == "no_result" and host.NO_RESULT_HINT in str(caught.value)
+
+
 @pytest.mark.parametrize("status", [503, True, "PRIVATE_DIAGNOSTIC", {"private": "diagnostic"}, 999])
 def test_only_valid_http_status_is_exposed_in_transport_metadata(tmp_path, status):
     outcome = {"is_error": True, "api_error_status": status, "total_cost_usd": 0}
