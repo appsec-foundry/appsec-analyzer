@@ -61,8 +61,19 @@ kinds:
   matches:
   - 'const result = vm.runInContext(code, sandbox)'
   - 'exec(`convert ${file} out.png`)'
+  - 'Process p = new ProcessBuilder("sh", "-c", command).start();'
+  - 'Runtime rt = Runtime.getRuntime();'
+  - 'Expression expression = new SpelExpressionParser().parseExpression(formula);'
+  - 'Object value = Ognl.getValue(expression, context, root);'
+  - 'Object result = new GroovyShell().evaluate(script);'
+  - 'ScriptEngine engine = new ScriptEngineManager().getEngineByName("js");'
+  - 'context.buildConstraintViolationWithTemplate(value + " is not allowed").addConstraintViolation();'
+  - 'Template template = new Template("mail", new StringReader(body), configuration);'
   ignores:
   - 'const executor = new Executor()'
+  - 'int processors = Runtime.getRuntime().availableProcessors();'
+  - 'Template template = configuration.getTemplate("invoice.ftl");'
+  - 'const node = parser.parseExpression(source)'
 - kind: html_output
   description: content reaches HTML without the framework's encoding
   patterns:
@@ -90,8 +101,19 @@ kinds:
   signal: xml_or_deserialization
   matches:
   - 'const doc = libxml.parseXml(data, { noent: true })'
+  - 'Object payload = new ObjectInputStream(request.getInputStream()).readObject();'
+  - 'mapper.activateDefaultTyping(validator, ObjectMapper.DefaultTyping.NON_FINAL);'
+  - '@JsonTypeInfo(use = JsonTypeInfo.Id.CLASS)'
+  - 'Object order = new XStream().fromXML(body);'
+  - 'Object config = new Yaml().load(body);'
+  - 'Document document = new SAXReader().read(input);'
+  - 'Invoice invoice = (Invoice) context.createUnmarshaller().unmarshal(input);'
   ignores:
   - 'const data = JSON.stringify(order)'
+  - 'const data = JSON.parse(body)'
+  - 'Order order = mapper.readValue(body, Order.class);'
+  - '@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")'
+  - 'mapper.deactivateDefaultTyping();'
 - kind: file_path
   description: code reads, writes, or serves a file by path
   signal: file_access
