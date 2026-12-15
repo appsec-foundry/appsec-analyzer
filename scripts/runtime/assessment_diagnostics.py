@@ -267,7 +267,9 @@ FAILURE_HINTS = {
     "quota_exhausted": "wait for the subscription allowance to reset",
     "host_arguments": "check that the installed host CLI supports Analyzer's required options",
     "host_configuration": "check the operator-owned host configuration",
-    "no_result": "check the host installation and login; no structured result was returned",
+    "no_result": (
+        "the host ended without a structured result and named no known cause; check the host installation and login"
+    ),
     "rate_limit": "wait for provider capacity",
     "invalid_response": "the host returned an invalid structured answer; check the private diagnostic feed",
     "invalid_response_stream": "the selected CLI returned malformed structured output; check its supported version",
@@ -301,6 +303,10 @@ def transport_summary(error: TransportError) -> str:
         from runtime.analyst_host import refusal_hint
 
         return f"{reason}; {refusal_hint(fields.get('refusal_category'))}; --resume repeats the same request"
+    if reason == "no_result":
+        from runtime.analyst_host import no_result_hint
+
+        return f"{reason}; {no_result_hint(fields.get('exit_code'))}; then continue compatible work with --resume"
     issue = failure_fields(error).get("response_issue")
     detail = f"; {issue['kind']} ({issue.get('rule', 'decode')}) at {issue['path']}" if issue else ""
     return (

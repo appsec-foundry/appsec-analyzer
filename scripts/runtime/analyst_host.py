@@ -244,7 +244,29 @@ def _stderr_failure(data: bytes) -> tuple[str, str]:
         return "rate_limit", "the host reported a rate limit without a structured result"
     if reason := _connection_failure(text):
         return reason, "check the connection to the configured provider"
-    return "no_result", "check the host installation and login; no structured result was returned"
+    return "no_result", no_result_hint(None)
+
+
+NO_RESULT_HINT = (
+    "the host ended without a structured result and named no known cause; check the host installation and login"
+)
+# Exit codes of a host a signal ended: negative from the host process itself, 128 + N from a launcher shell.
+_SIGNAL_HINTS = {
+    signal.SIGKILL: (
+        "the host process was killed (SIGKILL) before it returned a result, "
+        "often because the system ran out of memory; lower --max-parallel or free memory"
+    ),
+    signal.SIGTERM: "the host process was stopped from outside (SIGTERM) before it returned a result",
+}
+
+
+def no_result_hint(exit_code: object) -> str:
+    """Fixed advice for a host call without a result: a signal that ended the host when the exit code names one."""
+    if type(exit_code) is int:
+        for number, hint in _SIGNAL_HINTS.items():
+            if exit_code in (-number, 128 + number):
+                return hint
+    return NO_RESULT_HINT
 
 
 class TransportError(Exception):
@@ -788,6 +810,8 @@ class ClaudeCliTransport:
             reason, hint = (
                 ("model_refusal", refusal_hint(refused)) if refused is not None else _stderr_failure(bytes(stderr_tail))
             )
+            if reason == "no_result":
+                hint = no_result_hint(proc.returncode)
             raise TransportError(
                 f"host call failed: {reason}" + (f"; {hint}" if hint else "") + f" (exit {proc.returncode})",
                 reason=reason,

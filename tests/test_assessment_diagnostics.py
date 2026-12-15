@@ -36,6 +36,18 @@ def test_a_host_limit_is_reported_by_its_own_name_not_as_a_transport_failure(rea
     assert message.endswith("--resume") and "PRIVATE" not in message
 
 
+@pytest.mark.parametrize(("exit_code", "named"), [(-9, "SIGKILL"), (137, "SIGKILL"), (-15, "SIGTERM"), (1, None)])
+def test_a_missing_result_summary_names_a_signal_only_when_the_exit_code_shows_one(exit_code, named):
+    error = TransportError("PRIVATE_PROVIDER_TEXT", reason="no_result", exit_code=exit_code)
+    message = diagnostics.transport_summary(error)
+    assert message.startswith("no_result; ") and message.endswith("then continue compatible work with --resume")
+    assert "PRIVATE" not in message
+    if named:
+        assert named in message and "login" not in message
+    else:
+        assert diagnostics.FAILURE_HINTS["no_result"] in message
+
+
 def test_a_failure_code_nobody_declared_is_reported_as_unclassified():
     error = TransportError("PRIVATE_PROVIDER_TEXT", reason="some_new_host_code")
     assert diagnostics.failure_fields(error) == {"reason": "unclassified"}
