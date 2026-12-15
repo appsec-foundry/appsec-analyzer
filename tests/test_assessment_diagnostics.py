@@ -69,6 +69,35 @@ def test_an_invalid_http_status_is_not_shown():
     assert diagnostics.transport_summary(error).startswith("error; ")
 
 
+@pytest.mark.parametrize(
+    ("message", "hint"),
+    [
+        ("host executable not found", "the host program was not found"),
+        ("Model call cost is unavailable; the run can continue", "no valid cost for a finished call"),
+        ("Host returned invalid cost accounting", "invalid cost accounting"),
+        ("PRIVATE host text: host executable not found", "check the selected host"),
+    ],
+)
+def test_a_transport_failure_names_analyzers_own_cause_but_never_host_text(message, hint):
+    summary = diagnostics.transport_summary(TransportError(message))
+    assert summary.startswith("transport; ") and hint in summary and "PRIVATE" not in summary
+
+
+def test_a_timeout_names_its_code_once_and_the_selector_not_twice():
+    from runtime.analyst_host import HostTimeout
+
+    error = HostTimeout("stride:component-a: host call exceeded its time limit")
+    summary = diagnostics.job_failure_summary(error, "stride:component-a")
+    assert summary == "timeout; host call exceeded its time limit; then continue compatible work with --resume"
+
+
+def test_an_invalid_reply_names_its_code():
+    from runtime.assessment_host import InvalidHostReply
+
+    summary = diagnostics.job_failure_summary(InvalidHostReply("host reply is not one JSON object"), "s")
+    assert summary == "invalid_response; host reply is not one JSON object"
+
+
 def test_a_failure_code_nobody_declared_is_reported_as_unclassified():
     error = TransportError("PRIVATE_PROVIDER_TEXT", reason="some_new_host_code")
     assert diagnostics.failure_fields(error) == {"reason": "unclassified"}

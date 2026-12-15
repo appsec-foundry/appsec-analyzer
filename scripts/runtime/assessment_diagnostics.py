@@ -306,6 +306,35 @@ def status_suffix(fields: dict) -> str:
     return f" ({', '.join(parts)})" if parts else ""
 
 
+# Analyzer's own fixed messages for a host failure without a code; host or provider text never matches.
+TRANSPORT_DETAILS = {
+    "host executable not found": "the host program was not found; check its installation and PATH",
+    "host could not be started": "the host program could not be started; check its installation",
+    "explore copy is missing": "the private source copy for exploring calls is missing; run again without --resume",
+    "Model call cost is unavailable": "the host reported no valid cost for a finished call; check the host version",
+    "Host returned invalid cost accounting": "the host reported invalid cost accounting; check the host version",
+    "Subscription host returned unexpected monetary accounting": (
+        "a subscription host reported a monetary cost; check the selected profile"
+    ),
+}
+
+
+def job_failure_summary(error: BaseException, selector: str = "") -> str:
+    """The console's reason for a failed job: a fixed code with recovery advice, never host or provider text."""
+    from runtime.assessment_host import InvalidHostReply
+
+    if isinstance(error, TransportError):
+        return transport_summary(error)
+    text = str(error)
+    if selector and text.startswith(f"{selector}: "):
+        text = text[len(selector) + 2 :]
+    if isinstance(error, HostTimeout):
+        return f"timeout; {safe_reason(text)}; then continue compatible work with --resume"
+    if isinstance(error, InvalidHostReply):
+        return f"invalid_response; {safe_reason(text)}"
+    return safe_reason(text)
+
+
 def transport_summary(error: TransportError) -> str:
     """Operator recovery advice from fixed codes, never from provider prose."""
     fields = failure_fields(error)
@@ -323,13 +352,11 @@ def transport_summary(error: TransportError) -> str:
         return f"{label}; {no_result_hint(fields.get('exit_code'))}; then continue compatible work with --resume"
     issue = fields.get("response_issue")
     detail = f"; {issue['kind']} ({issue.get('rule', 'decode')}) at {issue['path']}" if issue else ""
-    return (
-        label
-        + "; "
-        + FAILURE_HINTS.get(reason, "check the selected host")
-        + detail
-        + "; then continue compatible work with --resume"
-    )
+    hint = FAILURE_HINTS.get(reason, "check the selected host")
+    if reason == "transport":
+        message = str(error)
+        hint = next((text for key, text in TRANSPORT_DETAILS.items() if message.startswith(key)), hint)
+    return label + "; " + hint + detail + "; then continue compatible work with --resume"
 
 
 class DiagnosticLog:

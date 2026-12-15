@@ -1106,6 +1106,7 @@ def _assessment_session(
         )
 
         _RunDebug.path = None
+        _RunDebug.jobs, _RunDebug.budget = jobs, budget
 
         def name_debug_file() -> None:
             # Every stop message names the debug file once a job has failed (REQ-050).
@@ -6831,10 +6832,26 @@ class _RunDebug:
     """
 
     path: str | None = None
+    # The running assessment's jobs and budget, so a stop can name what the run absorbed before it.
+    jobs = None
+    budget = None
+
+
+def _earlier_rows() -> list[tuple[str, str]]:
+    """Replaced optional jobs, repeated calls and fallback answers of a run that stopped before its closing summary."""
+    lines: list[str] = []
+    if (jobs := _RunDebug.jobs) is not None:
+        lines += _assessment_gap_warnings(list(getattr(jobs, "gaps", [])), [], verbose=False)
+    if (budget := _RunDebug.budget) is not None:
+        if retried := _assessment_retry_warning(list(getattr(budget, "retries", [])), show_costs=False):
+            lines.append(retried)
+        lines += _refusal_fallback_warnings(list(getattr(budget, "refusal_fallbacks", [])))
+    return [("Earlier", line) for line in lines]
 
 
 def _stop(headline: str, *rows: tuple[str, str], stream=None) -> None:
-    """Print how a run stopped in the shared stop format; it names the debug file once a job failed."""
+    """Print how a run stopped in the shared stop format; it names what the run absorbed and the debug file."""
+    rows = (*rows, *_earlier_rows())
     if _RunDebug.path:
         rows = (*rows, ("Debug file", f"{_RunDebug.path} (failed analysis jobs; private)"))
     print(stop_message(headline, *rows), file=stream or sys.stderr, flush=True)
@@ -6860,6 +6877,7 @@ def assess_main(argv: list[str], *, api_profile=None, run_profile=None) -> int:
     _AssessmentProgress.max_parallel = None
     _AssessmentProgress.budget = None
     _RunDebug.path = None
+    _RunDebug.jobs = _RunDebug.budget = None
     # REQ-035: every file the run creates is readable by the current user only.
     umask = os.umask(0o077)
     try:

@@ -2141,6 +2141,48 @@ def test_a_stop_without_a_provider_message_has_no_provider_row(monkeypatch, caps
     assert "provider text" not in capsys.readouterr().err
 
 
+def test_a_stop_names_the_failures_the_run_absorbed_before_it(monkeypatch, capsys):
+    from runtime.analyst_host import TransportError
+
+    class Jobs:
+        gaps = [
+            {"role": "stride_analyzer", "selector": "stride:c1", "failure_code": "timeout"},
+            {"role": "stride_analyzer", "selector": "stride:c2", "failure_code": "timeout"},
+            {"role": "stride_analyzer", "selector": "stride:c3", "budget": True},
+        ]
+
+    class Budget:
+        retries = [{"reason": "server_error", "usd": 0.0, "paid": False}]
+        refusal_fallbacks = []
+
+    def fail(*args, **kwargs):
+        controller._RunDebug.jobs, controller._RunDebug.budget = Jobs(), Budget()
+        raise TransportError("host call failed", reason="billing_error", http_status=422)
+
+    monkeypatch.setattr(controller, "assess_repositories", fail)
+    assert controller.assess_main(["--repo", "a", "--repo", "b"]) == 1
+    earlier = [" ".join(line.split()) for line in capsys.readouterr().err.splitlines() if "Earlier" in line]
+    assert len(earlier) == 2
+    assert "2 jobs without an accepted result (timeout)" in earlier[0]
+    assert "1 model call repeated (server_error ×1)" in earlier[1]
+
+
+def test_a_new_run_forgets_the_last_runs_failures(monkeypatch, capsys):
+    from runtime.analyst_host import TransportError
+
+    class Jobs:
+        gaps = [{"role": "stride_analyzer", "selector": "stride:c1", "failure_code": "timeout"}]
+
+    controller._RunDebug.jobs = Jobs()
+
+    def fail(*args, **kwargs):
+        raise TransportError("host call failed", reason="error")
+
+    monkeypatch.setattr(controller, "assess_repositories", fail)
+    controller.assess_main(["--repo", "a", "--repo", "b"])
+    assert "Earlier" not in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("dependency", ["jsonschema", "yaml"])
 @pytest.mark.parametrize("failure", ["interrupt", "error"])
 def test_controller_startup_interrupt_is_quiet_without_hiding_import_failures(tmp_path, dependency, failure):

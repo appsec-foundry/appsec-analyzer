@@ -122,6 +122,21 @@ def test_a_provider_message_is_kept_in_the_debug_file_but_not_in_the_shared_feed
     assert "Budget has been exceeded" not in log.path.read_text()
 
 
+def test_a_stopped_job_names_its_id_role_selector_and_code(tmp_path):
+    jobs, host, kwargs, log = debugged(tmp_path)
+
+    def fail(*args):
+        raise TransportError("host call failed: billing_error", reason="billing_error", usd=0, http_status=422)
+
+    host.invoke = fail
+    with pytest.raises(TransportError) as caught:
+        jobs.execute(**kwargs)
+    message = str(caught.value)
+    job_id = document(log)["jobs"][0]["job_id"]
+    assert job_id.startswith("job-") and job_id in log.path.read_text()
+    assert message.startswith(f"{job_id} {kwargs['role']} {kwargs['selector']}: billing_error (HTTP 422); ")
+
+
 def test_masked_answers_keep_their_shape(tmp_path):
     answer = {"action": "complete", "reads": [], "artifact": {"result": f"key {TOKEN}"}}
 
