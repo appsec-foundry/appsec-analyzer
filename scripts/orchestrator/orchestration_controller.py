@@ -3723,7 +3723,10 @@ def _assessment_gap_message(gap: dict) -> str:
             f"Coverage gap: {role}{subject} job incomplete: the model declined the request under its usage policy"
             f"{named}; deterministic replacement used"
         )
-    return f"Coverage gap: {role}{subject} job incomplete: no accepted model result; deterministic replacement used"
+    return (
+        f"Coverage gap: {role}{subject} job incomplete: no accepted model result ({_assessment_gap_code(gap)}); "
+        "deterministic replacement used"
+    )
 
 
 def _assessment_gap_code(gap: dict) -> str:

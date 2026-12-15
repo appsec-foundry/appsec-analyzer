@@ -392,9 +392,37 @@ _FAILURE_HINTS = {
         "the API rejected the credential (HTTP 401 or 403); renew the gateway token in ANTHROPIC_AUTH_TOKEN "
         "or sign in again with /login"
     ),
-    "billing_error": "the Claude account has no usage left",
+    "billing_error": (
+        "the account or its gateway budget has no usage left; check provider billing "
+        "or ask the gateway administrator to raise or reset the budget"
+    ),
     "invalid_request": "the API rejected the request",
 }
+
+
+# How a LiteLLM gateway words a spent key, user, team or team-member budget. Claude CLI names this
+# API error `unknown`, and the gateway may answer with HTTP 400, 422 or 429.
+_GATEWAY_BUDGET_MARKERS = ("budget has been exceeded", "exceededbudget", "budget_exceeded")
+
+
+def _gateway_budget_exceeded(outcome: object) -> bool:
+    """Whether a failed API call's result envelope says a gateway budget is spent.
+
+    Only the envelope of a call the API refused counts, never a model answer or a host limit such as
+    `error_max_budget_usd`, and never a rejected credential.
+    """
+    if not isinstance(outcome, dict) or not outcome.get("is_error"):
+        return False
+    status = outcome.get("api_error_status")
+    if not (outcome.get("terminal_reason") == "api_error" or type(status) is int) or status in _AUTH_STATUSES:
+        return False
+    if outcome.get("subtype") in HOST_RESULT_ERRORS:
+        return False
+    diagnostic = outcome.get("result")
+    if not isinstance(diagnostic, str):
+        return False
+    text = diagnostic[-16384:].lower()
+    return any(marker in text for marker in _GATEWAY_BUDGET_MARKERS)
 
 
 def _failure_reason(outcome: object, api_error: str | None) -> str:
@@ -403,6 +431,8 @@ def _failure_reason(outcome: object, api_error: str | None) -> str:
         reported = outcome.get("api_error")
         if isinstance(reported, str) and reported in API_ERROR_CODES:
             api_error = reported
+    if api_error in (None, "unknown") and _gateway_budget_exceeded(outcome):
+        return "billing_error"
     if api_error in API_ERROR_CODES and api_error != "server_error":
         return _API_ERROR_ALIASES.get(api_error, api_error)
     if not isinstance(outcome, dict):

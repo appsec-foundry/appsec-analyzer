@@ -555,6 +555,70 @@ def test_a_refused_call_names_the_api_error_not_the_success_subtype(tmp_path, er
     assert (hint in message) if hint else "(" not in message
 
 
+GATEWAY_BUDGET = "API Error: 422 Budget has been exceeded! TeamMember=PRIVATE-ID Current cost: 150.0, Max budget: 150.0"
+
+
+def _gateway_envelope(**changes) -> dict:
+    """The result envelope Claude CLI writes when a LiteLLM gateway refuses a call for a spent budget."""
+    return {
+        "type": "result",
+        "subtype": "success",
+        "is_error": True,
+        "terminal_reason": "api_error",
+        "api_error_status": 422,
+        "result": GATEWAY_BUDGET,
+        **changes,
+    }
+
+
+@pytest.mark.parametrize("status", [422, 400, 429, None])
+def test_a_spent_gateway_budget_is_a_billing_error_not_an_unnamed_error(status):
+    assert host._failure_reason(_gateway_envelope(api_error_status=status), "unknown") == "billing_error"
+    assert host._failure_reason(_gateway_envelope(api_error_status=status), None) == "billing_error"
+
+
+@pytest.mark.parametrize("text", ["litellm.BudgetExceededError: ExceededBudget: over budget", "budget_exceeded"])
+def test_other_litellm_budget_wordings_are_recognized(text):
+    assert host._failure_reason(_gateway_envelope(result=text), "unknown") == "billing_error"
+
+
+@pytest.mark.parametrize(
+    ("envelope", "api_error", "expected"),
+    [
+        # A model answer that mentions a budget is never a diagnostic.
+        ({"is_error": False, "terminal_reason": None, "api_error_status": None}, None, "no_structured_output"),
+        # Analyzer's own per-call limit keeps its name.
+        (
+            {"subtype": "error_max_budget_usd", "terminal_reason": None, "api_error_status": None},
+            None,
+            "error_max_budget_usd",
+        ),
+        # A rejected credential is never reported as a spent budget.
+        ({"api_error_status": 401}, "unknown", "error"),
+        ({"api_error_status": 403}, None, "authentication_failed"),
+        # An explicit provider code is not overridden by gateway text.
+        ({}, "rate_limit", "rate_limit"),
+        # Without the gateway's wording the cause stays unnamed.
+        ({"result": "API Error: 422 something else"}, "unknown", "error"),
+    ],
+)
+def test_budget_wording_names_only_a_refused_api_call(envelope, api_error, expected):
+    assert host._failure_reason(_gateway_envelope(**envelope), api_error) == expected
+
+
+def test_a_gateway_budget_refusal_is_reported_without_the_gateway_text(tmp_path):
+    assistant = {"type": "assistant", "error": "unknown", "is_api_error_message": True, "message": {"content": []}}
+    body = (
+        f"print(json.dumps({assistant!r}), flush=True)\n"
+        f"print(json.dumps({{**{_gateway_envelope()!r}, 'total_cost_usd': 0}}), flush=True)\n"
+    )
+    with pytest.raises(host.TransportError) as caught:
+        _streaming(tmp_path, body, tmp_path / "events.jsonl").invoke("s", "p", {}, 30, lambda: False)
+    message = str(caught.value)
+    assert caught.value.reason == "billing_error" and caught.value.http_status == 422
+    assert "gateway" in message and "PRIVATE" not in message and "150.0" not in message
+
+
 def _declined(category: object, *, notice: bool = True) -> str:
     """The stream the host emits when the model declines a turn and no fallback runs."""
     events = []

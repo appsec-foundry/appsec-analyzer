@@ -4492,6 +4492,23 @@ def test_gap_messages_never_echo_host_errors_or_untrusted_selectors():
     assert "secret-host-error" not in message and "FAKE" not in message and "\x1b" not in message
 
 
+@pytest.mark.parametrize(
+    ("code", "shown"),
+    [
+        ("billing_error", "(billing_error)"),
+        ("timeout", "(timeout)"),
+        ("PRIVATE host text", "(unclassified)"),
+        (None, "(unclassified)"),
+    ],
+)
+def test_a_gap_message_names_the_classified_cause(code, shown):
+    message = controller._assessment_gap_message(
+        {"role": "stride_analyzer", "selector": "stride:c", "reason": "secret-host-error", "failure_code": code}
+    )
+    assert f"job incomplete: no accepted model result {shown}; deterministic replacement used" in message
+    assert "PRIVATE" not in message and "secret-host-error" not in message
+
+
 def test_review_gaps_and_counts_are_written_to_the_progress_feed(tmp_path):
     path = tmp_path / "progress.jsonl"
     controller._AssessmentProgress.open(str(path))
