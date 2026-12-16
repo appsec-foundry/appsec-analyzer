@@ -147,6 +147,31 @@ def test_mobile_sql_is_a_practice(tmp_path, ext, rule):
     Draft202012Validator(schema).validate(sidecar)
 
 
+_CITED = {"file": "a.py", "line": 3, "repository_id": "repo-" + "0" * 16, "sha256": "0" * 64}
+
+
+@pytest.mark.parametrize(
+    "source,valid",
+    [
+        ({"kind": "outside", "reason": "Request body.", "basis": "review", "evidence": [_CITED]}, True),
+        ({"kind": "constant", "reason": "Literal.", "evidence": [{"file": "a.py", "line": 3}]}, True),
+        ({"kind": "unknown", "reason": "Not established."}, True),
+        ({"kind": "untrusted", "reason": "Typo."}, False),
+        ({"knd": "unknown", "kind": "unknown", "reason": "Typo."}, False),
+        ({"kind": "outside", "reason": "x", "basis": "review", "evidence": [{"file": "a.py", "line": 3}]}, False),
+    ],
+)
+def test_final_yaml_types_the_input_source_of_findings(source, valid):
+    from jsonschema import Draft202012Validator
+
+    for name in ("threat-model.output.schema.yaml", "threat-model.output-v2.schema.yaml"):
+        schema = yaml.safe_load((ROOT / "schemas" / name).read_text())["properties"]["threats"]["items"]
+        errors = list(Draft202012Validator(schema["properties"]["input_source"]).iter_errors(source))
+        # v1 keeps older, unqualified citations readable.
+        expected = valid or (name.startswith("threat-model.output.") and source.get("basis") == "review")
+        assert (not errors) == expected, (name, errors)
+
+
 @pytest.mark.parametrize("kind", ["unknown", "outside", "constant", "refuted"])
 def test_new_abuse_injection_review_before_binding(tmp_path, kind):
     _sidecars(tmp_path)
