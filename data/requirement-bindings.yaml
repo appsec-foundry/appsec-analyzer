@@ -1046,6 +1046,7 @@ requirements:
       - scripts/model/build_posture_verdict.py
       - scripts/renderers/compose_threat_model.py
       - scripts/renderers/render_completion_summary.py
+      - scripts/exporters/export_sarif.py
       - schemas/stride.schema.yaml
       - schemas/threats-merged.schema.yaml
       - schemas/known-threats.schema.yaml
@@ -3231,6 +3232,8 @@ requirements:
       - schemas/threats-merged-v2.schema.json
       - schemas/threat-model.output-v2.schema.yaml
       - scripts/renderers/compose_threat_model.py
+      - scripts/exporters/export_html.py
+      - scripts/exporters/export_pdf.py
     decisions: []
     documents:
       - docs/security-assessment.md
