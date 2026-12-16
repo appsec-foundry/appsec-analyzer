@@ -1118,6 +1118,14 @@ requirements:
 
   REQ-009:
     applies_to:
+      - scripts/orchestrator/assessment_test_cases.py
+      - scripts/runtime/assessment_host.py
+      - scripts/runtime/assessment_jobs.py
+      - schemas/assessment-job-receipt.schema.json
+      - scripts/orchestrator/assessment_review.py
+      - scripts/model/case_outcomes.py
+      - scripts/exporters/export_sarif.py
+      - schemas/source-auth-findings.schema.yaml
       - data/code-sites.yaml
       - scripts/contexts/multi_repo_analysis.py
       - schemas/threats-merged-v2.schema.json
@@ -1171,6 +1179,13 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_injection_depth.py::test_postchecked_duplicates_exclude_every_verification_id
+      - tests/test_injection_depth.py::test_two_callers_preserve_access_and_separate_protection
+      - tests/test_injection_depth.py::test_excluded_verification_locations_leave_the_appendix_counts
+      - tests/test_injection_depth.py::test_excluded_sites_reach_cli_yaml
+      - tests/test_injection_depth.py::test_low_unknown_and_contradiction_stay_visible
+      - tests/test_injection_depth.py::test_new_abuse_injection_review_before_binding
+      - tests/test_injection_depth.py::test_mobile_sql_is_a_practice
       - tests/test_multi_repo_analysis.py::test_reviewed_value_paths
       - tests/test_multi_repo_analysis.py::test_external_input_paths_across_injection_families
       - tests/test_source_auth_scanner.py::test_sql_review_coverage
@@ -2091,6 +2106,11 @@ requirements:
 
   REQ-018:
     applies_to:
+      - scripts/runtime/assessment_host.py
+      - scripts/runtime/assessment_jobs.py
+      - schemas/assessment-job-receipt.schema.json
+      - scripts/contexts/multi_repo_analysis.py
+      - scripts/orchestrator/orchestration_controller.py
       - appsec_analyzer/providers.py
       - schemas/provider-connections.schema.yaml
       - appsec_analyzer/organization.py
@@ -2156,6 +2176,13 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_injection_depth.py::test_job_depth_and_receipt
+      - tests/test_injection_depth.py::test_read_requests_cannot_extend_the_last_round
+      - tests/test_injection_depth.py::test_resume_cannot_use_another_depths_allowance
+      - tests/test_injection_depth.py::test_preload_includes_caller_and_only_deeper_write_hints
+      - tests/test_injection_depth.py::test_completed_job_never_spends_another_call
+      - tests/test_injection_depth.py::test_bad_depth_and_cross_repo_reads_have_no_authority
+      - tests/test_injection_depth.py::test_caller_hints_respect_depth_and_authority
       - tests/test_profiles.py::test_codex_cli_standard_reasoning_overrides
       - tests/test_resolve_config.py::test_recon_defaults_to_sonnet_at_every_depth_and_reasoning_tier
       - tests/test_resolve_config.py::test_an_explicit_recon_environment_model_overrides_sonnet

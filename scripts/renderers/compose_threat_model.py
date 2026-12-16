@@ -16824,6 +16824,8 @@ def _reliability_card(t: dict) -> str:
 
 def _exploitation_card(t: dict) -> str:
     """REQ-008: whether the finding's exploitation is confirmed or only the insecure practice is shown."""
+    if _finding_state.is_review_contradicted(t):
+        return "**Exploitation:** not confirmed · the evidence review contradicts this finding"
     if _finding_state.is_confirmed(t):
         return "**Exploitation:** confirmed by the evidence"
     return "**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited"
@@ -16832,6 +16834,8 @@ def _exploitation_card(t: dict) -> str:
 def _injection_card(t: dict) -> str:
     """Keep control effectiveness local to each value and caller, including grouped findings."""
     source = t.get("input_source") or {}
+    if not source and _finding_state.is_review_contradicted(t):
+        return ""
     if not isinstance(source, dict) or not (source or is_injection(t)):
         return ""
     labels = {"outside": "externally influenced", "constant": "constant", "configuration": "fixed configuration"}

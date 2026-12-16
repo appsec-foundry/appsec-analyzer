@@ -489,6 +489,7 @@ def run_abuse_cases(
     progress,
     concurrently,
     merge_review=None,
+    review_injection=None,
 ) -> list[str]:
     """Stage 1d on the workspace: match, verify per candidate, finalize, render and gate.
 
@@ -575,7 +576,12 @@ def run_abuse_cases(
     run_script("validators/verify_abuse_cases.py", ["merge", "--output-dir", str(workspace)])
     run_script("model/match_abuse_cases.py", ["finalize", "--output-dir", str(workspace)])
     before = _threat_ids(workspace)
-    run_script("model/promote_verified_abuse_cases.py", ["--output-dir", str(workspace)])
+    if review_injection is None:
+        run_script("model/promote_verified_abuse_cases.py", ["--output-dir", str(workspace)])
+    else:
+        from model.promote_verified_abuse_cases import promote
+
+        promote(workspace, review_injection=review_injection)
     merging = _merge_promoted(workspace, before, merge_review)
     receipts += run_architect_review(
         scope,

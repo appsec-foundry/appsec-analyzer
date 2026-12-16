@@ -3713,7 +3713,7 @@ def _unique_verification(findings: list[dict]) -> list[dict]:
 
 
 def _join_verification(
-    threats: list[dict], verification: list[dict], review=None, *, cite=dict, untainted=None
+    threats: list[dict], verification: list[dict], review=None, *, cite=dict, untainted=None, excluded_verification=None
 ) -> list[dict]:
     """Make each verification finding part of the survey or scanner finding it repeats (REQ-040).
 
@@ -3804,6 +3804,8 @@ def _join_verification(
             _settle_input_source(partner, {}, cite)
         if partner.get("input_source"):
             finding["input_source"] = deepcopy(partner["input_source"])
+            if partner.get("exploit_path"):
+                finding["exploit_path"] = deepcopy(partner["exploit_path"])
             if partner.get("evidence_tier") == "insecure-practice":
                 _unscored(finding)
         if finding["evidence_check"] == "ambiguous":
@@ -3833,6 +3835,8 @@ def _join_verification(
             if untainted is None:
                 raise ValueError("An excluded verification site requires an assessment register")
             untainted.append({**site, "component_id": finding["component_id"]})
+            if excluded_verification is not None:
+                excluded_verification.update(finding["verification"]["finding_ids"])
             excluded.add(_verification_id(finding))
             continue
         if exploit_path := _exploit_path(decision, cite):
@@ -4001,6 +4005,7 @@ def merge_assessment(
     review_groups=None,
     combine_texts=None,
     review_verification=None,
+    excluded_verification=None,
 ) -> dict:
     """Validate v2 sources, then run the legacy merge chain on them.
 
@@ -4021,7 +4026,8 @@ def merge_assessment(
     names the methods that found it in ``found_by``.
     ``review_verification`` receives the TCF- IDs of the findings of their own
     that require review (including injections after post-checks) and returns the decision
-    per ID; without it they stay ambiguous.
+    per ID; without it they stay ambiguous. The optional set of excluded
+    verification IDs receives every link of each excluded site, including duplicates.
     ``review_groups`` receives the candidate groups no deterministic rule
     decides and returns merger decisions; without it those groups stay unmerged.
     ``combine_texts`` receives the parts of every finding that several methods
@@ -4185,7 +4191,14 @@ def merge_assessment(
                 decisions += review_groups(verdict, pending)
             normalize_risks(rows)
             threats += _apply_decisions(rows, decisions)
-        threats = _join_verification(threats, verified, review_verification, cite=cite, untainted=untainted)
+        threats = _join_verification(
+            threats,
+            verified,
+            review_verification,
+            cite=cite,
+            untainted=untainted,
+            excluded_verification=excluded_verification,
+        )
     finally:
         _COMBINING.reset(combining)
     _combine_texts(threats, combine_texts)

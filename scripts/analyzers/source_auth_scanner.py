@@ -1948,7 +1948,7 @@ def scan_file(
             if not _required_context_matches(lines, line_idx, check):
                 continue
             finding = _catalog_finding(check, file_rel, evidence_lines, line_idx)
-            if check.id.startswith("INJ-") and check.cwe in INJECTION_CWES:
+            if check.cwe in INJECTION_CWES:
                 finding.input_source = injection_source.classify(text, m.start(), m.end(), file_rel, line_idx + 1)
             if check.id in _OBJECT_LOOKUP_CHECKS:
                 # The hit itself may name the query call (AUTHZ-002), so the look-back ends at the
@@ -2019,7 +2019,7 @@ def _catalog_finding(check: Check, file_rel: str, evidence_lines: list[str], lin
         title=_title_with_location(check, file_rel, line_idx + 1),
         scenario=check.rationale,  # an attack scenario; requirements belong in remediation
         # REQ-009 applies equally to catalog patterns, local assignments and PHP flows.
-        evidence_tier="insecure-practice" if check.id.startswith("INJ-") and check.cwe in INJECTION_CWES else None,
+        evidence_tier="insecure-practice" if check.cwe in INJECTION_CWES else None,
         severity=check.severity_if_violated,
         cwe=[check.cwe] if check.cwe else [],
         recommended_mitigation_title=check.remediation,

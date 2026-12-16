@@ -48,6 +48,7 @@ if not __package__:
 
 
 import argparse
+import copy
 import datetime as _dt
 import hashlib
 import json
@@ -1480,8 +1481,16 @@ _SEVERITY_FLOOR_RANK = {
 }
 
 
+def _include_excluded_sites(doc: dict, merged: dict) -> None:
+    if merged.get("untainted_injection_sites"):
+        doc["untainted_injection_sites"] = copy.deepcopy(merged["untainted_injection_sites"])
+
+
 def below_register_floor(threat: dict, register_floor: str | None) -> bool:
     """The finding ranks below ``register_severity_floor`` and leaves the register."""
+    # Manual checks and contradictory review evidence must stay visible (REQ-009/040).
+    if (threat.get("input_source") or {}).get("kind") == "unknown" or threat.get("evidence_review_contradicted"):
+        return False
     floor_rank = _SEVERITY_FLOOR_RANK.get((register_floor or "medium").strip().lower(), 2)
     severity = threat.get("effective_severity") or threat.get("risk") or threat.get("severity") or "medium"
     return _SEVERITY_FLOOR_RANK.get(str(severity).strip().lower(), 2) < floor_rank
@@ -2999,7 +3008,6 @@ def build_assessment_model(
     access from serialized inventory. The normal enrichment and delivery gates
     still follow this step.
     """
-    import copy
 
     from contexts.multi_repo_analysis import contract, source_selection
     from jsonschema import Draft202012Validator
@@ -3142,9 +3150,7 @@ def build_assessment_model(
             threats, copy.deepcopy(merged["weaknesses"]), refuted_ids=refuted_threat_ids(merged)
         )
         warnings.extend(pruning_warnings)
-    if merged.get("untainted_injection_sites"):
-        # REQ-009: injection patterns whose values are all constants or configuration; no finding.
-        doc["untainted_injection_sites"] = copy.deepcopy(merged["untainted_injection_sites"])
+    _include_excluded_sites(doc, merged)
     doc, _ = renumber_trust_boundaries(doc)
     doc, masked_patterns = secret_scan.mask_structure(doc)
     if masked_patterns:
@@ -3506,6 +3512,7 @@ def main() -> int:
     # by merge_threats.build_weakness_register straight through to the export.
     # Instances reference the same T-NNN ids as threats[]. Absent on legacy/first
     # runs → key omitted.
+    _include_excluded_sites(doc, merged)
     weaknesses = merged.get("weaknesses") or []
     if weaknesses:
         # Re-apply build_threats' exclusions to the register. It is built from the

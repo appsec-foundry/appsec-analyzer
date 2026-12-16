@@ -41,7 +41,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from model.case_outcomes import load_catalog  # noqa: E402
 from shared._boundary_criticality import facts_of as _boundary_facts  # noqa: E402
-from shared._finding_state import is_confirmed  # noqa: E402
+from shared._finding_state import is_confirmed, is_review_contradicted  # noqa: E402
 from shared._shared_sources import ARCH_COVERAGE_SOURCES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -156,7 +156,12 @@ def _build_rule(threat: dict, mitigations_by_id: dict[str, dict]) -> dict:
         },
     }
 
-    help_uri = _help_uri(threat, mitigations_by_id)
+    contradicted = is_review_contradicted(threat)
+    if contradicted:
+        rule["defaultConfiguration"]["level"] = "none"
+        for key in ("risk", "likelihood", "impact"):
+            rule["properties"].pop(key)
+    help_uri = None if contradicted else _help_uri(threat, mitigations_by_id)
     if help_uri:
         rule["helpUri"] = help_uri
 
@@ -189,7 +194,7 @@ def _build_rule(threat: dict, mitigations_by_id: dict[str, dict]) -> dict:
         rule["properties"]["threatHypothesisId"] = hyp_id.strip()
 
     cvss = threat.get("cvss_v4")
-    if isinstance(cvss, dict):
+    if isinstance(cvss, dict) and not contradicted:
         score = cvss.get("base_score")
         vector = cvss.get("vector")
         version = "4.0" if (isinstance(vector, str) and vector.startswith("CVSS:4")) else cvss.get("version_fallback")
@@ -318,7 +323,8 @@ def _build_result(
     if locations:
         result["locations"] = locations
 
-    mids = _mitigation_ids(threat)
+    contradicted = is_review_contradicted(threat)
+    mids = [] if contradicted else _mitigation_ids(threat)
     properties: dict[str, Any] = {}
     if mids:
         fixes: list[dict] = []
@@ -336,7 +342,14 @@ def _build_result(
     if boundaries:
         properties["trustBoundaries"] = boundaries
     # REQ-008: whether exploitation is confirmed or only the insecure practice is shown.
-    properties["evidenceTier"] = "confirmed-exploitable" if is_confirmed(threat) else "insecure-practice"
+    if contradicted:
+        reason = threat["evidence_review_contradicted"]["reason"]
+        result.update(
+            level="none", kind="informational", message={"text": f"Evidence review contradicts this finding. {reason}"}
+        )
+        properties["evidenceReviewContradicted"] = True
+    else:
+        properties["evidenceTier"] = "confirmed-exploitable" if is_confirmed(threat) else "insecure-practice"
     source = threat.get("input_source")
     if isinstance(source, dict) and source.get("kind"):
         properties["inputSource"] = source["kind"]

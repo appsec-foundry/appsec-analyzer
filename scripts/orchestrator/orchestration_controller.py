@@ -2851,6 +2851,7 @@ def _assessment_stride(
         )
         return decisions
 
+    excluded_verification = set()
     merged = merge_assessment(
         scope,
         components,
@@ -2859,6 +2860,7 @@ def _assessment_stride(
         boundaries=boundaries,
         scanner_threats=scanned,
         verification_threats=verified,
+        excluded_verification=excluded_verification,
         started_at=started_at,
         review_groups=review_groups,
         combine_texts=lambda requests: _assessment_finding_combination(jobs, requests, progress=progress),
@@ -2866,6 +2868,10 @@ def _assessment_stride(
             jobs, analysis, scope, components, envelopes, verified, ids, label=label, progress=progress, depth=depth
         ),
     )
+    if pilot:
+        from model.case_outcomes import exclude_fixed_inputs
+
+        exclude_fixed_inputs(pilot, excluded_verification)
     findings = sum(len(rows) for rows in verified.values())
     sources = [_count_noun(surveyed, "survey finding"), _count_noun(hits, "scanner hit")]
     if verified:
@@ -3266,7 +3272,9 @@ def _assessment_evidence_review(
 ):
     """Run one independent evidence review over a batch of one component's findings."""
     from runtime.assessment_host import MAX_PRELOAD_WINDOWS, preload_room
+    from shared._injection import is_injection
 
+    injection = any(is_injection(finding) for finding in findings)
     schema = analysis.evidence_review_contract(depth)
     extended_instructions = (
         (
@@ -3324,15 +3332,23 @@ def _assessment_evidence_review(
         "cannot change source authority, architecture, finding identity, ratings or remediation. "
         "The controller supplies source around the anchors and bounded supporting guards, inputs and "
         "helpers in source_slices. A supplied slice proves only what its code shows; check the complete "
-        "mechanism and request any missing enforcement or caller source in one read action before "
-        "deciding that the evidence is ambiguous. A component too large to list in full names its remaining "
+        "mechanism before deciding that the evidence is ambiguous. "
+        + (
+            "Batch missing sources in each read. Follow up only on unresolved injection paths while "
+            "source_read_rounds_remaining and source_reads_remaining permit it. Complete as soon as the "
+            "evidence settles the questions. Matching caller and field names are leads only. "
+            if injection
+            else "Request missing enforcement or caller source in one read action. "
+        )
+        + "A component too large to list in full names its remaining "
         "files only as counts per repository and folder in folded_paths; each of them can still be read by "
         "its exact path. "
         + _INPUT_SOURCE_INSTRUCTIONS
         + {
-            "quick": "Start with evidence near the use and report unresolved paths. ",
-            "standard": "Follow callers across files within the read budget. ",
-            "thorough": "Also check alternative callers, transformations and safeguards on each path. ",
+            "quick": "Check nearby evidence and direct callers. Report unresolved paths. ",
+            "standard": "Follow callers across files and multiple calls. Trace stored values back to writes. ",
+            "thorough": "Follow calls across files, including alternative callers, transformations, stored "
+            "values and alternative write paths. Recheck safeguards on each path. ",
         }[depth]
         + path_instructions,
     )
@@ -3397,6 +3413,48 @@ def _assessment_evidence_review(
             ),
             on_failure=lambda reason: _unreviewed_evidence(identity, findings),
         )
+
+
+def _review_abuse_injection(scope, jobs, names, architecture, threat, depth, progress):
+    """New case findings need the same independent review and component scope as survey findings."""
+    from contexts import multi_repo_analysis as analysis
+
+    from orchestrator.assessment_workspace import _qualify, project_document
+
+    components = architecture["components"]
+    component = next((c for c in components["components"] if c["id"] == threat["component_id"]), None)
+    if not component:
+        return {"verdict": "ambiguous", "reason": "The input has no component to review."}
+    flows = architecture["data_flows"]
+    allowed = analysis.source_selection(analysis.component_neighborhood(components, flows, component["id"]))
+    evidence = _qualify(threat["evidence"], names)
+    if (evidence["repository_id"], evidence["file"]) not in allowed or not evidence.get("line"):
+        return {"verdict": "ambiguous", "reason": "The input location is outside the component review scope."}
+    finding = {k: threat[k] for k in ("title", "scenario", "cwe", "evidence_tier")}
+    finding.update(local_id=threat["t_id"], evidence=evidence)
+    fingerprint = architecture["finalization"]["component_inventory_fingerprint"]
+    identity = {
+        "source_scope_sha256": scope.inventory()["scope_sha256"],
+        "component_inventory_fingerprint": fingerprint,
+    }
+    incident = [flow for flow in flows["data_flows"] if component["id"] in (flow["from"], flow["to"])]
+    result = _assessment_evidence_review(
+        jobs,
+        analysis,
+        scope,
+        identity,
+        component,
+        [finding],
+        incident,
+        {},
+        fingerprint,
+        allowed,
+        f"evidence-abuse:{threat['abuse_case_id']}:{threat['abuse_case_step']}",
+        component_sources=analysis.source_selection(components["components"]),
+        depth=depth,
+        progress=progress,
+    )
+    return project_document(result["decisions"][0], names)
 
 
 def _unreviewed_evidence(identity: dict, findings: list[dict]) -> dict:
@@ -5201,6 +5259,19 @@ def _assessment_prepare_render(
         instructions=_assessment_role_instructions,
         run_script=_run_script,
         rebuild=lambda: build_model("Updating the assessment model with the verified abuse cases"),
+        review_injection=(
+            lambda threat: _review_abuse_injection(
+                scope,
+                jobs,
+                names,
+                fix_inputs["architecture"],
+                threat,
+                cfg.get("assessment_depth") or "standard",
+                progress,
+            )
+        )
+        if fix_inputs
+        else None,
         merge_review=lambda verdict, groups: _assessment_merge_review(
             jobs, verdict, groups, progress=progress, late=True
         ),

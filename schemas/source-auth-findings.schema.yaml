@@ -48,6 +48,7 @@ $defs:
       - "Victim-Required"
       - "Build-Time"
       - "Repo-Read"
+      - "Physical / Local"
       - "n/a"
 
   errorStub:

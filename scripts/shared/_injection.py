@@ -8,6 +8,8 @@ its inserted values. Every producer and consumer of that rule asks here.
 
 from __future__ import annotations
 
+import re
+
 # CWE-78/77 OS command, CWE-79 XSS, CWE-89 SQL, CWE-90 LDAP, CWE-94/95 code,
 # CWE-643 XPath, CWE-917 expression language (SpEL, OGNL), CWE-943 NoSQL,
 # CWE-918 SSRF, CWE-1336 template, CWE-22/23 path traversal.
@@ -35,7 +37,11 @@ def finding_cwes(finding: dict) -> set[str]:
     """The finding's CWE IDs, normalized; a finding may carry one or a list."""
     value = finding.get("cwe") if isinstance(finding, dict) else None
     values = value if isinstance(value, list) else [value]
-    return {str(item).strip().upper() for item in values if isinstance(item, str) and item.strip()}
+    return {
+        re.sub(r"^CWE-0+(?=[0-9])", "CWE-", item.strip().upper())
+        for item in values
+        if isinstance(item, str) and item.strip()
+    }
 
 
 def is_injection(finding: dict) -> bool:
