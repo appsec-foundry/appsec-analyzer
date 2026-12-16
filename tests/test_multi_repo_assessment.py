@@ -1376,6 +1376,52 @@ def test_the_consolidation_counts_refuted_findings_and_the_hits_they_hold(tmp_pa
     ]
 
 
+def test_injection_progress_counts_findings_and_distinct_excluded_sites(tmp_path):
+    (tmp_path / ".threats-merged.json").write_text(json.dumps({"threats": [{}] * 5}))
+    source = {"kind": "outside", "reason": "private text", "values": [{}, {}]}
+    findings = [
+        {"cwe": "CWE-89", "input_source": source, "found_by": ["survey", "verification"]},
+        {"cwe": "CWE-79", "input_source": {"kind": "unknown"}},
+        {"cwe": "CWE-78", "evidence_review_contradicted": {"reason": "private text"}},
+        {"cwe": "CWE-90"},
+        {"cwe": "CWE-862"},
+    ]
+    sites = [{"evidence": {"repository_id": repo, "file": "private.py", "line": 8}} for repo in ["a", "a", "b"]]
+    said = []
+    controller._consolidation_result(
+        said.append, tmp_path, {"threats": findings, "untainted_injection_sites": sites}, {}
+    )
+    assert said[-2] == (
+        "Injection · 4 findings · 1 with external input · 1 with unknown source (check first) · "
+        "1 without source details · 1 contradicted by review · 2 sites excluded · only constants or fixed configuration"
+    )
+    assert controller._injection_line({"threats": findings[-1:]}) == ""
+    assert controller._injection_line({"untainted_injection_sites": sites[:1]}) == (
+        "Injection · 0 findings · 1 site excluded · only constants or fixed configuration"
+    )
+
+
+@pytest.mark.parametrize("width", [80, 140])
+def test_injection_progress_wraps_under_its_label(monkeypatch, width):
+    monkeypatch.setattr(controller._AssessmentConsole, "max_columns", width)
+    lines = []
+    console = controller._AssessmentConsole(False, lines.append, live=False, clock=_Clock())
+    console.phase = "Consolidation"
+    console.step(
+        controller._injection_line(
+            {
+                "threats": [{"input_source": {"kind": "unknown"}}],
+                "untainted_injection_sites": [{"evidence": {"file": "a.py", "line": 2}}],
+            }
+        )
+    )
+    physical = [part for line in lines for part in line.splitlines()]
+    assert all(len(line) < width for line in physical)
+    assert "Injection" in physical[0] and "1 finding" in " ".join(physical)
+    assert "check first" in " ".join(" ".join(physical).split())
+    assert "1 site excluded" in " ".join(physical)
+
+
 def test_count_noun_inflects_regular_and_y_plurals():
     assert controller._count_noun(1, "repository") == "1 repository"
     assert controller._count_noun(3, "trust boundary") == "3 trust boundaries"
@@ -6106,3 +6152,49 @@ def test_pipeline_wraps_between_phases_and_merge_details_align_with_their_conten
     continuation = next(line for line in physical if "128 combined" in line)
     assert "Merge     132 survey" in merge
     assert continuation.index("128 combined") == merge.index("132 survey")
+
+
+@pytest.mark.parametrize("width", [80, 140])
+@pytest.mark.parametrize("with_bar", [True, False])
+def test_live_taint_counts_follow_parallel_batches_and_clear_on_failure(capsys, monkeypatch, with_bar, width):
+    from appsec_analyzer.assessment.events import Progress
+
+    monkeypatch.setenv("COLUMNS", str(width))
+    console = controller._AssessmentConsole(False, [].append, live=True)
+    if with_bar:
+        console.step("Surveying component: API (1/1)")
+        console.step("Independently verifying evidence: API")
+    else:
+        console.phase = "Consolidation"
+    send = Progress(console.step)
+
+    def frame():
+        console.tick()
+        # The last row is the global activity line. Check the per-component rows above it.
+        return " ".join(_status_frames(capsys.readouterr().err)[-1][:-1])
+
+    batch = [{"cwe": "CWE-89"}, {"cwe": "CWE-862"}]
+    with controller._taint_progress(send, "API", batch):
+        with pytest.raises(RuntimeError):
+            with controller._taint_progress(send, "API", [{"cwe": ["CWE-79"]}]):
+                shown = frame()
+                assert "Taint review · 2 candidates" in shown and shown.count("API") == 1
+                raise RuntimeError("interrupted")
+        assert "Taint review · 1 candidate" in frame()
+    assert "Taint review" not in frame()
+    controller._AssessmentConsole.clear_status()
+
+
+def test_taint_progress_log_only_reports_injection_batches():
+    from appsec_analyzer.assessment.events import Progress
+
+    lines = []
+    console = controller._AssessmentConsole(False, lines.append, live=False, clock=_Clock())
+    console.phase = "Consolidation"
+    send = Progress(console.step)
+    with controller._taint_progress(send, "API", [{"cwe": "CWE-862"}]):
+        assert lines == []
+    with controller._taint_progress(send, "API\n", [{"cwe": "CWE-89", "title": "private"}]):
+        assert "API? · checking 1 injection candidate" in lines[0]
+    assert len(lines) == 2 and "review ended" in lines[-1]
+    assert "private" not in str(lines)

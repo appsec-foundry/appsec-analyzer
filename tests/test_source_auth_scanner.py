@@ -2167,3 +2167,43 @@ def test_ambiguous_injection_sources_stay_open(tmp_path, filename, source):
     hits = _injection_hits(tmp_path, filename, source)
     assert hits
     assert all(f.input_source is None for f in hits.values())
+
+
+@pytest.mark.parametrize(
+    ("filename", "statement", "hit"),
+    [
+        ("Repo.cs", 'db.Items.FromSqlRaw($"SELECT * FROM t ORDER BY {sort}");', True),
+        ("Repo.cs", 'db.Items.FromSqlRaw("SELECT * FROM t WHERE id = {0}", id);', False),
+        ("repo.go", 'db.Query("SELECT * FROM t ORDER BY " + sort)', True),
+        ("repo.go", 'db.Query("SELECT * FROM t WHERE id = $1", id)', False),
+        ("repo.php", """<?php mysqli_query($c, "SELECT * FROM t ORDER BY " . $_GET['sort']);""", True),
+        ("repo.php", """<?php mysqli_query($c, "SELECT * FROM t");""", False),
+        ("Repo.java", 'jdbc.queryForList("SELECT * FROM t ORDER BY " + sort);', True),
+        ("Repo.java", 'jdbc.queryForObject("SELECT count(*) FROM t WHERE id = " + id, Integer.class);', True),
+        (
+            "Repo.java",
+            'em.createQuery("SELECT t FROM T t WHERE id = :id ORDER BY " + sort).setParameter("id", id);',
+            True,
+        ),
+        ("Repo.java", 'em.createQuery("SELECT t FROM T t WHERE id = :id").setParameter("id", id);', False),
+        ("app.ts", 'db.query("SELECT * FROM t ORDER BY " + sort);', True),
+        ("app.ts", """db.query("SELECT * FROM t WHERE name = '" + name + "'");""", True),
+        ("app.ts", """db.query("SELECT * FROM t WHERE id = ?", [prefix + id]);""", False),
+        ("app.ts", 'prisma.$queryRawUnsafe("SELECT * FROM t ORDER BY " + sort);', True),
+        ("app.ts", 'const sql = "SELECT * FROM t ORDER BY " + sort;\nprisma.$queryRawUnsafe(sql);', True),
+        ("app.ts", 'prisma.$queryRawUnsafe("SELECT * FROM t WHERE id = $1", id);', False),
+        ("views.py", 'session.execute(text(f"SELECT * FROM t ORDER BY {sort}"))', True),
+        ("views.py", 'sql = f"SELECT * FROM t ORDER BY {sort}"\ncursor.execute(sql)', True),
+        ("views.py", 'sql = f"SELECT * FROM t ORDER BY {sort}"\ncursor.execute(other)', False),
+        ("views.py", 'session.execute(text("SELECT * FROM t WHERE id = :id"), params)', False),
+    ],
+)
+def test_sql_review_coverage(tmp_path, filename, statement, hit):
+    from model.case_candidates import _code_facts
+
+    hits = _injection_hits(tmp_path, filename, statement)
+    assert bool(hits) == hit
+    assert all(f.evidence_tier == "insecure-practice" for f in hits.values())
+    signals, sites = _code_facts(tmp_path, [filename])
+    assert signals["database_access"] == [filename]
+    assert sites["raw_query"] == [[filename, len(statement.splitlines())]]

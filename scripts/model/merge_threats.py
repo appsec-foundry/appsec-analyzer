@@ -2343,6 +2343,13 @@ def _union_methods(survivor: dict, members: list[dict]) -> None:
         # A higher-risk survivor must not discard a gap on another path.
         source = next((s for s in sources if s["kind"] == "unknown"), sources[0])
         survivor["input_source"] = deepcopy(source)
+        paths = []
+        for member_source in sources:
+            for path in member_source.get("values", []):
+                if path not in paths:
+                    paths.append(path)
+        if paths:
+            survivor["input_source"]["values"] = deepcopy(paths)
         if source["kind"] == "unknown":
             _unscored(survivor)
     methods = {method for member in members for method in member.get("found_by") or []}
@@ -3956,6 +3963,17 @@ def _settle_input_source(threat: dict, decision: dict, cite) -> dict | None:
         if all(0 <= i < len(evidence) for i in indices) and (indices or reviewed["kind"] not in _UNTAINTED_KINDS):
             rows = [cite(evidence[i]) for i in indices]
             source = {"kind": reviewed["kind"], "reason": reviewed["reason"], "evidence": rows, "basis": "review"}
+            if reviewed.get("values"):
+                source["values"] = [
+                    {
+                        "name": path["name"],
+                        "kind": path["kind"],
+                        "safeguard": path["safeguard"],
+                        "flow": path["flow"],
+                        "evidence": [cite(evidence[i]) for i in path["evidence_indices"]],
+                    }
+                    for path in reviewed["values"]
+                ]
     if source["kind"] == "unknown":
         _unscored(threat)
     if source["kind"] in _UNTAINTED_KINDS:

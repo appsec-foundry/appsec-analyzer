@@ -106,6 +106,7 @@ from appsec_analyzer.assessment.events import (
     ComponentProgress,
     Progress,
     ReviewCoverage,
+    TaintProgress,
     event_text,
     restore_review_coverage,
     send_event,
@@ -2613,6 +2614,8 @@ def _assessment_stride(
                         fingerprint,
                         sources,
                         selector,
+                        progress=progress,
+                        component_label=label(component),
                         targets=row_targets,
                         component_sources=analysis.source_selection(components["components"]),
                         depth=depth,
@@ -2868,7 +2871,9 @@ def _assessment_stride(
     if verified:
         sources.append(_count_noun(findings, "verification finding"))
     combined = ", ".join(sources[:-1]) + " and " + sources[-1]
-    detail = _merge_detail(surveyed + hits + findings, merged["threats"], merge_review, verified=bool(verified))
+    # Fixed inputs leave the register before consolidation. They are not duplicate findings.
+    retained = surveyed + hits + findings - len(merged.get("untainted_injection_sites") or [])
+    detail = _merge_detail(retained, merged["threats"], merge_review, verified=bool(verified))
     progress(f"Merge · {combined} merged into {len(merged['threats'])}" + (f"\n{detail}" if detail else ""))
     return documents, reviews, merged
 
@@ -3199,7 +3204,8 @@ def _assessment_fix_proposals(
 # REQ-009: the review names where every value of an injection finding comes from; the merge rates by it.
 _INPUT_SOURCE_INSTRUCTIONS = (
     "For every injection finding (SQL, NoSQL, command, code or expression language, template, cross-site "
-    "scripting, server-side request forgery, path traversal) that you do not refute, return input_source: "
+    "scripting, LDAP, XPath, server-side request forgery, path traversal) investigate every inserted value "
+    "and caller path, including stored values. Explain refutations with evidence. Otherwise return input_source: "
     "where every value the finding inserts comes from. outside: request data, stored or database values, "
     "uploaded files, messages, other services, or configuration that administrators or tenants can change "
     "through the application. constant: only literals or constants fixed in the code. configuration: only "
@@ -3212,7 +3218,31 @@ _INPUT_SOURCE_INSTRUCTIONS = (
     "configuration is not a weakness and leaves the findings. For a confirmed-exploitable claim, "
     "only outside input supports verified exploitation. Use ambiguous for an unknown source. "
     "You may verify an insecure practice even if its input source is unknown. "
+    "Return input_source.values, one row per value and caller path. Name the value and caller without literal "
+    "data. In flow, trace transformations to this use, explain protection or gaps and cite each established "
+    "step in order via evidence_indices, source first. A binding protects only that value. Assess safeguard separately "
+    "from kind. Use unknown for missing callers, unavailable code or budget limits and explain which. "
+    "Aggregate kind in priority order unknown, outside, configuration, constant. Cite all source reads. "
+    "A verified exploit needs an outside path with absent or ineffective protection. "
+    "Record access in exploit_conditions even for traced injection paths. "
 )
+
+
+@contextmanager
+def _taint_progress(progress, name, findings):
+    """Count only candidates in active review batches, never individual model steps."""
+    from shared._injection import is_injection
+
+    count = sum(is_injection(finding) for finding in findings)
+    if not count or progress is None:
+        yield
+        return
+    name = "".join(c if c.isprintable() else "?" for c in name)[: _AssessmentConsole._NAME_MAX]
+    send_event(progress, TaintProgress(name, count, True))
+    try:
+        yield
+    finally:
+        send_event(progress, TaintProgress(name, count, False))
 
 
 def _assessment_evidence_review(
@@ -3231,6 +3261,8 @@ def _assessment_evidence_review(
     targets=(),
     component_sources=frozenset(),
     depth="standard",
+    progress=None,
+    component_label=None,
 ):
     """Run one independent evidence review over a batch of one component's findings."""
     from runtime.assessment_host import MAX_PRELOAD_WINDOWS, preload_room
@@ -3295,7 +3327,14 @@ def _assessment_evidence_review(
         "mechanism and request any missing enforcement or caller source in one read action before "
         "deciding that the evidence is ambiguous. A component too large to list in full names its remaining "
         "files only as counts per repository and folder in folded_paths; each of them can still be read by "
-        "its exact path. " + _INPUT_SOURCE_INSTRUCTIONS + path_instructions,
+        "its exact path. "
+        + _INPUT_SOURCE_INSTRUCTIONS
+        + {
+            "quick": "Start with evidence near the use and report unresolved paths. ",
+            "standard": "Follow callers across files within the read budget. ",
+            "thorough": "Also check alternative callers, transformations and safeguards on each path. ",
+        }[depth]
+        + path_instructions,
     )
     context_limit = jobs.context_limit(instructions, schema)
     review_context = {
@@ -3341,22 +3380,23 @@ def _assessment_evidence_review(
         component_sources=component_sources,
         max_context_bytes=context_limit,
     )
-    return jobs.execute(
-        role="evidence_verifier",
-        selector=selector,
-        instructions=instructions,
-        context=review_context,
-        schema=schema,
-        normalize=analysis.identity_normalizer(identity),
-        allowed_sources=review_sources,
-        # The anchors are fixed before the review; serving them saves the call
-        # that would only request them. The bytes are the same either way.
-        preload=preload,
-        validate=lambda artifact, ranges: analysis.validate_evidence_review(
-            scope, findings, fingerprint, artifact, ranges, review_sources, depth=depth
-        ),
-        on_failure=lambda reason: _unreviewed_evidence(identity, findings),
-    )
+    with _taint_progress(progress, component_label or component.get("name", ""), findings):
+        return jobs.execute(
+            role="evidence_verifier",
+            selector=selector,
+            instructions=instructions,
+            context=review_context,
+            schema=schema,
+            normalize=analysis.identity_normalizer(identity),
+            allowed_sources=review_sources,
+            # The anchors are fixed before the review; serving them saves the call
+            # that would only request them. The bytes are the same either way.
+            preload=preload,
+            validate=lambda artifact, ranges: analysis.validate_evidence_review(
+                scope, findings, fingerprint, artifact, ranges, review_sources, depth=depth
+            ),
+            on_failure=lambda reason: _unreviewed_evidence(identity, findings),
+        )
 
 
 def _unreviewed_evidence(identity: dict, findings: list[dict]) -> dict:
@@ -3429,6 +3469,8 @@ def _assessment_verification_review(
                 identity["component_inventory_fingerprint"],
                 envelope["job_allowed"],
                 "evidence-verification:" + component["id"] + (f":{number}/{len(batches)}" if len(batches) > 1 else ""),
+                progress=progress,
+                component_label=label(component),
                 targets=envelope["targets"],
                 component_sources=analysis.source_selection(components["components"]),
                 depth=depth,
@@ -4905,6 +4947,44 @@ def _write_assessment_stage_stats(workspace: Path, timing: dict, budget=None, *,
         (workspace / ".stage-stats.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _injection_line(model: dict) -> str:
+    """Summarize input sources once per register finding, separately from excluded code sites."""
+    from shared._finding_state import is_review_contradicted
+    from shared._injection import is_injection
+
+    counts = Counter()
+    for finding in model.get("threats") or []:
+        source = finding.get("input_source")
+        if not source and not is_injection(finding):
+            continue
+        if is_review_contradicted(finding):
+            counts["contradicted"] += 1
+        else:
+            kind = (source or {}).get("kind")
+            counts[kind if kind in ("outside", "unknown") else "unrecorded"] += 1
+
+    sites = {
+        (row.get("repository_id"), row["file"], row.get("line"))
+        for site in model.get("untainted_injection_sites") or []
+        for row in [site["evidence"]]
+    }
+    if not counts and not sites:
+        return ""
+    parts = [_count_noun(sum(counts.values()), "finding")]
+    for kind, label in (
+        ("outside", "with external input"),
+        ("unknown", "with unknown source (check first)"),
+        ("unrecorded", "without source details"),
+        ("contradicted", "contradicted by review"),
+    ):
+        if counts[kind]:
+            parts.append(f"{counts[kind]} {label}")
+    line = "Injection · " + " · ".join(parts)
+    if sites:
+        line += f" · {_count_noun(len(sites), 'site')} excluded · only constants or fixed configuration"
+    return line
+
+
 def _consolidation_result(progress, workspace: Path, model: dict, cfg: dict) -> None:
     """Say how the methods relate, per verified aspect and in total, and end the phase with what the model kept.
 
@@ -4936,6 +5016,8 @@ def _consolidation_result(progress, workspace: Path, model: dict, cfg: dict) -> 
             progress(line)
     if threats:
         progress(assessment_test_cases.method_total_line(threats, verified=bool(cfg.get("test_cases"))))
+    if injection := _injection_line(model):
+        progress(injection)
     _phase_result(progress, "Consolidation", " · ".join(parts))
 
 

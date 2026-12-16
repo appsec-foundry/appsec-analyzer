@@ -2737,7 +2737,8 @@ def validate_evidence_review(
             [
                 *source_errors,
                 "For every injection finding that is not refuted, return input_source: outside, unknown, constant "
-                "or configuration with a reason; constant and configuration must cite each declaration or read.",
+                "or configuration with a reason and values for each path. Cite each established step "
+                "in the decision's evidence and explain any unknown source or safeguard.",
             ],
         )
     validate_executable_evidence(
@@ -2746,6 +2747,30 @@ def validate_evidence_review(
         "Review evidence does not cite an executable implementation",
         absence_findings={f["local_id"] for f in findings if set(_cwes(f.get("cwe"))) & _MISSING_CONTROL_CWES},
     )
+
+
+def _value_path_error(source, decision, exploit):
+    """The aggregate must cover every path, including unresolved callers."""
+    from shared._injection import has_unprotected_input
+
+    values = source.get("values")
+    if not values:
+        return "supply input_source.values for every value and caller path"
+    kinds = {row["kind"] for row in values}
+    aggregate = next(k for k in ("unknown", "outside", "configuration", "constant") if k in kinds)
+    if source["kind"] != aggregate:
+        return f"input_source.kind must be {aggregate} across the supplied paths"
+    for row in values:
+        indices = row["evidence_indices"]
+        if any(type(i) is not int or not 0 <= i < len(decision["evidence"]) for i in indices):
+            return "a value path cites evidence absent from this decision"
+        if not indices and (row["kind"] != "unknown" or row["safeguard"] != "unknown"):
+            return "cite the evidence for each established value source and safeguard"
+        if row["kind"] != "unknown" and indices[0] not in source["evidence_indices"]:
+            return "cite the source of each value in the aggregate evidence"
+    if exploit and not has_unprotected_input(values):
+        return "verified exploitation needs an outside path with absent or ineffective protection"
+    return None
 
 
 def input_source_errors(findings, artifact) -> list[str]:
@@ -2772,13 +2797,18 @@ def input_source_errors(findings, artifact) -> list[str]:
                 "use ambiguous for an unknown source"
             )
         indices = source["evidence_indices"]
-        if any(index >= len(decision["evidence"]) for index in indices):
+        if any(type(index) is not int or not 0 <= index < len(decision["evidence"]) for index in indices):
             errors.append(f"{decision['local_id']}: input_source references evidence absent from this decision")
+            continue
         if source["kind"] in ("constant", "configuration") and not indices:
             errors.append(
                 f"{decision['local_id']}: input_source {source['kind']} must cite each declaration or read; "
                 "use unknown when the source cannot be shown"
             )
+            continue
+        exploit = decision["verdict"] == "verified" and original.get("evidence_tier") == "confirmed-exploitable"
+        if error := _value_path_error(source, decision, exploit):
+            errors.append(f"{decision['local_id']}: {error}")
     return errors
 
 

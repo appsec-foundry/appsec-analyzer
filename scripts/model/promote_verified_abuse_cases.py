@@ -37,6 +37,7 @@ from pathlib import Path
 import yaml
 from shared._atomic_io import atomic_write_text
 from shared._finding_state import is_refuted, record_evidence
+from shared._injection import has_unprotected_input
 from shared._register_titles import HEADING_SOFT_MAX, clamp_mitigation_title, clamp_title
 
 from model.finding_intake import apply_intake
@@ -186,7 +187,8 @@ def _confirm_reviewed_finding(finding: dict) -> None:
     """A case step can verify a practice without resolving its unknown input source."""
     record_evidence(finding, "verified", "llm-verified")
     finding.pop("evidence_review_unproven", None)
-    if (finding.get("input_source") or {}).get("kind") == "unknown":
+    source = finding.get("input_source") or {}
+    if source.get("kind") == "unknown" or (source.get("values") and not has_unprotected_input(source["values"])):
         finding["evidence_tier"] = _UNPROVEN_TIER
         finding.pop("cvss_v4", None)
     elif finding.get("claimed_tier") == _CONFIRMED_TIER:

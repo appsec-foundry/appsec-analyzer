@@ -765,3 +765,22 @@ def test_case_confirmation_does_not_resolve_unknown_injection_source(tmp_path, e
     finding = json.loads((tmp_path / ".threats-merged.json").read_text())["threats"][0]
     assert finding["evidence_tier"] == "insecure-practice"
     assert finding["input_source"]["kind"] == "unknown"
+
+
+def test_case_confirmation_respects_safeguards_on_the_same_path():
+    finding = dict(
+        claimed_tier="confirmed-exploitable",
+        evidence_tier="insecure-practice",
+        input_source=dict(
+            kind="outside",
+            values=[
+                dict(kind="outside", safeguard="effective"),
+                dict(kind="constant", safeguard="absent"),
+            ],
+        ),
+    )
+    mod._confirm_reviewed_finding(finding)
+    assert finding["evidence_tier"] == "insecure-practice"
+    finding["input_source"]["values"][0]["safeguard"] = "ineffective"
+    mod._confirm_reviewed_finding(finding)
+    assert finding["evidence_tier"] == "confirmed-exploitable"

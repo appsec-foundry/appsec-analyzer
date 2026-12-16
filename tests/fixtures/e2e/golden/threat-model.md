@@ -660,9 +660,9 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 <colgroup><col width="8%" style="width:8%"><col width="36%" style="width:36%"><col width="26%" style="width:26%"><col width="9%" style="width:9%"><col width="10%" style="width:10%"><col width="11%" style="width:11%"></colgroup>
 <thead><tr><th>ID</th><th>Finding</th><th>Location</th><th>Threat</th><th>Fix</th><th>Reliability</th></tr></thead>
 <tbody>
-<tr><td style="overflow-wrap:break-word"><a href="#f-003">F-003</a></td><td style="overflow-wrap:break-word">Hardcoded RSA private key</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
-<tr><td style="overflow-wrap:break-word"><a href="#f-001">F-001</a></td><td style="overflow-wrap:break-word">SQL injection in product search</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
-<tr><td style="overflow-wrap:break-word"><a href="#f-002">F-002</a></td><td style="overflow-wrap:break-word">SQL injection in login</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-003">F-003</a></td><td style="overflow-wrap:break-word">Hardcoded RSA private key<br>Exploitation not confirmed</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-001">F-001</a></td><td style="overflow-wrap:break-word">SQL injection in product search<br>Exploitation not confirmed</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-002">F-002</a></td><td style="overflow-wrap:break-word">SQL injection in login<br>Exploitation not confirmed</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
 </tbody>
 </table>
 
@@ -672,7 +672,7 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 <colgroup><col width="8%" style="width:8%"><col width="36%" style="width:36%"><col width="26%" style="width:26%"><col width="9%" style="width:9%"><col width="10%" style="width:10%"><col width="11%" style="width:11%"></colgroup>
 <thead><tr><th>ID</th><th>Finding</th><th>Location</th><th>Threat</th><th>Fix</th><th>Reliability</th></tr></thead>
 <tbody>
-<tr><td style="overflow-wrap:break-word"><a href="#f-010">F-010</a></td><td style="overflow-wrap:break-word">Persistent XSS via <code>bypassSecurityTrustHtml</code></td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">◕ P2</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-010">F-010</a></td><td style="overflow-wrap:break-word">Persistent XSS via <code>bypassSecurityTrustHtml</code><br>Exploitation not confirmed</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">◕ P2</td><td style="overflow-wrap:break-word">Low</td></tr>
 </tbody>
 </table>
 

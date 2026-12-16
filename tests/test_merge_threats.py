@@ -4009,7 +4009,19 @@ def test_grouped_injections_keep_each_source_and_the_unknown_limit(mt):
         evidence_tier="insecure-practice",
         input_source=dict(kind="unknown", reason="Caller unavailable."),
     )
+    for row in (outside, unknown):
+        source = row["input_source"]
+        source["values"] = [
+            dict(
+                name=row["local_id"],
+                kind=source["kind"],
+                safeguard="unknown",
+                flow=source["reason"],
+                evidence=source.get("evidence", []),
+            )
+        ]
     (finding,) = mt.consolidate_findings([outside, unknown])
+    assert {v["name"] for v in finding["input_source"]["values"]} == {"request", "helper"}
     mt.normalize_risks([finding])
     assert finding["risk"] == "Medium" and finding["evidence_tier"] == "insecure-practice"
     assert {i["local_id"]: i["input_source"]["kind"] for i in finding["instances"]} == {

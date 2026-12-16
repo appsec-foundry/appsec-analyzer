@@ -7604,3 +7604,27 @@ def test_untainted_injection_patterns_are_listed_without_a_finding(tmp_path: Pat
     assert "### Insecure practices without a finding" in rendered
     assert "at `src/Repo.java:6`: only configuration (`src/Repo.java:4`)" in rendered
     assert "The schema name is read from an @Value property." in rendered
+
+
+def test_check_visible_before_opening(tmp_path):
+    from exporters.export_html import export_html
+
+    out = _prepare_output_dir(tmp_path)
+    threats = yaml.safe_load((out / "threat-model.yaml").read_text())["threats"]
+    threats[0].update(
+        risk="Medium",
+        severity="Medium",
+        evidence_tier="insecure-practice",
+        input_source=dict(kind="unknown", reason="No caller available."),
+    )
+    _with_model(out, threats=threats)
+    report, _ = compose.render(CONTRACT, out)
+    overview = report.split('id="findings-overview"', 1)[1].split("</details>", 1)[0]
+    assert "Exploitation not confirmed" in overview
+    assert "Check first:** 🟡 [F-001](#f-001)" in overview.split("<details>", 1)[0]
+    md = out / "card.md"
+    md.write_text(report[report.index("#### F-001 ") :].split("_**Reliability** says")[0])
+    page = out / "card.html"
+    assert export_html(md, page, use_mermaid=False, css_path=REPO_ROOT / "scripts/assets/print.css") == 0
+    summary = page.read_text().split('<details class="card medium">')[1].split("</summary>")[0]
+    assert "Check first" in summary

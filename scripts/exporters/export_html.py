@@ -214,7 +214,10 @@ def fold_minor_findings(md_text: str) -> str:
             body = card[1:]
             while body and not body[-1].strip():
                 body.pop()
-            out += [f'<details class="card {severity}">', "<summary>", "", card[0], "", "</summary>", *body]
+            title = card[0]
+            if any(line.startswith("**Check first:**") for line in body):
+                title += " · Check first"
+            out += [f'<details class="card {severity}">', "<summary>", "", title, "", "</summary>", *body]
             out += ["", "</details>", ""]
         i = end
     return "\n".join(out)

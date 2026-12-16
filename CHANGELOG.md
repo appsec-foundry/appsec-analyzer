@@ -10,7 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
-- [Injection findings](docs/security-assessment.md#how-injection-findings-are-rated) now get an independent source review even after automatic checks, which can increase model costs. Findings with unknown sources stay visible at Medium or below, and each card shows whether exploitation is confirmed and any traced data flow.
+- [Injection reviews](docs/security-assessment.md#how-injection-findings-are-rated) now check each value and its safeguards even after automatic checks. More SQL patterns can trigger review and increase model costs.
+- The findings overview shows whether exploitation is confirmed and which findings need manual checks. Injection findings with unknown sources stay visible at Medium or below.
 - Verification now also checks Java code that evaluates expressions or templates, such as SpEL, OGNL, Groovy or FreeMarker, and Java code that deserializes data with Jackson default typing, XStream, SnakeYAML, Kryo, Hessian or Fastjson. Results for Java projects can contain more findings, and assessments can make more model calls.
 
 ### Fixed

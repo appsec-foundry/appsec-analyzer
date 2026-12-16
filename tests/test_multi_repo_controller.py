@@ -1192,7 +1192,18 @@ def test_scanner_findings_reach_the_merge_through_independent_review(tmp_path):
                     if anchor["file"] == "lib/tool.py":
                         decision["evidence"].append(dict(anchor, line=5))
                         decision["input_source"] = dict(
-                            kind="outside", reason="The name comes from a request argument.", evidence_indices=[1]
+                            kind="outside",
+                            reason="The name comes from a request argument.",
+                            evidence_indices=[1],
+                            values=[
+                                dict(
+                                    name="name",
+                                    kind="outside",
+                                    safeguard="absent",
+                                    flow="Request argument used directly.",
+                                    evidence_indices=[1, 0],
+                                )
+                            ],
                         )
             return reply
 
@@ -1217,9 +1228,13 @@ def test_scanner_findings_reach_the_merge_through_independent_review(tmp_path):
     )
     architecture = controller._assessment_architecture(scope, jobs, progress=lambda text: None)
     controls = controller._assessment_controls(scope, jobs, architecture, progress=lambda text: None)
+    messages = []
     _, reviews, merged = controller._assessment_stride(
-        scope, jobs, architecture, controls, [], progress=lambda text: None
+        scope, jobs, architecture, controls, [], progress=messages.append
     )
+    taint = [message for message in messages if message.startswith("Taint review · ")]
+    assert len(taint) == 2
+    assert "checking 1 injection candidate" in taint[0] and "review ended" in taint[1]
     receiver = next(r.repository_id for r in scope.repositories if r.root.name == "receiver")
     [scanned] = [t for t in merged["threats"] if t["source"] == "source-scan"]
     assert scanned["evidence"]["repository_id"] == receiver

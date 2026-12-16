@@ -1016,7 +1016,20 @@ def test_verification_injection_source(tmp_path, kind, post_check):
             verdict="refuted" if kind == "refuted" else "verified", reason="Independent review.", evidence=evidence
         )
         if kind != "refuted":
-            decision["input_source"] = dict(kind=kind, reason="Review of the inserted value.", evidence_indices=[0])
+            decision["input_source"] = dict(
+                kind=kind,
+                reason="Review of the inserted value.",
+                evidence_indices=[0],
+                values=[
+                    dict(
+                        name="id",
+                        kind=kind,
+                        safeguard="unknown",
+                        flow="Reviewed the value at this use.",
+                        evidence_indices=[0],
+                    )
+                ],
+            )
         return {ids[0]: decision}
 
     scope, kwargs, component = _verification(tmp_path, injection, review_verification=review, assemble=True)
@@ -1027,6 +1040,7 @@ def test_verification_injection_source(tmp_path, kind, post_check):
         (site,) = document["untainted_injection_sites"]
         assert site["component_id"] == component and site["input_source"]["kind"] == kind
         assert site["input_source"]["evidence"] == evidence
+        assert site["input_source"]["values"][0]["evidence"] == evidence
         assert all("verification" not in t["found_by"] for t in document["threats"])
         return
     finding = _held(document, "TCF-001")
@@ -1034,6 +1048,8 @@ def test_verification_injection_source(tmp_path, kind, post_check):
         assert finding["evidence_review_contradicted"] and "input_source" not in finding
         return
     assert finding["input_source"]["kind"] == (kind or "unknown")
+    if kind:
+        assert finding["input_source"]["values"][0]["evidence"] == evidence
     assert finding["risk"] == ("High" if kind == "outside" else "Medium")
     if kind == "unknown":
         assert finding["evidence_check"] == "verified"
@@ -1129,3 +1145,34 @@ def test_initially_critical_injection_with_unresolved_input_keeps_the_manual_che
     results = build_sarif(document)["runs"][0]["results"]
     assert len(results) == 2
     assert all(r["level"] == "warning" and r["properties"]["inputSource"] == "unknown" for r in results)
+
+
+@pytest.mark.parametrize("kind", ["outside", "constant", "configuration", "unknown"])
+def test_value_paths_reach_the_report(tmp_path, monkeypatch, kind):
+    from renderers.compose_threat_model import _injection_card
+
+    path = dict(
+        name="sort",
+        kind=kind,
+        safeguard="unknown",
+        flow="Caller [link](https://bad) <script> missing.",
+        evidence_indices=[0],
+    )
+    _injection_reviews(
+        monkeypatch, dict(kind=kind, reason="Source reviewed at this location.", evidence_indices=[0], values=[path])
+    )
+    scope, kwargs = inputs(tmp_path)
+    document, _ = build_assessment_model(scope, **kwargs)
+    valid, errors = validate_threat_model_output(document)
+    assert valid, errors
+    section = "untainted_injection_sites" if kind in {"constant", "configuration"} else "threats"
+    assert len(document[section]) == 2
+    for finding in document[section]:
+        (value,) = finding["input_source"]["values"]
+        assert value["kind"] == kind
+        evidence = finding["evidence"]
+        anchor = evidence[0] if isinstance(evidence, list) else evidence
+        assert value["evidence"][0]["repository_id"] == anchor["repository_id"]
+        card = _injection_card(finding)
+        assert "app.py:1" in card and "safeguard unknown" in card
+        assert "<script>" not in card and "[link](" not in card

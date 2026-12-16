@@ -119,6 +119,7 @@ from shared._finding_locator import PARENS_LOCATOR as _PARENS_LOCATOR
 from shared._finding_locator import is_code_locator as _is_code_locator
 from shared._finding_locator import strip_trailing_locator as _strip_trailing_locator
 from shared._finding_locator import title_without_locator as _title_without_locator
+from shared._injection import is_injection
 from shared._manifest_readers import (
     derive_homepage as _derive_homepage,
 )
@@ -15415,6 +15416,8 @@ def _build_threat_card(
     if source_card := _unknown_source_card(t):
         fields.append(source_card)
     fields.extend(check_first_fields)
+    if inputs := _injection_card(t):
+        fields.append(inputs)
     if contradiction_card := _contradiction_cards(t):
         fields.append(contradiction_card)
     if violated_card:
@@ -16826,6 +16829,31 @@ def _exploitation_card(t: dict) -> str:
     return "**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited"
 
 
+def _injection_card(t: dict) -> str:
+    """Keep control effectiveness local to each value and caller, including grouped findings."""
+    source = t.get("input_source") or {}
+    if not isinstance(source, dict) or not (source or is_injection(t)):
+        return ""
+    labels = {"outside": "externally influenced", "constant": "constant", "configuration": "fixed configuration"}
+    lines = ["**Input sources and safeguards:**", ""]
+    for path in source.get("values") or []:
+        spots = ", ".join(filter(None, map(_trace_place, path.get("evidence") or [])))
+        kind = labels.get(path.get("kind"), "unknown") if spots else "unknown"
+        safeguard = path["safeguard"] if spots else "unknown"
+        detail = plain_text(path["flow"])
+        name = plain_text(path["name"])
+        lines.append(f"- {name} · {kind} · safeguard {safeguard}. {detail}" + (f" ({spots})" if spots else ""))
+    if not source.get("values"):
+        spots = ", ".join(filter(None, map(_trace_place, source.get("evidence") or [])))
+        kind = labels.get(source.get("kind"), "unknown") if spots else "unknown"
+        lines.append(f"- Source: {kind}" + (f" ({spots})" if spots else ""))
+        if not (t.get("mechanism_trace") or {}).get("control") and not (t.get("exploit_path") or {}).get("controls"):
+            lines.append("- Safeguard: no evidence recorded for this use.")
+    if not (t.get("exploit_path") or {}).get("access"):
+        lines.append("- Reachability: the review did not establish who can reach this use.")
+    return "\n".join(lines)
+
+
 def _unknown_source_card(t: dict) -> str:
     """REQ-009: an injection whose inserted values have an unknown source is rated at most Medium."""
     source = t.get("input_source")
@@ -16895,6 +16923,8 @@ def _exploit_path_card(t: dict) -> str:
         part = path.get(role)
         if not isinstance(part, dict):
             continue
+        if role == "access" and (t.get("input_source") or is_injection(t)):
+            label = "Reachability"
         reason = _safe_boundary_text(part.get("reason")).rstrip(".")
         rows = [row for row in part.get("evidence") or [] if isinstance(row, dict) and row.get("file")]
         if part.get("shown") is True and rows:
@@ -17532,6 +17562,8 @@ def _untainted_injection_lines(ctx: RenderContext) -> list[str]:
         line += f" at {_code_span(where)}" if where else ""
         line += f": only {_INPUT_SOURCE_LABELS.get(str(source.get('kind')), 'untainted values')}"
         line += f" ({sources})" if sources else ""
+        basis = {"review": "independent review", "scanner": "scanner only"}.get(source.get("basis"), "basis unknown")
+        line += f" · {basis}"
         reason = _safe_boundary_text(source.get("reason")).rstrip(".")
         lines.append(line + (f". {reason}." if reason else "."))
     return lines
@@ -17592,6 +17624,7 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
     plan = _fix_plan(ctx)
     numbers = _top_threat_numbers(ctx)
     groups: dict[str, list[list[str]]] = {}
+    pending: dict[str, list[str]] = {}
     for t in cards:
         key = _threat_key(t.get("t_id") or t.get("id"))
         visible = re.sub(r"^T-(?=\d+$)", "F-", key)
@@ -17607,10 +17640,18 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
             where = "—"
         threat = " ".join(f"[{glyph}](#{anchor})" if anchor else glyph for glyph, anchor in numbers.get(visible, []))
         severity = (t.get("risk") or t.get("severity") or "").strip().lower()
-        groups.setdefault("info" if severity == "informational" else severity, []).append(
+        if severity == "informational":
+            severity = "info"
+        status = "Exploitation confirmed" if _finding_state.is_confirmed(t) else "Exploitation not confirmed"
+        if (t.get("input_source") or {}).get("kind") == "unknown" or any(
+            (m.get("kind") or "").strip().lower() in {"review", "investigate"} for m in plan.by_finding.get(key, [])
+        ):
+            status += " · Check first"
+            pending.setdefault(severity, []).append(plain_text(visible))
+        groups.setdefault(severity, []).append(
             [
                 f"[{visible}](#{visible.lower()})" if re.fullmatch(r"[\w-]+", visible) else plain_text(visible),
-                plain_text(title),
+                f"{plain_text(title)}<br>{status}",
                 where,
                 threat or "—",
                 _overview_fix(plan, key),
@@ -17636,6 +17677,9 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
             lines += [f"**{mark} {label}**", "", table, ""]
         else:
             summary = f"{mark} {len(rows)} {label} finding{'' if len(rows) == 1 else 's'}"
+            if pending.get(severity):
+                lines.append(f"**Check first:** {', '.join(pending[severity])}")
+                lines.append("")
             lines += ["<details>", f"<summary>{summary}</summary>", "", table, "", "</details>", ""]
     return lines
 

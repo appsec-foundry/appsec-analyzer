@@ -41,3 +41,8 @@ def finding_cwes(finding: dict) -> set[str]:
 def is_injection(finding: dict) -> bool:
     """True when the finding names an injection CWE."""
     return bool(finding_cwes(finding) & INJECTION_CWES)
+
+
+def has_unprotected_input(values: list[dict]) -> bool:
+    """External influence and missing or failed protection must coincide on the same path."""
+    return any(row.get("kind") == "outside" and row.get("safeguard") in ("absent", "ineffective") for row in values)

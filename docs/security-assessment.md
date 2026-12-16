@@ -378,9 +378,19 @@ An injection finding inserts a value into a query, command, expression, template
 | Unknown, for example a parameter whose callers the review could not read | The finding is rated at most Medium. Its card says **Check first** and asks you to check whether a value from outside reaches it. |
 | Only constants in the code, or configuration that users cannot change, such as a property file, an `@Value` property, or an environment variable | No finding. The place is listed under **Insecure practices without a finding** in the Weakness Register, with the cited constant or configuration. |
 
+The scanner recognizes selected SQL patterns in Spring JDBC and JPA, JavaScript and TypeScript query calls, and Python database calls including SQLAlchemy `text`. For simple Python and JavaScript assignments it also checks the next line for a call using that variable. A query can still be a starting point for verification when the scanner reports no match. Neither check covers every framework or way of building a query.
+
 The scanner can flag a literal, a constant or a configuration read in the same file for the reviewer. To exclude a finding, the reviewer must cite the source of every inserted value. If the review cannot run or leaves a source unresolved, the finding stays visible with **Check first** and no CVSS score.
 
 A matching pattern alone shows an insecure practice. Even a Critical attack chain cannot raise an unconfirmed injection to Critical.
+
+During evidence review, **Taint review** shows how many injection candidates are in the active review batches for each component. The bar tracks the component as a whole. A retry can check the same candidate again.
+
+At the end of **Consolidation**, the console shows **Injection** when there are injection findings or excluded sites. It counts each finding once. **Check first** flags unknown sources. External input alone does not confirm exploitation. The summary also counts distinct locations excluded because all inserted values were fixed.
+
+The overview shows whether exploitation is confirmed. **Check first** identifies findings that need manual review even when the cards are closed. Injection cards separate each reviewed input and its safeguards from who can reach the operation. For example, binding a customer ID protects that value. A sort field in the same query needs its own check. Earlier reports may lack this detail. Exporting them does not repeat the review.
+
+Quick starts with nearby evidence. Standard follows callers across files. Thorough also checks alternative paths and transformations. All three use the existing read limits and severity rules. Additional candidates can increase model costs and send more source to the selected model. A missing caller or an exhausted budget can leave paths unresolved.
 
 Every finding card has an **Exploitation** line. It says whether the evidence confirms that the weakness can be exploited, or only shows the insecure practice. When the finding has a traced data flow, the card also shows it under **Data flow**: where the input enters, where it reaches the affected code, and which control fails there. In SARIF, each result carries the property `evidenceTier`, and an injection finding also carries `inputSource`.
 

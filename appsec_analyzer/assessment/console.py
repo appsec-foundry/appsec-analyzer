@@ -24,6 +24,7 @@ from appsec_analyzer.assessment.events import (
     ArchitectCoverage,
     AssessmentEvent,
     ComponentProgress,
+    TaintProgress,
 )
 from appsec_analyzer.assessment.events import (
     REUSED as REUSED_SUFFIX,
@@ -708,6 +709,7 @@ class _AssessmentConsole:
         ("Reviewing the evidence of verification findings", "Consolidation"),
         ("Combining the texts of", "Consolidation"),
         ("Merge · ", "Consolidation"),
+        ("Injection · ", "Consolidation"),
         ("Building the deterministic route inventory", "Consolidation"),
         ("Evaluating posture producers", "Consolidation"),
         ("Reviewing findings as architect", "Consolidation"),
@@ -751,7 +753,7 @@ class _AssessmentConsole:
     # cases run concurrently and are named once, in the list of "Abuse cases to verify".
     LISTED = ("Discovering repository", "Surveying component")
     # Steps that state a result and start their phase if it has not started; each gets a permanent line as written.
-    STATED = ("Merge · ", "Scanners · ", "Remaining files · ")
+    STATED = ("Merge · ", "Injection · ", "Scanners · ", "Remaining files · ")
     # Listed names come from repository files and model output.
     _NAME_MAX = 100
     # What a phase's subjects are, for progress lines and the done line's count.
@@ -897,6 +899,7 @@ class _AssessmentConsole:
         # Components in analysis, in start order: name -> finished and planned
         # survey jobs and the current stage; and the components finished.
         self.units: dict[str, dict] = {}
+        self.taint_active: dict[str, int] = {}
         self.units_done = 0
         # Each component's planned survey jobs, once known, and the components whose survey has finished.
         self.survey_jobs: dict[str, int] = {}
@@ -1092,16 +1095,24 @@ class _AssessmentConsole:
         if self.columns() - 1 - start < self._LIST_MIN_WIDTH:
             start = stamp
         # The spinner, a space, two spaces after the name and the bar leave the rest to the name and label.
-        width = max(8, min(self.UNIT_NAME, self.columns() - 1 - start - 2 - 2 - self.BAR_WIDTH - 2 - 15))
+        labels = {key: f"Taint review · {_count_noun(count, 'candidate')}" for key, count in self.taint_active.items()}
+        label_width = max(map(len, labels.values()), default=15)
+        if labels and self.columns() - 1 - start < label_width + self.BAR_WIDTH + 14:
+            start = stamp
+        width = max(8, min(self.UNIT_NAME, self.columns() - 1 - start - 2 - 2 - self.BAR_WIDTH - 2 - label_width))
 
         def name(text: str) -> str:
             return (text if len(text) <= width else text[: width - 1] + "…").ljust(width)
 
         rows = [
             f"{'':{start}}{spin} {name(label)}  {self.st.bar(self._unit_progress(unit), 100, self.BAR_WIDTH)}  "
-            f"{self._unit_label(unit)}"
+            + labels.get(label, self._unit_label(unit))
             for label, unit in self.units.items()
         ]
+        # Verification and deferred reviews run after the survey bars have closed.
+        rows.extend(
+            f"{'':{start}}{spin} {name(label)}  {detail}" for label, detail in labels.items() if label not in self.units
+        )
         # A component being verified shows its aspects at work and the share of its verification finished.
         rows += [
             f"{'':{start}}{spin} {name(unit['name'])}  "
@@ -1648,8 +1659,8 @@ class _AssessmentConsole:
         # the text after it.
         method = self.method if event not in ("start", "done") else ""
         width = self._CASE_GROUP_WIDTH if self.phase == "Abuse cases" else self._METHOD_WIDTH
-        if self.phase == "Consolidation" and detail.startswith("Merge · "):
-            method, detail = "Merge", detail.removeprefix("Merge · ")
+        if self.phase == "Consolidation" and detail.startswith(("Merge · ", "Injection · ")):
+            method, _, detail = detail.partition(" · ")
         lead = f"{method:<{width}}  " if method else ""
         # A list of abuse cases starts under its group's name, so the name takes no width from the titles.
         label = len(lead) if self.phase == "Abuse cases" else 0
@@ -1950,6 +1961,16 @@ class _AssessmentConsole:
             self.record("·", detail)
 
     def step(self, text: str | AssessmentEvent) -> None:
+        if isinstance(text, TaintProgress):
+            with _AssessmentConsole._lock:
+                count = self.taint_active.get(text.name, 0) + (text.candidates if text.active else -text.candidates)
+                if count > 0:
+                    self.taint_active[text.name] = count
+                else:
+                    self.taint_active.pop(text.name, None)
+                if not self.live:
+                    self.record("·", text.text())
+            return
         if isinstance(text, (AbuseCoverage, ArchitectCoverage)):
             self._review_step(text.label, text.detail())
             return

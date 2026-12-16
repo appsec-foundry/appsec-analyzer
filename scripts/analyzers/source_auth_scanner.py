@@ -1870,6 +1870,32 @@ def _strong_password_rejection(lines: list[str], idx: int, matched: str) -> bool
     return False
 
 
+_SQL_ASSIGNMENT = re.compile(
+    r"""^\s*(?:(?:const|let|var)\s+)?(?P<name>\w+)\s*=\s*(?P<fmt>[fF]?)(?P<q>["'])"""
+    r"""\s*(?:SELECT|UPDATE|DELETE|INSERT)\b(?P<body>.{0,1000}?)(?P=q)(?P<tail>.*)$""",
+    re.I,
+)
+_SQL_VARIABLE_CALL = re.compile(
+    r"\.(?P<method>execute|executemany|query|\$queryRawUnsafe|\$executeRawUnsafe)\s*\(\s*"
+    r"(?:text\s*\(\s*)?(?P<name>\w+)\s*[,)]"
+)
+
+
+def _assigned_sql_calls(lines: list[str], *, python: bool) -> Iterator[int]:
+    """Match a dynamic SQL assignment immediately followed by a use of the same name."""
+    for index in range(1, len(lines)):
+        call = _SQL_VARIABLE_CALL.search(lines[index])
+        if not call or python != (call["method"] in {"execute", "executemany"}):
+            continue
+        assignment = _SQL_ASSIGNMENT.match(lines[index - 1])
+        if not assignment or assignment["name"] != call["name"]:
+            continue
+        tail = assignment["tail"].lstrip()
+        formatted = tail.startswith(("%", ".format(")) or (assignment["fmt"] and "{" in assignment["body"])
+        if tail.startswith("+") or (python and formatted):
+            yield index
+
+
 def scan_file(
     file_abs: Path,
     file_rel: str,
@@ -1902,6 +1928,11 @@ def scan_file(
             findings.extend(_flow_finding(check, file_rel, evidence_lines, h) for h in flow_hits if h.sink == sink)
             continue
 
+        if check.id in {"INJ-PY-001", "INJ-001"}:
+            for index in _assigned_sql_calls(lines, python=check.id == "INJ-PY-001"):
+                if not _counter_match(lines, index, check) and _required_context_matches(lines, index, check):
+                    findings.append(_catalog_finding(check, file_rel, evidence_lines, index))
+
         for m in check.pattern.finditer(text):
             line_idx = text.count("\n", 0, m.start())
             if check.id in {"AUTHZ-001", "AUTHZ-002"}:
@@ -1918,8 +1949,6 @@ def scan_file(
                 continue
             finding = _catalog_finding(check, file_rel, evidence_lines, line_idx)
             if check.id.startswith("INJ-") and check.cwe in INJECTION_CWES:
-                # REQ-009: a matching pattern shows a practice, not where its values come from.
-                finding.evidence_tier = "insecure-practice"
                 finding.input_source = injection_source.classify(text, m.start(), m.end(), file_rel, line_idx + 1)
             if check.id in _OBJECT_LOOKUP_CHECKS:
                 # The hit itself may name the query call (AUTHZ-002), so the look-back ends at the
@@ -1989,6 +2018,8 @@ def _catalog_finding(check: Check, file_rel: str, evidence_lines: list[str], lin
         evidence_snippet=_evidence_snippet(evidence_lines, line_idx),
         title=_title_with_location(check, file_rel, line_idx + 1),
         scenario=check.rationale,  # an attack scenario; requirements belong in remediation
+        # REQ-009 applies equally to catalog patterns, local assignments and PHP flows.
+        evidence_tier="insecure-practice" if check.id.startswith("INJ-") and check.cwe in INJECTION_CWES else None,
         severity=check.severity_if_violated,
         cwe=[check.cwe] if check.cwe else [],
         recommended_mitigation_title=check.remediation,

@@ -1269,6 +1269,15 @@ def _mechanism_review(tmp_path):
                 input_source=dict(
                     kind="outside",
                     reason="The query value is read from the request arguments.",
+                    values=[
+                        dict(
+                            name="query",
+                            kind="outside",
+                            safeguard="absent",
+                            flow="Read from request.",
+                            evidence_indices=[0],
+                        )
+                    ],
                     evidence_indices=[0],
                 ),
             )
@@ -3562,6 +3571,17 @@ def test_every_unrefuted_injection_decision_names_the_source_of_its_values():
     }
     artifact["decisions"][2]["input_source"]["evidence_indices"] = [0]
     artifact["decisions"][4]["input_source"]["evidence_indices"] = [0]
+    for row in artifact["decisions"]:
+        if source := row.get("input_source"):
+            source["values"] = [
+                dict(
+                    name="value",
+                    kind=source["kind"],
+                    safeguard="unknown",
+                    flow=source["reason"],
+                    evidence_indices=source["evidence_indices"],
+                )
+            ]
     assert input_source_errors(findings, artifact) == []
 
 
@@ -3569,7 +3589,14 @@ def test_every_unrefuted_injection_decision_names_the_source_of_its_values():
 def test_unknown_source_cannot_verify_exploitation(tmp_path, depth):
     scope, components, finding, ranges, review = _mechanism_review(tmp_path)
     decision = review["decisions"][0]
-    decision["input_source"] = dict(kind="unknown", reason="The caller was not served.", evidence_indices=[])
+    decision["input_source"] = dict(
+        kind="unknown",
+        reason="The caller was not served.",
+        evidence_indices=[],
+        values=[
+            dict(name="query", kind="unknown", safeguard="unknown", flow="Caller not served.", evidence_indices=[])
+        ],
+    )
     allowed = stage.source_selection(components)
     with pytest.raises(Rejection, match="source"):
         stage.validate_evidence_review(scope, [finding], FP, review, ranges, allowed, depth=depth)
@@ -3578,3 +3605,56 @@ def test_unknown_source_cannot_verify_exploitation(tmp_path, depth):
     finding["evidence_tier"] = "insecure-practice"
     decision["verdict"] = "verified"
     stage.validate_evidence_review(scope, [finding], FP, review, ranges, allowed, depth=depth)
+
+
+@pytest.mark.parametrize("depth", ["quick", "standard", "thorough"])
+@pytest.mark.parametrize("change", ["mixed", "missing", "uncited", "foreign", "all_protected", "hidden_gap", "invalid"])
+def test_reviewed_value_paths(tmp_path, depth, change):
+    scope, components, finding, ranges, review = _mechanism_review(tmp_path)
+    source = review["decisions"][0]["input_source"]
+    paths = source["values"]
+    paths.append(dict(paths[0], name="id", safeguard="effective", flow="The ID uses a bound parameter."))
+    if change == "missing":
+        del source["values"]
+    elif change == "uncited":
+        paths[0]["evidence_indices"] = []
+    elif change == "foreign":
+        paths[0]["evidence_indices"] = [7]
+    elif change == "all_protected":
+        paths[0]["safeguard"] = "effective"
+    elif change == "hidden_gap":
+        paths[1]["kind"] = "unknown"
+    elif change == "invalid":
+        paths[1]["safeguard"] = "safe"
+
+    def validate():
+        stage.validate_evidence_review(
+            scope, [finding], FP, review, ranges, stage.source_selection(components), depth=depth
+        )
+
+    if change == "mixed":
+        validate()
+    else:
+        with pytest.raises(stage.ExchangeError if change == "invalid" else Rejection):
+            validate()
+
+
+@pytest.mark.parametrize("depth", ["quick", "standard", "thorough"])
+@pytest.mark.parametrize("origin", ["request", "stored record", "tenant setting"])
+def test_external_input_paths_across_injection_families(tmp_path, depth, origin):
+    from shared._injection import INJECTION_CWES
+
+    scope, components, finding, ranges, review = _mechanism_review(tmp_path)
+    source = review["decisions"][0]["input_source"]
+    source["values"][0].update(name=origin, flow=f"Read from {origin} and passed through unchanged.")
+    for cwe in sorted(INJECTION_CWES):
+        finding["cwe"] = cwe
+        stage.validate_evidence_review(
+            scope, [finding], FP, review, ranges, stage.source_selection(components), depth=depth
+        )
+        missing = copy.deepcopy(review)
+        del missing["decisions"][0]["input_source"]
+        with pytest.raises(Rejection, match="source"):
+            stage.validate_evidence_review(
+                scope, [finding], FP, missing, ranges, stage.source_selection(components), depth=depth
+            )

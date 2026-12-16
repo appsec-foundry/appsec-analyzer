@@ -827,6 +827,22 @@ properties:
                 pattern: ^[a-f0-9]{64}$
         verification_context:
           $ref: https://appsec-advisor/schemas/verification-context.schema.json
+        input_source:
+          type: object
+          properties:
+            values: &reviewed_values
+              type: array
+              minItems: 1
+              items:
+                type: object
+                additionalProperties: false
+                required: [name, kind, safeguard, flow, evidence]
+                properties:
+                  name: {type: string, maxLength: 120}
+                  kind: {enum: [outside, configuration, constant, unknown]}
+                  safeguard: {enum: [effective, ineffective, absent, unknown]}
+                  flow: {type: string, maxLength: 500}
+                  evidence: {type: array, maxItems: 8, items: {type: object, additionalProperties: false, required: [file, line, repository_id, sha256], properties: {file: {type: string, minLength: 1, maxLength: 512}, line: {type: integer, minimum: 1}, repository_id: {type: string, pattern: "^repo-[a-f0-9]{16}$"}, sha256: {type: string, pattern: "^[a-f0-9]{64}$"}}}}
         exploit_path:
           description: The exploitation path the independent evidence review established in source (REQ-054); each part shown with its evidence or not shown with the gap. It never decides the verdict.
           type: object
@@ -1134,6 +1150,7 @@ properties:
             kind: {enum: [constant, configuration]}
             reason: {type: string, maxLength: 500}
             basis: {enum: [review, scanner]}
+            values: *reviewed_values
             evidence: {type: array, minItems: 1, items: {type: object, additionalProperties: true, required: [file, line, repository_id, sha256], properties: {file: {type: string, minLength: 1, maxLength: 512}, line: {type: integer, minimum: 1}, repository_id: {type: string, pattern: "^repo-[a-f0-9]{16}$"}, sha256: {type: string, pattern: "^[a-f0-9]{64}$"}}}}
   weaknesses:
     type:
