@@ -927,6 +927,9 @@ def _source_auth_finding_to_threat(f: dict, components: list | None = None) -> d
     # findings on different objects apart during consolidation.
     if f.get("object_ref"):
         threat["object_ref"] = f["object_ref"]
+    # REQ-009: a scanner that established a constant or configuration source cites it.
+    if isinstance(f.get("input_source"), dict):
+        threat["input_source"] = {**f["input_source"], "evidence": [dict(r) for r in f["input_source"]["evidence"]]}
     # The crypto catalog establishes a security-relevant use before emitting a
     # row. Preserve that fact explicitly; do not infer a weakness later from a
     # CWE or an algorithm name alone.
@@ -3894,6 +3897,51 @@ def merge_late_findings(
     return [threat for threat in threats if threat.get("t_id") not in folded], folded
 
 
+_UNTAINTED_KINDS = ("constant", "configuration")
+
+
+def _settle_input_source(threat: dict, decision: dict, cite) -> dict | None:
+    """REQ-009: record where an injection finding's values come from; return its site when none is tainted.
+
+    The review's ``input_source`` decides; without one a scanner's cited constant or configuration source
+    stands, a verified trace counts as outside input, and anything else is unknown, which the severity
+    policy caps at Medium. A constant or configuration source needs cited evidence; the finding then
+    leaves the findings and its location is kept as an insecure practice without a finding.
+    """
+    from shared._injection import is_injection
+
+    if not is_injection(threat) or decision["verdict"] == "refuted":
+        threat.pop("input_source", None)
+        return None
+    reviewed = decision.get("input_source")
+    if isinstance(reviewed, dict):
+        rows = [cite(decision["evidence"][i]) for i in reviewed["evidence_indices"] if i < len(decision["evidence"])]
+        source = {"kind": reviewed["kind"], "reason": reviewed["reason"], "evidence": rows, "basis": "review"}
+    elif isinstance(threat.get("input_source"), dict) and threat["input_source"].get("evidence"):
+        source = {**threat["input_source"], "basis": "scanner"}
+    elif decision["verdict"] == "verified" and isinstance(threat.get("mechanism_trace"), dict):
+        source = {
+            "kind": "outside",
+            "reason": "The verified data flow starts at input from outside the system.",
+            "evidence": [dict(threat["mechanism_trace"]["input"])],
+            "basis": "trace",
+        }
+    else:
+        source = {"kind": "unknown", "reason": "The review did not establish where the inserted values come from."}
+    if source["kind"] in _UNTAINTED_KINDS and not source.get("evidence"):
+        source = {"kind": "unknown", "reason": source["reason"], "basis": source["basis"]}
+    if source["kind"] in _UNTAINTED_KINDS:
+        return {
+            "title": threat.get("title") or "",
+            "cwe": threat.get("cwe"),
+            "source_check_id": threat.get("source_check_id"),
+            "evidence": dict(threat["evidence"]),
+            "input_source": source,
+        }
+    threat["input_source"] = source
+    return None
+
+
 def merge_assessment(
     scope,
     components: dict,
@@ -3964,7 +4012,7 @@ def merge_assessment(
     verification_threats = verification_threats or {}
     if not set(verification_threats) <= expected:
         raise ValueError("Assessment merge received verification findings for an unknown component")
-    pairs, scanned_threats, locations = [], [], {}
+    pairs, scanned_threats, locations, untainted = [], [], {}, []
 
     def cite(row: dict) -> dict:
         """A review's evidence row as a qualified source location of this merge."""
@@ -4011,8 +4059,14 @@ def merge_assessment(
             key = source_key(row)
             locations[key] = {k: row[k] for k in ("repository_id", "sha256")}
             row["file"] = key
+        untainted_ids = set()
         for threat in normalized["threats"] + scanned:
             decision = decisions[threat["local_id"]]
+            site = _settle_input_source(threat, decision, cite)
+            if site is not None:
+                untainted.append({**site, "component_id": document["component_id"]})
+                untainted_ids.add(threat["local_id"])
+                continue
             # An independent review is the basis of a verified verdict.
             record_evidence(threat, decision["verdict"], _REVIEW_BASIS.get(decision["verdict"]))
             if exploit_path := _exploit_path(decision, cite):
@@ -4025,6 +4079,8 @@ def merge_assessment(
             # control name. Actual shared mechanisms need a separate review.
             if threat.get("control_scope"):
                 threat["control_scope"] = document["component_id"] + ":" + threat["control_scope"]
+        normalized["threats"] = [t for t in normalized["threats"] if t["local_id"] not in untainted_ids]
+        scanned = [t for t in scanned if t["local_id"] not in untainted_ids]
         for threat in normalized["threats"]:
             threat["found_by"] = ["survey"]
         for threat in scanned:
@@ -4104,7 +4160,7 @@ def merge_assessment(
         print(f"TRUST_BOUNDARY_REF_WARN: {warning}", file=sys.stderr)
     weaknesses = build_weakness_register(threats)
     seen = set()
-    for row in source_rows({"threats": threats, "weaknesses": weaknesses}):
+    for row in source_rows({"threats": threats, "weaknesses": weaknesses, "untainted": untainted}):
         if id(row) in seen:
             continue
         seen.add(id(row))
@@ -4128,6 +4184,7 @@ def merge_assessment(
         "threats": threats,
         **({"weaknesses": weaknesses} if weaknesses else {}),
         **({"boundary_traceability_gaps": traceability_gaps} if traceability_gaps else {}),
+        **({"untainted_injection_sites": untainted} if untainted else {}),
     }
     if not Draft202012Validator(contract("threats-merged-v2.schema.json")).is_valid(payload):
         raise ValueError("Assessment merge violates its versioned output contract")

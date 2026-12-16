@@ -368,6 +368,24 @@ Every finding card has a **Reliability** line. It says how sure the report is th
 
 The level is a judgement, not a probability. High is not proof: the same model family reviews what it found, and even a review can confirm a false claim. Check low findings before you act on them, and check high ones before you rely on them for a release decision.
 
+### How injection findings are rated
+
+An injection finding inserts a value into a query, command, expression, template, page, URL, or file path, for example SQL injection, NoSQL injection, command injection, SpEL injection, cross-site scripting, server-side request forgery, or path traversal. Its rating depends on where the inserted values come from:
+
+| Source of the values | Result |
+| --- | --- |
+| From outside the system: request data, stored or database values, uploaded files, messages, other services, or configuration that administrators or tenants can change in the application | The finding keeps its rating. It counts as confirmed only when the evidence shows where the input enters and how it reaches the affected code. |
+| Unknown, for example a parameter whose callers the review could not read | The finding is rated at most Medium. Its card says **Check first** and asks you to check whether a value from outside reaches it. |
+| Only constants in the code, or configuration that users cannot change, such as a property file, an `@Value` property, or an environment variable | No finding. The place is listed under **Insecure practices without a finding** in the Weakness Register, with the cited constant or configuration. |
+
+The source scanner recognizes literals, constants with a literal value, and environment or `@Value` reads declared in the same file. The evidence review decides the source of every other injection finding and must cite each constant or configuration read. A name that only looks like a constant is not enough.
+
+A matching scanner pattern alone is an insecure practice, not a confirmed weakness. An unconfirmed injection is never raised to Critical.
+
+Every finding card has an **Exploitation** line. It says whether the evidence confirms that the weakness can be exploited, or only shows the insecure practice. When the finding has a traced data flow, the card also shows it under **Data flow**: where the input enters, where it reaches the affected code, and which control fails there. In SARIF, each result carries the property `evidenceTier`, and an injection finding also carries `inputSource`.
+
+These rules do not prove that a value is safe at runtime. A constant can still be changed in a later commit, so parameterized queries remain the better fix.
+
 ### How a finding could be exploited
 
 A finding without a traced data flow can have a **How it could be exploited** list. The evidence review fills it in after deciding the finding, in three parts: who can reach the weakness and how (access), what an attacker gains (effect), and which control should stop it and why it does not (controls). A part the review could show cites its source lines. A part it could not show says *not shown in the reviewed source* and names what was missing, such as middleware whose registration the review did not see.

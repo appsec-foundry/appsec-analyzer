@@ -911,3 +911,75 @@ def test_the_reviewed_exploit_path_reaches_the_assessment_without_changing_the_v
         }
         assert path["controls"]["shown"] is False and "evidence" not in path["controls"]
         assert threat["evidence_check"] == "ambiguous"
+
+
+def _injection_reviews(monkeypatch, source):
+    """Make every finding a SQL injection and give each review decision the supplied input_source."""
+    import model.merge_threats as merge_threats
+
+    real = merge_threats.merge_assessment
+
+    def reviewed(scope, components, documents, reviews, **kwargs):
+        documents, reviews = copy.deepcopy(documents), copy.deepcopy(reviews)
+        for document in documents:
+            document["threats"][0]["cwe"] = "CWE-89"
+            document["threats"][0]["risk"] = "High"
+        for review in reviews:
+            decision = review["decisions"][0]
+            if source is not None:
+                decision["input_source"] = copy.deepcopy(source)
+        return real(scope, components, documents, reviews, **kwargs)
+
+    monkeypatch.setitem(globals(), "merge_assessment", reviewed)
+
+
+@pytest.mark.parametrize("kind", ["constant", "configuration"])
+def test_an_injection_with_only_untainted_values_leaves_the_findings(tmp_path, monkeypatch, kind):
+    # REQ-009: cited constant or configuration sources make the location an insecure practice without a finding.
+    _injection_reviews(
+        monkeypatch, {"kind": kind, "reason": "Every inserted value is declared as a literal.", "evidence_indices": [0]}
+    )
+    scope, kwargs = inputs(tmp_path)
+    merged = kwargs["merged"]
+    assert Draft202012Validator(contract("threats-merged-v2.schema.json")).is_valid(merged)
+    assert merged["threats"] == []
+    sites = merged["untainted_injection_sites"]
+    assert len(sites) == 2
+    for site in sites:
+        assert site["input_source"]["kind"] == kind
+        assert site["input_source"]["evidence"][0]["repository_id"] == site["evidence"]["repository_id"]
+        assert "/" not in site["evidence"]["file"].split("/", 1)[0] or site["evidence"]["file"]
+    document, _ = build_assessment_model(scope, **kwargs)
+    assert validate_threat_model_output(document)[0]
+    assert document["threats"] == []
+    assert len(document["untainted_injection_sites"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("source", "risk", "kind"),
+    [
+        (
+            {"kind": "outside", "reason": "The value is read from the request parameter.", "evidence_indices": [0]},
+            "High",
+            "outside",
+        ),
+        (
+            {"kind": "unknown", "reason": "The callers of this helper were not served.", "evidence_indices": []},
+            "Medium",
+            "unknown",
+        ),
+        (
+            {"kind": "constant", "reason": "The name looks constant but nothing is cited.", "evidence_indices": []},
+            "Medium",
+            "unknown",
+        ),
+    ],
+    ids=["outside", "unknown", "uncited-constant"],
+)
+def test_an_injection_is_rated_by_the_source_of_its_values(tmp_path, monkeypatch, source, risk, kind):
+    _injection_reviews(monkeypatch, source)
+    _, kwargs = inputs(tmp_path)
+    merged = kwargs["merged"]
+    assert "untainted_injection_sites" not in merged
+    assert {t["input_source"]["kind"] for t in merged["threats"]} == {kind}
+    assert {t["risk"] for t in merged["threats"]} == {risk}

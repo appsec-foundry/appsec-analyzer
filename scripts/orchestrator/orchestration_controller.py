@@ -3196,6 +3196,23 @@ def _assessment_fix_proposals(
     progress("Code changes · " + " · ".join(parts))
 
 
+# REQ-009: the review names where every value of an injection finding comes from; the merge rates by it.
+_INPUT_SOURCE_INSTRUCTIONS = (
+    "For every injection finding (SQL, NoSQL, command, code or expression language, template, cross-site "
+    "scripting, server-side request forgery, path traversal) that you do not refute, return input_source: "
+    "where every value the finding inserts comes from. outside: request data, stored or database values, "
+    "uploaded files, messages, other services, or configuration that administrators or tenants can change "
+    "through the application. constant: only literals or constants fixed in the code. configuration: only "
+    "configuration users of the system cannot change, such as a property file, @Value property or "
+    "environment variable, possibly with constants. unknown: the served source does not show the source of "
+    "every value, for example a parameter whose callers you could not read. Follow the value through "
+    "variables, helpers, services and repositories within your read budget before choosing unknown. "
+    "constant and configuration must cite, in evidence_indices, the declaration or read of each value; "
+    "a name that only looks constant proves nothing. A finding whose values are all constant or "
+    "configuration is not a weakness and leaves the findings. "
+)
+
+
 def _assessment_evidence_review(
     jobs,
     analysis,
@@ -3276,7 +3293,7 @@ def _assessment_evidence_review(
         "mechanism and request any missing enforcement or caller source in one read action before "
         "deciding that the evidence is ambiguous. A component too large to list in full names its remaining "
         "files only as counts per repository and folder in folded_paths; each of them can still be read by "
-        "its exact path." + path_instructions,
+        "its exact path. " + _INPUT_SOURCE_INSTRUCTIONS + path_instructions,
     )
     context_limit = jobs.context_limit(instructions, schema)
     review_context = {

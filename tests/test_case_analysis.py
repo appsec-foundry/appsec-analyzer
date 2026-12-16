@@ -869,7 +869,7 @@ def test_a_control_absent_at_the_sink_is_located_at_the_sink_by_the_normalizer(j
 def test_pilot_policies_state_the_trace_rules_the_shared_validator_enforces(policy):
     # The pilot's findings pass the STRIDE validator, so they get the STRIDE step's trace paragraph unchanged.
     stride = (resource_root() / "data" / "stride-analysis-policy.md").read_text(encoding="utf-8")
-    (paragraph,) = [line for line in stride.splitlines() if line.startswith("For confirmed `CWE-78`")]
+    (paragraph,) = [line for line in stride.splitlines() if line.startswith("For a confirmed injection finding")]
     assert "`absent-at-sink` cites the sink itself" in paragraph
     assert paragraph in (resource_root() / "data" / policy).read_text(encoding="utf-8")
 

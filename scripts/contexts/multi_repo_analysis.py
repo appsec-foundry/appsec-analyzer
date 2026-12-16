@@ -2730,12 +2730,47 @@ def validate_evidence_review(
                 "outcome; use ambiguous if they cannot be established, or refuted if source contradicts the claim.",
             ],
         )
+    source_errors = input_source_errors(findings, artifact)
+    if source_errors:
+        raise Rejection(
+            "Injection finding lacks the source of its inserted values",
+            [
+                *source_errors,
+                "For every injection finding that is not refuted, return input_source: outside, unknown, constant "
+                "or configuration with a reason; constant and configuration must cite each declaration or read.",
+            ],
+        )
     validate_executable_evidence(
         scope,
         artifact,
         "Review evidence does not cite an executable implementation",
         absence_findings={f["local_id"] for f in findings if set(_cwes(f.get("cwe"))) & _MISSING_CONTROL_CWES},
     )
+
+
+def input_source_errors(findings, artifact) -> list[str]:
+    """REQ-009: every injection finding the review does not refute names the source of its inserted values."""
+    from shared._injection import is_injection
+
+    errors = []
+    originals = {finding["local_id"]: finding for finding in findings}
+    for decision in artifact["decisions"]:
+        original = originals.get(decision["local_id"])
+        if original is None or not is_injection(original) or decision["verdict"] == "refuted":
+            continue
+        source = decision.get("input_source")
+        if not source:
+            errors.append(f"{decision['local_id']}: name the source of the inserted values in input_source")
+            continue
+        indices = source["evidence_indices"]
+        if any(index >= len(decision["evidence"]) for index in indices):
+            errors.append(f"{decision['local_id']}: input_source references evidence absent from this decision")
+        if source["kind"] in ("constant", "configuration") and not indices:
+            errors.append(
+                f"{decision['local_id']}: input_source {source['kind']} must cite each declaration or read; "
+                "use unknown when the source cannot be shown"
+            )
+    return errors
 
 
 def validate_boundary_candidates(scope, assessment, artifact, ranges, allowed_sources):

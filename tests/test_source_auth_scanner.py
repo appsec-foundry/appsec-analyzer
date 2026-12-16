@@ -2020,3 +2020,108 @@ def test_disabled_certificate_validation_is_detected(tmp_path, filename, source,
 def test_certificate_validation_left_on_is_not_flagged(tmp_path, filename, source, check):
     (tmp_path / filename).write_text(source)
     assert check not in _ids(_scan(tmp_path))
+
+
+# ---------------------------------------------------------------------------
+# REQ-009: where the values of an injection pattern hit come from
+# ---------------------------------------------------------------------------
+
+
+def _injection_hits(tmp_path: Path, name: str, source: str) -> dict[int, object]:
+    (tmp_path / name).write_text(source, encoding="utf-8")
+    return {f.line: f for f in _scan(tmp_path) if f.check_id.startswith("INJ-")}
+
+
+_JAVA_SOURCES = """\
+public class Repo {
+    private static final String TABLE = "users";
+    @Value("${app.schema}")
+    private String schema;
+    Object a() { return em.createQuery("SELECT u FROM " + TABLE + " u").getResultList(); }
+    Object b(@RequestParam String name) { return em.createQuery("SELECT u FROM User u WHERE u.name = '" + name + "'"); }
+    Object c() { return em.createNativeQuery("SELECT * FROM " + schema + ".users").getResultList(); }
+    Object d(String host) throws Exception { return Runtime.getRuntime().exec("ping -c 1 " + host); }
+    Object e() throws Exception { return Runtime.getRuntime().exec("ls " + TABLE); }
+    Object f() { return em.createQuery("SELECT u FROM " + OTHER + " u"); }
+}
+"""
+
+_NODE_SOURCES = """\
+const TABLE = 'users';
+const DB_SCHEMA = process.env.DB_SCHEMA;
+app.get('/a', (req, res) => db.query(`SELECT * FROM ${TABLE} WHERE active = 1`));
+app.get('/b', (req, res) => db.query(`SELECT * FROM users WHERE name = '${req.query.name}'`));
+app.get('/c', (req, res) => db.query(`SELECT * FROM ${DB_SCHEMA}.users`));
+app.get('/d', (req, res) => db.query(`SELECT * FROM users LIMIT ${LIMIT}`));
+app.get('/e', (req, res) => exec(`ping -c 1 ${req.query.host}`));
+"""
+
+_PYTHON_SOURCES = """\
+import os
+TABLE = "users"
+SCHEMA = os.environ["DB_SCHEMA"]
+def a(cur):
+    cur.execute(f"SELECT * FROM {TABLE}")
+def b(cur):
+    cur.execute(f"SELECT * FROM users WHERE name = '{request.args['name']}'")
+def c(cur):
+    cur.execute(f"SELECT * FROM {SCHEMA}.users")
+def d():
+    os.system("ls /tmp")
+def e():
+    os.system("ping -c 1 " + request.args["host"])
+def f(cur, name):
+    cur.execute("SELECT * FROM users WHERE name = '%s'" % name)
+"""
+
+
+@pytest.mark.parametrize(
+    ("name", "source", "expected"),
+    [
+        (
+            "Repo.java",
+            _JAVA_SOURCES,
+            {5: ("constant", [2]), 6: None, 7: ("configuration", [3]), 8: None, 9: ("constant", [2]), 10: None},
+        ),
+        ("app.js", _NODE_SOURCES, {3: ("constant", [1]), 4: None, 5: ("configuration", [2]), 6: None, 7: None}),
+        (
+            "views.py",
+            _PYTHON_SOURCES,
+            {5: ("constant", [2]), 7: None, 9: ("configuration", [3]), 11: ("constant", [11]), 13: None, 15: None},
+        ),
+    ],
+    ids=["java-spring", "node", "python"],
+)
+def test_injection_pattern_hits_name_untainted_sources(tmp_path: Path, name, source, expected) -> None:
+    """A hit is a practice; only same-file declarations establish a constant or configuration source."""
+    hits = _injection_hits(tmp_path, name, source)
+    assert set(hits) == set(expected)
+    for line, want in expected.items():
+        finding = hits[line]
+        assert finding.evidence_tier == "insecure-practice"
+        if want is None:
+            assert finding.input_source is None, line
+        else:
+            kind, lines = want
+            assert finding.input_source["kind"] == kind, line
+            assert [row["line"] for row in finding.input_source["evidence"]] == lines
+            assert all(row["file"] == name for row in finding.input_source["evidence"])
+
+
+def test_input_source_reaches_the_validated_sidecar(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.js").write_text(_NODE_SOURCES, encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+    findings = S.scan_repo(repo, S.load_checks(CHECKS))
+    path = S.emit_sidecar(out, findings, checks_run=1)
+    import yaml
+    from jsonschema import Draft202012Validator
+
+    doc = json.loads(path.read_text())
+    Draft202012Validator(yaml.safe_load(SCHEMA.read_text())).validate(doc)
+    sources = {row["line"]: row.get("input_source") for row in doc["findings"] if row["check_id"] == "INJ-001"}
+    assert sources[3]["kind"] == "constant" and "input_source" not in {
+        k for row in doc["findings"] if row["line"] == 4 for k in row
+    }

@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- Injection findings, such as SQL injection or cross-site scripting, are now rated by where their values come from. Values only from constants or unchangeable configuration no longer create a finding, and findings whose source is unknown are rated at most Medium. Each finding card says whether exploitation is confirmed and shows the traced data flow. See [how injection findings are rated](docs/security-assessment.md#how-injection-findings-are-rated).
 - Verification now also checks Java code that evaluates expressions or templates, such as SpEL, OGNL, Groovy or FreeMarker, and Java code that deserializes data with Jackson default typing, XStream, SnakeYAML, Kryo, Hessian or Fastjson. Results for Java projects can contain more findings, and assessments can make more model calls.
 
 ### Fixed

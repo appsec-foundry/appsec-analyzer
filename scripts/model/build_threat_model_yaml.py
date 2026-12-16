@@ -3142,6 +3142,9 @@ def build_assessment_model(
             threats, copy.deepcopy(merged["weaknesses"]), refuted_ids=refuted_threat_ids(merged)
         )
         warnings.extend(pruning_warnings)
+    if merged.get("untainted_injection_sites"):
+        # REQ-009: injection patterns whose values are all constants or configuration; no finding.
+        doc["untainted_injection_sites"] = copy.deepcopy(merged["untainted_injection_sites"])
     doc, _ = renumber_trust_boundaries(doc)
     doc, masked_patterns = secret_scan.mask_structure(doc)
     if masked_patterns:

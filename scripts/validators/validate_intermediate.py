@@ -61,6 +61,7 @@ _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 # permissive union semantics; the module just removes hard-coded drift.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from shared._boundary_adjacency import is_adjacent  # noqa: E402
+from shared._injection import is_injection  # noqa: E402
 from shared._shared_sources import (  # noqa: E402
     ARCH_ALL_SOURCES,
     ARCH_COVERAGE_SOURCES,
@@ -345,9 +346,6 @@ def _check_stride_evidence_locations(data: dict, repo_root: Path | None = None) 
     return errors
 
 
-_INPUT_TO_SINK_CWES = frozenset({"CWE-78", "CWE-79", "CWE-89", "CWE-94", "CWE-95", "CWE-918", "CWE-1336"})
-
-
 def _check_stride_mechanism_traces(data: dict, repo_root: Path | None = None) -> list[str]:
     """Require an independently inspectable entry and sink for proven flows."""
     errors: list[str] = []
@@ -355,7 +353,7 @@ def _check_stride_mechanism_traces(data: dict, repo_root: Path | None = None) ->
     if not isinstance(threats, list):
         return errors
     for index, threat in enumerate(threats):
-        if not isinstance(threat, dict) or threat.get("cwe") not in _INPUT_TO_SINK_CWES:
+        if not isinstance(threat, dict) or not is_injection(threat):
             continue
         if threat.get("evidence_tier") == "insecure-practice":
             continue

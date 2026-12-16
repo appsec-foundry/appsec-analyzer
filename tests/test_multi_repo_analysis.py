@@ -1266,6 +1266,11 @@ def _mechanism_review(tmp_path):
                 verdict="verified",
                 reason="Independent source review.",
                 evidence=[*evidence, control],
+                input_source=dict(
+                    kind="outside",
+                    reason="The query value is read from the request arguments.",
+                    evidence_indices=[0],
+                ),
             )
         ],
     )
@@ -3515,3 +3520,46 @@ def test_a_boundary_batch_takes_its_identity_from_its_crossing_input():
     identity = ("source_scope_sha256", "component_inventory_fingerprint", "assessment_input_fingerprint")
     assert {key: normalized[key] for key in identity} == {key: projection[key] for key in identity}
     assert normalized["candidates"] == [] and normalized["dispositions"] == []
+
+
+def test_every_unrefuted_injection_decision_names_the_source_of_its_values():
+    """REQ-009: the review must say where injection values come from; constant and configuration need citations."""
+    from contexts.multi_repo_analysis import input_source_errors
+
+    findings = [
+        {"local_id": "sql", "cwe": "CWE-89"},
+        {"local_id": "authz", "cwe": "CWE-862"},
+        {"local_id": "xss", "cwe": ["CWE-79"]},
+        {"local_id": "gone", "cwe": "CWE-78"},
+        {"local_id": "const", "cwe": "CWE-943"},
+    ]
+    evidence = [{"repository_id": "r", "file": "a.js", "line": 1, "sha256": "0" * 64}]
+    artifact = {
+        "decisions": [
+            {"local_id": "sql", "verdict": "verified", "evidence": evidence},
+            {"local_id": "authz", "verdict": "verified", "evidence": evidence},
+            {
+                "local_id": "xss",
+                "verdict": "ambiguous",
+                "evidence": evidence,
+                "input_source": {"kind": "outside", "reason": "From the query string.", "evidence_indices": [3]},
+            },
+            {"local_id": "gone", "verdict": "refuted", "evidence": evidence},
+            {
+                "local_id": "const",
+                "verdict": "verified",
+                "evidence": evidence,
+                "input_source": {"kind": "constant", "reason": "Looks like a constant.", "evidence_indices": []},
+            },
+        ]
+    }
+    errors = input_source_errors(findings, artifact)
+    assert [error.split(":")[0] for error in errors] == ["sql", "xss", "const"]
+    artifact["decisions"][0]["input_source"] = {
+        "kind": "unknown",
+        "reason": "Callers not served.",
+        "evidence_indices": [],
+    }
+    artifact["decisions"][2]["input_source"]["evidence_indices"] = [0]
+    artifact["decisions"][4]["input_source"]["evidence_indices"] = [0]
+    assert input_source_errors(findings, artifact) == []

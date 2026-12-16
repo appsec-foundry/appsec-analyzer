@@ -2048,3 +2048,30 @@ def test_rank_mitigations_reads_canonical_threat_ids_before_effort(ids):
     )
     assert [row["id"] for row in ranked] == ["M-002", "M-001"]
     assert ranked[0]["addresses_findings"] == [critical]
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected", "reason"),
+    [
+        ({"evidence_tier": "insecure-practice"}, "High", "suppressed:insecure_practice(always_critical)"),
+        ({}, "High", "suppressed:unconfirmed_injection(always_critical)"),
+        ({"evidence_basis": "llm-verified", "evidence_tier": "confirmed-exploitable"}, "Critical", None),
+    ],
+    ids=["pattern-practice", "unchecked", "confirmed"],
+)
+def test_sql_injection_becomes_critical_only_when_confirmed(extra, expected, reason) -> None:
+    """REQ-009: a pattern hit or unconfirmed SQL injection is not promoted to Critical."""
+    tcr = _tcr()
+    caps = {"contributor_cap": {"default": "High"}}
+    criteria = {
+        "never_individual_critical": [],
+        "always_critical_cwes": [{"cwe": "CWE-89", "required": {"breach_distance_max": 2, "impact_min": "High"}}],
+        "conditional_critical": {},
+    }
+    finding = {"risk": "High", "impact": "High", "cwe": "CWE-89", **extra}
+    effective, reasons = tcr._compute_effective(finding, None, 0, caps, criteria, 1)
+    assert effective == expected
+    if reason:
+        assert reason in reasons
+    else:
+        assert "always_crit_promoted:CWE-89" in reasons

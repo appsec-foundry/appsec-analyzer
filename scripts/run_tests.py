@@ -4830,6 +4830,21 @@ SOURCE_TESTS = {
         stride_outputs
         threat_fixture
     """),
+    "scripts/analyzers/injection_source.py": _tests("""
+        scanner_review_regressions
+        source_auth_scanner
+    """),
+    "scripts/shared/_injection.py": _tests("""
+        case_analysis
+        compose_threat_model
+        export_sarif
+        multi_repo_analysis
+        multi_repo_builder
+        severity_policy
+        source_auth_scanner
+        triage_compute_ranking
+        validate_intermediate
+    """),
     "scripts/analyzers/php_flow.py": _tests("""
         crypto_path_xxe_checks
         php_flow

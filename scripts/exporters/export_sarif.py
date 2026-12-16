@@ -41,6 +41,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from model.case_outcomes import load_catalog  # noqa: E402
 from shared._boundary_criticality import facts_of as _boundary_facts  # noqa: E402
+from shared._finding_state import is_confirmed  # noqa: E402
 from shared._shared_sources import ARCH_COVERAGE_SOURCES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -334,6 +335,11 @@ def _build_result(
     boundaries = _result_trust_boundaries(threat, boundary_facts)
     if boundaries:
         properties["trustBoundaries"] = boundaries
+    # REQ-008: whether exploitation is confirmed or only the insecure practice is shown.
+    properties["evidenceTier"] = "confirmed-exploitable" if is_confirmed(threat) else "insecure-practice"
+    source = threat.get("input_source")
+    if isinstance(source, dict) and source.get("kind"):
+        properties["inputSource"] = source["kind"]
     case_id = _linked_case(threat, cases or {})
     if case_id:
         # The test case names the rule; the finding keeps its own ID for lookups.

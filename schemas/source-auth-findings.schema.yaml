@@ -140,6 +140,26 @@ $defs:
       evidence_tier:
         type: [string, "null"]
         enum: [confirmed-exploitable, insecure-practice, null]
+      input_source:
+        # REQ-009: set only when the file shows that every value an injection
+        # pattern inserts is a constant or configuration; the hit is then an
+        # insecure practice without a finding.
+        type: object
+        additionalProperties: false
+        required: [kind, reason, evidence]
+        properties:
+          kind: {enum: [constant, configuration]}
+          reason: {type: string, minLength: 1, maxLength: 300}
+          evidence:
+            type: array
+            minItems: 1
+            items:
+              type: object
+              additionalProperties: false
+              required: [file, line]
+              properties:
+                file: {type: string, minLength: 1}
+                line: {type: integer, minimum: 1}
       title:
         type: string
       scenario:

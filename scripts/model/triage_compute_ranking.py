@@ -64,10 +64,13 @@ from contexts.prepare_trust_boundary_context import (
     validate_finding_boundary_refs,
 )
 from shared._atomic_io import atomic_write_text
+from shared._finding_state import is_confirmed
+from shared._injection import INJECTION_CWES
 from shared._severity_policy import (
     companion_cwes,
     cwe_ceiling,
     individual_critical_ceiling,
+    input_source_ceiling,
     normalize_risks,
     verified_chain_risk,
 )
@@ -586,6 +589,11 @@ def _apply_critical_criteria(
                 state = t.get("evidence_check")
                 if state in ("refuted", "ambiguous"):
                     return eff_rank, f"suppressed:evidence_{state}(always_critical)"
+                # REQ-009: an insecure practice never becomes Critical, and an injection only when confirmed.
+                if (t.get("evidence_tier") or "") == "insecure-practice":
+                    return eff_rank, "suppressed:insecure_practice(always_critical)"
+                if cwe in INJECTION_CWES and not is_confirmed(t):
+                    return eff_rank, "suppressed:unconfirmed_injection(always_critical)"
                 return _sev_rank("Critical"), f"always_crit_promoted:{cwe}"
             return eff_rank, ""
 
@@ -670,6 +678,11 @@ def _compute_effective(
     eff, final_cap = _apply_severity_caps(eff, cwe, caps, companions)
     if final_cap and final_cap not in reasons:
         reasons.append(final_cap)
+    # REQ-009: no elevation lifts an injection of unknown source above its ceiling.
+    source_cap = _sev_rank(input_source_ceiling(t))
+    if eff > source_cap:
+        eff = source_cap
+        reasons.append("capped:unknown_input_source")
 
     return _sev_label(eff), reasons
 

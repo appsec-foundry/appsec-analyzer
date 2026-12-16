@@ -1058,6 +1058,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_export_sarif.py::test_sarif_result_carries_the_evidence_tier
       - tests/test_compose_threat_model.py::test_verdict_bullet_names_a_cited_finding_the_evidence_review_left_open
       - tests/test_compose_threat_model.py::test_verdict_names_findings_and_risks_when_folding_changes_the_tally
       - tests/test_evidence_exploit_conditions.py::test_lighter_depths_record_the_path_without_requiring_it
@@ -1118,6 +1119,10 @@ requirements:
       - scripts/model/finding_intake.py
       - scripts/contexts/build_post_stride_contexts.py
       - agents/appsec-evidence-verifier.md
+      - scripts/shared/_injection.py
+      - scripts/analyzers/injection_source.py
+      - scripts/orchestrator/orchestration_controller.py
+      - schemas/multi-repo-evidence-review.schema.json
       - scripts/shared/_finding_state.py
       - scripts/analyzers/architect_review.py
       - scripts/analyzers/architect_review_runtime.py
@@ -1156,6 +1161,14 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_validate_intermediate.py::test_every_confirmed_injection_kind_requires_trace
+      - tests/test_source_auth_scanner.py::test_injection_pattern_hits_name_untainted_sources
+      - tests/test_triage_compute_ranking.py::test_sql_injection_becomes_critical_only_when_confirmed
+      - tests/test_multi_repo_analysis.py::test_every_unrefuted_injection_decision_names_the_source_of_its_values
+      - tests/test_multi_repo_builder.py::test_an_injection_with_only_untainted_values_leaves_the_findings
+      - tests/test_multi_repo_builder.py::test_an_injection_is_rated_by_the_source_of_its_values
+      - tests/test_compose_threat_model.py::test_untainted_injection_patterns_are_listed_without_a_finding
+      - tests/test_compose_threat_model.py::test_an_injection_of_unknown_source_is_marked_for_checking
       - tests/test_triage_compute_ranking.py::test_always_critical_rule_does_not_promote_an_unproven_finding
       - tests/test_merge_threats.py::test_a_configuration_rule_hit_is_an_insecure_practice_unless_set_upstream
       - tests/test_merge_threats.py::test_a_development_only_configuration_finding_keeps_its_label
@@ -3242,6 +3255,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_compose_threat_model.py::test_a_finding_card_shows_its_traced_data_flow_as_plain_text
       - tests/test_case_outcomes.py::test_a_finding_card_shows_the_reviewed_exploit_path
       - tests/test_case_outcomes.py::test_a_finding_without_an_exploit_path_has_no_exploit_card
       - tests/test_multi_repo_builder.py::test_the_reviewed_exploit_path_reaches_the_assessment_without_changing_the_verdict

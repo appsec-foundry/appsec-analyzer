@@ -21,6 +21,7 @@ from pathlib import Path
 import yaml
 
 from shared._finding_state import is_discredited, is_refuted
+from shared._injection import INJECTION_CWES
 
 # libyaml parses about 13x faster than the pure-Python loader; both are safe loaders.
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -94,8 +95,25 @@ def individual_risk(finding: dict, caps: dict, criteria: dict, companions: set[s
     if not isinstance(risk, str) or risk not in RANK:
         return risk
     cwe = finding_cwe(finding)
-    ceilings = [risk, cwe_ceiling(cwe, caps, companions), individual_critical_ceiling(cwe, criteria)]
+    ceilings = [
+        risk,
+        cwe_ceiling(cwe, caps, companions),
+        individual_critical_ceiling(cwe, criteria),
+        input_source_ceiling(finding),
+    ]
     return min(ceilings, key=RANK.__getitem__)
+
+
+# REQ-009: an injection whose inserted values have an unknown source is rated at most Medium.
+UNKNOWN_SOURCE_CEILING = "Medium"
+
+
+def input_source_ceiling(finding: dict) -> str:
+    """The ceiling the source of an injection finding's values sets; Critical when it sets none."""
+    source = finding.get("input_source")
+    if finding_cwe(finding) in INJECTION_CWES and isinstance(source, dict) and source.get("kind") == "unknown":
+        return UNKNOWN_SOURCE_CEILING
+    return "Critical"
 
 
 def normalize_risks(findings: list[dict]) -> None:

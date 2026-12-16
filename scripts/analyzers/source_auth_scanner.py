@@ -82,10 +82,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterator
 
+from shared._injection import INJECTION_CWES
 from shared._path_guard import is_safe_to_read
 from shared._source_lex import call_end, code_only, rejecting_check, without_comments
 
-from analyzers import php_flow
+from analyzers import injection_source, php_flow
 
 try:
     import yaml  # type: ignore[import-untyped]
@@ -196,6 +197,8 @@ class Finding:
     breach_vector: str
     evidence_tier: str | None = None
     object_ref: str | None = None
+    # REQ-009: the established source of every value an injection pattern inserts.
+    input_source: dict | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1914,6 +1917,10 @@ def scan_file(
             if not _required_context_matches(lines, line_idx, check):
                 continue
             finding = _catalog_finding(check, file_rel, evidence_lines, line_idx)
+            if check.id.startswith("INJ-") and check.cwe in INJECTION_CWES:
+                # REQ-009: a matching pattern shows a practice, not where its values come from.
+                finding.evidence_tier = "insecure-practice"
+                finding.input_source = injection_source.classify(text, m.start(), m.end(), file_rel, line_idx + 1)
             if check.id in _OBJECT_LOOKUP_CHECKS:
                 # The hit itself may name the query call (AUTHZ-002), so the look-back ends at the
                 # match end, clipped to the hit line.
@@ -2301,7 +2308,10 @@ def emit_sidecar(
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "checks_run": checks_run,
         "violations": len(findings),
-        "findings": [{k: v for k, v in asdict(f).items() if k != "evidence_tier" or v is not None} for f in findings],
+        "findings": [
+            {k: v for k, v in asdict(f).items() if k not in {"evidence_tier", "input_source"} or v is not None}
+            for f in findings
+        ],
     }
     out_path = output_dir / ".source-auth-findings.json"
     tmp = out_path.with_suffix(".json.tmp")
