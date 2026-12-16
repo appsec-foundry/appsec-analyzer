@@ -3563,3 +3563,18 @@ def test_every_unrefuted_injection_decision_names_the_source_of_its_values():
     artifact["decisions"][2]["input_source"]["evidence_indices"] = [0]
     artifact["decisions"][4]["input_source"]["evidence_indices"] = [0]
     assert input_source_errors(findings, artifact) == []
+
+
+@pytest.mark.parametrize("depth", ["quick", "standard", "thorough"])
+def test_unknown_source_cannot_verify_exploitation(tmp_path, depth):
+    scope, components, finding, ranges, review = _mechanism_review(tmp_path)
+    decision = review["decisions"][0]
+    decision["input_source"] = dict(kind="unknown", reason="The caller was not served.", evidence_indices=[])
+    allowed = stage.source_selection(components)
+    with pytest.raises(Rejection, match="source"):
+        stage.validate_evidence_review(scope, [finding], FP, review, ranges, allowed, depth=depth)
+    decision["verdict"] = "ambiguous"
+    stage.validate_evidence_review(scope, [finding], FP, review, ranges, allowed, depth=depth)
+    finding["evidence_tier"] = "insecure-practice"
+    decision["verdict"] = "verified"
+    stage.validate_evidence_review(scope, [finding], FP, review, ranges, allowed, depth=depth)

@@ -3209,7 +3209,9 @@ _INPUT_SOURCE_INSTRUCTIONS = (
     "variables, helpers, services and repositories within your read budget before choosing unknown. "
     "constant and configuration must cite, in evidence_indices, the declaration or read of each value; "
     "a name that only looks constant proves nothing. A finding whose values are all constant or "
-    "configuration is not a weakness and leaves the findings. "
+    "configuration is not a weakness and leaves the findings. For a confirmed-exploitable claim, "
+    "only outside input supports verified exploitation. Use ambiguous for an unknown source. "
+    "You may verify an insecure practice even if its input source is unknown. "
 )
 
 

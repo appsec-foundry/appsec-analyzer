@@ -182,6 +182,17 @@ def claim_for_review(finding: dict) -> dict:
     }
 
 
+def _confirm_reviewed_finding(finding: dict) -> None:
+    """A case step can verify a practice without resolving its unknown input source."""
+    record_evidence(finding, "verified", "llm-verified")
+    finding.pop("evidence_review_unproven", None)
+    if (finding.get("input_source") or {}).get("kind") == "unknown":
+        finding["evidence_tier"] = _UNPROVEN_TIER
+        finding.pop("cvss_v4", None)
+    elif finding.get("claimed_tier") == _CONFIRMED_TIER:
+        finding["evidence_tier"] = _CONFIRMED_TIER
+
+
 def _apply_case_reviews(matches, verdict_by_case, threats, repo_root):
     by_id = {t.get("t_id"): t for t in threats}
     changed = []
@@ -213,11 +224,8 @@ def _apply_case_reviews(matches, verdict_by_case, threats, repo_root):
                     for row in evidence
                 ):
                     continue
-                record_evidence(finding, "verified", "llm-verified")
-                finding.pop("evidence_review_unproven", None)
+                _confirm_reviewed_finding(finding)
                 finding.pop("evidence_review_contradicted", None)
-                if finding.get("claimed_tier") == _CONFIRMED_TIER:
-                    finding["evidence_tier"] = _CONFIRMED_TIER
             elif result in {"refuted", "ambiguous"}:
                 # Retain the finding and the disagreement for review; the case
                 # cannot silently remove another operation of a shared claim.
@@ -273,10 +281,7 @@ def _verify_bound_findings(matches: list, verdict_by_case: dict, threats: list, 
                 or _evidence_problem(evidence, repo_root)
             ):
                 continue
-            record_evidence(finding, "verified", "llm-verified")
-            finding.pop("evidence_review_unproven", None)
-            if finding.get("claimed_tier") == _CONFIRMED_TIER:
-                finding["evidence_tier"] = _CONFIRMED_TIER
+            _confirm_reviewed_finding(finding)
             verified.append(str(finding.get("t_id") or finding.get("id")))
     return verified
 

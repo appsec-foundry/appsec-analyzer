@@ -2762,6 +2762,15 @@ def input_source_errors(findings, artifact) -> list[str]:
         if not source:
             errors.append(f"{decision['local_id']}: name the source of the inserted values in input_source")
             continue
+        if (
+            decision["verdict"] == "verified"
+            and original.get("evidence_tier") == "confirmed-exploitable"
+            and source["kind"] != "outside"
+        ):
+            errors.append(
+                f"{decision['local_id']}: only outside input supports verified exploitation; "
+                "use ambiguous for an unknown source"
+            )
         indices = source["evidence_indices"]
         if any(index >= len(decision["evidence"]) for index in indices):
             errors.append(f"{decision['local_id']}: input_source references evidence absent from this decision")

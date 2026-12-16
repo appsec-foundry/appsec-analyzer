@@ -65,7 +65,7 @@ from contexts.prepare_trust_boundary_context import (
 )
 from shared._atomic_io import atomic_write_text
 from shared._finding_state import is_confirmed
-from shared._injection import INJECTION_CWES
+from shared._injection import INJECTION_CWES, is_injection
 from shared._severity_policy import (
     companion_cwes,
     cwe_ceiling,
@@ -678,6 +678,14 @@ def _compute_effective(
     eff, final_cap = _apply_severity_caps(eff, cwe, caps, companions)
     if final_cap and final_cap not in reasons:
         reasons.append(final_cap)
+    # A verified chain establishes its own risk, not the exploitability of every step.
+    if (
+        raw_rank < eff == _sev_rank("Critical")
+        and (is_injection(t) or cwe in INJECTION_CWES or t.get("input_source"))
+        and not is_confirmed(t)
+    ):
+        eff = _sev_rank("High")
+        reasons.append("capped:unconfirmed_injection")
     # REQ-009: no elevation lifts an injection of unknown source above its ceiling.
     source_cap = _sev_rank(input_source_ceiling(t))
     if eff > source_cap:

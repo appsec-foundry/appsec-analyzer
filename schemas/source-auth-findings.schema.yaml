@@ -141,9 +141,8 @@ $defs:
         type: [string, "null"]
         enum: [confirmed-exploitable, insecure-practice, null]
       input_source:
-        # REQ-009: set only when the file shows that every value an injection
-        # pattern inserts is a constant or configuration; the hit is then an
-        # insecure practice without a finding.
+        # REQ-009: same-file hints for the reviewer. Only the independent
+        # review can exclude a finding based on the source of its values.
         type: object
         additionalProperties: false
         required: [kind, reason, evidence]

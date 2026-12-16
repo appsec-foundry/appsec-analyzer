@@ -2125,3 +2125,45 @@ def test_input_source_reaches_the_validated_sidecar(tmp_path: Path) -> None:
     assert sources[3]["kind"] == "constant" and "input_source" not in {
         k for row in doc["findings"] if row["line"] == 4 for k in row
     }
+
+
+@pytest.mark.parametrize(
+    ("filename", "source"),
+    [
+        (
+            "Repo.java",
+            'class Repo {\n@Value("${app.table}") String table;\nObject a(@RequestParam String table) { return em.createNativeQuery("SELECT * FROM " + table); }\n}',
+        ),
+        (
+            "Repo.java",
+            'class Repo {\n@Value("#{tenantSettings.currentTable}") String table;\nObject a() { return em.createNativeQuery("SELECT * FROM " + table); }\n}',
+        ),
+        ("app.ts", "db.query(`SELECT COUNT(*) FROM users WHERE id = ${req.query.id}`);"),
+        ("app.ts", 'const A = "users";\ndb.query(`SELECT * FROM ${A}` + filter);'),
+        (
+            "app.ts",
+            "const process = user.options;\nconst SCHEMA = process.env.table;\ndb.query(`SELECT * FROM ${SCHEMA}`);",
+        ),
+        ("views.py", 'os = settings\nTABLE = os.getenv("db")\ncur.execute(f"SELECT * FROM {TABLE}")'),
+        ("app.js", 'const filename = path.join("/srv/files", req.query.name);\nres.sendFile(filename);'),
+        (
+            "app.ts",
+            'const table = "users";\nfunction lookup(table: string) { return db.query(`SELECT * FROM ${table}`); }',
+        ),
+        (
+            "views.py",
+            'TABLE = "users"\ndef handler(cur):\n    TABLE = request.args["table"]\n    cur.execute(f"SELECT * FROM {TABLE}")',
+        ),
+        (
+            "views.py",
+            'TABLE = os.getenv("TABLE")\ndef handler(cur):\n    TABLE = request.args["table"]\n    cur.execute(f"SELECT * FROM {TABLE}")',
+        ),
+        ("views.py", 'settings = request.settings\ncur.execute(f"SELECT * FROM {settings.TABLE}")'),
+        ("views.py", 'cur.execute(f"SELECT * FROM {value:{request.width}}")'),
+        ("app.ts", "db.query(`SELECT * FROM ${pick({id: req.query.id})}`);"),
+    ],
+)
+def test_ambiguous_injection_sources_stay_open(tmp_path, filename, source):
+    hits = _injection_hits(tmp_path, filename, source)
+    assert hits
+    assert all(f.input_source is None for f in hits.values())

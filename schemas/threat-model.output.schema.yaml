@@ -2278,9 +2278,9 @@ properties:
           pattern: "^M-\\d{3,}$"
 
   untainted_injection_sites:
-    # REQ-009: an injection pattern whose every inserted value the scanner or the
-    # evidence review showed to come from constants or from configuration users
-    # cannot change. It is an insecure practice without a finding.
+    # REQ-009: an independent review established that every value comes from
+    # constants or configuration users cannot change. Older results may cite
+    # the scanner as the basis.
     type: array
     items:
       type: object

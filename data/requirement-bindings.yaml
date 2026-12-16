@@ -590,6 +590,7 @@ requirements:
       - docs/profiles.md
     coverage: partial
     guards:
+      - tests/test_multi_repo_builder.py::test_verification_injection_source
       - tests/test_summarize_threat_model.py::test_closing_verification_distinguishes_component_results_from_repository_rules
       - tests/test_severity_rollup.py::test_a_contradicted_finding_stays_listed_but_supports_no_verdict_or_total
       - tests/test_merge_threats.py::TestWeaknessRegister::test_a_contradicted_finding_backs_no_weakness
@@ -1127,6 +1128,7 @@ requirements:
       - scripts/analyzers/architect_review.py
       - scripts/analyzers/architect_review_runtime.py
       - scripts/shared/_severity_policy.py
+      - scripts/model/promote_verified_abuse_cases.py
       - scripts/model/match_abuse_cases.py
       - scripts/renderers/render_abuse_cases.py
       - scripts/model/triage_compute_ranking.py
@@ -1163,9 +1165,19 @@ requirements:
     guards:
       - tests/test_validate_intermediate.py::test_every_confirmed_injection_kind_requires_trace
       - tests/test_source_auth_scanner.py::test_injection_pattern_hits_name_untainted_sources
+      - tests/test_source_auth_scanner.py::test_ambiguous_injection_sources_stay_open
+      - tests/test_multi_repo_builder.py::test_verification_injection_source
+      - tests/test_multi_repo_builder.py::test_joined_injection_retains_reviewed_source
+      - tests/test_multi_repo_builder.py::test_scanner_hint_cannot_replace_independent_review
+      - tests/test_multi_repo_analysis.py::test_unknown_source_cannot_verify_exploitation
+      - tests/test_triage_compute_ranking.py::test_chain_cannot_confirm_individual_injection
+      - tests/test_promote_verified_abuse_cases.py::test_case_confirmation_does_not_resolve_unknown_injection_source
+      - tests/test_merge_threats.py::test_grouped_injections_keep_each_source_and_the_unknown_limit
+      - tests/test_multi_repo_builder.py::test_injection_review_does_not_cover_a_different_caller
       - tests/test_triage_compute_ranking.py::test_sql_injection_becomes_critical_only_when_confirmed
       - tests/test_multi_repo_analysis.py::test_every_unrefuted_injection_decision_names_the_source_of_its_values
       - tests/test_multi_repo_builder.py::test_an_injection_with_only_untainted_values_leaves_the_findings
+      - tests/test_multi_repo_builder.py::test_initially_critical_injection_with_unresolved_input_keeps_the_manual_check
       - tests/test_multi_repo_builder.py::test_an_injection_is_rated_by_the_source_of_its_values
       - tests/test_compose_threat_model.py::test_untainted_injection_patterns_are_listed_without_a_finding
       - tests/test_compose_threat_model.py::test_an_injection_of_unknown_source_is_marked_for_checking

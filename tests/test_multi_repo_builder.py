@@ -913,7 +913,7 @@ def test_the_reviewed_exploit_path_reaches_the_assessment_without_changing_the_v
         assert threat["evidence_check"] == "ambiguous"
 
 
-def _injection_reviews(monkeypatch, source):
+def _injection_reviews(monkeypatch, source, *, risk="High"):
     """Make every finding a SQL injection and give each review decision the supplied input_source."""
     import model.merge_threats as merge_threats
 
@@ -923,7 +923,7 @@ def _injection_reviews(monkeypatch, source):
         documents, reviews = copy.deepcopy(documents), copy.deepcopy(reviews)
         for document in documents:
             document["threats"][0]["cwe"] = "CWE-89"
-            document["threats"][0]["risk"] = "High"
+            document["threats"][0]["risk"] = risk
         for review in reviews:
             decision = review["decisions"][0]
             if source is not None:
@@ -933,11 +933,19 @@ def _injection_reviews(monkeypatch, source):
     monkeypatch.setitem(globals(), "merge_assessment", reviewed)
 
 
+@pytest.mark.parametrize("risk", ["High", "Critical"])
 @pytest.mark.parametrize("kind", ["constant", "configuration"])
-def test_an_injection_with_only_untainted_values_leaves_the_findings(tmp_path, monkeypatch, kind):
+def test_an_injection_with_only_untainted_values_leaves_the_findings(tmp_path, monkeypatch, kind, risk):
+    from exporters.export_sarif import build_sarif
+    from renderers.compose_threat_model import _register_threats, _untainted_injection_lines
+
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
     # REQ-009: cited constant or configuration sources make the location an insecure practice without a finding.
     _injection_reviews(
-        monkeypatch, {"kind": kind, "reason": "Every inserted value is declared as a literal.", "evidence_indices": [0]}
+        monkeypatch,
+        {"kind": kind, "reason": "Every inserted value has a fixed source.", "evidence_indices": [0]},
+        risk=risk,
     )
     scope, kwargs = inputs(tmp_path)
     merged = kwargs["merged"]
@@ -953,6 +961,11 @@ def test_an_injection_with_only_untainted_values_leaves_the_findings(tmp_path, m
     assert validate_threat_model_output(document)[0]
     assert document["threats"] == []
     assert len(document["untainted_injection_sites"]) == 2
+    ctx = _mk_ctx(tmp_path, yaml_data=document)
+    assert _register_threats(ctx) == []
+    lines = _untainted_injection_lines(ctx)
+    assert len(lines) == 2 and all(kind in line and "app.py:1" in line for line in lines)
+    assert build_sarif(document)["runs"][0]["results"] == []
 
 
 @pytest.mark.parametrize(
@@ -983,3 +996,136 @@ def test_an_injection_is_rated_by_the_source_of_its_values(tmp_path, monkeypatch
     assert "untainted_injection_sites" not in merged
     assert {t["input_source"]["kind"] for t in merged["threats"]} == {kind}
     assert {t["risk"] for t in merged["threats"]} == {risk}
+
+
+@pytest.mark.parametrize("post_check", [False, True])
+@pytest.mark.parametrize("kind", ["outside", "constant", "configuration", "unknown", "refuted", None])
+def test_verification_injection_source(tmp_path, kind, post_check):
+    received = []
+    evidence = []
+
+    def injection(finding):
+        finding.update(cwe="CWE-89", risk="High", impact="High", likelihood="High", post_check_confirmed=post_check)
+        evidence.append(dict(finding["evidence"]))
+
+    def review(ids):
+        received.extend(ids)
+        if kind is None:
+            return {}
+        decision = dict(
+            verdict="refuted" if kind == "refuted" else "verified", reason="Independent review.", evidence=evidence
+        )
+        if kind != "refuted":
+            decision["input_source"] = dict(kind=kind, reason="Review of the inserted value.", evidence_indices=[0])
+        return {ids[0]: decision}
+
+    scope, kwargs, component = _verification(tmp_path, injection, review_verification=review, assemble=True)
+    assert received == ["TCF-001"]
+    document, _ = build_assessment_model(scope, **kwargs)
+    assert validate_threat_model_output(document)[0]
+    if kind in ("constant", "configuration"):
+        (site,) = document["untainted_injection_sites"]
+        assert site["component_id"] == component and site["input_source"]["kind"] == kind
+        assert site["input_source"]["evidence"] == evidence
+        assert all("verification" not in t["found_by"] for t in document["threats"])
+        return
+    finding = _held(document, "TCF-001")
+    if kind == "refuted":
+        assert finding["evidence_review_contradicted"] and "input_source" not in finding
+        return
+    assert finding["input_source"]["kind"] == (kind or "unknown")
+    assert finding["risk"] == ("High" if kind == "outside" else "Medium")
+    if kind == "unknown":
+        assert finding["evidence_check"] == "verified"
+    if kind is None:
+        assert finding["evidence_check"] == "ambiguous"
+
+
+def test_joined_injection_retains_reviewed_source(tmp_path, monkeypatch):
+    _injection_reviews(monkeypatch, dict(kind="unknown", reason="The caller was missing.", evidence_indices=[]))
+    merged, _ = _verification(tmp_path, lambda f: f.update(cwe="CWE-89", risk="High", impact="High", likelihood="High"))
+    finding = _held(merged, "TCF-001")
+    assert set(finding["found_by"]) == {"survey", "verification"}
+    assert finding["input_source"]["kind"] == "unknown"
+    assert finding["risk"] == "Medium"
+
+
+@pytest.mark.parametrize("depth", ["quick", "standard", "thorough"])
+@pytest.mark.parametrize("failed", [True, False])
+def test_scanner_hint_cannot_replace_independent_review(tmp_path, depth, failed):
+    from exporters.export_sarif import _build_result
+    from model.assessment_scanner_findings import scan
+    from orchestrator.orchestration_controller import _unreviewed_evidence
+    from renderers.compose_threat_model import _exploitation_card, _unknown_source_card
+
+    files = {"edge": {"app.py": 'TABLE = "users"\ncur.execute(f"SELECT * FROM {TABLE}")\n'}}
+    scope, components, receipt, flows, _ = crossing_input(tmp_path, files=files)
+    identity = dict(
+        schema_version=2,
+        source_scope_sha256=components["source_scope_sha256"],
+        component_inventory_fingerprint=receipt["component_inventory_fingerprint"],
+    )
+    scanned = scan(scope, components, depth=depth)
+    documents, reviews = [], []
+    for component, evidence in zip(components["components"], flows["data_flows"][0]["evidence"], strict=True):
+        doc = stride(component, evidence, identity)
+        documents.append(doc)
+        rows = scanned[component["id"]]
+        review = _unreviewed_evidence(identity, doc["threats"] + rows)
+        if not failed:
+            for decision in review["decisions"][1:]:
+                decision.update(
+                    reason="The caller was not served.",
+                    input_source=dict(kind="unknown", reason="The caller was not served.", evidence_indices=[]),
+                )
+        reviews.append(review)
+    (hit,) = [f for rows in scanned.values() for f in rows if f.get("cwe") == "CWE-89"]
+    assert hit["input_source"]["kind"] == "constant"
+    merged = merge_assessment(scope, components, documents, reviews, boundaries=[], scanner_threats=scanned)
+    assert "untainted_injection_sites" not in merged
+    document, _ = build_assessment_model(scope, **_assembly(components, receipt, flows, merged))
+    assert validate_threat_model_output(document)[0]
+    (finding,) = [t for t in document["threats"] if t.get("cwe") == "CWE-89"]
+    assert finding["risk"] == "Medium" and "cvss_v4" not in finding
+    assert "not confirmed" in _exploitation_card(finding) and "Check first" in _unknown_source_card(finding)
+    properties = _build_result(finding, {}, {})["properties"]
+    assert properties["inputSource"] == "unknown" and properties["evidenceTier"] == "insecure-practice"
+
+
+def test_injection_review_does_not_cover_a_different_caller(tmp_path, monkeypatch):
+    _injection_reviews(monkeypatch, dict(kind="outside", reason="Value from a request.", evidence_indices=[0]))
+    calls = []
+
+    def review(ids):
+        calls.extend(ids)
+        return {}
+
+    merged, _ = _verification(
+        tmp_path,
+        lambda f: f.update(cwe="CWE-89", route_ids=["other"], post_check_confirmed=True, risk="High"),
+        review_verification=review,
+    )
+    assert calls == ["TCF-001"]
+    finding = _held(merged, "TCF-001")
+    assert finding["found_by"] == ["verification"] and finding["input_source"]["kind"] == "unknown"
+    assert finding["risk"] == "Medium"
+    assert all(t["input_source"]["kind"] == "outside" for t in merged["threats"] if "survey" in t["found_by"])
+
+
+def test_initially_critical_injection_with_unresolved_input_keeps_the_manual_check(tmp_path, monkeypatch):
+    from exporters.export_sarif import build_sarif
+    from renderers.compose_threat_model import _exploitation_card, _unknown_source_card
+
+    _injection_reviews(
+        monkeypatch, dict(kind="unknown", reason="The caller was not served.", evidence_indices=[]), risk="Critical"
+    )
+    scope, kwargs = inputs(tmp_path)
+    document, _ = build_assessment_model(scope, **kwargs)
+    assert len(document["threats"]) == 2
+    for finding in document["threats"]:
+        assert finding["risk"] == "Medium" and "cvss_v4" not in finding
+        assert "Check first" in _unknown_source_card(finding)
+        assert "not confirmed" in _exploitation_card(finding)
+    results = build_sarif(document)["runs"][0]["results"]
+    assert len(results) == 2
+    assert all(r["level"] == "warning" and r["properties"]["inputSource"] == "unknown" for r in results)

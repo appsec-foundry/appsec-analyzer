@@ -978,6 +978,8 @@ def test_a_verification_finding_at_a_survey_or_scanner_location_with_the_same_we
     ]
     assert merged[2]["found_by"] == ["scanners", "verification"]
     assert "verification" not in merged[1] and len(merged) == 6
+    assert merged[3]["input_source"]["kind"] == "unknown"
+    assert merged[3]["evidence_tier"] == "insecure-practice"
 
 
 def test_unclassified_cwes_join_only_when_they_are_identical():

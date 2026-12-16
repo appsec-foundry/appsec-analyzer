@@ -554,8 +554,10 @@ def test_refuted_keystone_not_elevated() -> None:
     assert eff == "High", f"refuted keystone must not elevate; got {eff}"
     assert any("suppressed:evidence_refuted" in r for r in reasons)
 
-    # Control: same shape without refutation does get elevated.
+    # Absence of refutation is insufficient for an injection. Only confirmation permits promotion.
     intact = {"risk": "High", "primary_cwe": "CWE-89"}
+    assert tcr._compute_effective(intact, "keystone", 4, caps, criteria, 2)[0] == "High"
+    intact.update(evidence_basis="llm-verified", evidence_tier="confirmed-exploitable")
     eff2, reasons2 = tcr._compute_effective(intact, "keystone", 4, caps, criteria, 2)
     assert eff2 == "Critical"
     assert any("elevated:keystone" in r for r in reasons2)
@@ -894,12 +896,19 @@ def test_combined_severity_capped_at_critical() -> None:
     assert chains[0]["severity"] == "Critical"
 
 
-def test_verified_chain_annotates_finding_end_to_end(tmp_path: Path) -> None:
-    """Integration: with sidecars present, compute_ranking elevates the bound
-    finding's effective_severity and stamps verified_chain_ids in the ranking."""
+@pytest.mark.parametrize(("basis", "expected"), [(None, "High"), ("llm-verified", "Critical")])
+def test_verified_chain_annotates_finding_end_to_end(tmp_path: Path, basis, expected) -> None:
+    """Chain membership is always visible. Only confirmed injections can rise to Critical."""
     tcr = _tcr()
     threats = [
-        {"id": "F-1", "title": "Stored XSS", "risk": "High", "impact": "High", "primary_cwe": "CWE-79"},
+        {
+            "id": "F-1",
+            "title": "Stored XSS",
+            "risk": "High",
+            "impact": "High",
+            "primary_cwe": "CWE-79",
+            **({"evidence_basis": basis, "evidence_tier": "confirmed-exploitable"} if basis else {}),
+        },
         {"id": "F-2", "title": "Server-side code execution", "risk": "Critical", "primary_cwe": "CWE-94"},
     ]
     _write_yaml(tmp_path / "threat-model.yaml", _minimal_yaml(threats))
@@ -910,7 +919,7 @@ def test_verified_chain_annotates_finding_end_to_end(tmp_path: Path) -> None:
     ranking = tcr.compute_ranking(tmp_path)
     fnd = ranking["views"]["top_findings"]["findings_ranked"]
     entry = next(f for f in fnd if f["id"] == "F-1")
-    assert entry["effective_severity"] == "Critical"
+    assert entry["effective_severity"] == expected
     assert entry["chain_role"] == "keystone"
     assert entry["verified_chain_ids"] == ["AC-T-001"]
 
@@ -933,9 +942,10 @@ def test_a_finding_lists_each_verified_chain_once(tmp_path: Path, outcome: str) 
         assert next(f for f in fnd if f["id"] == fid)["verified_chain_ids"] == ["AC-T-001"]
 
 
-def test_rerun_after_abuse_elevates_upward_and_is_idempotent(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("basis", "expected"), [(None, "High"), ("llm-verified", "Critical")])
+def test_rerun_after_abuse_elevates_upward_and_is_idempotent(tmp_path: Path, basis, expected) -> None:
     """Weg 2: first triage pass (no sidecars) fixes effective_severity; a second
-    pass after the abuse sidecars appear must re-elevate the chain member upward
+    pass after the abuse sidecars appear can elevate a confirmed member
     and persist it — and a third identical pass must be a no-op."""
     tcr = _tcr()
 
@@ -952,7 +962,13 @@ def test_rerun_after_abuse_elevates_upward_and_is_idempotent(tmp_path: Path) -> 
         assert res.returncode == 0, res.stderr
 
     threats = [
-        {"id": "F-1", "title": "Stored XSS", "risk": "High", "primary_cwe": "CWE-79"},
+        {
+            "id": "F-1",
+            "title": "Stored XSS",
+            "risk": "High",
+            "primary_cwe": "CWE-79",
+            **({"evidence_basis": basis, "evidence_tier": "confirmed-exploitable"} if basis else {}),
+        },
         {"id": "F-2", "title": "Server-side code execution", "risk": "Critical", "primary_cwe": "CWE-94"},
     ]
     _write_yaml(tmp_path / "threat-model.yaml", _minimal_yaml(threats))
@@ -963,21 +979,21 @@ def test_rerun_after_abuse_elevates_upward_and_is_idempotent(tmp_path: Path) -> 
     f1 = next(t for t in after1["threats"] if t["id"] == "F-1")
     assert f1["effective_severity"] == "High"
 
-    # Sidecars now appear (Stage 1d completed) — pass 2 must elevate to Critical.
+    # Sidecars now appear (Stage 1d completed) — pass 2 can promote a confirmed injection.
     verdicts, matches = _ac_docs("fully_viable", outcome_finding_id="F-2")
     (tmp_path / ".abuse-case-verdicts.json").write_text(json.dumps(verdicts), encoding="utf-8")
     (tmp_path / ".abuse-case-matches.json").write_text(json.dumps(matches), encoding="utf-8")
     _persist(tmp_path)
     after2 = yaml.safe_load((tmp_path / "threat-model.yaml").read_text(encoding="utf-8"))
     f2 = next(t for t in after2["threats"] if t["id"] == "F-1")
-    assert f2["effective_severity"] == "Critical"
+    assert f2["effective_severity"] == expected
     assert f2["verified_chain_ids"] == ["AC-T-001"]
 
     # Pass 3 — identical inputs: idempotent no-op.
     _persist(tmp_path)
     after3 = yaml.safe_load((tmp_path / "threat-model.yaml").read_text(encoding="utf-8"))
     f3 = next(t for t in after3["threats"] if t["id"] == "F-1")
-    assert f3["effective_severity"] == "Critical"
+    assert f3["effective_severity"] == expected
 
 
 def test_if_deterministic_owner_noop_without_marker(tmp_path: Path) -> None:
@@ -1008,11 +1024,18 @@ def test_if_deterministic_owner_noop_on_llm_ranking(tmp_path: Path) -> None:
     assert json.loads((tmp_path / ".triage-flags.json").read_text(encoding="utf-8")) == flags
 
 
-def test_if_deterministic_owner_folds_chains_without_env(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("basis", "expected"), [(None, "High"), ("llm-verified", "Critical")])
+def test_if_deterministic_owner_folds_chains_without_env(tmp_path: Path, basis, expected) -> None:
     """End-to-end Stage 1d fold: deterministic marker present → the re-run works
-    WITHOUT the env flag and elevates the verified chain keystone."""
+    WITHOUT the env flag and checks each keystone for confirmation."""
     threats = [
-        {"id": "F-1", "title": "Stored XSS", "risk": "High", "primary_cwe": "CWE-79"},
+        {
+            "id": "F-1",
+            "title": "Stored XSS",
+            "risk": "High",
+            "primary_cwe": "CWE-79",
+            **({"evidence_basis": basis, "evidence_tier": "confirmed-exploitable"} if basis else {}),
+        },
         {"id": "F-2", "title": "Server-side code execution", "risk": "Critical", "primary_cwe": "CWE-94"},
     ]
     _write_yaml(tmp_path / "threat-model.yaml", _minimal_yaml(threats))
@@ -1029,7 +1052,7 @@ def test_if_deterministic_owner_folds_chains_without_env(tmp_path: Path) -> None
     assert "ranking written" in res.stdout
     after = yaml.safe_load((tmp_path / "threat-model.yaml").read_text(encoding="utf-8"))
     f = next(t for t in after["threats"] if t["id"] == "F-1")
-    assert f["effective_severity"] == "Critical"
+    assert f["effective_severity"] == expected
     assert f["verified_chain_ids"] == ["AC-T-001"]
 
 
@@ -2075,3 +2098,24 @@ def test_sql_injection_becomes_critical_only_when_confirmed(extra, expected, rea
         assert reason in reasons
     else:
         assert "always_crit_promoted:CWE-89" in reasons
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        ({"evidence_tier": "insecure-practice", "evidence_basis": "llm-verified"}, "High"),
+        ({"evidence_tier": "confirmed-exploitable"}, "High"),
+        ({"evidence_tier": "confirmed-exploitable", "evidence_basis": "llm-verified"}, "Critical"),
+        ({"evidence_tier": "insecure-practice", "input_source": {"kind": "unknown"}}, "Medium"),
+    ],
+)
+def test_chain_cannot_confirm_individual_injection(extra, expected):
+    tcr = _tcr()
+    finding = {"id": "F-1", "risk": "High", "impact": "High", "cwe": "CWE-89", **extra}
+    verdicts, matches = _ac_docs("fully_viable", outcome_finding_id="F-2")
+    (chain,) = tcr._detect_verified_abuse_chains([finding, {"id": "F-2", "risk": "Critical"}], verdicts, matches)
+    assert chain["severity"] == "Critical" and "F-1" in chain["keystones"]
+    effective, _ = tcr._compute_effective(
+        finding, "keystone", tcr._sev_rank(chain["severity"]), {}, {}, 1, chain_verified=True
+    )
+    assert effective == expected

@@ -687,6 +687,8 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 
 **Reliability:** Low · not confirmed, this may be a false positive
 
+**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
+
 **Issue:** RSA private key committed to public repo allows offline admin JWT forgery.
 
 **Fix:** <a id="m-002"></a>Externalize RSA key (P1 Immediate · effort Medium · M-002)
@@ -705,6 +707,8 @@ Load from env var at startup.
 **Severity:** 🔴 Critical  ·  **Component:** [C-01](#c-01) - REST API  ·  **Location:** -
 
 **Reliability:** Low · not confirmed, this may be a false positive
+
+**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
 
 **Issue:** Product search builds raw SQL via template literal, enabling UNION dump.
 
@@ -725,6 +729,8 @@ Use Sequelize replacements.
 
 **Reliability:** Low · not confirmed, this may be a false positive
 
+**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
+
 **Issue:** Login concatenates email/password into SQL; `--` comments bypass the password check.
 
 **Fix:** same fix as 🔴 [F-001](#f-001): Parameterize SQL queries (M-001)
@@ -739,6 +745,8 @@ Use Sequelize replacements.
 **Severity:** 🟠 High  ·  **Component:** [C-01](#c-01) - REST API  ·  **Location:** -
 
 **Reliability:** Low · not confirmed, this may be a false positive
+
+**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
 
 **Issue:** Angular component bypasses DomSanitizer, enabling stored XSS in reviews.
 
