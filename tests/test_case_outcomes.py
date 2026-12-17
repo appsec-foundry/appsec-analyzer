@@ -1305,6 +1305,33 @@ def test_a_finding_card_shows_the_reviewed_exploit_path():
     ]
 
 
+def test_the_exploit_path_names_entry_points_and_parameters_after_access():
+    """REQ-054: the access part is followed by the entry points from the route inventory and the parameters."""
+    from renderers import compose_threat_model as compose
+
+    route = {"entry_point": "POST /export", "auth_required": True, "route_ids": ["R-007"]}
+    path = {
+        "access": {
+            "shown": True,
+            "reason": "Any signed-in user posts a UserId.",
+            "evidence": [{"file": "a.ts", "line": 1}],
+        },
+        "effect": {"shown": False, "reason": "Not served."},
+    }
+    threat = {"exploit_path": path, "route_ids": ["R-007"], "affected_parameter": "UserId"}
+    assert compose._exploit_path_card(threat, [route]).splitlines()[2:] == [
+        "- Access: Any signed-in user posts a UserId (a.ts:1)",
+        "- Entry: `POST /export` · login required",
+        "- Parameter: parameter `UserId`",
+        "- Effect: not shown in the reviewed source: Not served",
+    ]
+    without_access = {"exploit_path": {"effect": path["effect"]}, "route_ids": ["R-007"]}
+    assert (
+        compose._exploit_path_card(without_access, [route]).splitlines()[2]
+        == "- Entry: `POST /export` · login required"
+    )
+
+
 @pytest.mark.parametrize("threat", [{}, {"exploit_path": None}, {"exploit_path": {}}, {"exploit_path": {"x": {}}}])
 def test_a_finding_without_an_exploit_path_has_no_exploit_card(threat):
     from renderers import compose_threat_model as compose

@@ -7566,13 +7566,119 @@ def test_a_finding_card_shows_its_traced_data_flow_as_plain_text(tmp_path: Path)
         other["evidence_tier"] = "insecure-practice"
     _with_model(out, threats=data["threats"])
     rendered, _ = compose.render(CONTRACT, out)
-    assert "**Data flow:**" in rendered
-    assert "- Input enters at `routes/search.ts:21`" in rendered
-    assert "- Reaches `routes/search.ts:23`:" in rendered
-    assert "- Control: the control is ineffective at `routes/search.ts:22`" in rendered
+    assert "**Data flow:** checked in the code by the evidence review; not tested against a running system" in rendered
+    assert "- Entry: not identified in the route inventory" in rendered
+    assert "- Input read at `routes/search.ts:21`" in rendered
+    assert "- Affected code at `routes/search.ts:23`:" in rendered
+    assert "- Safeguard: ineffective at `routes/search.ts:22`: Only truncates the term to 200 characters" in rendered
     assert "[query](http://evil)" not in rendered and "<b>raw</b>" not in rendered
     assert rendered.count("**Exploitation:** confirmed by the evidence") == 1
     assert "**Exploitation:** not confirmed" in rendered
+
+
+_LOGIN_TRACE = {
+    "input": {"file": "routes/login.ts", "line": 34},
+    "sink": {"file": "routes/login.ts", "line": 34},
+    "connection": "req.body.email is interpolated into the SELECT.",
+    "control": {
+        "status": "absent-at-sink",
+        "location": {"file": "routes/login.ts", "line": 34},
+        "explanation": "No bind parameters are used.",
+    },
+}
+_LOGIN_ROUTE = {
+    "entry_point": "POST /rest/user/login",
+    "protocol": "HTTP",
+    "auth_required": None,
+    "notes": "public-by-design; registered: server.ts:633; handler: routes/login.ts:18",
+    "route_ids": ["R-066"],
+}
+
+
+def test_a_data_flow_names_its_entry_point_parameter_and_shared_location_once():
+    """REQ-054: the route inventory names the entry point; a location shared by input, affected code and
+    safeguard appears once; reachability from the internet stays a condition."""
+    threat = {
+        "evidence_basis": "llm-verified",
+        "route_ids": ["R-066"],
+        "affected_parameter": "email",
+        "verification_context": {
+            "variants": [
+                {
+                    "request": {
+                        "method": "POST",
+                        "path": "/rest/user/login",
+                        "inputs": [{"location": "json", "name": "email"}],
+                    }
+                },
+                {
+                    "request": {
+                        "inputs": [{"location": "json", "name": "email"}, {"location": "header", "name": "X-Id"}]
+                    }
+                },
+            ]
+        },
+        "mechanism_trace": _LOGIN_TRACE,
+    }
+    card = compose._data_flow_card(threat, [{"entry_point": "GET /other", "route_ids": ["R-001"]}, _LOGIN_ROUTE])
+    assert card.splitlines() == [
+        "**Data flow:** checked in the code by the evidence review; not tested against a running system",
+        "",
+        "- Entry: `POST /rest/user/login` · public by design, no login check found; reachable from the internet "
+        "if the application is exposed there (route at `server.ts:633`)",
+        "- Parameter: JSON field `email`, header `X-Id`",
+        "- Input read and used at `routes/login.ts:34`: req.body.email is interpolated into the SELECT",
+        "- Safeguard: none at the affected code: No bind parameters are used",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("auth", "notes", "expected"),
+    [
+        (True, "handler: routes/a.ts:3", "· login required (route at `routes/a.ts:3`)"),
+        (False, None, "· no login required; reachable from the internet if the application is exposed there"),
+        (None, None, "· whether a login is required was not determined"),
+    ],
+)
+def test_the_entry_point_states_the_login_requirement_the_route_inventory_found(auth, notes, expected):
+    threat = {"route_ids": ["R-001"], "mechanism_trace": _LOGIN_TRACE}
+    route = {"entry_point": "GET /a", "auth_required": auth, "notes": notes, "route_ids": ["R-001"]}
+    entry = compose._data_flow_card(threat, [route]).splitlines()[2]
+    assert entry == f"- Entry: `GET /a` {expected}"
+
+
+def test_a_data_flow_lists_at_most_three_entry_points_and_the_parameter_named_by_the_finding():
+    routes = [{"entry_point": f"GET /r{n}", "auth_required": True, "route_ids": [f"R-00{n}"]} for n in range(1, 6)]
+    threat = {
+        "route_ids": [f"R-00{n}" for n in range(1, 6)],
+        "affected_parameter": "q",
+        "mechanism_trace": _LOGIN_TRACE,
+    }
+    lines = compose._data_flow_card(threat, routes).splitlines()
+    assert [line for line in lines if line.startswith("- Entry:")][-1] == "- Entry: and 2 further entry points"
+    assert sum(line.startswith("- Entry: `") for line in lines) == 3
+    assert "- Parameter: parameter `q`" in lines
+
+
+def test_the_data_flow_status_follows_the_evidence_review():
+    """REQ-054/REQ-047: the card says how far the flow was checked and never claims a runtime test."""
+    trace = {"mechanism_trace": _LOGIN_TRACE}
+    assert "not checked by the evidence review; not tested" in compose._data_flow_card(trace)
+    assert "did not confirm it" in compose._data_flow_card({**trace, "evidence_basis": "ambiguous"})
+    assert "earlier assessment" in compose._data_flow_card({**trace, "evidence_basis": "verified-prior"})
+
+
+def test_entry_points_and_parameters_stay_text_on_the_data_flow_card():
+    """Route paths are repository text and parameter names model text: neither can create links or markup."""
+    threat = {
+        "route_ids": ["R-001"],
+        "affected_parameter": "a`](http://evil) <b>x</b>",
+        "mechanism_trace": _LOGIN_TRACE,
+    }
+    route = {"entry_point": "GET /[x](http://evil)`<img>", "auth_required": True, "route_ids": ["R-001"]}
+    card = compose._data_flow_card(threat, [route])
+    assert "- Entry: ``GET /[x](http://evil)`<img>`` · login required" in card
+    assert "- Parameter: parameter ``a`](http://evil) <b>x</b>``" in card
 
 
 def test_an_injection_of_unknown_source_is_marked_for_checking(tmp_path: Path) -> None:

@@ -15428,9 +15428,10 @@ def _build_threat_card(
         fields.append(instances_card)
     if issue_card:
         fields.append(issue_card)
-    if data_flow_card := _data_flow_card(t):
+    surface = ctx.yaml_data.get("attack_surface")
+    if data_flow_card := _data_flow_card(t, surface):
         fields.append(data_flow_card)
-    if exploit_path_card := _exploit_path_card(t):
+    if exploit_path_card := _exploit_path_card(t, surface):
         fields.append(exploit_path_card)
     if evidence_card:
         fields.append(evidence_card)
@@ -16871,10 +16872,22 @@ def _unknown_source_card(t: dict) -> str:
 
 
 _CONTROL_STATUS = {
-    "absent-at-sink": "no control at the affected code",
-    "ineffective": "the control is ineffective",
-    "bypassed": "the control is bypassed",
+    "absent-at-sink": "none",
+    "ineffective": "ineffective",
+    "bypassed": "bypassed",
 }
+
+# REQ-054: how a request carries a value, in reader wording.
+_INPUT_LOCATION = {
+    "json": "JSON field",
+    "form": "form field",
+    "query": "query parameter",
+    "path": "path parameter",
+    "header": "header",
+}
+_ROUTE_SITE = re.compile(r"^(registered|handler): (\S+:\d+)$")
+_MAX_ENTRY_ROUTES = 3
+_MAX_PARAMETERS = 4
 
 
 def _trace_place(location: Any) -> str:
@@ -16884,45 +16897,156 @@ def _trace_place(location: Any) -> str:
     return _code_span(f"{location['file']}:{line}" if line else str(location["file"]))
 
 
-def _data_flow_card(t: dict) -> str:
-    """REQ-054: the traced data flow of a finding, from where the input enters to the failed control.
+def _same_place(first: Any, second: Any) -> bool:
+    return bool(_trace_place(first)) and _trace_place(first) == _trace_place(second)
 
-    The connection and explanation are model text and the locations repository text; all stay plain text.
+
+def _plain(value: Any) -> str:
+    """Model or repository text as plain text without a final period; empty stays empty."""
+    return _safe_boundary_text(value).rstrip(".") if str(value or "").strip() else ""
+
+
+def _route_site(notes: Any) -> str:
+    """Where the route inventory found the route's registration, from the notes it wrote for the entry."""
+    sites = {}
+    for part in str(notes or "").split(";"):
+        if match := _ROUTE_SITE.match(part.strip()):
+            sites.setdefault(match.group(1), match.group(2))
+    site = sites.get("registered") or sites.get("handler")
+    return _code_span(site) if site else ""
+
+
+def _entry_lines(t: dict, surface: Any) -> list[str]:
+    """REQ-054: the entry points of the finding's routes, as the route inventory found them in the code.
+
+    A route without a login is reachable from the internet only if the application is exposed there; the
+    repository does not show that, so the line states it as a condition.
+    """
+    wanted = {str(route) for route in t.get("route_ids") or [] if route}
+    if not wanted or not isinstance(surface, list):
+        return []
+    entries = [
+        entry
+        for entry in surface
+        if isinstance(entry, dict) and entry.get("entry_point") and wanted & set(entry.get("route_ids") or [])
+    ]
+    lines = []
+    for entry in entries[:_MAX_ENTRY_ROUTES]:
+        auth = entry.get("auth_required")
+        public = "public-by-design" in str(entry.get("notes") or "")
+        if auth is True:
+            access = "login required"
+        elif auth is False:
+            access = "no login required; reachable from the internet if the application is exposed there"
+        elif public:
+            access = (
+                "public by design, no login check found; reachable from the internet if the application is "
+                "exposed there"
+            )
+        else:
+            access = "whether a login is required was not determined"
+        site = _route_site(entry.get("notes"))
+        lines.append(
+            f"- Entry: {_code_span(entry['entry_point'])} · {access}" + (f" (route at {site})" if site else "")
+        )
+    if len(entries) > _MAX_ENTRY_ROUTES:
+        lines.append(f"- Entry: and {len(entries) - _MAX_ENTRY_ROUTES} further entry points")
+    return lines
+
+
+def _parameter_line(t: dict) -> str:
+    """REQ-054: the request parameters that carry the input, as the analysis named them.
+
+    The names come from the finding and its verification plan, which are model text; they stay plain text.
+    """
+    named: list[tuple[str, str]] = []
+    context = t.get("verification_context") if isinstance(t.get("verification_context"), dict) else {}
+    for variant in context.get("variants") or []:
+        request = variant.get("request") if isinstance(variant, dict) else None
+        inputs = request.get("inputs") if isinstance(request, dict) else None
+        for item in inputs or []:
+            if isinstance(item, dict) and str(item.get("name") or "").strip():
+                pair = (_INPUT_LOCATION.get(str(item.get("location")), "parameter"), str(item["name"]).strip())
+                if pair not in named:
+                    named.append(pair)
+    affected = str(t.get("affected_parameter") or "").strip()
+    if affected and all(name != affected for _, name in named):
+        named.insert(0, ("parameter", affected))
+    if not named:
+        return ""
+    shown = [f"{kind} {_code_span(name)}" for kind, name in named[:_MAX_PARAMETERS]]
+    more = len(named) - _MAX_PARAMETERS
+    return "- Parameter: " + ", ".join(shown) + (f" and {more} more" if more > 0 else "")
+
+
+def _data_flow_status(t: dict) -> str:
+    """How far the traced data flow was checked. The analysis reads code; it never runs the system."""
+    if _finding_state.is_review_contradicted(t) or _finding_state.is_discredited(t):
+        checked = "the evidence review did not confirm it"
+    elif _finding_state.evidence_basis(t) == "verified-prior":
+        checked = "checked in the code by the evidence review of an earlier assessment"
+    elif _finding_state.evidence_established(t):
+        checked = "checked in the code by the evidence review"
+    else:
+        checked = "not checked by the evidence review"
+    return f"{checked}; not tested against a running system"
+
+
+def _data_flow_card(t: dict, surface: Any = None) -> str:
+    """REQ-054: the traced data flow of a finding, from the entry point to the failed safeguard.
+
+    The status says how far the flow was checked. The entry point comes from the route inventory, which names
+    the gap when no route matches; the parameters come from the analysis. One location shared by input,
+    affected code and safeguard is named once. The connection, explanation and parameter names are model
+    text and the locations repository text; all stay plain text.
     """
     trace = t.get("mechanism_trace")
     if not isinstance(trace, dict):
         return ""
-    lines = []
-    if place := _trace_place(trace.get("input")):
-        lines.append(f"- Input enters at {place}")
-    connection = _safe_boundary_text(trace.get("connection")).rstrip(".")
-    sink = _trace_place(trace.get("sink"))
-    if connection or sink:
-        lines.append(f"- Reaches {sink or 'the affected code'}" + (f": {connection}" if connection else ""))
+    lines = _entry_lines(t, surface) or ["- Entry: not identified in the route inventory"]
+    if parameter := _parameter_line(t):
+        lines.append(parameter)
+    connection = _plain(trace.get("connection"))
+    source, sink = trace.get("input"), trace.get("sink")
+    sink_place = _trace_place(sink)
+    if _same_place(source, sink):
+        lines.append(f"- Input read and used at {sink_place}" + (f": {connection}" if connection else ""))
+    else:
+        if place := _trace_place(source):
+            lines.append(f"- Input read at {place}")
+        if connection or sink_place:
+            line = f"- Affected code at {sink_place}" if sink_place else "- Affected code"
+            lines.append(line + (f": {connection}" if connection else ""))
     control = trace.get("control") if isinstance(trace.get("control"), dict) else {}
     if control:
-        status = _CONTROL_STATUS.get(str(control.get("status")), "the control fails")
-        place = _trace_place(control.get("location"))
-        explanation = _safe_boundary_text(control.get("explanation")).rstrip(".")
-        lines.append(
-            f"- Control: {status}" + (f" at {place}" if place else "") + (f": {explanation}" if explanation else "")
-        )
-    return "**Data flow:**\n" + "\n".join(lines) if lines else ""
+        status = _CONTROL_STATUS.get(str(control.get("status")), "fails")
+        location = control.get("location")
+        if _same_place(location, sink):
+            where = " at the affected code"
+        else:
+            where = f" at {place}" if (place := _trace_place(location)) else ""
+        explanation = _plain(control.get("explanation"))
+        lines.append(f"- Safeguard: {status}{where}" + (f": {explanation}" if explanation else ""))
+    return f"**Data flow:** {_data_flow_status(t)}\n\n" + "\n".join(lines)
 
 
 _EXPLOIT_PATH_PARTS = (("access", "Access"), ("effect", "Effect"), ("controls", "Controls"))
 
 
-def _exploit_path_card(t: dict) -> str:
+def _exploit_path_card(t: dict, surface: Any = None) -> str:
     """REQ-054: the exploitation path the evidence review established, part by part.
 
-    A shown part names its cited locations; a part not shown names the gap the review left open. The reasons
+    A shown part names its cited locations; a part not shown names the gap the review left open. The entry
+    points and parameters follow the access part, from the same sources as on the data flow card. The reasons
     and paths are model and repository text, so they stay plain text. The path never changes the verdict.
     """
     path = t.get("exploit_path")
     if not isinstance(path, dict):
         return ""
     lines = []
+    entry = _entry_lines(t, surface)
+    if parameter := _parameter_line(t):
+        entry.append(parameter)
     for role, label in _EXPLOIT_PATH_PARTS:
         part = path.get(role)
         if not isinstance(part, dict):
@@ -16936,8 +17060,12 @@ def _exploit_path_card(t: dict) -> str:
             lines.append(f"- {label}: {reason} ({spots})")
         else:
             lines.append(f"- {label}: not shown in the reviewed source: {reason}")
+        if role == "access":
+            lines.extend(entry)
+            entry = []
     if not lines:
         return ""
+    lines = entry + lines
     return "**How it could be exploited:**\n\n" + "\n".join(lines)
 
 
