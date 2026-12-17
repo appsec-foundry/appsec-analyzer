@@ -4,9 +4,17 @@
 
 **Reliability:** Low · not confirmed, this may be a false positive
 
+**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
+
 **Check first:** <a id="m-002"></a>◑ [M-002](#m-002) — Review the remaining query paths
 
 The remaining route guards were not examined.
+
+**Input sources and safeguards:**
+
+- Source: unknown
+- Safeguard: no evidence recorded for this use.
+- Reachability: the review did not establish who can reach this use.
 
 **Evidence:** SQL is assembled via string concatenation/interpolation of untrusted input.
 
