@@ -11,6 +11,7 @@ from renderers._severity_rollup import weakness_basis_breakdown
 from shared._finding_state import (
     evidence_established,
     in_report_scope,
+    is_carried_from_prior,
     is_confirmed,
     is_discredited,
     is_refuted,
@@ -230,3 +231,17 @@ def test_no_ad_hoc_evidence_state_checks() -> None:
         if n:
             hits[path.relative_to(SCRIPTS).as_posix()] = n
     assert hits == _ALLOWED, f"use shared._finding_state predicates instead: {hits}"
+
+
+@pytest.mark.parametrize(
+    ("threat", "expected"),
+    [
+        ({"evidence_basis": "verified-prior"}, True),
+        ({"evidence_check": "verified-prior"}, True),
+        ({"evidence_basis": "llm-verified"}, False),
+        ({}, False),
+        (None, False),
+    ],
+)
+def test_a_finding_carried_from_an_earlier_assessment_is_recognised(threat, expected):
+    assert is_carried_from_prior(threat) is expected

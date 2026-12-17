@@ -16983,7 +16983,7 @@ def _data_flow_status(t: dict) -> str:
     """How far the traced data flow was checked. The analysis reads code; it never runs the system."""
     if _finding_state.is_review_contradicted(t) or _finding_state.is_discredited(t):
         checked = "the evidence review did not confirm it"
-    elif _finding_state.evidence_basis(t) == "verified-prior":
+    elif _finding_state.is_carried_from_prior(t):
         checked = "checked in the code by the evidence review of an earlier assessment"
     elif _finding_state.evidence_established(t):
         checked = "checked in the code by the evidence review"
