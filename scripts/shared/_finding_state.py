@@ -52,6 +52,7 @@ from __future__ import annotations
 CONFIRMED_BASES = frozenset({"llm-verified", "absence-verified", "verified-prior"})
 DISCREDITED_BASES = frozenset({"refuted", "ambiguous"})
 POST_CHECK_BASIS = "post-check"
+PRIOR_BASIS = "verified-prior"
 _LEGACY_CONFIRMED_CHECKS = frozenset({"verified", "verified-prior"})
 _PRACTICE_TIER = "insecure-practice"
 
@@ -119,6 +120,11 @@ def is_confirmed(threat: dict | None) -> bool:
     if _text(threat.get("evidence_tier")) == _PRACTICE_TIER:
         return False
     return evidence_established(threat)
+
+
+def is_carried_from_prior(threat: dict | None) -> bool:
+    """The finding keeps the evidence verdict of an earlier assessment of the same source."""
+    return evidence_basis(threat) == PRIOR_BASIS
 
 
 def review_before_fix(threat: dict | None, open_decision: dict | None) -> bool:
