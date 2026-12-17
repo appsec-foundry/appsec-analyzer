@@ -20,6 +20,7 @@ from typing import Any
 
 from appsec_analyzer.assessment.events import (
     COMPONENT_PREFIXES,
+    TAINT_OUTCOMES,
     AbuseCoverage,
     ArchitectCoverage,
     AssessmentEvent,
@@ -838,6 +839,8 @@ class _AssessmentConsole:
         "Survey": "an AI model reads each component's code like a security reviewer, guided by the six STRIDE threat"
         " categories, and reports every weakness it finds",
         "Evidence": "an AI model rechecks the findings against the code they cite",
+        "Taint": "while rechecking injection findings, an AI model traces where each inserted value comes from and"
+        " whether a safeguard protects it",
         "Verify": 'an AI model works through a fixed checklist, such as "is access to a record limited to its owner?",'
         " at every place in the code it applies to",
     }
@@ -899,7 +902,13 @@ class _AssessmentConsole:
         # Components in analysis, in start order: name -> finished and planned
         # survey jobs and the current stage; and the components finished.
         self.units: dict[str, dict] = {}
+        # Injection candidates in review per component, and the taint review of the current phase: when it
+        # started, the components it finished, and each component's candidates and outcome until its batches end.
         self.taint_active: dict[str, int] = {}
+        self.taint_started: float | None = None
+        self.taint_done = 0
+        self.taint_units: dict[str, dict] = {}
+        self.taint_totals: Counter = Counter()
         self.units_done = 0
         # Each component's planned survey jobs, once known, and the components whose survey has finished.
         self.survey_jobs: dict[str, int] = {}
@@ -1659,7 +1668,7 @@ class _AssessmentConsole:
         # the text after it.
         method = self.method if event not in ("start", "done") else ""
         width = self._CASE_GROUP_WIDTH if self.phase == "Abuse cases" else self._METHOD_WIDTH
-        if self.phase == "Consolidation" and detail.startswith(("Merge · ", "Injection · ")):
+        if self.phase == "Consolidation" and detail.startswith(("Merge · ", "Injection · ", "Taint · ")):
             method, _, detail = detail.partition(" · ")
         lead = f"{method:<{width}}  " if method else ""
         # A list of abuse cases starts under its group's name, so the name takes no width from the titles.
@@ -1962,14 +1971,7 @@ class _AssessmentConsole:
 
     def step(self, text: str | AssessmentEvent) -> None:
         if isinstance(text, TaintProgress):
-            with _AssessmentConsole._lock:
-                count = self.taint_active.get(text.name, 0) + (text.candidates if text.active else -text.candidates)
-                if count > 0:
-                    self.taint_active[text.name] = count
-                else:
-                    self.taint_active.pop(text.name, None)
-                if not self.live:
-                    self.record("·", text.text())
+            self._taint_step(text, self.clock())
             return
         if isinstance(text, (AbuseCoverage, ArchitectCoverage)):
             self._review_step(text.label, text.detail())
@@ -2027,6 +2029,7 @@ class _AssessmentConsole:
                 self.survey_jobs, self.surveyed = {}, []
                 self.verify_done, self.verify_running, self.steps, self.step_times = 0, {}, {}, {}
                 self.verify_components_done = 0
+                self.taint_started, self.taint_done, self.taint_totals = None, 0, Counter()
                 # The threat analysis opens with the scanners; its start line belongs to the phase.
                 self.method, self.method_reused = "", Counter()
                 self.corrections, self.budget_skips = Counter(), Counter()
@@ -2157,6 +2160,77 @@ class _AssessmentConsole:
             int(found[1].split()[0]) if found else None,
             reused,
         )
+
+    def _taint_line(self, detail: str, now: float, event: str = "·") -> None:
+        """A taint review line: in the threat analysis in its own method column, elsewhere after ``Taint · ``."""
+        if self.phase == "Threat analysis":
+            method, self.method = self.method, "Taint"
+            self.record(event, detail, now)
+            self.method = method
+        else:
+            self.record(event, "Taint · " + detail, now)
+
+    def _taint_step(self, event: TaintProgress, now: float) -> None:
+        """The taint review of injection candidates as a visible step (REQ-009).
+
+        It runs inside the evidence review of each component while other components are still surveyed,
+        so it has no phase of its own: its first batch starts it, a component's line follows when its
+        last running batch ends, and the phase's end sums it up.
+        """
+        name = event.name
+        with _AssessmentConsole._lock:
+            running = self.taint_active.get(name, 0)
+            count = running + (event.candidates if event.active else -event.candidates)
+            if count > 0:
+                self.taint_active[name] = count
+            else:
+                self.taint_active.pop(name, None)
+            if event.active:
+                if self.taint_started is None:
+                    self.taint_started = now
+                    self._taint_line("start\n" + self._explained("Taint"), now)
+                if not running:
+                    self.taint_units[name] = {"started": now, "candidates": 0, "outcome": Counter()}
+                    if not self.live:
+                        self._taint_line(
+                            f"{name} · checking {_count_noun(event.candidates, 'injection candidate')}", now
+                        )
+                return
+            unit = self.taint_units.get(name)
+            if unit is None:
+                return
+            unit["candidates"] += event.candidates
+            unit["outcome"].update(dict(event.outcome))
+            if count > 0:
+                return
+            del self.taint_units[name]
+            self.taint_done += 1
+            self.taint_totals["candidates"] += unit["candidates"]
+            self.taint_totals.update(unit["outcome"])
+            outcome = self._taint_outcome(unit["outcome"])
+            took = f" · {_duration(now - unit['started'])}{self._spent()}"
+            found = _count_noun(unit["candidates"], "injection candidate")
+            if outcome:
+                self._taint_line(f"{self.taint_done} {name} · {found}{outcome}{took}", now, "✓")
+            else:
+                self._taint_line(f"{name} · review ended for {found} without a result{took}", now)
+
+    @staticmethod
+    def _taint_outcome(counts: Counter) -> str:
+        """`` · 2 outside input · 1 refuted`` in the order of `TAINT_OUTCOMES`."""
+        return TaintProgress("", 0, False, tuple((key, counts[key]) for key in TAINT_OUTCOMES)).outcome_text()
+
+    def _taint_done(self, now: float) -> None:
+        """The taint review's done line at the end of the phase it ran in; nothing when it did not run."""
+        if self.taint_started is None or not self.taint_done:
+            return
+        totals = self.taint_totals
+        outcome = self._taint_outcome(totals)
+        counts = (
+            f"{_count_noun(self.taint_done, 'component')} · {_count_noun(totals['candidates'], 'injection candidate')}"
+        )
+        self._taint_line(f"done · {counts}{outcome} · {_duration(now - self.taint_started)}", now)
+        self.taint_started = None
 
     def _unit_step(self, event: ComponentProgress, now: float) -> None:
         """Track one concurrently analyzed component by completed work."""
@@ -2302,6 +2376,7 @@ class _AssessmentConsole:
         if self.phase:
             now = self.clock() if now is None else now
             self._final_step("", now)
+            self._taint_done(now)
             produced = [_duration(now - self.started)]
             produced.extend(f"{step} {_duration(seconds)}" for step, seconds in self.step_times.items())
             coverage = self.review_coverage.get(self.phase, {})

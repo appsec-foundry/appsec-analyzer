@@ -100,6 +100,7 @@ from appsec_analyzer.assessment.console import (
     stop_message,
 )
 from appsec_analyzer.assessment.events import (
+    TAINT_OUTCOMES,
     AbuseCoverage,
     ArchitectCoverage,
     AssessmentEvent,
@@ -3236,19 +3237,44 @@ _INPUT_SOURCE_INSTRUCTIONS = (
 
 @contextmanager
 def _taint_progress(progress, name, findings):
-    """Count only candidates in active review batches, never individual model steps."""
+    """Count only candidates in active review batches, never individual model steps.
+
+    It yields a function that takes the review's result; the end event then says how the review
+    decided each candidate's inserted values. A batch that ends without a result says only that it ended.
+    """
     from shared._injection import is_injection
 
-    count = sum(is_injection(finding) for finding in findings)
-    if not count or progress is None:
-        yield
+    candidates = [finding for finding in findings if is_injection(finding)]
+    result = {}
+    if not candidates or progress is None:
+        yield lambda review: None
         return
     name = "".join(c if c.isprintable() else "?" for c in name)[: _AssessmentConsole._NAME_MAX]
-    send_event(progress, TaintProgress(name, count, True))
+    send_event(progress, TaintProgress(name, len(candidates), True))
     try:
-        yield
+        yield lambda review: result.update(review=review)
     finally:
-        send_event(progress, TaintProgress(name, count, False))
+        outcome = _taint_outcome(candidates, result["review"]) if "review" in result else ()
+        send_event(progress, TaintProgress(name, len(candidates), False, outcome))
+
+
+# The input source kinds of the evidence review, as the taint outcome counts them.
+_TAINT_KINDS = {"outside": "outside", "unknown": "unknown", "constant": "internal", "configuration": "internal"}
+
+
+def _taint_outcome(candidates, review) -> tuple[tuple[str, int], ...]:
+    """How ``review`` decided each injection candidate, as (key, count) pairs in `TAINT_OUTCOMES` order."""
+    decisions = {row.get("local_id"): row for row in review.get("decisions") or []}
+    counts = Counter()
+    for finding in candidates:
+        row = decisions.get(finding.get("local_id"))
+        if row is not None and row.get("verdict") == "refuted":
+            counts["refuted"] += 1
+        else:
+            # A failed review stands in with decisions that name no source (_unreviewed_evidence).
+            kind = ((row or {}).get("input_source") or {}).get("kind")
+            counts[_TAINT_KINDS.get(kind, "unreviewed")] += 1
+    return tuple((key, counts[key]) for key in TAINT_OUTCOMES if counts[key])
 
 
 def _assessment_evidence_review(
@@ -3396,8 +3422,8 @@ def _assessment_evidence_review(
         component_sources=component_sources,
         max_context_bytes=context_limit,
     )
-    with _taint_progress(progress, component_label or component.get("name", ""), findings):
-        return jobs.execute(
+    with _taint_progress(progress, component_label or component.get("name", ""), findings) as reviewed:
+        review = jobs.execute(
             role="evidence_verifier",
             selector=selector,
             instructions=instructions,
@@ -3413,6 +3439,8 @@ def _assessment_evidence_review(
             ),
             on_failure=lambda reason: _unreviewed_evidence(identity, findings),
         )
+        reviewed(review)
+        return review
 
 
 def _review_abuse_injection(scope, jobs, names, architecture, threat, depth, progress):

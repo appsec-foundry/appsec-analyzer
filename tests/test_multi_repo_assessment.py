@@ -6195,6 +6195,59 @@ def test_taint_progress_log_only_reports_injection_batches():
     with controller._taint_progress(send, "API", [{"cwe": "CWE-862"}]):
         assert lines == []
     with controller._taint_progress(send, "API\n", [{"cwe": "CWE-89", "title": "private"}]):
-        assert "API? · checking 1 injection candidate" in lines[0]
-    assert len(lines) == 2 and "review ended" in lines[-1]
+        assert "Taint     start" in lines[0] and "traces where each inserted value comes from" in lines[0]
+        assert "Taint     API? · checking 1 injection candidate" in lines[1]
+    # A batch that ends without a review result names no outcome.
+    assert len(lines) == 3 and "review ended for 1 injection candidate without a result" in lines[-1]
     assert "private" not in str(lines)
+
+
+def test_taint_review_is_a_visible_step_of_the_threat_analysis():
+    """The taint review starts once, names each component's outcome when its batches end, and sums up at the end."""
+    from appsec_analyzer.assessment.events import Progress
+
+    lines = []
+    console = controller._AssessmentConsole(False, lines.append, live=False, clock=_Clock())
+    console.phase = "Threat analysis"
+    send = Progress(console.step)
+    first = [
+        {"local_id": "S-1", "cwe": "CWE-89"},
+        {"local_id": "S-2", "cwe": ["CWE-78"]},
+        {"local_id": "S-3", "cwe": "CWE-862"},
+    ]
+    second = [{"local_id": "S-4", "cwe": "CWE-22"}, {"local_id": "S-5", "cwe": "CWE-79"}]
+    with controller._taint_progress(send, "API", first) as reviewed:
+        with controller._taint_progress(send, "API", second) as also:
+            also(
+                {
+                    "decisions": [
+                        {"local_id": "S-4", "verdict": "ambiguous", "input_source": {"kind": "configuration"}},
+                        {"local_id": "S-5", "verdict": "refuted"},
+                    ]
+                }
+            )
+        # The component's line waits for its last batch.
+        assert not any("✓" in line for line in lines)
+        reviewed(
+            {
+                "decisions": [
+                    {"local_id": "S-1", "verdict": "verified", "input_source": {"kind": "outside"}},
+                    {"local_id": "S-2", "verdict": "ambiguous", "input_source": {"kind": "unknown"}},
+                    {"local_id": "S-3", "verdict": "verified"},
+                ]
+            }
+        )
+    with controller._taint_progress(send, "Worker", [{"local_id": "W-1", "cwe": "CWE-918"}]) as reviewed:
+        # A failed review stands for itself with decisions that name no source.
+        reviewed(controller._unreviewed_evidence({}, [{"local_id": "W-1", "evidence": {"file": "w.py"}}]))
+    starts = [line for line in lines if "Taint     start" in line]
+    assert len(starts) == 1
+    [api] = [line for line in lines if "✓" in line and "API" in line]
+    assert "Taint     1 API · 4 injection candidates · 1 outside input · 1 unknown source" in api
+    assert "1 only constants or fixed configuration · 1 refuted" in api
+    [worker] = [line for line in lines if "✓" in line and "Worker" in line]
+    assert "2 Worker · 1 injection candidate · 1 not reviewed" in worker
+    console.close()
+    [done] = [line for line in lines if "Taint     done" in line]
+    assert "done · 2 components · 5 injection candidates · 1 outside input · 1 unknown source" in done
+    assert "1 refuted · 1 not reviewed" in done
