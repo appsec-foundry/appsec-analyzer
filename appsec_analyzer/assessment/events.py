@@ -95,18 +95,42 @@ def restore_review_coverage(detail: str) -> ReviewCoverage:
     return _SavedReview(detail)
 
 
+# How the taint review decided an injection candidate's inserted values, in the order the console lists them.
+TAINT_OUTCOMES = {
+    "outside": "outside input",
+    "unknown": "unknown source",
+    "internal": "only constants or fixed configuration",
+    "refuted": "refuted",
+    "unreviewed": "not reviewed",
+}
+
+
 @dataclass(frozen=True)
 class TaintProgress:
-    """A batch entering or leaving independent review, including retries."""
+    """A batch entering or leaving independent review, including retries.
+
+    A batch whose review returned carries its outcome: ``(key, count)`` pairs with keys of `TAINT_OUTCOMES`.
+    A batch that ended without a review result carries none.
+    """
 
     name: str
     candidates: int
     active: bool
+    outcome: tuple[tuple[str, int], ...] = ()
+
+    def outcome_text(self) -> str:
+        """`` · 2 outside input · 1 unknown source``; "" without an outcome."""
+        return "".join(f" · {count} {TAINT_OUTCOMES[key]}" for key, count in self.outcome if count)
 
     def text(self) -> str:
-        action = "checking" if self.active else "review ended for"
         noun = "candidate" if self.candidates == 1 else "candidates"
-        return f"Taint review · {self.name} · {action} {self.candidates} injection {noun}"
+        if self.active:
+            action = "checking"
+        elif self.outcome:
+            action = "reviewed"
+        else:
+            action = "review ended for"
+        return f"Taint review · {self.name} · {action} {self.candidates} injection {noun}{self.outcome_text()}"
 
 
 AssessmentEvent = ComponentProgress | TaintProgress | AbuseCoverage | ArchitectCoverage

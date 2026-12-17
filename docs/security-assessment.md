@@ -384,7 +384,7 @@ The scanner can flag a literal, a constant or a configuration read in the same f
 
 A matching pattern alone shows an insecure practice. Even a Critical attack chain cannot raise an unconfirmed injection to Critical.
 
-During evidence review, **Taint review** shows how many injection candidates are in the active review batches for each component. The bar tracks the component as a whole. A retry can check the same candidate again.
+In **Threat analysis**, progress shows the taint review as its own step, **Taint**, next to Scanners, Survey and Verify. It runs during each component's evidence review, while other components are still in the survey, so it has no phase number of its own. Its first line says in plain words what it does. When a component's injection candidates are reviewed, a line names the component, the number of candidates, and how the review decided their values: outside input, unknown source, only constants or fixed configuration, refuted, or not reviewed. The line also shows the duration and the budget used so far. At the end of the phase, a **Taint** line sums up all components. While a review runs, the component's bar says **Taint review** with the number of candidates in its active review batches. A retry can check the same candidate again, so a component can get a second line.
 
 At the end of **Consolidation**, the console shows **Injection** when there are injection findings or excluded sites. It counts each finding once. **Check first** flags unknown sources. External input alone does not confirm exploitation. The summary also counts distinct locations excluded because all inserted values were fixed.
 
