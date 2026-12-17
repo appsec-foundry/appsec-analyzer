@@ -400,13 +400,18 @@ Each injection review starts with the affected code. Analyzer looks for likely c
 
 These are upper limits shared by the findings in a job. The reviewer requests more code only for open questions. A complete answer ends the review. Deeper reviews can send more source to the selected model, take longer and use more of the authorized budget. Missing code or an exhausted budget can leave paths unresolved. The same source and severity rules apply at every depth, including when an abuse case first identifies the finding.
 
-Every finding card has an **Exploitation** line. It says whether the evidence confirms that the weakness can be exploited, or only shows the insecure practice. When the finding has a traced data flow, the card also shows it under **Data flow**: where the input enters, where it reaches the affected code, and which control fails there. SARIF reports the evidence tier and, when available, the input source. If the evidence review contradicts a finding, SARIF records the reason as information without a fix.
+Every finding card has an **Exploitation** line. It says whether the evidence confirms that the weakness can be exploited, or only shows the insecure practice. When the finding has a traced data flow, the card also shows it under **Data flow**. The first line says whether the evidence review checked the flow in the code. Analyzer reads code and never tests the running system, so the card says that too. The list then shows:
+
+- **Entry:** the HTTP method and path from the route inventory, whether a login is required, and where the route is registered. A route without a login is reachable from the internet only if the application is exposed there, which the repository does not show. If no route matches, the card says so.
+- **Parameter:** the request fields that carry the input, as the finding and its verification plan name them. These names come from the model.
+- Where the input is read and where it reaches the affected code. One location shared by these steps is named once.
+- **Safeguard:** whether it is missing, ineffective, or bypassed, and why. SARIF reports the evidence tier and, when available, the input source. If the evidence review contradicts a finding, SARIF records the reason as information without a fix.
 
 These rules do not prove that a value is safe at runtime. A constant can still be changed in a later commit, so parameterized queries remain the better fix.
 
 ### How a finding could be exploited
 
-A finding without a traced data flow can have a **How it could be exploited** list. The evidence review fills it in after deciding the finding, in three parts: who can reach the weakness and how (access), what an attacker gains (effect), and which control should stop it and why it does not (controls). A part the review could show cites its source lines. A part it could not show says *not shown in the reviewed source* and names what was missing, such as middleware whose registration the review did not see.
+A finding without a traced data flow can have a **How it could be exploited** list. The evidence review fills it in after deciding the finding, in three parts: who can reach the weakness and how (access), what an attacker gains (effect), and which control should stop it and why it does not (controls). The entry points and parameters follow the access part, as on the **Data flow** card. A part the review could show cites its source lines. A part it could not show says *not shown in the reviewed source* and names what was missing, such as middleware whose registration the review did not see.
 
 The list never changes the finding's reliability or verdict. It is only as complete as the source the review received, and it does not prove that the attack works in the running system. The YAML result holds the same path as `exploit_path`.
 

@@ -196,8 +196,8 @@ Each finding is a card `#### F-NNN · <title>`. The title names the weakness, no
 | `**Trust boundary gap:**` | The trust boundary whose assumption fails. | only when one applies |
 | `**Instances (n):**` | Further locations, grouped by file. | only when there is more than one location |
 | `**Issue:**` | What the attacker does and achieves. | always |
-| `**Data flow:**` | Where the input enters, where it reaches the affected code and how, and which control fails there, each with its location. | only when the finding has a traced data flow |
-| `**How it could be exploited:**` | Access, effect, and controls as the evidence review established them, each with its locations or the gap. | only when the review recorded an exploitation path |
+| `**Data flow:**` | Whether the evidence review checked the flow in the code, then the entry point with its login requirement, the request parameters, where the input is read and where it reaches the affected code and how, and which safeguard fails there, each with its location. A location shared by these steps is named once. | only when the finding has a traced data flow |
+| `**How it could be exploited:**` | Access, effect, and controls as the evidence review established them, each with its locations or the gap. The entry points and request parameters follow the access part. | only when the review recorded an exploitation path |
 | `**Evidence review:**` | What the evidence review found in the code, or that the finding was carried over unverified. | only when the review wrote a reason or the finding was carried over |
 | `**Evidence:**` | What the code shows. | only when evidence was recorded and no code excerpt or proposed change shows it |
 | **code excerpt** | The source lines with line numbers, the flagged line marked, secrets redacted; up to three locations. | only when the finding has a source location whose lines are available and no proposed change shows them |
