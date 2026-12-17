@@ -7544,3 +7544,87 @@ def test_a_development_only_finding_card_names_its_assumption(tmp_path: Path) ->
     rendered, _ = compose.render(CONTRACT, out)
     assert rendered.count("**Development only:**") == 1
     assert "does not raise the verdict" in rendered
+
+
+def test_a_finding_card_shows_its_traced_data_flow_as_plain_text(tmp_path: Path) -> None:
+    """REQ-054/REQ-008: input, path and failed control appear on the card; model text cannot add markup."""
+    out = _prepare_output_dir(tmp_path)
+    data = yaml.safe_load((out / "threat-model.yaml").read_text())
+    data["threats"][0]["evidence_basis"] = "llm-verified"
+    data["threats"][0]["evidence_tier"] = "confirmed-exploitable"
+    data["threats"][0]["mechanism_trace"] = {
+        "input": {"file": "routes/search.ts", "line": 21},
+        "sink": {"file": "routes/search.ts", "line": 23},
+        "connection": "req.query.q becomes criteria and reaches the [query](http://evil) string <b>raw</b>.",
+        "control": {
+            "status": "ineffective",
+            "location": {"file": "routes/search.ts", "line": 22},
+            "explanation": "Only truncates the term to 200 characters.",
+        },
+    }
+    for other in data["threats"][1:]:
+        other["evidence_tier"] = "insecure-practice"
+    _with_model(out, threats=data["threats"])
+    rendered, _ = compose.render(CONTRACT, out)
+    assert "**Data flow:**" in rendered
+    assert "- Input enters at `routes/search.ts:21`" in rendered
+    assert "- Reaches `routes/search.ts:23`:" in rendered
+    assert "- Control: the control is ineffective at `routes/search.ts:22`" in rendered
+    assert "[query](http://evil)" not in rendered and "<b>raw</b>" not in rendered
+    assert rendered.count("**Exploitation:** confirmed by the evidence") == 1
+    assert "**Exploitation:** not confirmed" in rendered
+
+
+def test_an_injection_of_unknown_source_is_marked_for_checking(tmp_path: Path) -> None:
+    out = _prepare_output_dir(tmp_path)
+    data = yaml.safe_load((out / "threat-model.yaml").read_text())
+    data["threats"][0]["input_source"] = {"kind": "unknown", "reason": "The callers of the helper were not served."}
+    _with_model(out, threats=data["threats"])
+    rendered, _ = compose.render(CONTRACT, out)
+    assert rendered.count("where the inserted values come from is unknown") == 1
+    assert "rated at most Medium" in rendered
+
+
+def test_untainted_injection_patterns_are_listed_without_a_finding(tmp_path: Path) -> None:
+    """REQ-009: a pattern that inserts only constants or configuration is no finding, but its place stays visible."""
+    out = _prepare_output_dir(tmp_path)
+    site = {
+        "title": "SQL injection via string-concatenated query — Java — src/Repo.java:6",
+        "cwe": "CWE-89",
+        "evidence": {"file": "src/Repo.java", "line": 6},
+        "input_source": {
+            "kind": "configuration",
+            "reason": "The schema name is read from an @Value property.",
+            "basis": "review",
+            "evidence": [{"file": "src/Repo.java", "line": 4}],
+        },
+    }
+    _with_model(out, untainted_injection_sites=[site])
+    rendered, _ = compose.render(CONTRACT, out)
+    assert "### Insecure practices without a finding" in rendered
+    assert "at `src/Repo.java:6`: only configuration (`src/Repo.java:4`)" in rendered
+    assert "The schema name is read from an @Value property." in rendered
+
+
+def test_check_visible_before_opening(tmp_path):
+    from exporters.export_html import export_html
+
+    out = _prepare_output_dir(tmp_path)
+    threats = yaml.safe_load((out / "threat-model.yaml").read_text())["threats"]
+    threats[0].update(
+        risk="Medium",
+        severity="Medium",
+        evidence_tier="insecure-practice",
+        input_source=dict(kind="unknown", reason="No caller available."),
+    )
+    _with_model(out, threats=threats)
+    report, _ = compose.render(CONTRACT, out)
+    overview = report.split('id="findings-overview"', 1)[1].split("</details>", 1)[0]
+    assert "Exploitation not confirmed" in overview
+    assert "Check first:** 🟡 [F-001](#f-001)" in overview.split("<details>", 1)[0]
+    md = out / "card.md"
+    md.write_text(report[report.index("#### F-001 ") :].split("_**Reliability** says")[0])
+    page = out / "card.html"
+    assert export_html(md, page, use_mermaid=False, css_path=REPO_ROOT / "scripts/assets/print.css") == 0
+    summary = page.read_text().split('<details class="card medium">')[1].split("</summary>")[0]
+    assert "Check first" in summary

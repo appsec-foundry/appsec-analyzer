@@ -797,6 +797,8 @@ def _code_facts(root: Path, files: list[str]) -> tuple[dict[str, list[str]], dic
                     before = line[: match.start()].replace("://", "") if match else ""
                     if match and len(sites[kind]) < _MAX_SITES and (hash_comments or "//" not in before):
                         sites[kind].append([rel, number])
+                        if kind == "raw_query":
+                            hits.add("database_access")
         for signal in sorted(hits):
             found[signal].append(rel)
     # Only a destination the request chooses makes an outbound call a starting point.

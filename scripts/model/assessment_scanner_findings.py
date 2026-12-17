@@ -127,6 +127,9 @@ def _qualify(threat: dict, rid: str, repo, owned: list[dict]) -> None:
         "line": evidence["line"],
         "sha256": hashlib.sha256(repo.files[evidence["file"]]).hexdigest(),
     }
+    # REQ-009: a scanner's constant or configuration source lies in the same repository.
+    for row in (threat.get("input_source") or {}).get("evidence") or []:
+        row.update(repository_id=rid, sha256=hashlib.sha256(repo.files[row["file"]]).hexdigest())
     owned.append(threat)
 
 

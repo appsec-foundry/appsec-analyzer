@@ -979,7 +979,13 @@ def test_the_receipt_contract_admits_every_range_one_exchange_can_serve():
     schema = json.loads(
         (Path(__file__).resolve().parents[1] / "schemas/assessment-job-receipt.schema.json").read_text()
     )
-    assert schema["properties"]["source_ranges"]["maxItems"] == host.MAX_READS + host.MAX_PRELOAD_WINDOWS
+    ordinary = schema["allOf"][0]["else"]["properties"]
+    assert ordinary["source_ranges"]["maxItems"] == host.MAX_READS + host.MAX_PRELOAD_WINDOWS
+    assert ordinary["calls"]["maximum"] == host.MAX_EXCHANGES
+    assert schema["properties"]["calls"]["maximum"] == host.MAX_JOB_EXCHANGES
+    assert schema["properties"]["source_ranges"]["maxItems"] == host.MAX_PRELOAD_WINDOWS + max(
+        reads for _, reads in host.INJECTION_LIMITS.values()
+    )
 
 
 def test_more_preloaded_windows_than_the_limit_fail_before_any_call(tmp_path, monkeypatch):

@@ -1183,6 +1183,30 @@ def test_render_tail_gives_actor_resolution_the_source_auth_evidence(tmp_path, m
 
 
 def test_scanner_findings_reach_the_merge_through_independent_review(tmp_path):
+    class SourceReviewHost(Host):
+        def invoke(self, role, prompt):
+            reply = super().invoke(role, prompt)
+            if role == "evidence_verifier" and reply.payload["action"] == "complete":
+                for decision in reply.payload["artifact"]["decisions"]:
+                    anchor = decision["evidence"][0]
+                    if anchor["file"] == "lib/tool.py":
+                        decision["evidence"].append(dict(anchor, line=5))
+                        decision["input_source"] = dict(
+                            kind="outside",
+                            reason="The name comes from a request argument.",
+                            evidence_indices=[1],
+                            values=[
+                                dict(
+                                    name="name",
+                                    kind="outside",
+                                    safeguard="absent",
+                                    flow="Request argument used directly.",
+                                    evidence_indices=[1, 0],
+                                )
+                            ],
+                        )
+            return reply
+
     roots = [tmp_path / name for name in ("caller", "receiver")]
     for root in roots:
         checkout(root)
@@ -1193,7 +1217,7 @@ def test_scanner_findings_reach_the_merge_through_independent_review(tmp_path):
         '    name = request.args["name"]\n    return subprocess.call("ls " + name, shell=True)\n'
     )
     scope = admit([str(r) for r in roots], str(tmp_path / "out"))
-    host = Host(scope)
+    host = SourceReviewHost(scope)
     jobs = AssessmentJobs(
         scope,
         scope.output / ".assessment/jobs",
@@ -1204,14 +1228,20 @@ def test_scanner_findings_reach_the_merge_through_independent_review(tmp_path):
     )
     architecture = controller._assessment_architecture(scope, jobs, progress=lambda text: None)
     controls = controller._assessment_controls(scope, jobs, architecture, progress=lambda text: None)
+    messages = []
     _, reviews, merged = controller._assessment_stride(
-        scope, jobs, architecture, controls, [], progress=lambda text: None
+        scope, jobs, architecture, controls, [], progress=messages.append
     )
+    taint = [message for message in messages if message.startswith("Taint review · ")]
+    assert len(taint) == 2
+    assert "checking 1 injection candidate" in taint[0] and "review ended" in taint[1]
     receiver = next(r.repository_id for r in scope.repositories if r.root.name == "receiver")
     [scanned] = [t for t in merged["threats"] if t["source"] == "source-scan"]
     assert scanned["evidence"]["repository_id"] == receiver
     assert scanned["evidence"]["file"] == "lib/tool.py"
     assert scanned["evidence_check"] == "verified"
+    assert scanned["input_source"]["kind"] == "outside"
+    assert scanned["input_source"]["evidence"] == [dict(scanned["evidence"], line=5)]
     reviewed = [row["local_id"] for review in reviews for row in review["decisions"]]
     assert reviewed.count("deterministic-scan-001") == 1
 

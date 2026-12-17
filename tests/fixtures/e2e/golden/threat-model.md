@@ -660,9 +660,9 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 <colgroup><col width="8%" style="width:8%"><col width="36%" style="width:36%"><col width="26%" style="width:26%"><col width="9%" style="width:9%"><col width="10%" style="width:10%"><col width="11%" style="width:11%"></colgroup>
 <thead><tr><th>ID</th><th>Finding</th><th>Location</th><th>Threat</th><th>Fix</th><th>Reliability</th></tr></thead>
 <tbody>
-<tr><td style="overflow-wrap:break-word"><a href="#f-003">F-003</a></td><td style="overflow-wrap:break-word">Hardcoded RSA private key</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
-<tr><td style="overflow-wrap:break-word"><a href="#f-001">F-001</a></td><td style="overflow-wrap:break-word">SQL injection in product search</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
-<tr><td style="overflow-wrap:break-word"><a href="#f-002">F-002</a></td><td style="overflow-wrap:break-word">SQL injection in login</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-003">F-003</a></td><td style="overflow-wrap:break-word">Hardcoded RSA private key<br>Exploitation not confirmed</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-001">F-001</a></td><td style="overflow-wrap:break-word">SQL injection in product search<br>Exploitation not confirmed</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-002">F-002</a></td><td style="overflow-wrap:break-word">SQL injection in login<br>Exploitation not confirmed</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
 </tbody>
 </table>
 
@@ -672,7 +672,7 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 <colgroup><col width="8%" style="width:8%"><col width="36%" style="width:36%"><col width="26%" style="width:26%"><col width="9%" style="width:9%"><col width="10%" style="width:10%"><col width="11%" style="width:11%"></colgroup>
 <thead><tr><th>ID</th><th>Finding</th><th>Location</th><th>Threat</th><th>Fix</th><th>Reliability</th></tr></thead>
 <tbody>
-<tr><td style="overflow-wrap:break-word"><a href="#f-010">F-010</a></td><td style="overflow-wrap:break-word">Persistent XSS via <code>bypassSecurityTrustHtml</code></td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">◕ P2</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-010">F-010</a></td><td style="overflow-wrap:break-word">Persistent XSS via <code>bypassSecurityTrustHtml</code><br>Exploitation not confirmed</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">◕ P2</td><td style="overflow-wrap:break-word">Low</td></tr>
 </tbody>
 </table>
 
@@ -686,6 +686,8 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 **Severity:** 🔴 Critical  ·  **Component:** [C-02](#c-02) - Auth Service  ·  **Location:** -
 
 **Reliability:** Low · not confirmed, this may be a false positive
+
+**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
 
 **Issue:** RSA private key committed to public repo allows offline admin JWT forgery.
 
@@ -706,6 +708,8 @@ Load from env var at startup.
 
 **Reliability:** Low · not confirmed, this may be a false positive
 
+**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
+
 **Issue:** Product search builds raw SQL via template literal, enabling UNION dump.
 
 **Fix:** <a id="m-001"></a>Parameterize SQL queries (P1 Immediate · effort Medium · M-001)
@@ -725,6 +729,8 @@ Use Sequelize replacements.
 
 **Reliability:** Low · not confirmed, this may be a false positive
 
+**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
+
 **Issue:** Login concatenates email/password into SQL; `--` comments bypass the password check.
 
 **Fix:** same fix as 🔴 [F-001](#f-001): Parameterize SQL queries (M-001)
@@ -739,6 +745,8 @@ Use Sequelize replacements.
 **Severity:** 🟠 High  ·  **Component:** [C-01](#c-01) - REST API  ·  **Location:** -
 
 **Reliability:** Low · not confirmed, this may be a false positive
+
+**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
 
 **Issue:** Angular component bypasses DomSanitizer, enabling stored XSS in reviews.
 

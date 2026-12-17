@@ -1616,6 +1616,37 @@ properties:
           # threats-merged.schema.yaml.
           type: [string, "null"]
           enum: [confirmed-exploitable, insecure-practice, null]
+        input_source:
+          # REQ-009: where an injection finding's inserted values come from.
+          # Scanner hints carry no basis; unknown sources and earlier results
+          # can lack evidence or values.
+          type: object
+          additionalProperties: false
+          required: [kind, reason]
+          properties:
+            kind: {enum: [outside, configuration, constant, unknown]}
+            reason: {type: string}
+            basis: {enum: [review, scanner]}
+            evidence:
+              type: array
+              items:
+                type: object
+                required: [file]
+                properties:
+                  file: {type: string}
+                  line: {type: [integer, "null"]}
+            values:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                required: [name, kind, safeguard, flow, evidence]
+                properties:
+                  name: {type: string}
+                  kind: {enum: [outside, configuration, constant, unknown]}
+                  safeguard: {enum: [effective, ineffective, absent, unknown]}
+                  flow: {type: string}
+                  evidence: {type: array}
         evidence_basis:
           # How the evidence verdict was established. Mirrors
           # threats-merged.schema.yaml.
@@ -2276,6 +2307,42 @@ properties:
           # process gap (e.g. "establish dependency-update SLA").
           type: [string, "null"]
           pattern: "^M-\\d{3,}$"
+
+  untainted_injection_sites:
+    # REQ-009: an independent review established that every value comes from
+    # constants or configuration users cannot change. Older results may cite
+    # the scanner as the basis.
+    type: array
+    items:
+      type: object
+      required: [title, evidence, input_source]
+      properties:
+        title: {type: string}
+        cwe: {type: [string, "null"]}
+        source_check_id: {type: [string, "null"]}
+        component_id: {type: string}
+        evidence:
+          type: object
+          required: [file]
+          properties:
+            file: {type: string}
+            line: {type: [integer, "null"]}
+        input_source:
+          type: object
+          required: [kind, reason, evidence]
+          properties:
+            kind: {enum: [constant, configuration]}
+            reason: {type: string}
+            basis: {enum: [review, scanner]}
+            evidence:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                required: [file]
+                properties:
+                  file: {type: string}
+                  line: {type: [integer, "null"]}
 
   weaknesses:
     # P1 (weakness-class evidence model) — mirror of the merged register's

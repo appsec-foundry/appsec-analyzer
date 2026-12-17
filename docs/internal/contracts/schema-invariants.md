@@ -317,6 +317,8 @@ Threat Dragon has no native structures for these dimensions. Its exporter attach
 
 ## Finding severity policy
 
+For a new independent injection review, `input_source.values` records each value and caller path. Each established source is the first index into that decision’s evidence, followed by any supporting steps. The source also appears in the aggregate citations. Unknown takes precedence over outside, then fixed configuration and constants. A verified exploitation claim requires external influence and absent or ineffective protection on the same path. The merge replaces indices with repository-qualified citations and retains distinct paths. Earlier results can lack value details.
+
 Individual `risk` is constrained by the applicable CWE ceiling before merge finalization and canonical YAML construction. When a policy corrects the analyst rating, `risk_before_policy` preserves that rating for audit. It never contributes to ranking, counts or exported severity. CVSS and matrix consistency compare the original assessment when a policy correction exists; a policy ceiling does not rewrite the CVSS score.
 
 New merged artifacts carry `severity_policy_version: 1` and their validation enforces these ceilings. Historical merged artifacts without the marker remain readable; YAML construction applies the policy before any derived register or export. Final YAML validation enforces the ceilings regardless of input age.

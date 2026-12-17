@@ -632,3 +632,18 @@ def test_unknown_test_case_ids_leave_the_finding_as_its_own_rule():
     run = export_sarif.build_sarif({"meta": {}, "threats": [threat], "mitigations": []})["runs"][0]
     assert [result["ruleId"] for result in run["results"]] == ["T-001"]
     assert "findingId" not in run["results"][0].get("properties", {})
+
+
+@pytest.mark.parametrize(
+    ("overrides", "tier", "source"),
+    [
+        ({"evidence_basis": "llm-verified", "evidence_tier": "confirmed-exploitable"}, "confirmed-exploitable", None),
+        ({"evidence_tier": "insecure-practice", "input_source": {"kind": "unknown"}}, "insecure-practice", "unknown"),
+    ],
+    ids=["confirmed", "practice"],
+)
+def test_sarif_result_carries_the_evidence_tier(overrides, tier, source) -> None:
+    """REQ-008: SARIF consumers can tell confirmed exploitation from a shown practice."""
+    result = export_sarif._build_result(_make_threat(**overrides), {}, {})
+    assert result["properties"]["evidenceTier"] == tier
+    assert result["properties"].get("inputSource") == source

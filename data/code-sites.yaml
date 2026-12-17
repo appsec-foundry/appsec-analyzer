@@ -30,14 +30,20 @@ kinds:
 - kind: raw_query
   description: a query runs from a string, which may contain input
   patterns:
-  - '\.(?:query|raw|rawQuery|execute|executemany|executeQuery|executeUpdate)\s*\('
+  - '\.(?:query|raw|rawQuery|queryForList|queryForObject|createQuery|createNativeQuery|prepareStatement|execute|executemany|executeQuery|executeUpdate)\s*\('
   - '\.\$(?:queryRaw|executeRaw|queryRawUnsafe|executeRawUnsafe)\s*\('
+  - '\.(?:FromSqlRaw|ExecuteSqlRaw)\s*\('
+  - '\b(?:mysqli_query|pg_query)\s*\('
+  - '\b(?:db|tx)\.(?:Query|QueryRow|QueryContext|QueryRowContext)\s*\('
   - '\bknex\.raw\s*\('
   - '\bcreateStatement\s*\('
   matches:
   - "models.sequelize.query(`SELECT * FROM Users WHERE email = '${req.body.email}'`)"
   - 'cursor.execute("SELECT * FROM users WHERE id = %s" % uid)'
   - 'await prisma.$queryRawUnsafe(sql)'
+  - 'jdbc.queryForList(sql)'
+  - 'jdbc.queryForObject(sql, Long.class)'
+  - 'em.createQuery(sql).setParameter("id", id)'
   ignores:
   - 'Product.findAll({ where: { id: req.params.id } })'
   - 'const term = req.query.q'

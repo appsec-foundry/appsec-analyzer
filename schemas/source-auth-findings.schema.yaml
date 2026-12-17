@@ -48,6 +48,7 @@ $defs:
       - "Victim-Required"
       - "Build-Time"
       - "Repo-Read"
+      - "Physical / Local"
       - "n/a"
 
   errorStub:
@@ -140,6 +141,25 @@ $defs:
       evidence_tier:
         type: [string, "null"]
         enum: [confirmed-exploitable, insecure-practice, null]
+      input_source:
+        # REQ-009: same-file hints for the reviewer. Only the independent
+        # review can exclude a finding based on the source of its values.
+        type: object
+        additionalProperties: false
+        required: [kind, reason, evidence]
+        properties:
+          kind: {enum: [constant, configuration]}
+          reason: {type: string, minLength: 1, maxLength: 300}
+          evidence:
+            type: array
+            minItems: 1
+            items:
+              type: object
+              additionalProperties: false
+              required: [file, line]
+              properties:
+                file: {type: string, minLength: 1}
+                line: {type: integer, minimum: 1}
       title:
         type: string
       scenario:

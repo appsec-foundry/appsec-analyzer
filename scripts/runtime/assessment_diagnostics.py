@@ -201,7 +201,7 @@ def failure_fields(error: BaseException) -> dict:
         return {"reason": "cancelled"}
     # Review and schema failures are controller-authored; arbitrary exceptions
     # (including provider-library failures) must not bring their text into logs.
-    from runtime.assessment_host import MAX_EXCHANGES, ExchangeError, ModelAnswerFailure
+    from runtime.assessment_host import MAX_JOB_EXCHANGES, ExchangeError, ModelAnswerFailure
 
     if isinstance(error, ExchangeError):
         fields = {"reason": "validation", "detail": safe_reason(str(error))}
@@ -211,7 +211,7 @@ def failure_fields(error: BaseException) -> dict:
                 ("source_read_rounds", error.read_rounds),
                 ("rejected_results", error.attempts),
             ):
-                if type(value) is int and 0 <= value <= MAX_EXCHANGES:
+                if type(value) is int and 0 <= value <= MAX_JOB_EXCHANGES:
                     fields[field] = value
             trail = attempt_trail(error)
             if trail:

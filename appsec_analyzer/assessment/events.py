@@ -95,11 +95,27 @@ def restore_review_coverage(detail: str) -> ReviewCoverage:
     return _SavedReview(detail)
 
 
-AssessmentEvent = ComponentProgress | AbuseCoverage | ArchitectCoverage
+@dataclass(frozen=True)
+class TaintProgress:
+    """A batch entering or leaving independent review, including retries."""
+
+    name: str
+    candidates: int
+    active: bool
+
+    def text(self) -> str:
+        action = "checking" if self.active else "review ended for"
+        noun = "candidate" if self.candidates == 1 else "candidates"
+        return f"Taint review · {self.name} · {action} {self.candidates} injection {noun}"
+
+
+AssessmentEvent = ComponentProgress | TaintProgress | AbuseCoverage | ArchitectCoverage
 
 
 def event_text(event: AssessmentEvent) -> str:
-    return event.text() if isinstance(event, ComponentProgress) else "Review coverage: " + event.detail()
+    return (
+        event.text() if isinstance(event, (ComponentProgress, TaintProgress)) else "Review coverage: " + event.detail()
+    )
 
 
 @dataclass(frozen=True)

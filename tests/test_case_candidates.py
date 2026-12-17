@@ -1640,3 +1640,22 @@ def test_unqualified_client_flow_cannot_choose_between_shared_operations(tmp_pat
     flow = {"from": "web", "to": "api", "evidence": evidence}
     pilot._link_client_routes(facts, "one", components, {"data_flows": [flow]})
     assert [r["path"] for r in facts["routes"].values() if r.get("client_calls")] == ["/one"]
+
+
+@pytest.mark.parametrize(
+    ("filename", "call"),
+    [
+        ("Repo.java", "jdbc.queryForList(sql);"),
+        ("Repo.java", "jdbc.queryForObject(sql, Long.class);"),
+        ("Repo.java", 'em.createQuery(sql).setParameter("id", id);'),
+        ("repo.ts", "prisma.$queryRawUnsafe(sql);"),
+        ("repo.py", "session.execute(text(sql))"),
+    ],
+)
+def test_sql_site_makes_verification_applicable_without_scanner(tmp_path, catalog, filename, call):
+    root = write_repo(tmp_path, {filename: call})
+    facts = cc.route_facts(root, build_inventory(root), [], components={"api": [filename]})
+    case = _case(catalog, "TC-INPUT-01")
+    assert cc.applies(case, facts, "api")[0]
+    (candidate,) = cc.starting_candidates(case, "api", facts, [])["candidates"]
+    assert candidate["anchor"] == {"file": filename, "line": 1}

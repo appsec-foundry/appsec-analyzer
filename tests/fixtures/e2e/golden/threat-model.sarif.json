@@ -121,7 +121,8 @@
           "properties": {
             "mitigationIds": [
               "M-001"
-            ]
+            ],
+            "evidenceTier": "insecure-practice"
           }
         },
         {
@@ -140,7 +141,8 @@
           "properties": {
             "mitigationIds": [
               "M-001"
-            ]
+            ],
+            "evidenceTier": "insecure-practice"
           }
         },
         {
@@ -159,7 +161,8 @@
           "properties": {
             "mitigationIds": [
               "M-002"
-            ]
+            ],
+            "evidenceTier": "insecure-practice"
           }
         },
         {
@@ -178,7 +181,8 @@
           "properties": {
             "mitigationIds": [
               "M-003"
-            ]
+            ],
+            "evidenceTier": "insecure-practice"
           }
         }
       ],

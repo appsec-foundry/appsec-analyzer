@@ -164,7 +164,7 @@ Each assessment depth has default settings, which Analyzer ships in [data/assess
 | `actor_discovery` | false | true | true | The assessment identifies the users and systems that interact with the application. |
 | `budget` | 12 | 20 | 40 | USD limit of a run that names no budget. A `budget` in the scan profile or `--budget` takes precedence. |
 
-Only thorough requires the [additional exploitation evidence](security-assessment.md#how-the-results-come-together) in the independent evidence review. This uses the existing review limits; it is selected by assessment depth and is not a separate profile setting. The built-in Claude profile keeps the evidence verifier on Sonnet, subject to operator model overrides.
+Only thorough requires the [additional exploitation evidence](security-assessment.md#how-the-results-come-together) in the independent evidence review. Depth also sets the [read limits for injection reviews](security-assessment.md#how-injection-findings-are-rated). Neither setting has a separate profile option. The built-in Claude profile keeps the evidence verifier on Sonnet, subject to operator model overrides.
 
 Each verified aspect, abuse case, and the architect review add model calls. Which model each step uses is set in the model profiles; technical limits, such as how often a model may read more code before it answers, are not settings.
 

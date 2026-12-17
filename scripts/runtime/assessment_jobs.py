@@ -32,6 +32,7 @@ from runtime.assessment_host import (
     ExchangeResult,
     InvalidHostReply,
     ModelAnswerFailure,
+    exchange_limits,
     run_exchange,
 )
 from runtime.multi_repo_discovery import (
@@ -763,6 +764,14 @@ class AssessmentJobs:
             "context": context,
             "allowed_sources": sorted(allowed_sources),
         }
+        from shared._injection import is_injection
+
+        injection_depth = None
+        if role == "evidence_verifier" and any(is_injection(row) for row in context.get("findings", [])):
+            injection_depth = context.get("assessment_depth", "standard")
+        limits = exchange_limits(injection_depth, preload)
+        if injection_depth:
+            request["injection_limits"] = list(limits)
         if normalize is not None:
             request["normalizer"] = getattr(normalize, "version", None) or normalize.__qualname__
         if salvage is not None:
@@ -805,7 +814,12 @@ class AssessmentJobs:
             )
         if found_path.exists() or found_path.is_symlink():
             receipt = _read_json(found_path)
-            valid = validator.is_valid(receipt)
+            _, reads, calls = limits
+            valid = (
+                validator.is_valid(receipt)
+                and receipt["calls"] <= calls
+                and len(receipt["source_ranges"]) <= len(preload) + reads
+            )
             matches = (
                 valid
                 and receipt["schema_version"] == (2 if self.budget.subscription else 1)
@@ -912,6 +926,7 @@ class AssessmentJobs:
                     shared_context_keys=shared_context_keys,
                     constrain_response=constrain_response,
                     prompt_capacity=self.prompt_capacity,
+                    injection_depth=injection_depth,
                 )
                 model_seconds = self.budget.job_model_seconds()
         except BudgetExhausted as exc:

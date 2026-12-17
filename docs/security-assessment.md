@@ -177,7 +177,7 @@ When the model provider or a gateway rejects a call and the run stops, the stop 
 
 Unlike the diagnostics, the debug file contains requests with source excerpts and model answers. Secrets are masked, and Analyzer sends the file nowhere. If you give it to a different model provider than the one that ran the assessment, that provider receives your source code. A job too large for the 16 MiB file moves complete into its own `failed-jobs.<job>.json` file next to it; requests and answers are never shortened. A cancelled job and a spent budget are not failures and write no debug file. Without private diagnostics there is no debug file either.
 
-Each analysis job has at most six exchanges with the model, for source requests, the result, and corrections. A valid result ends the job at once. If no result passes validation, the job stops. The error message names the analysis role, the component, and the batch, and gives the number of exchanges, source-read rounds, and rejected results. A source-coverage failure says whether a source line was not read or a decision cited the wrong source. Each `Attempts` row names the Analyzer check that rejected the result, as file, line and function, and the correction that followed. A correction is either a full new result or a fix of only the cited lines. The diagnostics record the same under `attempt_trail`. Other stops name the Analyzer check in a `Check` row. A schema violation names the field, the rule and the schema rule path. A larger overall call budget does not raise the limit per job.
+An analysis job usually allows up to six exchanges with the model, including source requests, the result and corrections. At thorough depth, an evidence review that includes injection findings allows up to nine. A valid result ends the job at once. If no result passes validation, the job stops. The error message names the analysis role, the component, and the batch, and gives the number of exchanges, source-read rounds, and rejected results. A source-coverage failure says whether a source line was not read or a decision cited the wrong source. Each `Attempts` row names the Analyzer check that rejected the result, as file, line and function, and the correction that followed. A correction is either a full new result or a fix of only the cited lines. The diagnostics record the same under `attempt_trail`. Other stops name the Analyzer check in a `Check` row. A schema violation names the field, the rule and the schema rule path. A larger overall call budget does not raise the limit per job.
 
 Accepted steps stay saved. With unchanged source and settings and enough time left, repeat the command with `--resume`, not `--rebuild`. If the same rejection repeats, find the cause before you try again.
 
@@ -290,10 +290,10 @@ The survey and verification work independently. Verification starts from routes 
 | --- | --- |
 | Verification found the weakness on the same line as a survey or scanner finding, with the same CWE or a CWE of the same weakness family, such as CWE-639 and CWE-862 for missing authorization. | One finding. Its card's reliability line names the methods, such as "found by survey and verification", and the verification items. It keeps every location, item, and scanner rule, the severity of its most severe part, and the evidence review verdict of the survey or scanner finding. |
 | Verification found a protecting control on the line where the survey reported a weakness with the same CWE. | The survey finding stays and is marked "Contradicted by verification". Check the code before you close it. |
-| Only verification found the weakness. | A finding of its own, with an ID, a priority, and a mitigation like any other. Its card's reliability line says "found by verification". If no post-check confirmed it, it passes the same evidence review as a survey finding. Confirmed there, it is scored like a survey finding. Refuted there, it stays unscored and is marked "Contradicted by the evidence review" with the review's reason; check the code before you close it. If the review leaves it open, or the budget does not cover the review, it is labelled as unproven and left unscored. |
+| Only verification found the weakness. | A finding of its own, with an ID, a priority, and a mitigation like any other. Its card's reliability line says "found by verification". It passes the same evidence review as a survey finding if it concerns injection or if no post-check confirmed it. Confirmed there, it is scored like a survey finding. Refuted there, it stays unscored and is marked "Contradicted by the evidence review" with the review's reason; check the code before you close it. If the review leaves it open, or the budget does not cover the review, it is labelled as unproven and left unscored. |
 | Only the survey found the weakness, or verification did not examine the location. | The survey finding stays unchanged. |
 
-A route registration or a matching code pattern confirms where to look. A finding reported only by verification still needs evidence review unless automatic checks establish the control failure for every linked candidate. This can use more of the assessment budget. An unresolved finding stays unscored.
+A route registration or a matching code pattern confirms where to look. An automatic check can settle other findings when it establishes the control failure for every linked candidate. For injection findings, an independent review still checks the source of the values. This can send more source code to the selected model and use more of the assessment budget. An unresolved finding stays unscored.
 
 When several operations share a source line, each selected operation keeps its own route ID. For client restrictions, Analyzer uses evidence of calls to the server in the same repository to start the check at the receiving route. If the sources do not establish the connection or the server check, the result can remain undecidable.
 
@@ -367,6 +367,42 @@ Every finding card has a **Reliability** line. It says how sure the report is th
 | Low | Nothing confirmed the finding, or a review or check contradicts it. The card gives the review's reason when there is one. |
 
 The level is a judgement, not a probability. High is not proof: the same model family reviews what it found, and even a review can confirm a false claim. Check low findings before you act on them, and check high ones before you rely on them for a release decision.
+
+### How injection findings are rated
+
+An injection finding inserts a value into a query, command, expression, template, page, URL, or file path, for example SQL injection, NoSQL injection, command injection, SpEL injection, cross-site scripting, server-side request forgery, or path traversal. Its rating depends on where the inserted values come from:
+
+| Source of the values | Result |
+| --- | --- |
+| From outside the system: request data, stored or database values, uploaded files, messages, other services, or configuration that administrators or tenants can change in the application | The finding keeps its rating. It counts as confirmed only when the evidence shows where the input enters and how it reaches the affected code. |
+| Unknown, for example a parameter whose callers the review could not read | The finding is rated at most Medium. Its card says **Check first** and asks you to check whether a value from outside reaches it. |
+| Only constants in the code, or configuration that users cannot change, such as a property file, an `@Value` property, or an environment variable | No finding. The place is listed under **Insecure practices without a finding** in the Weakness Register, with the cited constant or configuration. |
+
+The scanner recognizes selected SQL patterns in Spring JDBC and JPA, JavaScript and TypeScript query calls, and Python database calls including SQLAlchemy `text`. For simple Python and JavaScript assignments it also checks the next line for a call using that variable. A query can still be a starting point for verification when the scanner reports no match. Neither check covers every framework or way of building a query.
+
+The scanner can flag a literal, a constant or a configuration read in the same file for the reviewer. To exclude a finding, the reviewer must cite the source of every inserted value. If the review cannot run or leaves a source unresolved, the finding stays visible with **Check first** and no CVSS score.
+
+A matching pattern alone shows an insecure practice. Even a Critical attack chain cannot raise an unconfirmed injection to Critical.
+
+During evidence review, **Taint review** shows how many injection candidates are in the active review batches for each component. The bar tracks the component as a whole. A retry can check the same candidate again.
+
+At the end of **Consolidation**, the console shows **Injection** when there are injection findings or excluded sites. It counts each finding once. **Check first** flags unknown sources. External input alone does not confirm exploitation. The summary also counts distinct locations excluded because all inserted values were fixed.
+
+The overview shows whether exploitation is confirmed. **Check first** identifies findings that need manual review even when the cards are closed. Injection cards separate each reviewed input and its safeguards from who can reach the operation. For example, binding a customer ID protects that value. A sort field in the same query needs its own check. Earlier reports may lack this detail. Exporting them does not repeat the review.
+
+Each injection review starts with the affected code. Analyzer looks for likely callers in the files the review may read. Matching names help locate code. The reviewer must check that the value actually follows the path.
+
+| Depth | What the reviewer follows | Extra read rounds per review job | Total extra excerpts per job |
+| --- | --- | ---: | ---: |
+| Quick | Nearby code and direct callers | 1 | 12 |
+| Standard | Calls across files and writes to stored values | 3 | 24 |
+| Thorough | Alternative callers, transformations, safeguards and write paths | 6 | 48 |
+
+These are upper limits shared by the findings in a job. The reviewer requests more code only for open questions. A complete answer ends the review. Deeper reviews can send more source to the selected model, take longer and use more of the authorized budget. Missing code or an exhausted budget can leave paths unresolved. The same source and severity rules apply at every depth, including when an abuse case first identifies the finding.
+
+Every finding card has an **Exploitation** line. It says whether the evidence confirms that the weakness can be exploited, or only shows the insecure practice. When the finding has a traced data flow, the card also shows it under **Data flow**: where the input enters, where it reaches the affected code, and which control fails there. SARIF reports the evidence tier and, when available, the input source. If the evidence review contradicts a finding, SARIF records the reason as information without a fix.
+
+These rules do not prove that a value is safe at runtime. A constant can still be changed in a later commit, so parameterized queries remain the better fix.
 
 ### How a finding could be exploited
 

@@ -119,6 +119,7 @@ from shared._finding_locator import PARENS_LOCATOR as _PARENS_LOCATOR
 from shared._finding_locator import is_code_locator as _is_code_locator
 from shared._finding_locator import strip_trailing_locator as _strip_trailing_locator
 from shared._finding_locator import title_without_locator as _title_without_locator
+from shared._injection import is_injection
 from shared._manifest_readers import (
     derive_homepage as _derive_homepage,
 )
@@ -15411,7 +15412,12 @@ def _build_threat_card(
             "file is used beyond development."
         )
     fields.append(_reliability_card(t))
+    fields.append(_exploitation_card(t))
+    if source_card := _unknown_source_card(t):
+        fields.append(source_card)
     fields.extend(check_first_fields)
+    if inputs := _injection_card(t):
+        fields.append(inputs)
     if contradiction_card := _contradiction_cards(t):
         fields.append(contradiction_card)
     if violated_card:
@@ -15422,6 +15428,8 @@ def _build_threat_card(
         fields.append(instances_card)
     if issue_card:
         fields.append(issue_card)
+    if data_flow_card := _data_flow_card(t):
+        fields.append(data_flow_card)
     if exploit_path_card := _exploit_path_card(t):
         fields.append(exploit_path_card)
     if evidence_card:
@@ -16814,6 +16822,94 @@ def _reliability_card(t: dict) -> str:
     return f"**Reliability:** {level.capitalize()} · {reason}" + (f" · found by {found}" if found else "")
 
 
+def _exploitation_card(t: dict) -> str:
+    """REQ-008: whether the finding's exploitation is confirmed or only the insecure practice is shown."""
+    if _finding_state.is_review_contradicted(t):
+        return "**Exploitation:** not confirmed · the evidence review contradicts this finding"
+    if _finding_state.is_confirmed(t):
+        return "**Exploitation:** confirmed by the evidence"
+    return "**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited"
+
+
+def _injection_card(t: dict) -> str:
+    """Keep control effectiveness local to each value and caller, including grouped findings."""
+    source = t.get("input_source") or {}
+    if not source and _finding_state.is_review_contradicted(t):
+        return ""
+    if not isinstance(source, dict) or not (source or is_injection(t)):
+        return ""
+    labels = {"outside": "externally influenced", "constant": "constant", "configuration": "fixed configuration"}
+    lines = ["**Input sources and safeguards:**", ""]
+    for path in source.get("values") or []:
+        spots = ", ".join(filter(None, map(_trace_place, path.get("evidence") or [])))
+        kind = labels.get(path.get("kind"), "unknown") if spots else "unknown"
+        safeguard = path["safeguard"] if spots else "unknown"
+        detail = plain_text(path["flow"])
+        name = plain_text(path["name"])
+        lines.append(f"- {name} · {kind} · safeguard {safeguard}. {detail}" + (f" ({spots})" if spots else ""))
+    if not source.get("values"):
+        spots = ", ".join(filter(None, map(_trace_place, source.get("evidence") or [])))
+        kind = labels.get(source.get("kind"), "unknown") if spots else "unknown"
+        lines.append(f"- Source: {kind}" + (f" ({spots})" if spots else ""))
+        if not (t.get("mechanism_trace") or {}).get("control") and not (t.get("exploit_path") or {}).get("controls"):
+            lines.append("- Safeguard: no evidence recorded for this use.")
+    if not (t.get("exploit_path") or {}).get("access"):
+        lines.append("- Reachability: the review did not establish who can reach this use.")
+    return "\n".join(lines)
+
+
+def _unknown_source_card(t: dict) -> str:
+    """REQ-009: an injection whose inserted values have an unknown source is rated at most Medium."""
+    source = t.get("input_source")
+    if not isinstance(source, dict) or source.get("kind") != "unknown":
+        return ""
+    reason = _safe_boundary_text(source.get("reason")).rstrip(".")
+    return (
+        "**Check first:** where the inserted values come from is unknown, so this finding is rated at most "
+        "Medium. Check whether a value from outside the system reaches it" + (f" ({reason})." if reason else ".")
+    )
+
+
+_CONTROL_STATUS = {
+    "absent-at-sink": "no control at the affected code",
+    "ineffective": "the control is ineffective",
+    "bypassed": "the control is bypassed",
+}
+
+
+def _trace_place(location: Any) -> str:
+    if not isinstance(location, dict) or not location.get("file"):
+        return ""
+    line = location.get("line")
+    return _code_span(f"{location['file']}:{line}" if line else str(location["file"]))
+
+
+def _data_flow_card(t: dict) -> str:
+    """REQ-054: the traced data flow of a finding, from where the input enters to the failed control.
+
+    The connection and explanation are model text and the locations repository text; all stay plain text.
+    """
+    trace = t.get("mechanism_trace")
+    if not isinstance(trace, dict):
+        return ""
+    lines = []
+    if place := _trace_place(trace.get("input")):
+        lines.append(f"- Input enters at {place}")
+    connection = _safe_boundary_text(trace.get("connection")).rstrip(".")
+    sink = _trace_place(trace.get("sink"))
+    if connection or sink:
+        lines.append(f"- Reaches {sink or 'the affected code'}" + (f": {connection}" if connection else ""))
+    control = trace.get("control") if isinstance(trace.get("control"), dict) else {}
+    if control:
+        status = _CONTROL_STATUS.get(str(control.get("status")), "the control fails")
+        place = _trace_place(control.get("location"))
+        explanation = _safe_boundary_text(control.get("explanation")).rstrip(".")
+        lines.append(
+            f"- Control: {status}" + (f" at {place}" if place else "") + (f": {explanation}" if explanation else "")
+        )
+    return "**Data flow:**\n" + "\n".join(lines) if lines else ""
+
+
 _EXPLOIT_PATH_PARTS = (("access", "Access"), ("effect", "Effect"), ("controls", "Controls"))
 
 
@@ -16831,6 +16927,8 @@ def _exploit_path_card(t: dict) -> str:
         part = path.get(role)
         if not isinstance(part, dict):
             continue
+        if role == "access" and (t.get("input_source") or is_injection(t)):
+            label = "Reachability"
         reason = _safe_boundary_text(part.get("reason")).rstrip(".")
         rows = [row for row in part.get("evidence") or [] if isinstance(row, dict) and row.get("file")]
         if part.get("shown") is True and rows:
@@ -17349,7 +17447,8 @@ def _render_systemic_weaknesses(ctx: RenderContext) -> str:
     stays text.
     """
     weaknesses = [w for w in ctx.yaml_data.get("weaknesses") or [] if isinstance(w, dict) and w.get("id")]
-    if not weaknesses:
+    untainted = _untainted_injection_lines(ctx)
+    if not weaknesses and not untainted:
         return ""
     sev_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
     folded = _folded_weaknesses(ctx)
@@ -17424,7 +17523,54 @@ def _render_systemic_weaknesses(ctx: RenderContext) -> str:
             fix = lasting(w)
             out.append(line + (f". Lasting fix: {plain_text(fix)}" if fix else ""))
         out.append("")
+    if untainted:
+        if not without:
+            out.extend(["### Insecure practices without a finding", ""])
+        out.extend(
+            [
+                "These injection patterns insert only constants or configuration that users of the system cannot "
+                "change, so no value from outside reaches them. They are not weaknesses; use parameters "
+                "anyway so a later change cannot make them exploitable.",
+                "",
+                *untainted,
+                "",
+            ]
+        )
     return "\n".join(out).rstrip() + "\n"
+
+
+_INPUT_SOURCE_LABELS = {"constant": "constants", "configuration": "configuration"}
+
+
+def _untainted_injection_lines(ctx: RenderContext) -> list[str]:
+    """REQ-009: one line per injection pattern whose values are all constants or configuration.
+
+    Titles and reasons are model or scanner text and stay plain text; locations are code spans.
+    """
+    lines = []
+    for site in ctx.yaml_data.get("untainted_injection_sites") or []:
+        if not isinstance(site, dict):
+            continue
+        source = site.get("input_source") if isinstance(site.get("input_source"), dict) else {}
+        anchor = site.get("evidence") if isinstance(site.get("evidence"), dict) else {}
+        where = f"{anchor.get('file')}:{anchor.get('line')}" if anchor.get("line") else str(anchor.get("file") or "")
+        title = _strip_trailing_locator(str(site.get("title") or "Injection pattern").strip())
+        sources = ", ".join(
+            _code_span(f"{row.get('file')}:{row.get('line')}")
+            for row in source.get("evidence") or []
+            if isinstance(row, dict) and row.get("file")
+        )
+        line = f"- {plain_text(title)}"
+        if site.get("cwe"):
+            line += f" ({plain_text(site['cwe'])})"
+        line += f" at {_code_span(where)}" if where else ""
+        line += f": only {_INPUT_SOURCE_LABELS.get(str(source.get('kind')), 'untainted values')}"
+        line += f" ({sources})" if sources else ""
+        basis = {"review": "independent review", "scanner": "scanner only"}.get(source.get("basis"), "basis unknown")
+        line += f" · {basis}"
+        reason = _safe_boundary_text(source.get("reason")).rstrip(".")
+        lines.append(line + (f". {reason}." if reason else "."))
+    return lines
 
 
 def _register_threats(ctx: RenderContext) -> list[dict]:
@@ -17482,6 +17628,7 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
     plan = _fix_plan(ctx)
     numbers = _top_threat_numbers(ctx)
     groups: dict[str, list[list[str]]] = {}
+    pending: dict[str, list[str]] = {}
     for t in cards:
         key = _threat_key(t.get("t_id") or t.get("id"))
         visible = re.sub(r"^T-(?=\d+$)", "F-", key)
@@ -17497,10 +17644,18 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
             where = "—"
         threat = " ".join(f"[{glyph}](#{anchor})" if anchor else glyph for glyph, anchor in numbers.get(visible, []))
         severity = (t.get("risk") or t.get("severity") or "").strip().lower()
-        groups.setdefault("info" if severity == "informational" else severity, []).append(
+        if severity == "informational":
+            severity = "info"
+        status = "Exploitation confirmed" if _finding_state.is_confirmed(t) else "Exploitation not confirmed"
+        if (t.get("input_source") or {}).get("kind") == "unknown" or any(
+            (m.get("kind") or "").strip().lower() in {"review", "investigate"} for m in plan.by_finding.get(key, [])
+        ):
+            status += " · Check first"
+            pending.setdefault(severity, []).append(plain_text(visible))
+        groups.setdefault(severity, []).append(
             [
                 f"[{visible}](#{visible.lower()})" if re.fullmatch(r"[\w-]+", visible) else plain_text(visible),
-                plain_text(title),
+                f"{plain_text(title)}<br>{status}",
                 where,
                 threat or "—",
                 _overview_fix(plan, key),
@@ -17526,6 +17681,9 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
             lines += [f"**{mark} {label}**", "", table, ""]
         else:
             summary = f"{mark} {len(rows)} {label} finding{'' if len(rows) == 1 else 's'}"
+            if pending.get(severity):
+                lines.append(f"**Check first:** {', '.join(pending[severity])}")
+                lines.append("")
             lines += ["<details>", f"<summary>{summary}</summary>", "", table, "", "</details>", ""]
     return lines
 
@@ -19359,7 +19517,7 @@ def render(
             # the weakness register is populated (weaknesses[] non-empty). Gates
             # the hoisted P4 verdict table so pre-register runs / clean repos with
             # no register render nothing (goldens unchanged).
-            "has_weakness_register": bool(yaml_data.get("weaknesses")),
+            "has_weakness_register": bool(yaml_data.get("weaknesses") or yaml_data.get("untainted_injection_sites")),
             "has_open_questions": bool(_open_questions["questions"]),
             # Optional MS "Architectural Anti-Patterns" callout — true when the
             # threat-renderer authored ms-anti-patterns.json (gated on presence;

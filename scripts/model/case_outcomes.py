@@ -562,7 +562,7 @@ def investigation_results(
     catalog: dict[str, Any] | None = None,
     replaced: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """``{results, dropped_finding_ids, findings}`` of an accepted investigation reply for one component.
+    """``{results, dropped_finding_ids, findings, outcome_inputs}`` of an accepted investigation reply for one component.
 
     ``precheck`` and ``overflow`` map each test case ID to the controller's
     pre-check candidates and the number left out of the packet. When several
@@ -648,7 +648,43 @@ def investigation_results(
         for finding in reply["findings"]
         if finding["local_id"] not in dropped
     }
-    return {"results": results, "dropped_finding_ids": dropped, "findings": findings}
+    # Retain just the fields needed to recalculate a mixed outcome after source review.
+    inputs = {
+        case_id: [
+            {k: record.get(k) for k in ("status", "origin", "confirmed", "reason", "finding_ids")} for record in rows
+        ]
+        for case_id, (_, _, rows, _) in assessed.items()
+        if any(record["status"] == "weakness" for record in rows)
+    }
+    return {"results": results, "dropped_finding_ids": dropped, "findings": findings, "outcome_inputs": inputs}
+
+
+def exclude_fixed_inputs(pilot, excluded):
+    """Recompute affected outcomes before publication, preserving other controls, findings and gaps."""
+    inputs = pilot.pop("outcome_inputs", {})
+    if not excluded:
+        return
+    for row in pilot["results"]:
+        if not excluded.intersection(row["finding_ids"]):
+            continue
+        remaining = [key for key in row["finding_ids"] if key not in excluded]
+        candidates = inputs[row["component_id"]][row["test_case_id"]]
+        for candidate in candidates:
+            ids = candidate["finding_ids"]
+            if candidate["status"] == "weakness" and (not remaining or (ids and set(ids) <= excluded)):
+                candidate["status"] = "rejected"
+        revised = component_outcome(
+            {"id": row["test_case_id"], "aspect": row["aspect"]},
+            row["component_id"],
+            candidates,
+            unexamined=row["candidates"]["unexamined"],
+            finding_ids=remaining,
+        )
+        for field in ("outcome", "reason", "evidence_basis", "candidates", "finding_ids"):
+            row[field] = revised[field]
+        if row["outcome"] == "no_finding":
+            row["reason"] = "The evidence review found only fixed injection inputs"
+    pilot["findings"] = [row for row in pilot["findings"] if row["id"] not in excluded]
 
 
 def _replaced_record(row: Mapping[str, Any], cause: str) -> dict[str, Any]:
