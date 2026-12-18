@@ -175,7 +175,9 @@ To check a deployed application's certificate, TLS version, and security headers
 appsec-analyzer check-https --base-url https://app.example.com/login
 ```
 
-The command sends one anonymous GET without a model call. It follows no redirects and reads no response body. The result describes what this machine observed on that request. It can't establish which other networks can reach the site or which older TLS versions the server accepts.
+The command sends one anonymous GET without a model call. It follows no redirects and reads no response body. It shows the HTTP response, when to renew a valid certificate and how to address weak, missing or unusable protections. A 404 or 5xx response may describe an error page. Exit code 0 means the check received a response, even in those cases.
+
+The result describes what this machine observed on that request. It can't establish which other networks can reach the site or which older TLS versions the server accepts.
 
 Add `--base-url URL` to `assess` to include the [HTTPS check](docs/security-assessment.md#check-the-deployments-https-settings) in the report.
 

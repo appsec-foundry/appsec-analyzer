@@ -284,6 +284,7 @@ requirements:
       - skills/appsec-analyzer/SKILL.md
       - docs/internal/contracts/requirement-acceptance.md
       - specs/changes/https-deployment-check/proposal.md
+      - specs/changes/deployment-check-guidance/proposal.md
     coverage: partial
     guards:
       - tests/test_https_check_controller.py::test_the_observation_reaches_the_report_but_no_model_role
@@ -309,6 +310,11 @@ requirements:
       - tests/test_https_check.py::test_the_assess_phase_checks_once_records_failures_and_reuses_a_completed_result
       - tests/test_https_check.py::test_the_report_block_validates_against_both_schemas
       - tests/test_https_check.py::test_the_report_section_renders_the_observation_and_is_absent_without_it
+      - tests/test_https_check.py::test_resume_matches_the_complete_request_without_publishing_it
+      - tests/test_https_check.py::test_resolution_respects_the_total_deadline
+      - tests/test_https_check.py::test_renewal_uses_whole_days_without_changing_validity
+      - tests/test_https_check.py::test_http_status_is_separate_from_header_results
+      - tests/test_https_check.py::test_guidance_is_consistent_in_the_command_and_report
 
   REQ-042:
     applies_to:

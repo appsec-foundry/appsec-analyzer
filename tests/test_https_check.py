@@ -14,6 +14,7 @@ import socket
 import ssl
 import subprocess
 import threading
+import time
 
 import pytest
 import yaml
@@ -309,6 +310,8 @@ def _failure(document):
     [
         "https://user:pw@app.test/",
         "https://app.test/a b",
+        "https://app.test:0/login",
+        "http://app.test:0/",
         "http://app.test/login?token=MARKQUERY",
         "https://127.0.0.1/",
         "https://169.254.169.254/latest",
@@ -338,6 +341,7 @@ def test_allow_list_and_assess_options_fail_before_the_run(net, monkeypatch):
     for options, message in (
         ({"expected_exposure": "internal"}, "--expected-exposure needs --base-url"),
         ({"base_url": "http://app.test/?a=1"}, "query"),
+        ({"base_url": "https://app.test:0/"}, "port"),
         ({"base_url": "https://127.0.0.1/"}, "loopback"),
         ({"base_url": "http://169.254.169.254/"}, "metadata"),
     ):
@@ -359,6 +363,7 @@ def test_a_check_reports_tls_certificate_and_headers_from_one_request(net, capsy
     tls = document["tls"]
     assert tls["version"] in ("TLSv1.2", "TLSv1.3") and tls["host"] == "app.test" and tls["cipher"]
     assert tls["issuer"] == "Analyzer Test CA, Example Test" and tls["days_remaining"] in (2, 3)
+    assert tls["renewal"]["state"] == "warning"
     assert document["http"] == {"status": 200, "content_type": "text/html", "redirect": None, "ignored_header_lines": 0}
     assert _row(document, "hsts")["summary"] == "max-age=31536000 (365 days), includeSubDomains"
     assert _row(document, "csp")["summary"] == "blocks inline scripts, limits script sources"
@@ -446,7 +451,8 @@ def test_an_http_address_shows_whether_it_leads_to_https(net, capsys):
     captured = capsys.readouterr()
     assert "Sending one anonymous GET to http://app.test/login directly" in captured.err
     text = " ".join(captured.out.split())
-    assert "the HTTP endpoint answered with HTTP 301, a redirect to the same host over HTTPS" in text
+    assert "Reachable: yes, from this machine" in text
+    assert "Response: HTTP 301, a redirect to the same host over HTTPS" in text
     assert "TLS: not used: this address uses unencrypted HTTP" in text
     document = check("http://app.test/login")
     assert (document["outcome"], document["tls"], document["target"]) == ("completed", None, "http://app.test/login")
@@ -468,6 +474,7 @@ def test_an_http_address_shows_whether_it_leads_to_https(net, capsys):
         "header": "Redirect to HTTPS",
         "state": ev.WEAK,
         "summary": "answers with HTTP 200 without encryption instead of redirecting to HTTPS",
+        "recommendation": "HTTP traffic can be read or changed in transit. Redirect this path directly to its HTTPS URL.",
     }
     # HSTS does not apply over HTTP; the start check leaves it to the report.
     assert start_check(plain)[0] == "⚠" and "not applicable" not in start_check(plain)[1]
@@ -481,7 +488,8 @@ def test_an_http_address_shows_whether_it_leads_to_https(net, capsys):
 
 def test_plain_http_goes_through_http_proxy_in_absolute_form(net, monkeypatch, capsys):
     proxy = HttpProxy(TO_HTTPS)
-    net["ports"]["proxy.test"] = proxy.port
+    net["dns"]["proxy.test"] = ["192.0.2.8"]
+    net["ports"]["192.0.2.8"] = proxy.port
     monkeypatch.setenv("HTTP_PROXY", f"http://user:MARKPROXYPW@proxy.test:{proxy.port}")
     monkeypatch.setenv("HTTPS_PROXY", "socks5://unused.test:1080")  # applies to https:// targets only
     try:
@@ -491,7 +499,7 @@ def test_plain_http_goes_through_http_proxy_in_absolute_form(net, monkeypatch, c
         assert document["route"] == {"kind": "proxy", "proxy": f"proxy.test:{proxy.port}"}
         assert _row(document, "https-redirect")["state"] == ev.OBSERVED
         assert "sees and can change unencrypted traffic" in document["limits"]
-        assert net["resolved"] == [] and net["connected"] == [("proxy.test", proxy.port)]
+        assert net["resolved"] == ["proxy.test"] and net["connected"] == [("192.0.2.8", proxy.port)]
         request = proxy.requests[0]
         assert request.startswith("GET http://app.test/login HTTP/1.1\r\nHost: app.test\r\n")
         assert "Proxy-Authorization: Basic" in request and "MARKPROXYPW" not in captured.out + captured.err
@@ -514,7 +522,8 @@ def test_oversized_headers_end_the_check_with_a_diagnosis(net):
 def test_the_proxy_route_reaches_only_the_proxy_and_keeps_its_credentials_private(net, monkeypatch, capsys):
     server = net["serve"]()
     proxy = Proxy(server.port)
-    net["ports"]["proxy.test"] = proxy.port
+    net["dns"]["proxy.test"] = ["192.0.2.8"]
+    net["ports"]["192.0.2.8"] = proxy.port
     monkeypatch.setenv("HTTPS_PROXY", f"http://user:MARKPROXYPW@proxy.test:{proxy.port}")
     try:
         assert cli.main(["check-https", "--base-url", "https://app.test/", "--json"]) == 0
@@ -524,7 +533,7 @@ def test_the_proxy_route_reaches_only_the_proxy_and_keeps_its_credentials_privat
     document = json.loads(captured.out)
     assert document["route"] == {"kind": "proxy", "proxy": f"proxy.test:{proxy.port}"}
     assert "inspects TLS replaces the certificate" in document["limits"]
-    assert net["resolved"] == [] and net["connected"] == [("proxy.test", proxy.port)]
+    assert net["resolved"] == ["proxy.test"] and net["connected"] == [("192.0.2.8", proxy.port)]
     assert proxy.requests[0].startswith("CONNECT app.test:443 HTTP/1.1")
     assert "Proxy-Authorization: Basic" in proxy.requests[0]
     assert "Proxy-Authorization" not in server.requests[0]
@@ -535,6 +544,50 @@ def test_an_unsupported_proxy_is_named_before_any_connection(net, monkeypatch):
     monkeypatch.setenv("HTTPS_PROXY", "socks5://proxy.test:1080")
     assert _failure(check("https://app.test/")) == ("proxy", "unsupported_proxy")
     assert net["resolved"] == [] and net["connected"] == []
+
+
+def test_proxy_falls_back_to_its_next_address_within_the_deadline(net, monkeypatch):
+    proxy = HttpProxy(TO_HTTPS)
+    net["dns"]["proxy.test"] = ["192.0.2.7", "192.0.2.8"]
+    net["timeout"].add("192.0.2.7")
+    net["ports"]["192.0.2.8"] = proxy.port
+    monkeypatch.setenv("HTTP_PROXY", f"http://proxy.test:{proxy.port}")
+    try:
+        assert check("http://app.test/")["outcome"] == "completed"
+        assert net["resolved"] == ["proxy.test"]
+        assert net["connected"] == [("192.0.2.7", proxy.port), ("192.0.2.8", proxy.port)]
+        assert len(proxy.requests) == 1
+    finally:
+        proxy.close()
+
+
+@pytest.mark.parametrize("proxy", [False, True])
+def test_resolution_respects_the_total_deadline(net, monkeypatch, proxy):
+    release, finished = threading.Event(), threading.Event()
+    resolve = transport._resolve
+    host = "proxy.test" if proxy else "app.test"
+    net["dns"][host] = ["192.0.2.8"]
+    if proxy:
+        monkeypatch.setenv("HTTPS_PROXY", "http://proxy.test:8000")
+
+    def stalled(*args, **kwargs):
+        release.wait(3)
+        try:
+            return resolve(*args, **kwargs)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(transport, "_resolve", stalled)
+    monkeypatch.setattr(transport, "TOTAL_SECONDS", 0.05)
+    started = time.monotonic()
+    try:
+        result = check("https://app.test/")
+        assert time.monotonic() - started < 1
+        assert _failure(result) == (("proxy", "proxy_timeout") if proxy else ("dns", "timeout"))
+    finally:
+        release.set()
+        assert finished.wait(2)
+    assert net["resolved"] == [host] and net["connected"] == []
 
 
 def _evaluate(status, *headers, media="text/html"):
@@ -694,13 +747,14 @@ def test_console_output_counts_states_wraps_and_names_open_headers():
     symbol, line = start_check(document)
     assert symbol == "⚠"
     assert line == (
-        "reachable from this machine: HTTP 200, TLSv1.3, certificate valid for 26 more days; headers: 1 observed, "
+        "reachable from this machine: HTTP 200, TLSv1.3, certificate valid for 26 more days (renewal notice); headers: 1 observed, "
         "2 weak (Content-Security-Policy, Server and framework versions), "
         "3 missing (X-Content-Type-Options, Referrer-Policy, Framing protection), 1 not checkable. "
         "Details in the report."
     )
     clean = [{"id": "hsts", "header": "Strict-Transport-Security", "state": ev.OBSERVED, "summary": "x"}]
-    assert start_check(_completed(headers=clean))[0] == "✓"
+    assert start_check(_completed(headers=clean))[0] == "·"
+    assert start_check(_completed(headers=clean, tls={"days_remaining": 31}))[0] == "✓"
     assert start_check(_failed()) == (
         "⚠",
         "reached from this machine, but the TLS check failed: the certificate has expired.",
@@ -767,12 +821,110 @@ def _completed(**changes):
         "headers": [{"id": "hsts", "header": "Strict-Transport-Security", "state": "missing", "summary": "missing: x"}],
         "limits": "limits",
     }
-    return {**document, **changes}
+    return ev.with_guidance({**document, **changes})
 
 
 def _failed(stage="tls", reason="certificate_expired", detail="the certificate has expired"):
     failure = {"stage": stage, "reason": reason, "detail": detail}
     return _completed(outcome="failed", failure=failure, tls=None, http=None, headers=[])
+
+
+@pytest.mark.parametrize(
+    ("days", "state", "symbol"),
+    [
+        (0, "warning", "⚠"),
+        (1, "warning", "⚠"),
+        (7, "warning", "⚠"),
+        (8, "notice", "·"),
+        (30, "notice", "·"),
+        (31, "ok", "✓"),
+        (None, None, "✓"),
+    ],
+)
+def test_renewal_uses_whole_days_without_changing_validity(days, state, symbol):
+    tls = {
+        "host": "app.test",
+        "version": "TLSv1.3",
+        "cipher": "test",
+        "days_remaining": days,
+        "not_after": "2027-01-01T00:00:00Z" if days is not None else None,
+    }
+    document = _completed(tls=tls, headers=[])
+    text = " ".join(render_text(document).split())
+    assert "Certificate: valid for app.test" in text
+    assert start_check(document)[0] == symbol
+    published = phase.deployment_block(document["target"], "internal", document)["https_check"]
+    assert published["tls"].get("renewal") == tls.get("renewal")
+    if state:
+        assert tls["renewal"]["state"] == state
+        assert f"Renewal: {state}" in text and tls["renewal"]["summary"] in text
+    else:
+        assert "renewal" not in tls and "Renewal:" not in text
+    if days == 0:
+        assert "less than one day" in text and "less than one day" in start_check(document)[1]
+    assert _failed()["tls"] is None
+
+
+@pytest.mark.parametrize("status", [200, 401, 403, 404, 499, 500, 503, 599])
+def test_http_status_is_separate_from_header_results(net, capsys, status):
+    server = net["serve"](response=HTML.replace(b"200 OK", str(status).encode() + b" Response"))
+    assert cli.main(["check-https", "--base-url", "https://app.test/", "--json"]) == 0
+    document = json.loads(capsys.readouterr().out)
+    assert document["outcome"] == "completed" and document["http"]["status"] == status
+    assert len(server.requests) == 1
+    assert all(row["state"] in (ev.OBSERVED, ev.NOT_CHECKABLE) for row in document["headers"])
+    warn = status == 404 or status >= 500
+    assert ("notice" in document["http"]) == warn
+    assert ("error page" in " ".join(render_text(document).split())) == warn
+    # Isolate the status from the two-day test certificate's renewal warning.
+    summary = _completed(http=document["http"], tls={"days_remaining": 60}, headers=document["headers"])
+    symbol, line = start_check(summary)
+    assert symbol == ("⚠" if warn else "✓")
+    assert ("possible error page" in line) == warn
+    assert f"HTTP {status}" in line
+
+
+def test_guidance_is_consistent_in_the_command_and_report(tmp_path, net):
+    from renderers import compose_threat_model as compose
+
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    server = net["serve"](
+        response=(
+            b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html\r\n"
+            b"Strict-Transport-Security: max-age=0\r\nX-Content-Type-Options: invalid\r\n"
+            b"Content-Security-Policy: script-src 'unsafe-eval' 'nonce-MARKNONCE'\r\n"
+            b"Content-Security-Policy-Report-Only: \r\nAccess-Control-Allow-Origin: null\r\n"
+            b"Server: Example/1.3\r\nSet-Cookie: session=MARKCOOKIE\r\n\r\n"
+        )
+    )
+    url = "https://app.test/login?token=MARKQUERY"
+    document = check(url)
+    text = " ".join(render_text(document).split())
+    block = phase.deployment_block(url, None, document)
+    observation = block["https_check"]
+    assert observation["headers"] == document["headers"]
+    assert observation["http"] == document["http"]
+    assert observation["tls"] == document["tls"]
+    report = compose._render_deployment_https_check(
+        _mk_ctx(tmp_path, yaml_data={"meta": {"deployment": block}}), None, {}
+    )
+    assert len(server.requests) == 1
+    assert {row["state"] for row in document["headers"]} == {ev.MISSING, ev.WEAK, ev.UNUSABLE}
+    assert {row["id"] for row in document["headers"]} == set(ev.HEADERS) - {"https-redirect"}
+    for guidance in [
+        document["http"]["notice"],
+        document["tls"]["renewal"]["summary"],
+        *(row["recommendation"] for row in document["headers"]),
+    ]:
+        assert guidance and guidance in text and guidance in report
+    assert "frame-ancestors" in text and "nosniff" in text
+    assert all(mark not in text + report + json.dumps(block) for mark in MARKS)
+    # Rebuild advice from fixed values, even if the private record was edited.
+    document["http"]["notice"] = "MARKSTATE"
+    document["tls"]["renewal"]["summary"] = "MARKSTATE"
+    document["headers"][0]["recommendation"] = "MARKSTATE"
+    assert phase.deployment_block(url, None, document) == block
 
 
 def test_the_assess_phase_checks_once_records_failures_and_reuses_a_completed_result(tmp_path, monkeypatch):
@@ -790,7 +942,7 @@ def test_the_assess_phase_checks_once_records_failures_and_reuses_a_completed_re
     assert phase.run_phase(url, "internal", tmp_path, resume=True, say=say)["outcome"] == "completed"
     assert lines[-1] == (
         "⚠",
-        "reachable from this machine: HTTP 302, a redirect to sso.test, TLSv1.3, certificate valid for 26 more days; headers: "
+        "reachable from this machine: HTTP 302, a redirect to sso.test, TLSv1.3, certificate valid for 26 more days (renewal notice); headers: "
         "1 missing (Strict-Transport-Security). Details in the report.",
     )
     assert phase.run_phase(url, "internal", tmp_path, resume=True, say=say)["outcome"] == "completed"
@@ -810,6 +962,60 @@ def test_the_assess_phase_checks_once_records_failures_and_reuses_a_completed_re
     document = phase.run_phase("https://app.test/", "public", tmp_path, resume=False, say=say)
     assert (document["outcome"], document["failure"]["reason"]) == ("failed", "check_failed")
     assert "MARKQUERY" not in (tmp_path / phase.ARTIFACT).read_text() + json.dumps(lines)
+
+
+def test_resume_matches_the_complete_request_without_publishing_it(tmp_path, monkeypatch):
+    from jsonschema import Draft202012Validator
+
+    from appsec_analyzer import resource_root
+
+    schema = yaml.safe_load((resource_root() / "schemas/threat-model.output.schema.yaml").read_text())
+    validator = Draft202012Validator(schema["properties"]["meta"]["properties"]["deployment"])
+    calls, messages = [], []
+
+    def observe(url, exposure):
+        calls.append(url)
+        return _completed(target=parse_target(url).display, expected_exposure=exposure)
+
+    monkeypatch.setattr(phase, "check", observe)
+    path = tmp_path / phase.ARTIFACT
+
+    def run(url):
+        document = phase.run_phase(url, None, tmp_path, resume=True, say=lambda *args: messages.append(args))
+        block = phase.deployment_block(url, None, document)
+        validator.validate(block)
+        assert block["https_check"]["target"] == block["base_url"]
+        private = json.loads(path.read_text())
+        assert "MARKQUERY" not in json.dumps([private, block, messages])
+        assert private["request_sha256"] not in json.dumps([document, block, messages])
+        return block["base_url"]
+
+    base = "https://app.test/login"
+    run(base + "?view=MARKQUERY#one")
+    run(base + "?view=MARKQUERY#two")
+    assert len(calls) == 1
+    run(base + "?view=second")
+    run(base)
+    assert len(calls) == 3
+    legacy = json.loads(path.read_text())
+    legacy.pop("request_sha256")
+    path.write_text(json.dumps(legacy))
+    run(base)
+    assert len(calls) == 4
+    long_url = "https://" + ".".join(["a" * 60] * 4) + ":8443/" + "p" * 300
+    a = run(long_url + "first")
+    b = run(long_url + "second")
+    assert len(a) == 300 and a == b and a.endswith("...")
+    assert len(calls) == 6 and parse_target(calls[-1]).request_path.endswith("second")
+    run(long_url + "second")
+    assert len(calls) == 6
+    for field, malformed in (("http", None), ("headers", [{}]), ("tls", None)):
+        saved = json.loads(path.read_text())
+        saved[field] = malformed
+        path.write_text(json.dumps(saved))
+        before = len(calls)
+        run(long_url + "second")
+        assert len(calls) == before + 1
 
 
 def test_the_report_block_validates_against_both_schemas():
@@ -835,7 +1041,15 @@ def test_the_report_block_validates_against_both_schemas():
     http, http_rows = ev.evaluate(200, [("content-type", "text/html")], parse_target("http://app.test/"))
     http_document = _completed(target="http://app.test/", tls=None, http=http, headers=http_rows)
     assert len(http_rows) == 8 and http_rows[0]["id"] == "https-redirect"
-    documents = (_completed(), _completed(headers=every_row), http_document, _failed("dns", "not_resolved", "x"), None)
+    error, error_rows = ev.evaluate(404, [], parse_target("https://app.test/"))
+    documents = (
+        _completed(),
+        _completed(headers=every_row),
+        _completed(http=error, headers=error_rows),
+        http_document,
+        _failed("dns", "not_resolved", "x"),
+        None,
+    )
     for document in documents:
         block = phase.deployment_block("https://app.test/login?k=MARKQUERY", "internal", document)
         assert not list(validator.iter_errors(block)), block
@@ -873,5 +1087,11 @@ def test_the_report_section_renders_the_observation_and_is_absent_without_it(tmp
     assert "| TLS | TLSv1.3 | TLS_AES_128_GCM_SHA256 |" in out
     assert "| Strict-Transport-Security | missing | missing: x |" in out
     assert "changes no finding, severity, or score" in out
+    legacy = phase.deployment_block("https://app.test/login", "internal", _completed())
+    legacy["https_check"]["tls"].pop("renewal")
+    legacy["https_check"]["headers"][0].pop("recommendation")
+    old_out = render({"deployment": legacy})
+    assert "| Certificate | valid |" in old_out and "Strict-Transport-Security" in old_out
+    assert "Renewal" not in old_out and "Recommendations" not in old_out
     assert render({"deployment": phase.deployment_block("https://app.test/", None, None)}) == ""
     assert render({}) == ""

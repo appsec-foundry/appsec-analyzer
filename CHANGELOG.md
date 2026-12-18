@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The findings overview flags unconfirmed exploitation and manual checks, including injection findings with unknown sources at Medium or below. The report counts locations with fixed inputs separately and SARIF shows the cited steps for each reviewed input path.
 - The [data flow](docs/security-assessment.md#how-injection-findings-are-rated) on a finding card now names the HTTP entry point, login requirement and request parameters and says whether the review checked the flow in the code. Routes sharing a URL and method keep their own login details.
 - Verification now also checks Java code that evaluates expressions or templates, such as SpEL, OGNL, Groovy or FreeMarker, and Java code that deserializes data with Jackson default typing, XStream, SnakeYAML, Kryo, Hessian or Fastjson. Results for Java projects can contain more findings, and assessments can make more model calls.
+- The [deployment HTTPS check](docs/security-assessment.md#check-the-deployments-https-settings) flags possible error pages, shows when to renew certificates and suggests fixes for weak or missing protections.
 
 ### Fixed
 
@@ -21,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `scan-sources` now identifies Go, C#, Ruby, Dart and Kotlin findings by their source language. Earlier scans labelled them as Node.js or Java.
 - When a LiteLLM gateway budget is used up, `assess` now stops at once and says so, instead of reporting an unnamed host error. Stop messages also show the HTTP status, the exit code and, with Claude CLI, the provider's own error message.
 - When a run stops, the message now also lists the checks it replaced, the model calls it repeated, and fallback-model answers before the stop. Timeouts and invalid model replies are named by their cause.
+- Resuming a [deployment check](docs/security-assessment.md#check-the-deployments-https-settings) now detects changes to query parameters and long paths. Slow name resolution can no longer hold up the assessment beyond the check's time limit.
 
 ## 0.2.2 (2026-12-14)
 

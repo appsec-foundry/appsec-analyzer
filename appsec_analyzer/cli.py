@@ -421,7 +421,8 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
             "Check one HTTPS address of a deployment: the negotiated TLS version and cipher suite,\n"
-            "the certificate validation against the local trust store, and selected security headers.\n"
+            "certificate validation against the local trust store, renewal timing, and security headers.\n"
+            "Reports possible error pages and suggests fixes for weak, missing or unusable protections.\n"
             "Sends one anonymous GET to the given path; follows no redirect and reads no response body.\n"
             "An http:// address without query shows whether it leads to HTTPS.\n"
             "No repository, model account, or assessment budget is needed."
@@ -430,7 +431,7 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
             "The result describes this one request from this machine at check time. It does not show\n"
             "whether the address is reachable from other networks or which TLS versions the server\n"
             "also accepts. HTTPS_PROXY is used like for Git retrieval; only http:// proxies work.\n"
-            "Exit codes: 0 response received, 1 target not checkable, 2 input error.\n"
+            "Exit codes: 0 response received (even 404 or 5xx), 1 target not checkable, 2 input error.\n"
             "Examples:\n"
             "  appsec-analyzer check-https --base-url https://app.example.com/login\n"
             "  appsec-analyzer check-https --base-url https://intranet.example/ --expected-exposure internal --json"
@@ -713,8 +714,8 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
         type=_base_url,
         metavar="URL",
         help=(
-            "Address of the deployed application: one anonymous GET reports its TLS, certificate, and security "
-            "headers; no model use"
+            "Check one deployment URL with an anonymous GET. Report TLS, certificate renewal and header advice. "
+            "The check makes no model calls and follows no redirects"
         ),
     )
     scope_group.add_argument(
