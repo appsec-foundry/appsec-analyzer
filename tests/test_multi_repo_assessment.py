@@ -2544,6 +2544,8 @@ def test_evidence_review_supplies_controls_and_trace_without_changing_verdict(tm
     class Host:
         def invoke(self, system, prompt, schema, timeout_s, should_stop):
             packet = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])
+            assert '"component":' in prompt.blocks[1] and '"findings":' not in prompt.blocks[1]
+            assert '"findings":' in prompt.blocks[2]
             calls.append(packet)
             answer = copy.deepcopy(decision)
             # First try only the anchor, even though all trace locations are
@@ -2585,6 +2587,7 @@ def test_evidence_review_supplies_controls_and_trace_without_changing_verdict(tm
                 artifact_schema=kwargs["schema"],
                 allowed_sources=kwargs["allowed_sources"],
                 preload=kwargs["preload"],
+                shared_context_keys=kwargs["shared_context_keys"],
                 normalize=kwargs["normalize"],
                 review=kwargs["validate"],
                 timeout_s=30,
@@ -5744,6 +5747,55 @@ def test_the_merge_opens_the_consolidation_and_each_says_what_it_kept():
         ("·", "AuthZ · 2 found by both · 1 only by Verify · 0 only by the survey"),
     ]
     assert consolidation[-1][0] == "done" and consolidation[-1][1].endswith(f" · {result}")
+
+
+def test_fix_batches_share_only_the_matching_component_context(tmp_path):
+    from orchestrator.assessment_workspace import Namespaces
+    from runtime.assessment_host import _prompt
+    from runtime.assessment_jobs import AssessmentBudget, AssessmentJobs
+
+    scope = _scope(tmp_path, ("api",), {"helper.py": "return_value = 1\n"})
+    component = _component(scope, "app.py")
+    threats = [
+        dict(id=f"T-{i:03}", component=component["id"], evidence=[dict(file=path, line=1)])
+        for i, path in enumerate(["app.py"] * 12 + ["helper.py"], 1)
+    ]
+    (tmp_path / "threat-model.yaml").write_text(yaml.safe_dump({"threats": threats}))
+    (tmp_path / ".threats-merged.json").write_text('{"threats":[]}')
+    prefixes = []
+
+    class Transport:
+        def invoke(self, system, prompt, schema, timeout_s, should_stop):
+            packet = json.loads(prompt.split(MARKER)[1])
+            assert prompt == _prompt(packet)
+            assert len(prompt.blocks) == 4
+            shared = prompt.blocks[1]
+            assert '"readable_sources":' in shared and '"existing_controls":' in shared
+            assert '"findings":' not in shared and '"findings":' in prompt.blocks[2]
+            prefixes.append(shared)
+            return HostReply(dict(action="complete", reads=[], artifact={"fixes": []}), 0.01)
+
+    jobs = AssessmentJobs(
+        scope,
+        tmp_path / "jobs",
+        AssessmentBudget(2, 0.05, 10, 60, max_parallel=1),
+        lambda role, ceiling: Transport(),
+        lambda: False,
+        lambda: None,
+    )
+    controller._assessment_fix_proposals(
+        scope,
+        jobs,
+        Namespaces(scope),
+        tmp_path,
+        architecture={"components": {"components": [component]}, "data_flows": {"data_flows": []}},
+        controls=[],
+        captured=None,
+        progress=lambda _: None,
+    )
+    first, second, third = prefixes
+    assert first == second and "helper.py" not in first
+    assert "helper.py" in third
 
 
 def test_fix_proposals_send_each_located_finding_once_and_attach_the_checked_changes(tmp_path):

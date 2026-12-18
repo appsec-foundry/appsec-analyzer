@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A protected value could appear exploitable, or a fixed value could hide another input at the same location. Injection reviews now check that the evidence covers the affected operation and each identified input.
 - `scan-sources` now identifies Go, C#, Ruby, Dart and Kotlin findings by their source language. Earlier scans labelled them as Node.js or Java.
 - When a LiteLLM gateway budget is used up, `assess` now stops at once and says so, instead of reporting an unnamed host error. Stop messages also show the HTTP status, the exit code and, with Claude CLI, the provider's own error message.
+- The report could understate the survey cost when a component needed several jobs. The total cost and spending limit were unaffected.
 - When a run stops, the message now also lists the checks it replaced, the model calls it repeated, and fallback-model answers before the stop. Timeouts and invalid model replies are named by their cause.
 - Resuming a [deployment check](docs/security-assessment.md#check-the-deployments-https-settings) now detects changes to query parameters and long paths. Slow name resolution can no longer hold up the assessment beyond the check's time limit.
 

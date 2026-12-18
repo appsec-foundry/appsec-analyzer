@@ -957,6 +957,67 @@ def test_preloaded_sources_reach_the_first_packet_without_spending_reads(tmp_pat
     assert len(result.source_slices) == 1 and result.calls == 2
 
 
+def test_overlapping_reads_show_each_line_once_and_preserve_limits_and_receipts(tmp_path):
+    source = "".join(f"value_{i} = {i}\n" for i in range(1, 151)).encode()
+    scope = AssessmentScope(
+        (RepositoryView(REPO, tmp_path / "source", "a" * 40, "b" * 64, {"app.py": source}),), tmp_path / "out"
+    )
+    request = read()
+    spans = [(30, 70), (100, 1), (50, 150), (1, 500)]
+    request["reads"] = [dict(request["reads"][0], start_line=a, end_line=b) for a, b in spans]
+    model = Model([request, complete()])
+    result = host.run_exchange(
+        model,
+        scope,
+        instructions="trusted",
+        context={},
+        artifact_schema=ARTIFACT,
+        allowed_sources=frozenset({(REPO, "app.py")}),
+        timeout_s=30,
+        should_stop=lambda: False,
+        preload=[(REPO, "app.py", 1, 100), (REPO, "app.py", 15, 55)],
+        injection_depth="standard",
+    )
+    first, second = [json.loads(p.split(host.MARKER)[1]) for p in model.prompts]
+    assert model.prompts[0].blocks[:-1] == model.prompts[1].blocks[:-1]
+    assert first["source_slices"] == [host.read_slice(scope, REPO, "app.py", 1, 100)]
+    assert second["source_slices"] == [*first["source_slices"], host.read_slice(scope, REPO, "app.py", 101, 150)]
+    assert second["source_reads_remaining"] == first["source_reads_remaining"] - len(spans)
+    assert [(s["start_line"], s["end_line"]) for s in result.source_slices] == [
+        (1, 100),
+        (15, 55),
+        (30, 70),
+        (1, 100),
+        (50, 150),
+        (1, 150),
+    ]
+
+
+@pytest.mark.parametrize("length", [1, 60])
+def test_prompt_overlap_keeps_distinct_sources_and_gaps_without_growing_the_packet(tmp_path, length):
+    peer = "repo-aaaaaaaaaaaaaaaa"
+    files = {"app.py": b"x\n" * 100, "lib.py": b"x\n" * 100}
+    scope = AssessmentScope(
+        tuple(RepositoryView(rid, tmp_path / rid, "a" * 40, "b" * 64, files) for rid in (REPO, peer)), tmp_path / "out"
+    )
+    windows = [
+        host.read_slice(scope, REPO, "app.py", 5, 4 + length),
+        host.read_slice(scope, REPO, "app.py", 1, 80),
+        host.read_slice(scope, REPO, "app.py", 91, 100),
+        host.read_slice(scope, peer, "app.py", 1, 10),
+        host.read_slice(scope, REPO, "lib.py", 1, 10),
+    ]
+    visible, preloaded = host._prompt_slices(windows, 1)
+    assert preloaded == int(length == 60)
+    assert len(host._encode(visible).encode()) <= len(host._encode(windows).encode())
+    assert visible[-3:] == windows[-3:]
+    shown = []
+    for row in visible[:-3]:
+        assert row == host.read_slice(scope, REPO, "app.py", row["start_line"], row["end_line"])
+        shown.extend(range(row["start_line"], row["end_line"] + 1))
+    assert sorted(shown) == list(range(1, 81))
+
+
 @pytest.mark.parametrize("key", [(REPO, "other.py", 1, 1), (REPO, "app.py", 5, 6)])
 def test_an_unauthorized_or_invalid_preload_fails_before_any_call(tmp_path, key):
     model = Model([complete()])

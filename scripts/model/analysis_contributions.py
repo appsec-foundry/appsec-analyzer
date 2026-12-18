@@ -161,10 +161,12 @@ def persist(workspace, jobs, names):
     budget = getattr(jobs, "budget", None)
     accepted = getattr(jobs, "accepted_results", {})
     if budget is not None and not getattr(budget, "subscription", True) and not getattr(budget, "reused_usd", 0):
+        # Split survey jobs have distinct selectors but share one charge per component.
+        # Earlier checkpoints only recorded the selector.
+        attempts = [*accepted.values(), *getattr(jobs, "gaps", [])]
         for step, roles in ROLES.items():
-            selectors = [row["selector"] for row in accepted.values() if row["role"] in roles]
-            selectors += [row["selector"] for row in getattr(jobs, "gaps", []) if row.get("role") in roles]
-            costs[step] = budget.charged_of(*set(selectors))
+            groups = {row.get("budget_group", row["selector"]) for row in attempts if row.get("role") in roles}
+            costs[step] = budget.charged_of(*sorted(groups))
     result = compare(survey, verification, decisions, before, after, costs)
     path = workspace / "threat-model.yaml"
     model = yaml.safe_load(path.read_text(encoding="utf-8"))

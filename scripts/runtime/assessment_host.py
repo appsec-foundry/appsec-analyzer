@@ -349,6 +349,55 @@ def _encode(value) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False).replace(MARKER, "UNTRUSTED_ASSESSMENT_\\u0044ATA")
 
 
+def _prompt_slices(slices: list[dict], preloaded: int = 0) -> tuple[list[dict], int]:
+    """Show each authorized line once. Keep the original reads for limits, validation and receipts.
+
+    Earlier windows take priority so a follow-up normally leaves the cached preload intact.
+    If splitting a later window around earlier ones costs more than it saves, process the
+    windows in line order instead. Then only a leading overlap can remain in each window.
+    """
+    from itertools import groupby
+
+    if len(slices) < 2:
+        return slices, preloaded
+
+    def project(order):
+        covered = {}
+        visible = [[] for _ in slices]
+        split = False
+        for index in order:
+            row = slices[index]
+            key = row["repository_id"], row["path"], row["sha256"]
+            seen = covered.setdefault(key, set())
+            start = row["start_line"]
+            lines = range(start, row["end_line"] + 1)
+            if seen.isdisjoint(lines):
+                visible[index].append(row)
+            else:
+                for duplicate, numbers in groupby(lines, seen.__contains__):
+                    if duplicate:
+                        continue
+                    span = list(numbers)
+                    first, last = span[0], span[-1]
+                    visible[index].append(
+                        {
+                            **row,
+                            "start_line": first,
+                            "end_line": last,
+                            "lines": row["lines"][first - start : last - start + 1],
+                        }
+                    )
+                split |= len(visible[index]) > 1
+            seen.update(lines)
+        return [part for parts in visible for part in parts], sum(map(len, visible[:preloaded])), split
+
+    order = range(len(slices))
+    rows, count, split = project(order)
+    if split and (count > MAX_PRELOAD_WINDOWS or len(_encode(rows).encode()) > len(_encode(slices).encode())):
+        rows, count, _ = project(sorted(order, key=lambda i: slices[i]["start_line"]))
+    return rows, count
+
+
 def _packet_pieces(data: dict, shared: int, preloaded: int) -> list[str]:
     """`data` as one JSON text, cut after `shared` context keys and after the context and `preloaded` slices.
 
@@ -561,7 +610,7 @@ def _correct_anchors(
         windows[anchor_id], slots[anchor_id] = window, (row, found)
     packet = {
         "context": {"anchor_corrections": entries},
-        "source_slices": list(windows.values()),
+        "source_slices": _prompt_slices(list(windows.values()))[0],
         "source_reads_remaining": 0,
     }
     remaining = math.floor(deadline - time.monotonic())
@@ -671,7 +720,7 @@ def _correct_quotations(
     }
     packet = {
         "context": {"quotation_corrections": entries},
-        "source_slices": list(windows.values()),
+        "source_slices": _prompt_slices(list(windows.values()))[0],
         "source_reads_remaining": 0,
     }
     remaining = math.floor(deadline - time.monotonic())
@@ -901,10 +950,10 @@ def run_exchange(
         preloaded.add(tuple(key))
     if slices and not _slices_fit(context, slices, max_context_bytes=context_limit_bytes):
         raise ExchangeError("Preloaded sources exceed the context limit")
-    # Every call sends the context and the preloaded slices first, unchanged; served reads follow them.
+    # Keep logical reads intact. Only the prompt projection removes repeated lines.
     secrets = scope.model_secrets
     aliases = _SourceAliases(admitted, allowed_sources, secrets)
-    blocks = {"shared": shared_context_keys, "preloaded": len(slices), "secrets": secrets, "source_aliases": aliases}
+    blocks = {"shared": shared_context_keys, "secrets": secrets, "source_aliases": aliases}
     cost: float | None = 0.0
     feedback: dict | None = None
 
@@ -940,9 +989,11 @@ def run_exchange(
         reads_left = read_limit - len(seen) if rounds_left else 0
         if injection_depth and not reads_left:
             completion_required = True
+        visible, preload_count = _prompt_slices(slices, len(preload))
+        blocks["preloaded"] = preload_count
         packet = {
             "context": context,
-            "source_slices": slices,
+            "source_slices": visible,
             "source_reads_remaining": reads_left,
             "exchange_calls_remaining": calls_left,
             "completion_required": completion_required,

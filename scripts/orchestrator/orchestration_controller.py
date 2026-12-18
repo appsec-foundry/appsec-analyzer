@@ -3180,6 +3180,8 @@ def _assessment_fix_proposals(
             selector=selector,
             instructions=instructions,
             context=context,
+            # Batches with the same readable files share everything before their findings.
+            shared_context_keys=tuple(context).index("findings"),
             schema=schema,
             allowed_sources=readable,
             preload=preload,
@@ -3430,6 +3432,8 @@ def _assessment_evidence_review(
             selector=selector,
             instructions=instructions,
             context=review_context,
+            # The identity, depth and component precede the batch's findings.
+            shared_context_keys=tuple(review_context).index("findings"),
             schema=schema,
             normalize=analysis.identity_normalizer(identity),
             allowed_sources=review_sources,
