@@ -119,7 +119,7 @@ from shared._finding_locator import PARENS_LOCATOR as _PARENS_LOCATOR
 from shared._finding_locator import is_code_locator as _is_code_locator
 from shared._finding_locator import strip_trailing_locator as _strip_trailing_locator
 from shared._finding_locator import title_without_locator as _title_without_locator
-from shared._injection import is_injection
+from shared._injection import injection_counts, is_injection
 from shared._manifest_readers import (
     derive_homepage as _derive_homepage,
 )
@@ -16841,21 +16841,41 @@ def _injection_card(t: dict) -> str:
         return ""
     labels = {"outside": "externally influenced", "constant": "constant", "configuration": "fixed configuration"}
     lines = ["**Input sources and safeguards:**", ""]
-    for path in source.get("values") or []:
-        spots = ", ".join(filter(None, map(_trace_place, path.get("evidence") or [])))
+    paths = source.get("values") or []
+    rows = []
+    for path in paths:
+        spots = [row for row in path.get("evidence") or [] if isinstance(row, dict) and row.get("file")]
         kind = labels.get(path.get("kind"), "unknown") if spots else "unknown"
-        safeguard = path["safeguard"] if spots else "unknown"
+        safeguard = plain_text(path["safeguard"]) if spots else "unknown"
         detail = plain_text(path["flow"])
         name = plain_text(path["name"])
-        lines.append(f"- {name} · {kind} · safeguard {safeguard}. {detail}" + (f" ({spots})" if spots else ""))
-    if not source.get("values"):
+        if len(paths) == 1:
+            locations = " → ".join(map(_trace_place, spots))
+            lines.append(
+                f"- {name} · {kind} · safeguard {safeguard}. {detail}" + (f" ({locations})" if locations else "")
+            )
+        else:
+            locations = " → ".join(
+                f"<code>{plain_text(row['file'])}"
+                + (f":{plain_text(row['line'])}" if row.get("line") else "")
+                + "</code>"
+                for row in spots
+            )
+            rows.append([name, kind, safeguard, detail + ("<br>" + locations if locations else "")])
+    if rows:
+        lines.extend(
+            [fixed_table(("Value and caller", "Source", "Safeguard", "Path and evidence"), rows, (20, 19, 16, 45)), ""]
+        )
+    if not source:
+        lines.append("- This assessment did not record a separate review of the input sources.")
+    elif not paths:
         spots = ", ".join(filter(None, map(_trace_place, source.get("evidence") or [])))
         kind = labels.get(source.get("kind"), "unknown") if spots else "unknown"
         lines.append(f"- Source: {kind}" + (f" ({spots})" if spots else ""))
         if not (t.get("mechanism_trace") or {}).get("control") and not (t.get("exploit_path") or {}).get("controls"):
             lines.append("- Safeguard: no evidence recorded for this use.")
     if not (t.get("exploit_path") or {}).get("access"):
-        lines.append("- Reachability: the review did not establish who can reach this use.")
+        lines.append("- Reachability: no separate access review recorded.")
     return "\n".join(lines)
 
 
@@ -16925,11 +16945,22 @@ def _entry_lines(t: dict, surface: Any) -> list[str]:
     wanted = {str(route) for route in t.get("route_ids") or [] if route}
     if not wanted or not isinstance(surface, list):
         return []
-    entries = [
-        entry
-        for entry in surface
-        if isinstance(entry, dict) and entry.get("entry_point") and wanted & set(entry.get("route_ids") or [])
-    ]
+    entries = []
+    for entry in surface:
+        if not isinstance(entry, dict) or not entry.get("entry_point"):
+            continue
+        routes = entry.get("route_ids") or []
+        registrations = entry.get("registrations") or {}
+        for route_id in routes:
+            if route_id not in wanted:
+                continue
+            if len(routes) == 1 and not registrations:
+                entries.append(entry)
+            else:
+                # Earlier results kept only a combined login flag and the union of
+                # all locations. Neither identifies the requested registration.
+                registration = registrations.get(route_id) or {}
+                entries.append({"entry_point": entry["entry_point"], **registration, "route_id": route_id})
     lines = []
     for entry in entries[:_MAX_ENTRY_ROUTES]:
         auth = entry.get("auth_required")
@@ -16946,9 +16977,9 @@ def _entry_lines(t: dict, surface: Any) -> list[str]:
         else:
             access = "whether a login is required was not determined"
         site = _route_site(entry.get("notes"))
-        lines.append(
-            f"- Entry: {_code_span(entry['entry_point'])} · {access}" + (f" (route at {site})" if site else "")
-        )
+        route = f" ({_code_span(entry['route_id'])})" if entry.get("route_id") else ""
+        where = f" (route at {site})" if site else " (registration not recorded)" if route else ""
+        lines.append(f"- Entry: {_code_span(entry['entry_point'])}{route} · {access}{where}")
     if len(entries) > _MAX_ENTRY_ROUTES:
         lines.append(f"- Entry: and {len(entries) - _MAX_ENTRY_ROUTES} further entry points")
     return lines
@@ -17044,9 +17075,11 @@ def _exploit_path_card(t: dict, surface: Any = None) -> str:
     if not isinstance(path, dict):
         return ""
     lines = []
-    entry = _entry_lines(t, surface)
-    if parameter := _parameter_line(t):
-        entry.append(parameter)
+    entry = []
+    if not isinstance(t.get("mechanism_trace"), dict):
+        entry = _entry_lines(t, surface)
+        if parameter := _parameter_line(t):
+            entry.append(parameter)
     for role, label in _EXPLOIT_PATH_PARTS:
         part = path.get(role)
         if not isinstance(part, dict):
@@ -17747,6 +17780,24 @@ def _overview_fix(plan: _FixPlan, key: str) -> str:
     return "—"
 
 
+def _injection_summary(cards: list[dict], sites: list[dict]) -> list[str]:
+    counts, excluded = injection_counts(cards, sites)
+    if not counts and not excluded:
+        return []
+    parts = [f"{sum(counts.values())} finding" + ("" if sum(counts.values()) == 1 else "s")]
+    for kind, label in (
+        ("outside", "with external input"),
+        ("unknown", "with unknown source (check first)"),
+        ("unrecorded", "without recorded source details"),
+        ("contradicted", "contradicted by review"),
+    ):
+        if counts[kind]:
+            parts.append(f"{counts[kind]} {label}")
+    if excluded:
+        parts.append(f"{excluded} excluded " + ("site" if excluded == 1 else "sites") + " with fixed inputs")
+    return ["**Injection review** · " + " · ".join(parts), ""]
+
+
 def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
     """§8's findings overview: one row per card, in card order, grouped by severity.
 
@@ -17994,7 +18045,9 @@ def _render_threat_register(ctx: RenderContext, env: jinja2.Environment, section
     # ---- Findings overview ------------------------------------------------
     # One row per card, in card order, so a reader finds each finding's threat, fix priority, and
     # reliability without opening its card. It replaced the "Findings index" jump list.
-    lines += _findings_overview(ctx, _register_card_order(threats))
+    cards = _register_card_order(threats)
+    lines += _injection_summary(cards, ctx.yaml_data.get("untainted_injection_sites") or [])
+    lines += _findings_overview(ctx, cards)
 
     # ---- Category anchors (invisible) ------------------------------------
     # Each TH-NN gets an `<a id="th-NN"></a>` anchor declared exactly once

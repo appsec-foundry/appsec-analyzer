@@ -38,6 +38,11 @@ $defs:
       - python_source
       - java_source
       - php_source
+      - kotlin_source
+      - go_source
+      - csharp_source
+      - ruby_source
+      - dart_source
 
   breachVector:
     type: string

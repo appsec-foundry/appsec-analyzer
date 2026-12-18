@@ -10,13 +10,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
-- [Injection reviews](docs/security-assessment.md#how-injection-findings-are-rated) now check each value and its safeguards even after automatic checks and when abuse cases uncover new findings. More SQL patterns and deeper checks of unresolved inputs can increase model costs.
-- The findings overview shows whether exploitation is confirmed and which findings need manual checks. Injection findings with unknown sources stay visible at Medium or below. The report lists fixed inputs separately and drops them from verification failures.
-- The [data flow](docs/security-assessment.md#how-injection-findings-are-rated) on a finding card now names the HTTP entry point, whether it needs a login, and the request parameters, and says whether the evidence review checked the flow in the code.
+- [Injection reviews](docs/security-assessment.md#how-injection-findings-are-rated) now follow assignments, callers and stored values across more languages and check safeguards on each path, including findings from automatic checks and abuse cases. Additional SQL patterns and deeper checks can increase model costs.
+- The findings overview flags unconfirmed exploitation and manual checks, including injection findings with unknown sources at Medium or below. The report counts locations with fixed inputs separately and SARIF shows the cited steps for each reviewed input path.
+- The [data flow](docs/security-assessment.md#how-injection-findings-are-rated) on a finding card now names the HTTP entry point, login requirement and request parameters and says whether the review checked the flow in the code. Routes sharing a URL and method keep their own login details.
 - Verification now also checks Java code that evaluates expressions or templates, such as SpEL, OGNL, Groovy or FreeMarker, and Java code that deserializes data with Jackson default typing, XStream, SnakeYAML, Kryo, Hessian or Fastjson. Results for Java projects can contain more findings, and assessments can make more model calls.
 
 ### Fixed
 
+- A protected value could appear exploitable, or a fixed value could hide another input at the same location. Injection reviews now check that the evidence covers the affected operation and each identified input.
+- `scan-sources` now identifies Go, C#, Ruby, Dart and Kotlin findings by their source language. Earlier scans labelled them as Node.js or Java.
 - When a LiteLLM gateway budget is used up, `assess` now stops at once and says so, instead of reporting an unnamed host error. Stop messages also show the HTTP status, the exit code and, with Claude CLI, the provider's own error message.
 - When a run stops, the message now also lists the checks it replaced, the model calls it repeated, and fallback-model answers before the stop. Timeouts and invalid model replies are named by their cause.
 

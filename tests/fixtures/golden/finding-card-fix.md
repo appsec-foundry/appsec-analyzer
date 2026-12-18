@@ -12,9 +12,8 @@ The remaining route guards were not examined.
 
 **Input sources and safeguards:**
 
-- Source: unknown
-- Safeguard: no evidence recorded for this use.
-- Reachability: the review did not establish who can reach this use.
+- This assessment did not record a separate review of the input sources.
+- Reachability: no separate access review recorded.
 
 **Evidence:** SQL is assembled via string concatenation/interpolation of untrusted input.
 

@@ -74,7 +74,7 @@ appsec-analyzer assess --repo https://github.com/juice-shop/juice-shop.git \
   --profile claude --standard --output ~/assessments/juice-shop
 ```
 
-Open `~/assessments/juice-shop/appsec-assessment.html` in your browser. The report includes the system diagram, findings, and suggested fixes. The findings overview shows whether exploitation is confirmed and where manual checks are needed. [Injection findings](docs/security-assessment.md#how-injection-findings-are-rated) show the evidence for each reviewed input and its safeguards. The assessment depth limits how far the reviewer follows unresolved inputs and how much additional code it can request.
+Open `~/assessments/juice-shop/appsec-assessment.html` in your browser. The report includes the system diagram, findings, and suggested fixes. The findings overview shows whether exploitation is confirmed and where manual checks are needed. [Injection findings](docs/security-assessment.md#how-injection-findings-are-rated) show the evidence and safeguards for each reviewed input. The report counts excluded locations separately. SARIF preserves the sequence of cited locations for each path. The assessment depth limits how far the reviewer follows unresolved inputs and how much additional code it can request.
 
 For your own project, replace the URL with a local path or Git URL. Choose a fresh output directory outside the source tree. If your frontend and API live in separate repositories, pass `--repo` once for each.
 

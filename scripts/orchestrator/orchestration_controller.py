@@ -3221,7 +3221,9 @@ _INPUT_SOURCE_INSTRUCTIONS = (
     "every value, for example a parameter whose callers you could not read. Follow the value through "
     "variables, helpers, services and repositories within your read budget before choosing unknown. "
     "constant and configuration must cite, in evidence_indices, the declaration or read of each value; "
-    "a name that only looks constant proves nothing. A finding whose values are all constant or "
+    "also cite the affected operation in every fixed value path, even for an ambiguous verdict. "
+    "Include the inserted identifiers in each value name. If any value or caller is missing use unknown. "
+    "A name that only looks constant proves nothing. A finding whose values are all constant or "
     "configuration is not a weakness and leaves the findings. For a confirmed-exploitable claim, "
     "only outside input supports verified exploitation. Use ambiguous for an unknown source. "
     "You may verify an insecure practice even if its input source is unknown. "
@@ -5035,25 +5037,9 @@ def _write_assessment_stage_stats(workspace: Path, timing: dict, budget=None, *,
 
 def _injection_line(model: dict) -> str:
     """Summarize input sources once per register finding, separately from excluded code sites."""
-    from shared._finding_state import is_review_contradicted
-    from shared._injection import is_injection
+    from shared._injection import injection_counts
 
-    counts = Counter()
-    for finding in model.get("threats") or []:
-        source = finding.get("input_source")
-        if not source and not is_injection(finding):
-            continue
-        if is_review_contradicted(finding):
-            counts["contradicted"] += 1
-        else:
-            kind = (source or {}).get("kind")
-            counts[kind if kind in ("outside", "unknown") else "unrecorded"] += 1
-
-    sites = {
-        (row.get("repository_id"), row["file"], row.get("line"))
-        for site in model.get("untainted_injection_sites") or []
-        for row in [site["evidence"]]
-    }
+    counts, sites = injection_counts(model.get("threats") or [], model.get("untainted_injection_sites") or [])
     if not counts and not sites:
         return ""
     parts = [_count_noun(sum(counts.values()), "finding")]
@@ -5067,7 +5053,7 @@ def _injection_line(model: dict) -> str:
             parts.append(f"{counts[kind]} {label}")
     line = "Injection · " + " · ".join(parts)
     if sites:
-        line += f" · {_count_noun(len(sites), 'site')} excluded · only constants or fixed configuration"
+        line += f" · {_count_noun(sites, 'site')} excluded · only constants or fixed configuration"
     return line
 
 

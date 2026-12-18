@@ -374,13 +374,27 @@ An injection finding inserts a value into a query, command, expression, template
 
 | Source of the values | Result |
 | --- | --- |
-| From outside the system: request data, stored or database values, uploaded files, messages, other services, or configuration that administrators or tenants can change in the application | The finding keeps its rating. It counts as confirmed only when the evidence shows where the input enters and how it reaches the affected code. |
+| From outside the system: request data, stored or database values, uploaded files, messages, other services, or configuration that administrators or tenants can change in the application | The finding keeps its rating. Confirmation requires evidence that an external input reaches the affected code along a path where protection is absent or ineffective. |
 | Unknown, for example a parameter whose callers the review could not read | The finding is rated at most Medium. Its card says **Check first** and asks you to check whether a value from outside reaches it. |
 | Only constants in the code, or configuration that users cannot change, such as a property file, an `@Value` property, or an environment variable | No finding. The place is listed under **Insecure practices without a finding** in the Weakness Register, with the cited constant or configuration. |
 
-The scanner recognizes selected SQL patterns in Spring JDBC and JPA, JavaScript and TypeScript query calls, and Python database calls including SQLAlchemy `text`. For simple Python and JavaScript assignments it also checks the next line for a call using that variable. A query can still be a starting point for verification when the scanner reports no match. Neither check covers every framework or way of building a query.
+The source scanner recognizes selected patterns. The survey and verification can also identify injections that the scanner misses. Once a finding enters review, Analyzer looks for assignments, callers and writes to stored fields in the same repository. The examples below describe the coverage of those checks.
 
-The scanner can flag a literal, a constant or a configuration read in the same file for the reviewer. To exclude a finding, the reviewer must cite the source of every inserted value. If the review cannot run or leaves a source unresolved, the finding stays visible with **Check first** and no CVSS score.
+| Language | Examples of scanner candidates | Clues for the input review |
+| --- | --- | --- |
+| Python | SQL including SQLAlchemy `text`, shell commands, outbound requests and file paths | Functions with return annotations, f-strings, concatenation, `%` and `.format` arguments |
+| JavaScript and TypeScript, including JSX, TSX, MJS and CJS | SQL templates and calls such as `query` and `execute`, shell commands, outbound requests and file paths | Functions, arrow functions, template substitutions and method calls |
+| Java | Spring JDBC and JPA queries, shell commands, outbound requests and file paths | Methods, concatenation, getters and setters |
+| Go and C# | SQL, commands, outbound requests and file paths | Go receivers, `:=` and `fmt.Sprintf` arguments, C# methods and interpolated strings |
+| PHP and Ruby | SQL, commands, outbound requests and file paths | PHP object access and string concatenation, Ruby methods and string interpolation |
+| Kotlin and Dart | Selected mobile SQL calls | Function declarations, concatenation and string templates |
+| C, C++, Rust, Scala and Swift | No dedicated scanner rule in this group | Simple function definitions and calls with parentheses |
+
+The Node.js scanner also follows request fields and database reads into executable NoSQL predicates, code evaluation and template compilation. These checks cover JS, TS, MJS and CJS files within one handler and up to 120 lines. For Python, JavaScript and TypeScript, including JSX and TSX, separate checks follow model output into uses such as HTML rendering, SQL execution and outbound requests.
+
+For simple Python and JavaScript SQL assignments the scanner also checks the next line for a call using that variable. During review, Analyzer can look further back for assignments. It parses short Python expressions with the Python syntax parser and uses text patterns for other languages. It can miss aliases, dynamic calls, generated queries and writes through a framework. A matching name can also refer to unrelated code. The reviewer must check each connection against the source.
+
+The scanner can flag a literal, a constant or a configuration read in the same file for the reviewer. To exclude a finding, the reviewer must identify each inserted value and cite both its fixed source and where the operation uses it. If the review leaves out a recognizable input, Analyzer requests a correction within the existing review limits. If the review cannot run or leaves a source unresolved, the finding stays visible with **Check first** and no CVSS score.
 
 A matching pattern alone shows an insecure practice. Even a Critical attack chain cannot raise an unconfirmed injection to Critical.
 
@@ -388,9 +402,11 @@ In **Threat analysis**, progress shows the taint review as its own step, **Taint
 
 At the end of **Consolidation**, the console shows **Injection** when there are injection findings or excluded sites. It counts each finding once. **Check first** flags unknown sources. External input alone does not confirm exploitation. The summary also counts distinct locations excluded because all inserted values were fixed.
 
-The overview shows whether exploitation is confirmed. **Check first** identifies findings that need manual review even when the cards are closed. Injection cards separate each reviewed input and its safeguards from who can reach the operation. For example, binding a customer ID protects that value. A sort field in the same query needs its own check. Earlier reports may lack this detail. Exporting them does not repeat the review.
+The overview shows whether exploitation is confirmed. **Check first** identifies findings that need manual review even when the cards are closed. Injection cards separate each reviewed input and its safeguards from who can reach the operation. For example, binding a customer ID protects that value. A sort field in the same query needs its own check. The injection summary counts findings separately from locations excluded for fixed inputs. When several registrations share a method and URL, the card shows the login requirement and location for the linked registration. Earlier results can lack registration or source details. The report distinguishes missing details from a review that left an input unresolved.
 
-Each injection review starts with the affected code. Analyzer looks for likely callers in the files the review may read. Matching names help locate code. The reviewer must check that the value actually follows the path.
+The SARIF export keeps one code flow per reviewed input path with cited locations. Each step retains the order of the citations and, in combined assessments, the repository it belongs to. A single citation can show just one step. Exporting a saved assessment does not repeat the review or reconstruct missing steps.
+
+Each review starts with the affected code and can follow leads only in the files it is allowed to read.
 
 | Depth | What the reviewer follows | Extra read rounds per review job | Total extra excerpts per job |
 | --- | --- | ---: | ---: |

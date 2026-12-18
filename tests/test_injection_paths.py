@@ -1,0 +1,468 @@
+"""Injection review from bounded source selection through the published paths."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+import yaml
+from analyzers.injection_flow import inserted_names
+from contexts import multi_repo_analysis as analysis
+from exporters.export_sarif import _build_result, build_sarif
+from jsonschema import Draft202012Validator
+from model.assessment_scanner_findings import scan
+from model.build_threat_model_yaml import build_attack_surface
+from model.merge_threats import _join_verification
+from runtime.assessment_host import Rejection
+
+from tests.test_compose_threat_model import _LOGIN_TRACE, CONTRACT, _prepare_output_dir, _with_model, compose
+from tests.test_merge_threats import _threat
+from tests.test_multi_repo_builder import (
+    _assembly,
+    build_assessment_model,
+    crossing_input,
+    merge_assessment,
+    stride,
+    validate_threat_model_output,
+)
+from tests.test_source_auth_scanner import SCHEMA, S, _injection_hits, _scan
+
+
+@pytest.mark.parametrize(
+    "ext,definition,caller",
+    [
+        ("py", "def lookup(sort: str) -> None:", "lookup(order)"),
+        ("ts", "export const lookup = (sort: string): void => {", "await repo.lookup(order)"),
+        ("js", "export async function lookup(sort) {", "repo.lookup(order)"),
+        ("go", "func (r *Repo) lookup(sort string) {", "r.lookup(order)"),
+        ("kt", "suspend fun lookup(sort: String) {", "repo.lookup(order)"),
+        ("java", "public List<Row> lookup(String sort) {", "repo.lookup(order);"),
+        ("cs", "public static void lookup(string sort) {", "Repo.lookup(order);"),
+        ("php", "public function lookup($sort) {", "$repo->lookup($order);"),
+        ("rb", "def lookup(sort)", "repo.lookup(order)"),
+        ("dart", "void lookup(String sort) {", "repo.lookup(order);"),
+        ("scala", "def lookup(sort: String) = {", "repo.lookup(order)"),
+        ("swift", "func lookup(_ sort: String) {", "repo.lookup(order)"),
+        ("rs", "pub fn lookup(sort: String) {", "lookup(order);"),
+        ("cpp", "void lookup(string sort) {", "lookup(order);"),
+        ("c", "void lookup(int sort) {", "lookup(order);"),
+    ],
+)
+def test_language_paths(ext, definition, caller):
+    """Call statements are not declarations. Same-name matches need source authority."""
+    comment = "#" if ext in ("py", "rb") else "//"
+    files = {
+        f"store.{ext}": f"{definition}\n  query(sort)\n".encode(),
+        f"client.{ext}": caller.encode(),
+        f"alternative.{ext}": caller.encode(),
+        f"private.{ext}": caller.encode(),
+        f"example.{ext}": f'{comment} lookup(noise)\nprint("lookup(noise)")'.encode(),
+    }
+    scope = SimpleNamespace(repositories=[SimpleNamespace(repository_id=rid, files=files) for rid in ("edge", "other")])
+    allowed = frozenset((rid, p) for rid in ("edge", "other") for p in files if not p.startswith("private"))
+    anchor = dict(repository_id="edge", file=f"store.{ext}", line=2)
+    findings = [dict(cwe="CWE-89", evidence=anchor)]
+    leads = analysis.injection_leads(scope, findings, allowed, "thorough")
+    assert set(leads) == {("edge", f"{p}.{ext}", 1) for p in ("client", "alternative", "store")}
+    assert analysis.injection_leads(scope, findings, allowed, "quick") == [("edge", f"alternative.{ext}", 1)]
+
+
+@pytest.mark.parametrize(
+    "ext,read,write",
+    [
+        ("py", "order = record.sort", "record.sort = request.form['field']"),
+        ("ts", "const order = record.sort", "record.sort = req.body.field"),
+        ("java", "String order = record.getSort();", "record.setSort(form.field);"),
+        ("go", "order := record.Sort", "record.Sort = input.Field"),
+    ],
+)
+def test_assignment_to_stored_input(ext, read, write):
+    path = f"query.{ext}"
+    files = {path: (read + "\n" * 9 + "query(order)").encode(), f"write.{ext}": write.encode()}
+    scope = SimpleNamespace(repositories=[SimpleNamespace(repository_id="edge", files=files)])
+    allowed = frozenset(("edge", p) for p in files)
+    findings = [dict(cwe="CWE-89", evidence=dict(repository_id="edge", file=path, line=10))]
+    assert analysis.injection_leads(scope, findings, allowed, "standard") == [
+        ("edge", path, 1),
+        ("edge", f"write.{ext}", 1),
+    ]
+
+
+@pytest.mark.parametrize(
+    "ext,db", [(ext, "db.execute") for ext in ("js", "ts", "jsx", "tsx", "mjs", "cjs")] + [("java", "jdbc.query")]
+)
+def test_sql_candidates(tmp_path, ext, db):
+    hits = _injection_hits(
+        tmp_path,
+        f"Query.{ext}",
+        f'{db}("SELECT * FROM accounts WHERE id=" + id);\n{db}("SELECT * FROM accounts WHERE id=?", id);',
+    )
+    assert set(hits) == {1}
+    assert hits[1].evidence_tier == "insecure-practice"
+
+
+def _scanned_reviews(tmp_path, text, source, *, lines, verdict):
+    scope, components, receipt, flows, _ = crossing_input(tmp_path, files={"edge": {"app.py": text}})
+    identity = dict(
+        schema_version=2,
+        source_scope_sha256=components["source_scope_sha256"],
+        component_inventory_fingerprint=receipt["component_inventory_fingerprint"],
+    )
+    scanned = scan(scope, components)
+    docs, reviews = [], []
+    for component, ev in zip(components["components"], flows["data_flows"][0]["evidence"], strict=True):
+        doc = stride(component, ev, identity)
+        docs.append(doc)
+        findings = doc["threats"] + scanned[component["id"]]
+        decisions = []
+        for finding in findings:
+            anchor = finding["evidence"]
+            decision = dict(
+                local_id=finding["local_id"],
+                verdict="verified",
+                reason="The cited lines show the operation.",
+                evidence=[anchor],
+            )
+            if finding.get("source_check_id"):
+                decision.update(verdict=verdict, evidence=[dict(anchor, line=n) for n in lines], input_source=source)
+            decisions.append(decision)
+        review = dict(**identity, decisions=decisions)
+        for depth in ("quick", "standard", "thorough"):
+            analysis.validate_evidence_review(
+                scope,
+                findings,
+                identity["component_inventory_fingerprint"],
+                review,
+                [dict(p, start_line=1, end_line=len(text.splitlines())) for p in component["paths"]],
+                analysis.source_selection([component]),
+                depth=depth,
+            )
+        reviews.append(review)
+    merged = merge_assessment(scope, components, docs, reviews, boundaries=[], scanner_threats=scanned)
+    model, _ = build_assessment_model(scope, **_assembly(components, receipt, flows, merged))
+    valid, errors = validate_threat_model_output(model)
+    assert valid, errors
+    return model
+
+
+@pytest.mark.parametrize("omitted", ["use", "sort", "path-use", "source", None])
+def test_fixed_inputs_need_complete_evidence(tmp_path, omitted):
+    text = 'TABLE="accounts"\nsort = request.args["sort"]\ncursor.execute(f"SELECT * FROM {TABLE} ORDER BY {sort}")\n'
+    values = [dict(kind="constant", name="TABLE", flow="The table is fixed.", safeguard="absent", evidence_indices=[0])]
+    source = dict(kind="constant", reason="The table name is fixed in the module.", evidence_indices=[0], values=values)
+    lines = [1] if omitted == "use" else [1, 2, 3]
+    if omitted not in ("path-use", "use"):
+        values[0]["evidence_indices"].append(2)
+    if omitted in ("path-use", "source", None):
+        text = text.replace('request.args["sort"]', '"name"')
+        values.append(
+            dict(
+                kind="constant",
+                name="sort",
+                flow="The sort field is fixed.",
+                safeguard="absent",
+                evidence_indices=[1, 2],
+            )
+        )
+        source["evidence_indices"].append(1)
+    if omitted == "source":
+        values[1]["evidence_indices"] = [2]
+        source["evidence_indices"] = [0, 2]
+    if omitted:
+        with pytest.raises(Rejection, match="source") as exc:
+            _scanned_reviews(tmp_path, text, source, lines=lines, verdict="ambiguous")
+        expected = {"sort": "inserted identifier", "source": "separate source"}.get(omitted, "affected operation")
+        assert expected in exc.value.errors[0]
+    else:
+        model = _scanned_reviews(tmp_path, text, source, lines=lines, verdict="ambiguous")
+        (site,) = model["untainted_injection_sites"]
+        assert [v["name"] for v in site["input_source"]["values"]] == ["TABLE", "sort"]
+
+
+def test_protected_llm_output_stays_unconfirmed(tmp_path):
+    text = (
+        "from openai import OpenAI\ncompletion = client.chat.completions.create(messages=messages)\n"
+        "modelText = completion.choices[0].message.content\ncursor.execute(modelText)\n"
+    )
+    source = dict(
+        kind="outside",
+        reason="Output from external service",
+        evidence_indices=[0],
+        values=[
+            dict(
+                kind="outside",
+                name="modelText",
+                flow="The returned value is checked.",
+                safeguard="effective",
+                evidence_indices=[0, 1],
+            )
+        ],
+    )
+    model = _scanned_reviews(tmp_path, text, source, lines=[3, 4], verdict="verified")
+    (finding,) = [t for t in model["threats"] if t.get("input_source")]
+    assert finding["evidence_tier"] == "insecure-practice" and "cvss_v4" not in finding
+    assert "not confirmed" in compose._exploitation_card(finding)
+    (result,) = [r for r in build_sarif(model)["runs"][0]["results"] if "inputSource" in r["properties"]]
+    assert result["properties"]["evidenceTier"] == "insecure-practice"
+    assert len(result["codeFlows"][0]["threadFlows"][0]["locations"]) == 2
+
+
+@pytest.mark.parametrize(
+    "other", [dict(cwe="CWE-78"), dict(scenario="A second query on this line."), dict(affected_parameter="sort")]
+)
+def test_injection_review_identity(other):
+    rows = [
+        _threat(
+            cwe="CWE-89",
+            component_id="api",
+            found_by=["verification"],
+            evidence_tier="insecure-practice",
+            verification={"finding_ids": [key], "test_case_ids": ["TC-INPUT-01"]},
+        )
+        for key in ["TCF-001", "TCF-002"]
+    ]
+    rows[1].update(other)
+
+    def review(ids):
+        assert ids == ["TCF-001", "TCF-002"]
+        return {
+            ids[0]: dict(
+                verdict="ambiguous",
+                evidence=[rows[0]["evidence"]],
+                input_source=dict(
+                    kind="constant",
+                    reason="Fixed table.",
+                    evidence_indices=[0],
+                    values=[
+                        dict(
+                            name="TABLE",
+                            kind="constant",
+                            flow="Constant name.",
+                            safeguard="absent",
+                            evidence_indices=[0],
+                        )
+                    ],
+                ),
+            )
+        }
+
+    sites, excluded = [], set()
+    (retained,) = _join_verification([], rows, review, untainted=sites, excluded_verification=excluded)
+    assert len(sites) == 1 and excluded == {"TCF-001"}
+    assert retained["input_source"]["kind"] == "unknown"
+    assert retained["verification"]["finding_ids"] == ["TCF-002"]
+
+
+def _shared_routes():
+    surface, _ = build_attack_surface(
+        routes=dict(
+            routes=[
+                dict(
+                    route_id=ident, method="GET", path="/search", handler_file=file, handler_line=10, authn_signal=auth
+                )
+                for ident, file, auth in [
+                    ("R-001", "public.ts", "absent"),
+                    ("R-002", "internal.ts", "middleware_present"),
+                ]
+            ]
+        )
+    )
+    return surface
+
+
+def test_shared_entry_point_keeps_registration():
+    surface = _shared_routes()
+    assert len(surface) == 1 and surface[0]["auth_required"] is False
+    finding = dict(route_ids=["R-002"], mechanism_trace=_LOGIN_TRACE)
+    card = compose._data_flow_card(finding, surface)
+    assert "login required" in card and "no login required" not in card
+    assert "internal.ts:10" in card and "public.ts" not in card
+    public = compose._data_flow_card(dict(finding, route_ids=["R-001"]), surface)
+    assert "no login required" in public and "public.ts:10" in public and "internal.ts" not in public
+    del surface[0]["registrations"]
+    legacy = compose._data_flow_card(finding, surface)
+    assert "was not determined" in legacy and "registration not recorded" in legacy
+    assert "public.ts" not in legacy and "internal.ts" not in legacy
+
+
+def _paths(first, second):
+    return dict(
+        kind="unknown",
+        basis="review",
+        reason="The second caller was missing.",
+        values=[
+            dict(
+                name="email from login",
+                kind="outside",
+                safeguard="effective",
+                flow="The first caller binds the value.",
+                evidence=[first, second],
+            ),
+            dict(
+                name="email from import",
+                kind="unknown",
+                safeguard="unknown",
+                flow="Missing [link](https://bad) <script>.",
+                evidence=[second],
+            ),
+        ],
+    )
+
+
+def test_injection_summary_and_paths(tmp_path):
+    out = _prepare_output_dir(tmp_path)
+    data = yaml.safe_load((out / "threat-model.yaml").read_text())
+    first = dict(file="internal.ts", line=10)
+    second = dict(file="routes/login.ts", line=34)
+    finding = data["threats"][0]
+    finding.update(
+        cwe="CWE-89",
+        mechanism_trace=_LOGIN_TRACE,
+        route_ids=["R-002"],
+        affected_parameter="email",
+        input_source=_paths(first, second),
+        evidence_tier="insecure-practice",
+        evidence_basis="ambiguous",
+        exploit_path={
+            part: dict(shown=True, reason="A protected endpoint.", evidence=[first])
+            for part in ("access", "effect", "controls")
+        },
+    )
+    _with_model(out, threats=[finding], attack_surface=_shared_routes())
+    report, _ = compose.render(CONTRACT, out)
+    assert "**Injection review** · 1 finding · 1 with unknown source" in report
+    assert report.count("- Entry: ") == 1 and report.count("- Parameter: ") == 1
+    assert "internal.ts:10" in report and "login required" in report
+    table = report.split("Value and caller", 1)[1].split("</table>", 1)[0]
+    assert (
+        table.index("email from login")
+        < table.index("effective")
+        < table.index("internal.ts:10")
+        < table.index("routes/login.ts:34")
+        < table.index("email from import")
+    )
+    assert "<script>" not in table and "[link](" not in table
+    assert "did not record" in compose._injection_card({"cwe": "CWE-89"})
+    assert "did not record" not in compose._injection_card(finding)
+    sites = [dict(evidence=dict(first, repository_id=rid)) for rid in ("edge", "edge", "store")]
+    assert "0 findings · 2 excluded sites" in compose._injection_summary([], sites)[0]
+
+
+@pytest.mark.parametrize("qualified", [False, True])
+def test_sarif_injection_paths(qualified):
+    first = dict(file="app.py", line=19, repository_id="repo-" + "1" * 16, sha256="b" * 64)
+    second = dict(first, line=4, repository_id="repo-" + "2" * 16, sha256="a" * 64)
+    source = _paths(first, second)
+    finding = dict(id="T-001", cwe="CWE-89", input_source=source, evidence=[second])
+
+    def export():
+        return _build_result(finding, {}, {}, qualified=qualified)
+
+    result = export()
+    one, two = result["codeFlows"]
+    assert "effective" in one["message"]["text"] and "unknown" in two["message"]["text"]
+    steps = [step["location"]["physicalLocation"] for step in one["threadFlows"][0]["locations"]]
+    assert [s["region"]["startLine"] for s in steps] == [19, 4]
+    assert [s["artifactLocation"]["uriBaseId"] for s in steps] == (
+        [first["repository_id"], second["repository_id"]] if qualified else ["%SRCROOT%"] * 2
+    )
+    if qualified:
+        assert [s["properties"]["sourceSha256"] for s in steps] == [first["sha256"], second["sha256"]]
+    assert two["threadFlows"][0]["locations"] == [{"location": result["locations"][0]}]
+    finding["evidence_review_contradicted"] = dict(reason="The call is absent.")
+    assert "codeFlows" not in export()
+    del finding["evidence_review_contradicted"]
+    source["values"][1]["evidence"] = [
+        dict(second, line=None),
+        dict(second, file="https://invalid.example/file"),
+        dict(second, file="//remote/path"),
+        dict(second, file="../other.py"),
+        dict(second, file=r"..\other.py"),
+    ]
+    assert len(export()["codeFlows"]) == 1
+    source["values"][1]["evidence"] = [dict(second, file="src/a #.py")]
+    location = export()["codeFlows"][1]["threadFlows"][0]["locations"][0]["location"]
+    assert location["physicalLocation"]["artifactLocation"]["uri"] == "src/a%20%23.py"
+    source["basis"] = "scanner"
+    assert "codeFlows" not in export()
+    del source["values"]
+    source["basis"] = "review"
+    assert "codeFlows" not in export()
+
+
+@pytest.mark.parametrize(
+    "ext,source",
+    [
+        ("py", "cursor.execute(\n f\"SELECT * FROM {table} ORDER BY {request.args['sort']}\"\n)"),
+        ("py", 'cursor.execute("SELECT * FROM %s ORDER BY %s" % (table,sort))'),
+        ("py", 'cursor.execute("SELECT * FROM {} ORDER BY {key}".format(table,key=sort))'),
+        ("js", "db.query(`SELECT * FROM ${table} ORDER BY ${req.query.sort}`)"),
+        ("ts", 'db.execute("SELECT * FROM " + table + " ORDER BY " + sort)'),
+        ("java", 'jdbc.query("SELECT * FROM " + table + " ORDER BY " + sort, mapper)'),
+        ("cs", 'cmd.CommandText = $"SELECT * FROM {table} ORDER BY {sort}";'),
+        ("kt", 'db.rawQuery("SELECT * FROM $table ORDER BY $sort", null)'),
+        ("dart", "db.rawQuery('SELECT * FROM $table ORDER BY $sort')"),
+        ("go", 'db.Query(fmt.Sprintf("SELECT * FROM %s ORDER BY %s", table, sort))'),
+        ("php", '$db->query("SELECT * FROM " . $table . " ORDER BY " . $sort);'),
+        ("rb", 'db.execute("SELECT * FROM #{table} ORDER BY #{sort}")'),
+    ],
+)
+def test_distinct_inputs_at_use(ext, source):
+    assert inserted_names(source.splitlines(), f".{ext}", 0) == {"table", "sort"}
+
+
+def test_bounded_input_checks():
+    assert inserted_names(['sql = f"SELECT * FROM {table} ORDER BY {sort}"', "cursor.execute(sql)"], ".py", 1) == {
+        "table",
+        "sort",
+    }
+    assert inserted_names(['db.query("SELECT ${literal} FROM users WHERE id=?", [id])'], ".js", 0) == set()
+    assert inserted_names(['db.query("SELECT * FROM users WHERE id=?",', "  id,"], ".js", 0) is None
+    assert inserted_names(["cursor.execute(" + "x" * 2049], ".py", 0) is None
+    assert inserted_names(['cursor.execute(f"SELECT * FROM {table}" + )'], ".py", 0) is None
+
+
+@pytest.mark.parametrize("ext", ["cjs", "mjs"])
+def test_scanner_template_and_adjacent_query(tmp_path, ext):
+    hits = _injection_hits(
+        tmp_path,
+        f"store.{ext}",
+        'const TABLE = process.env.TABLE;\ndb.query(`SELECT * FROM ${TABLE}`);\nconst sql = "SELECT * FROM events ORDER BY " + sort;\ndb.execute(sql);\n',
+    )
+    assert set(hits) == {2, 4}
+    assert hits[2].input_source["kind"] == "configuration"
+    assert not hits[4].input_source
+
+
+def test_abuse_step_requires_the_same_operation():
+    from model.promote_verified_abuse_cases import _same_object_finding
+
+    original = dict(
+        t_id="T-001", evidence=dict(file="app.py", line=4), component_id="api", scenario="Query names", cwe="CWE-89"
+    )
+
+    def lookup(**changed):
+        return _same_object_finding([original], dict(original, **changed), source_review=True)
+
+    assert lookup(cwe="CWE-089") == "T-001"
+    assert lookup(cwe="CWE-78") is None
+    assert lookup(component_id="other") is None
+    assert lookup(scenario="Query dates") is None
+    assert lookup(route_ids=["R-001"]) is None
+
+
+def test_scanner_reports_injection_languages(tmp_path):
+    examples = {
+        "query.go": ('db.Query("SELECT * FROM accounts ORDER BY " + sort)', "go_source"),
+        "query.cs": ('db.FromSqlRaw($"SELECT * FROM accounts ORDER BY {sort}");', "csharp_source"),
+        "query.rb": ('db.execute("SELECT * FROM accounts ORDER BY #{sort}")', "ruby_source"),
+        "query.kt": ('db.rawQuery("SELECT * FROM accounts ORDER BY " + sort, null)', "kotlin_source"),
+        "query.dart": ('db.rawQuery("SELECT * FROM accounts ORDER BY $sort");', "dart_source"),
+        "query.cjs": ('db.execute("SELECT * FROM accounts ORDER BY " + sort);', "nodejs_source"),
+    }
+    for file, (source, _) in examples.items():
+        (tmp_path / file).write_text(source, encoding="utf-8")
+    findings = _scan(tmp_path)
+    document = json.loads(S.emit_sidecar(tmp_path, findings, checks_run=1).read_text())
+    Draft202012Validator(yaml.safe_load(SCHEMA.read_text())).validate(document)
+    locations = {row["file"]: row["source_type"] for row in document["findings"] if "CWE-89" in row["cwe"]}
+    assert locations == {file: language for file, (_, language) in examples.items()}

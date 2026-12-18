@@ -267,6 +267,53 @@ def _build_case_rule(case: dict) -> dict:
     }
 
 
+def _physical_location(ev: dict, uri: str, qualified: bool) -> dict:
+    line = ev.get("line")
+    physical: dict[str, Any] = {
+        "artifactLocation": {
+            "uri": quote(uri, safe="/") if qualified else uri,
+            "uriBaseId": ev["repository_id"] if qualified else "%SRCROOT%",
+        },
+        "region": {"startLine": line if type(line) is int and line > 0 else 1},
+    }
+    if qualified:
+        physical["properties"] = {"repositoryId": ev["repository_id"]}
+        # An absence may name searched files whose hashes were not captured.
+        if uri == ev["file"]:
+            physical["properties"]["sourceSha256"] = ev["sha256"]
+    return physical
+
+
+def _injection_flows(source: dict, qualified: bool) -> list[dict]:
+    """Preserve path boundaries and citation order, even for two callers of one operation."""
+    flows = []
+    for path in source.get("values") or []:
+        steps = []
+        for ev in path["evidence"]:
+            if not isinstance(ev, dict) or not isinstance(ev.get("file"), str) or not ev["file"]:
+                continue
+            if type(ev.get("line")) is not int or ev["line"] < 1:
+                continue
+            # A saved path is a relative file name, never a URL supplied by the review.
+            file = ev["file"]
+            if file.startswith("/") or "\\" in file or ".." in file.split("/") or re.match(r"^[^/]*:", file):
+                continue
+            if qualified and not (ev.get("repository_id") and ev.get("sha256")):
+                continue
+            physical = _physical_location(ev, file if qualified else quote(file, safe="/"), qualified)
+            steps.append({"location": {"physicalLocation": physical}})
+        if steps:
+            flows.append(
+                {
+                    "message": {
+                        "text": f"{path['name']} ({path['kind']}, safeguard {path['safeguard']}). {path['flow']}"
+                    },
+                    "threadFlows": [{"locations": steps}],
+                }
+            )
+    return flows
+
+
 def _build_result(
     threat: dict,
     mitigations_by_id: dict[str, dict],
@@ -303,23 +350,7 @@ def _build_result(
             if qualified and key in seen:
                 continue
             seen.add(key)
-            physical: dict[str, Any] = {
-                "artifactLocation": {
-                    "uri": quote(uri, safe="/") if qualified else uri,
-                    "uriBaseId": ev["repository_id"] if qualified else "%SRCROOT%",
-                }
-            }
-            if qualified:
-                physical["properties"] = {"repositoryId": ev["repository_id"]}
-                # The anchor hash identifies the anchor file only; another
-                # searched file of an absence has no captured hash here.
-                if uri == ev["file"]:
-                    physical["properties"]["sourceSha256"] = ev["sha256"]
-            if isinstance(line, int) and line > 0:
-                physical["region"] = {"startLine": line}
-            else:
-                physical["region"] = {"startLine": 1}
-            locations.append({"physicalLocation": physical})
+            locations.append({"physicalLocation": _physical_location(ev, uri, qualified)})
     if locations:
         result["locations"] = locations
 
@@ -353,6 +384,9 @@ def _build_result(
     source = threat.get("input_source")
     if isinstance(source, dict) and source.get("kind"):
         properties["inputSource"] = source["kind"]
+        if not contradicted and source.get("basis") == "review":
+            if flows := _injection_flows(source, qualified):
+                result["codeFlows"] = flows
     case_id = _linked_case(threat, cases or {})
     if case_id:
         # The test case names the rule; the finding keeps its own ID for lookups.

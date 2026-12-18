@@ -601,18 +601,23 @@ def _evidence_snippet(lines: list[str], idx: int) -> str:
     return "\n".join(out)
 
 
+_SOURCE_TYPES = {
+    ".py": "python_source",
+    ".java": "java_source",
+    ".kt": "kotlin_source",
+    ".ts": "typescript_source",
+    ".tsx": "typescript_source",
+    ".php": "php_source",
+    ".go": "go_source",
+    ".cs": "csharp_source",
+    ".rb": "ruby_source",
+    ".dart": "dart_source",
+}
+
+
 def _source_type_for(file_rel: str) -> str:
-    """Derive the schema `source_type` from the file extension."""
-    lower = file_rel.lower()
-    if lower.endswith(".py"):
-        return "python_source"
-    if lower.endswith((".java", ".kt")):
-        return "java_source"
-    if lower.endswith((".ts", ".tsx")):
-        return "typescript_source"
-    if lower.endswith(".php"):
-        return "php_source"
-    return "nodejs_source"
+    """Derive the schema source type from the file extension."""
+    return _SOURCE_TYPES.get(Path(file_rel).suffix.lower(), "nodejs_source")
 
 
 # ---------------------------------------------------------------------------
@@ -1211,6 +1216,7 @@ def _llm_finding(
         scenario=scenario,
         severity=severity,
         cwe=[cwe],
+        evidence_tier="insecure-practice" if cwe in INJECTION_CWES else None,
         recommended_mitigation_title=remediation,
         breach_vector="Internet User",
     )
@@ -1885,7 +1891,11 @@ def _assigned_sql_calls(lines: list[str], *, python: bool) -> Iterator[int]:
     """Match a dynamic SQL assignment immediately followed by a use of the same name."""
     for index in range(1, len(lines)):
         call = _SQL_VARIABLE_CALL.search(lines[index])
-        if not call or python != (call["method"] in {"execute", "executemany"}):
+        if (
+            not call
+            or (python and call["method"] not in {"execute", "executemany"})
+            or (not python and call["method"] == "executemany")
+        ):
             continue
         assignment = _SQL_ASSIGNMENT.match(lines[index - 1])
         if not assignment or assignment["name"] != call["name"]:

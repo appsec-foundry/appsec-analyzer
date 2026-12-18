@@ -60,7 +60,7 @@ from runtime.stride_outputs import stride_output_files
 from shared._artifact_stamp import carry_generated_at
 from shared._atomic_io import atomic_write_json, atomic_write_text
 from shared._finding_state import POST_CHECK_BASIS, is_refuted, is_review_contradicted, record_evidence
-from shared._injection import is_injection
+from shared._injection import FIXED_KINDS, finding_cwes, is_injection, supports_exploitation
 from shared._severity_policy import normalize_risks
 from shared._shared_sources import CODE_LEVEL_SOURCES, DESIGN_LEVEL_SOURCES
 
@@ -3673,6 +3673,31 @@ def _combine_texts(threats: list[dict], combine) -> None:
         }
 
 
+def _review_identity(finding: dict, evidence: dict, *, legacy_grouping: bool = False) -> tuple | None:
+    """Only reuse an injection decision for the same operation, never a sibling CWE."""
+    if not is_injection(finding):
+        return _evidence_identity_key({"evidence": evidence, "cwe": evidence.get("cwe") or finding.get("cwe")})
+    cwes = frozenset(finding_cwes(finding))
+    identity = _evidence_identity_key({"evidence": evidence, "cwe": min(cwes)})
+    if identity is None:
+        return None
+    # Without a trace, compare the claim itself. A shared line can contain several calls.
+    trace = finding.get("mechanism_trace")
+    claim = json.dumps(trace, sort_keys=True) if trace else finding.get("scenario") or finding.get("title")
+    # Earlier records without a claim or source review can still group by family.
+    # There is no decision to transfer and the joined finding remains unscored.
+    legacy = legacy_grouping and not claim and not finding.get("input_source")
+    return (
+        *identity[:2],
+        identity[2] if legacy else cwes,
+        _component_of(finding),
+        frozenset(finding.get("route_ids") or []),
+        finding.get("affected_parameter"),
+        finding.get("control_scope"),
+        claim,
+    )
+
+
 def _unique_verification(findings: list[dict]) -> list[dict]:
     """Fold identical verification scopes before paying for their evidence review.
 
@@ -3682,7 +3707,7 @@ def _unique_verification(findings: list[dict]) -> list[dict]:
     """
     groups: dict[tuple, list[dict]] = {}
     for position, finding in enumerate(findings):
-        identity = _evidence_identity_key({"evidence": _primary_evidence(finding), "cwe": finding.get("cwe")})
+        identity = _review_identity(finding, _primary_evidence(finding))
         key = (
             identity if identity is not None else ("unresolved", position),
             _component_of(finding),
@@ -3748,10 +3773,14 @@ def _join_verification(
         if is_refuted(threat):
             continue
         # The primary location counts even when instances[] lists only the other locations.
-        for instance in [_primary_evidence(threat), *_instances_of(threat)]:
+        # A group's source review cannot stand in for another operation.
+        locations = [_primary_evidence(threat)]
+        if not is_injection(threat):
+            locations.extend(_instances_of(threat))
+        for instance in locations:
             if not isinstance(instance, dict):
                 continue
-            key = _evidence_identity_key({"evidence": instance, "cwe": instance.get("cwe") or threat.get("cwe")})
+            key = _review_identity(threat, instance, legacy_grouping=review is None)
             routes = frozenset(instance.get("route_ids", threat.get("route_ids") or []))
             entry = (position, routes)
             if key is not None and entry not in index.setdefault(key, []):
@@ -3766,7 +3795,7 @@ def _join_verification(
     for finding in _unique_verification(verification):
         incoming_routes = frozenset(finding.get("route_ids") or [])
         confirmed = finding.pop("post_check_confirmed", False)
-        key = _evidence_identity_key({"evidence": _primary_evidence(finding), "cwe": finding.get("cwe")})
+        key = _review_identity(finding, _primary_evidence(finding), legacy_grouping=review is None)
         partners = list(
             dict.fromkeys(
                 p
@@ -3774,16 +3803,6 @@ def _join_verification(
                 if key is not None and not apart(joined_routes.get((p, key), routes), finding)
             )
         )
-        if is_injection(finding):
-            # A review for a different caller or mechanism does not cover this path.
-            partners = [
-                p
-                for p in partners
-                if is_injection(threats[p])
-                and _component_of(threats[p]) == _component_of(finding)
-                and set(threats[p].get("route_ids") or []) == incoming_routes
-                and threats[p].get("mechanism_trace") == finding.get("mechanism_trace")
-            ]
         if not partners:
             if confirmed and not is_injection(finding):
                 record_evidence(finding, "verified", POST_CHECK_BASIS)
@@ -3947,9 +3966,6 @@ def merge_late_findings(
     return [threat for threat in threats if threat.get("t_id") not in folded], folded
 
 
-_UNTAINTED_KINDS = ("constant", "configuration")
-
-
 def _settle_input_source(threat: dict, decision: dict, cite) -> dict | None:
     """REQ-009: record where an injection finding's values come from; return its site when none is tainted.
 
@@ -3964,8 +3980,12 @@ def _settle_input_source(threat: dict, decision: dict, cite) -> dict | None:
     if isinstance(reviewed, dict):
         evidence = decision.get("evidence") or []
         indices = reviewed["evidence_indices"]
-        if all(0 <= i < len(evidence) for i in indices) and (indices or reviewed["kind"] not in _UNTAINTED_KINDS):
-            rows = [cite(evidence[i]) for i in indices]
+        used = set(indices)
+        for path in reviewed.get("values") or []:
+            used.update(path["evidence_indices"])
+        if all(0 <= i < len(evidence) for i in used) and (indices or reviewed["kind"] not in FIXED_KINDS):
+            citations = {i: cite(evidence[i]) for i in used}
+            rows = [citations[i] for i in indices]
             source = {"kind": reviewed["kind"], "reason": reviewed["reason"], "evidence": rows, "basis": "review"}
             if reviewed.get("values"):
                 source["values"] = [
@@ -3974,13 +3994,24 @@ def _settle_input_source(threat: dict, decision: dict, cite) -> dict | None:
                         "kind": path["kind"],
                         "safeguard": path["safeguard"],
                         "flow": path["flow"],
-                        "evidence": [cite(evidence[i]) for i in path["evidence_indices"]],
+                        "evidence": [dict(citations[i]) for i in path["evidence_indices"]],
                     }
                     for path in reviewed["values"]
                 ]
-    if source["kind"] == "unknown":
-        _unscored(threat)
-    if source["kind"] in _UNTAINTED_KINDS:
+    if source["kind"] in FIXED_KINDS:
+        anchor = _primary_evidence(threat)
+
+        # New reviews were checked against the served source. Also guard direct
+        # and older merge inputs whose evidence predates per-value paths.
+        def at_use(row):
+            return all(row.get(k) == anchor.get(k) for k in ("repository_id", "file", "line"))
+
+        paths = source.get("values") or []
+        if (not paths and not any(map(at_use, source["evidence"]))) or any(
+            path["kind"] not in FIXED_KINDS or not any(map(at_use, path["evidence"])) for path in paths
+        ):
+            source = {"kind": "unknown", "reason": "The evidence does not cover every value at this operation."}
+    if source["kind"] in FIXED_KINDS:
         return {
             "title": threat.get("title") or "",
             "cwe": threat.get("cwe"),
@@ -3988,6 +4019,12 @@ def _settle_input_source(threat: dict, decision: dict, cite) -> dict | None:
             "evidence": dict(threat["evidence"]),
             "input_source": source,
         }
+    if (
+        threat.get("evidence_tier") != "confirmed-exploitable"
+        or decision.get("verdict") != "verified"
+        or not supports_exploitation(source)
+    ):
+        _unscored(threat)
     threat["input_source"] = source
     return None
 
