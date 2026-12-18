@@ -423,6 +423,8 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
             "Check one HTTPS address of a deployment: the negotiated TLS version and cipher suite,\n"
             "certificate validation against the local trust store, renewal timing, and security headers.\n"
             "Reports possible error pages and suggests fixes for weak, missing or unusable protections.\n"
+            "Checks HSTS duration, CSP rules for HTML and CORS without sending an Origin header.\n"
+            "Also describes Permissions-Policy, COOP, COEP and CORP where applicable.\n"
             "Sends one anonymous GET to the given path; follows no redirect and reads no response body.\n"
             "An http:// address without query shows whether it leads to HTTPS.\n"
             "No repository, model account, or assessment budget is needed."

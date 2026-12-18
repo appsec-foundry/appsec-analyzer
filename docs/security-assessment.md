@@ -543,6 +543,15 @@ The command and report suggest fixes for each weak, missing or unusable protecti
 
 `--pentest-target` stays a separate option for pentest exports; neither option takes the other's value.
 
+### Interpret browser protections
+
+The command and assessment report distinguish a setting the server sent (`observed`) from a specific behavior the policy limits (`restricted`). A policy can limit one behavior and leave another open. The totals count individual checks, including several checks of the same Content Security Policy (CSP). Older reports keep the results recorded at check time.
+
+- **CSP.** On HTML pages, Analyzer checks script elements, inline event handlers and evaluation of strings as code separately. For example, `script-src-elem 'unsafe-inline'` can permit inline scripts even with `default-src 'self'`. Enforced policies apply together. A report-only policy blocks nothing. The check also covers embedded objects, base URLs, form submissions and framing, and describes connection limits and upgrades of insecure requests. It does not assess individual trusted hosts, nonce quality or policies in the page body.
+- **HSTS.** For HTTPS domain names, Analyzer flags a lifetime below 180 days as weak. From 180 to under 365 days it shows a notice. A year meets the Analyzer target. A short lifetime can be intentional during rollout. The result says whether the rule includes subdomains. Preloading is optional.
+- **CORS.** A wildcard permits public reads without credentials. A wildcard combined with credential permission is unusable for credentialed reads. The check sends no `Origin` header, so it cannot determine whether the server reflects arbitrary origins or exposes private data.
+- **Optional policies.** For HTML, Analyzer describes simple camera, microphone and geolocation rules in Permissions-Policy, window relationships in Cross-Origin-Opener-Policy (COOP) and embedding in Cross-Origin-Embedder-Policy (COEP). It also describes Cross-Origin-Resource-Policy (CORP) for resource responses. An absent optional policy is `not set`. Unsupported rules are `not checkable`. Neither result establishes a security defect.
+
 ## Review an assessment with AI
 
 Analyzer checks the launch context and the Markdown and YAML reports before opening the assistant. A report that contains a recognized secret blocks the handoff. After launch, the assistant controls its own file reads and model calls.

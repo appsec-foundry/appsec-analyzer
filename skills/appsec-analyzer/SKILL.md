@@ -55,6 +55,8 @@ This command makes no model calls, needs no repository, and sends one anonymous 
 
 Exit code 0 means a response arrived. A 404 or 5xx response may show an error page. The result lists renewal guidance for valid certificates and recommendations for weak, missing or unusable protections.
 
+In the [browser header checks](../../docs/security-assessment.md#interpret-browser-protections), `observed` records a setting and `restricted` describes only the named behavior. An absent optional policy is informational. The anonymous request cannot establish how CORS handles other origins.
+
 For a quick security score, invoke:
 
 ```sh
