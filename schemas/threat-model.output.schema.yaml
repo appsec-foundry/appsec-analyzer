@@ -168,15 +168,15 @@ properties:
                       host: {type: [string, "null"], maxLength: 260}
               headers:
                 type: array
-                maxItems: 9
+                maxItems: 18
                 items:
                   type: object
                   additionalProperties: false
                   required: [id, header, state, summary]
                   properties:
-                    id: {enum: [https-redirect, hsts, content-type-options, referrer-policy, csp, csp-report-only, framing, cors, version-headers]}
+                    id: {enum: [https-redirect, hsts, content-type-options, referrer-policy, csp, csp-report-only, object-src, base-uri, form-action, connect-src, upgrade-insecure-requests, framing, permissions-policy, coop, coep, corp, cors, version-headers]}
                     header: {type: string, maxLength: 60}
-                    state: {enum: [observed, weak, missing, unusable, not checkable, not applicable]}
+                    state: {enum: [observed, restricted, notice, weak, missing, unusable, not checkable, not set, not applicable]}
                     summary: {type: string, maxLength: 300}
                     recommendation: {type: string, maxLength: 300}
               limits: {type: string, maxLength: 800}

@@ -24,7 +24,9 @@ DOCUMENT = {
     },
     "http": {"status": 200, "content_type": "text/html", "redirect": None, "ignored_header_lines": 0},
     "headers": [
-        {"id": "hsts", "header": "Strict-Transport-Security", "state": "missing", "summary": "MARKSUMMARY missing"}
+        {"id": "hsts", "header": "Strict-Transport-Security", "state": "missing", "summary": "MARKSUMMARY missing"},
+        {"id": "base-uri", "header": "CSP base-uri", "state": "restricted", "summary": "blocks all destinations"},
+        {"id": "coop", "header": "Cross-Origin-Opener-Policy", "state": "not set", "summary": "no explicit policy"},
     ],
     "limits": "limits",
 }
@@ -59,6 +61,7 @@ def test_the_observation_reaches_the_report_but_no_model_role(tmp_path, monkeypa
     block = model["meta"]["deployment"]
     assert (block["base_url"], block["expected_exposure"]) == ("https://app.test/login", "internal")
     assert block["https_check"]["headers"][0]["summary"] == "MARKSUMMARY missing"
+    assert block["https_check"]["headers"][1:] == DOCUMENT["headers"][1:]
     assert block["https_check"]["tls"]["renewal"]["state"] == "notice"
     advice = block["https_check"]["headers"][0]["recommendation"]
     assert "positive max-age" in advice
@@ -66,6 +69,7 @@ def test_the_observation_reaches_the_report_but_no_model_role(tmp_path, monkeypa
     report = (out / "appsec-assessment.md").read_text()
     assert "### HTTPS Check of the Deployment" in report and "MARKISSUER CA" in report
     assert advice in report and "| Renewal | notice |" in report
+    assert "CSP base-uri" in report and "restricted" in report
 
     from exporters.export_html import export_html
 
@@ -77,4 +81,5 @@ def test_the_observation_reaches_the_report_but_no_model_role(tmp_path, monkeypa
     # The report wraps long table cells at word boundaries.
     page = html.read_text().replace("<br/>", " ")
     assert advice in page and block["https_check"]["tls"]["renewal"]["summary"] in page
+    assert "Cross-Origin-Opener-Policy" in page and "not set" in page
     assert len(calls) == 1

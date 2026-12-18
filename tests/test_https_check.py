@@ -30,7 +30,7 @@ HTML = (
     b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
     b"Strict-Transport-Security: max-age=31536000; includeSubDomains\r\nX-Content-Type-Options: nosniff\r\n"
     b"Referrer-Policy: no-referrer\r\n"
-    b"Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-MARKNONCE'; frame-ancestors 'none'\r\n"
+    b"Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-MARKNONCE'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'\r\n"
     b"Set-Cookie: session=MARKCOOKIE; Secure\r\nContent-Length: 22\r\n\r\n<html>MARKBODY</html>\n"
 )
 REDIRECT = (
@@ -365,9 +365,11 @@ def test_a_check_reports_tls_certificate_and_headers_from_one_request(net, capsy
     assert tls["issuer"] == "Analyzer Test CA, Example Test" and tls["days_remaining"] in (2, 3)
     assert tls["renewal"]["state"] == "warning"
     assert document["http"] == {"status": 200, "content_type": "text/html", "redirect": None, "ignored_header_lines": 0}
-    assert _row(document, "hsts")["summary"] == "max-age=31536000 (365 days), includeSubDomains"
-    assert _row(document, "csp")["summary"] == "blocks inline scripts, limits script sources"
-    assert _row(document, "framing")["state"] == ev.OBSERVED
+    assert (
+        _row(document, "hsts")["summary"] == "max-age=31536000 (365 days), includeSubDomains. Meets the one-year target"
+    )
+    assert _row(document, "csp")["summary"] == "restricts script sources, inline scripts, event handlers and eval"
+    assert _row(document, "framing")["state"] == ev.RESTRICTED
     assert _row(document, "cors")["state"] == ev.NOT_CHECKABLE
     assert _row(document, "version-headers") == {
         "id": "version-headers",
@@ -616,44 +618,45 @@ def test_content_security_policy_is_evaluated_for_the_named_points_only():
         "missing: no enforced policy restricts scripts; a report-only policy is present but blocks nothing",
     )
     assert rows["csp-report-only"][1] == (
-        "reports only, enforces nothing: would block inline scripts, would limit script sources"
+        "reports only, enforces nothing: would restrict script sources, inline scripts, event handlers and eval"
     )
     rows = _evaluate(200, ("Content-Security-Policy", "default-src * 'unsafe-inline'"))
     assert rows["csp"] == (
         ev.WEAK,
-        "allows inline scripts ('unsafe-inline' without nonce or hash), allows scripts from any host (*, http: or https:)",
+        "allows arbitrary inline scripts, scripts from any HTTPS host, arbitrary inline event handlers",
     )
     rows = _evaluate(
         200,
         ("Content-Security-Policy", "script-src 'unsafe-inline' 'nonce-abc' https:"),
         ("Content-Security-Policy", "default-src 'self'"),
     )
-    assert rows["csp"] == (ev.OBSERVED, "2 policies apply together; blocks inline scripts, limits script sources")
+    assert rows["csp"] == (
+        ev.RESTRICTED,
+        "2 policies apply together — restricts script sources, inline scripts, event handlers and eval",
+    )
     rows = _evaluate(200, ("Content-Security-Policy", "img-src 'self'"))
-    assert rows["csp"] == (ev.WEAK, "no script-src or default-src, so scripts are not restricted")
+    assert rows["csp"] == (ev.WEAK, "no script directive or default-src restricts scripts")
     rows = _evaluate(200, ("Content-Security-Policy", "script-src 'self' 'unsafe-eval' data:"))
     assert rows["csp"] == (
         ev.WEAK,
-        "blocks inline scripts, allows eval ('unsafe-eval'), limits script sources, "
-        "allows scripts from data: or blob: URLs",
+        "allows data: scripts, eval",
     )
     # 'strict-dynamic' makes browsers ignore 'unsafe-inline' and scheme sources; a nonce keeps it strict.
     rows = _evaluate(
         200, ("Content-Security-Policy", "script-src 'nonce-abc' 'unsafe-inline' 'strict-dynamic' https: data:")
     )
-    assert rows["csp"] == (ev.OBSERVED, "blocks inline scripts, limits script sources")
+    assert rows["csp"] == (ev.RESTRICTED, "restricts script sources, inline scripts, event handlers and eval")
     # Report-only policies enforce nothing, so only the enforced policy decides the state.
     rows = _evaluate(200, ("Content-Security-Policy-Report-Only", "script-src 'unsafe-eval'"))
     assert rows["csp-report-only"] == (
         ev.OBSERVED,
-        "reports only, enforces nothing: would block inline scripts, would allow eval ('unsafe-eval'), "
-        "would limit script sources",
+        "reports only, enforces nothing: would allow eval",
     )
     assert _evaluate(200, ("Content-Security-Policy", "default-src 'self'; frame-ancestors *"))["framing"] == (
         ev.WEAK,
-        "frame-ancestors allows any site (*, http: or https:)",
+        "frame-ancestors allows any HTTPS site",
     )
-    assert rows["framing"] == (ev.MISSING, "missing: any site can embed this page in a frame")
+    assert rows["framing"] == (ev.MISSING, "no response header restricts embedding")
     assert (
         _evaluate(200, ("Content-Security-Policy", "script-src 'self'; s\N{LATIN SMALL LETTER E WITH ACUTE}lf"))["csp"][
             0
@@ -673,8 +676,8 @@ def test_hsts_and_other_header_values_are_validated():
     assert rows["hsts"][0] == rows["content-type-options"][0] == rows["referrer-policy"][0] == ev.UNUSABLE
     rows = _evaluate(200, ("Strict-Transport-Security", 'max-age="600"'), ("Strict-Transport-Security", "max-age=0"))
     assert rows["hsts"] == (
-        ev.OBSERVED,
-        "max-age=600 (0 days), without includeSubDomains; only the first of several headers counts",
+        ev.WEAK,
+        "max-age=600 (0 days), this rule covers only this host. Less than 180 days; only the first of several headers counts",
     )
 
 
@@ -682,15 +685,15 @@ def test_hsts_and_other_header_values_are_validated():
     "headers,expected",
     [
         ((), (ev.NOT_CHECKABLE, "not set in this answer")),
-        ((("Access-Control-Allow-Origin", "*"),), (ev.OBSERVED, "*: any site may read this response")),
+        ((("Access-Control-Allow-Origin", "*"),), (ev.OBSERVED, "public access for any origin without credentials")),
         (
             (("Access-Control-Allow-Origin", "*"), ("Access-Control-Allow-Credentials", "true")),
-            (ev.WEAK, "* with Access-Control-Allow-Credentials: true"),
+            (ev.UNUSABLE, "* with Access-Control-Allow-Credentials: true"),
         ),
         ((("Access-Control-Allow-Origin", "null"),), (ev.WEAK, "null: sandboxed pages of any site")),
         (
             (("Access-Control-Allow-Origin", "https://web.test:8443"), ("Access-Control-Allow-Credentials", "true")),
-            (ev.OBSERVED, "allows https://web.test:8443 with credentials"),
+            (ev.OBSERVED, "names https://web.test:8443 with credentials"),
         ),
         ((("Access-Control-Allow-Origin", "https://a.test, https://b.test"),), (ev.UNUSABLE, "several values")),
         (
@@ -743,13 +746,13 @@ def test_console_output_counts_states_wraps_and_names_open_headers():
     document = _completed(http=http, headers=rows)
     text = render_text(document, width=72)
     assert all(len(line) <= 72 for line in text.splitlines())
-    assert "Headers:     1 observed · 2 weak · 3 missing · 1 not checkable" in text
+    assert "Headers: 1 observed · 2 weak · 6 missing · 1 not checkable · 6 not set" in " ".join(text.split())
     symbol, line = start_check(document)
     assert symbol == "⚠"
     assert line == (
         "reachable from this machine: HTTP 200, TLSv1.3, certificate valid for 26 more days (renewal notice); headers: 1 observed, "
         "2 weak (Content-Security-Policy, Server and framework versions), "
-        "3 missing (X-Content-Type-Options, Referrer-Policy, Framing protection), 1 not checkable. "
+        "6 missing (X-Content-Type-Options, Referrer-Policy, CSP object-src, CSP base-uri, CSP form-action, Framing protection), 1 not checkable, 6 not set. "
         "Details in the report."
     )
     clean = [{"id": "hsts", "header": "Strict-Transport-Security", "state": ev.OBSERVED, "summary": "x"}]
@@ -872,7 +875,9 @@ def test_http_status_is_separate_from_header_results(net, capsys, status):
     document = json.loads(capsys.readouterr().out)
     assert document["outcome"] == "completed" and document["http"]["status"] == status
     assert len(server.requests) == 1
-    assert all(row["state"] in (ev.OBSERVED, ev.NOT_CHECKABLE) for row in document["headers"])
+    assert all(
+        row["state"] in (ev.OBSERVED, ev.RESTRICTED, ev.NOT_CHECKABLE, ev.NOT_SET) for row in document["headers"]
+    )
     warn = status == 404 or status >= 500
     assert ("notice" in document["http"]) == warn
     assert ("error page" in " ".join(render_text(document).split())) == warn
@@ -910,12 +915,15 @@ def test_guidance_is_consistent_in_the_command_and_report(tmp_path, net):
         _mk_ctx(tmp_path, yaml_data={"meta": {"deployment": block}}), None, {}
     )
     assert len(server.requests) == 1
-    assert {row["state"] for row in document["headers"]} == {ev.MISSING, ev.WEAK, ev.UNUSABLE}
+    assert {row["state"] for row in document["headers"]} == {ev.MISSING, ev.WEAK, ev.UNUSABLE, ev.NOT_SET}
     assert {row["id"] for row in document["headers"]} == set(ev.HEADERS) - {"https-redirect"}
+    actionable = [row for row in document["headers"] if row["state"] != ev.NOT_SET]
+    assert len(actionable) == 11
+    assert all("recommendation" not in row for row in document["headers"] if row["state"] == ev.NOT_SET)
     for guidance in [
         document["http"]["notice"],
         document["tls"]["renewal"]["summary"],
-        *(row["recommendation"] for row in document["headers"]),
+        *(row["recommendation"] for row in actionable),
     ]:
         assert guidance and guidance in text and guidance in report
     assert "frame-ancestors" in text and "nosniff" in text
@@ -1037,10 +1045,15 @@ def test_the_report_block_validates_against_both_schemas():
         ],
         parse_target("https://app.test/"),
     )
-    assert len(every_row) == 8 and {row["state"] for row in every_row} == {ev.WEAK, ev.MISSING, ev.OBSERVED}
+    assert len(every_row) == 17 and {row["state"] for row in every_row} == {
+        ev.WEAK,
+        ev.MISSING,
+        ev.OBSERVED,
+        ev.NOT_SET,
+    }
     http, http_rows = ev.evaluate(200, [("content-type", "text/html")], parse_target("http://app.test/"))
     http_document = _completed(target="http://app.test/", tls=None, http=http, headers=http_rows)
-    assert len(http_rows) == 8 and http_rows[0]["id"] == "https-redirect"
+    assert len(http_rows) == 12 and http_rows[0]["id"] == "https-redirect"
     error, error_rows = ev.evaluate(404, [], parse_target("https://app.test/"))
     documents = (
         _completed(),
@@ -1095,3 +1108,215 @@ def test_the_report_section_renders_the_observation_and_is_absent_without_it(tmp
     assert "Renewal" not in old_out and "Recommendations" not in old_out
     assert render({"deployment": phase.deployment_block("https://app.test/", None, None)}) == ""
     assert render({}) == ""
+
+
+@pytest.mark.parametrize(
+    ("policy", "state", "expected"),
+    [
+        ("default-src 'self'; script-src-elem 'unsafe-inline'", ev.WEAK, "allows arbitrary inline scripts"),
+        ("script-src 'none'; script-src-attr 'unsafe-inline'", ev.WEAK, "allows arbitrary inline event handlers"),
+        (
+            "default-src 'unsafe-inline'; script-src-elem 'none'; script-src-attr 'none'",
+            ev.RESTRICTED,
+            "restricts script sources",
+        ),
+        ("script-src 'unsafe-eval'; script-src-elem 'none'; script-src-attr 'none'", ev.WEAK, "allows eval"),
+        ("script-src-elem 'self'; script-src-attr 'none'", ev.WEAK, "allows eval"),
+        ("script-src 'self'; script-src-elem https:", ev.WEAK, "any HTTPS host"),
+        (
+            "script-src-elem 'unsafe-inline'; script-src 'none', default-src 'self'",
+            ev.RESTRICTED,
+            "2 policies apply together",
+        ),
+        (
+            "default-src 'self'; script-src-elem 'unsafe-inline' 'nonce-MARKNONCE'",
+            ev.RESTRICTED,
+            "restricts script sources",
+        ),
+        ("script-src 'unsafe-inline' 'nonce-'", ev.NOT_CHECKABLE, "unsupported"),
+        ("script-src 'unsafe-inline' 'sha256-1234'", ev.RESTRICTED, "restricts script sources"),
+        (
+            "script-src 'self'; script-src-elem 'unsafe-inline' 'strict-dynamic' https:",
+            ev.RESTRICTED,
+            "restricts script sources",
+        ),
+        ("script-src data:, script-src blob:", ev.RESTRICTED, "restricts script sources"),
+        ("script-src 'none'; script-src-elem data: blob:", ev.WEAK, "blob: scripts, data: scripts"),
+        ("script-src 'none'; script-src-attr 'unsupported'", ev.NOT_CHECKABLE, "unsupported"),
+    ],
+)
+def test_csp_effective_script_rules(policy, state, expected):
+    rows = _evaluate(
+        200, ("Content-Security-Policy", policy), ("Content-Security-Policy-Report-Only", "default-src 'none'")
+    )
+    assert rows["csp"][0] == state and expected in rows["csp"][1]
+    assert "MARKNONCE" not in str(rows)
+    assert rows["csp-report-only"][0] == ev.OBSERVED
+
+
+def test_csp_destination_rules():
+    rows = _evaluate(
+        200,
+        ("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none' *"),
+        ("Content-Security-Policy-Report-Only", "base-uri 'none'; form-action 'none'"),
+        ("X-Frame-Options", "DENY"),
+    )
+    assert rows["base-uri"][0] == rows["form-action"][0] == ev.MISSING
+    assert rows["object-src"][0] == rows["connect-src"][0] == ev.RESTRICTED
+    assert "default-src" in rows["object-src"][1]
+    assert rows["framing"][0] == ev.WEAK
+    assert rows["upgrade-insecure-requests"][0] == ev.NOT_SET
+    rows = _evaluate(
+        200,
+        (
+            "Content-Security-Policy",
+            "object-src *; base-uri https:; form-action *; connect-src *; upgrade-insecure-requests",
+        ),
+        ("Content-Security-Policy", "object-src 'none'; form-action 'self'; frame-ancestors 'self'"),
+    )
+    assert rows["object-src"][0] == rows["form-action"][0] == rows["framing"][0] == ev.RESTRICTED
+    assert rows["base-uri"][0] == ev.WEAK
+    assert rows["connect-src"][0] == rows["upgrade-insecure-requests"][0] == ev.OBSERVED
+    assert _evaluate(200, ("Content-Security-Policy", "default-src *"))["object-src"][0] == ev.WEAK
+    unknown = _evaluate(200, ("Content-Security-Policy", "frame-ancestors 'bogus'"), ("X-Frame-Options", "DENY"))
+    assert unknown["framing"][0] == ev.NOT_CHECKABLE
+
+
+@pytest.mark.parametrize(
+    ("value", "state"),
+    [
+        ("0", ev.WEAK),
+        ("1", ev.WEAK),
+        (str(180 * 86400 - 1), ev.WEAK),
+        (str(180 * 86400), ev.NOTICE),
+        (str(365 * 86400 - 1), ev.NOTICE),
+        (str(365 * 86400), ev.OBSERVED),
+        ("99999999", ev.OBSERVED),
+        ("²", ev.UNUSABLE),
+        ('"600', ev.UNUSABLE),
+        ("1; max-age=2", ev.UNUSABLE),
+        ("31536000; includeSubDomains=false", ev.UNUSABLE),
+    ],
+)
+def test_hsts_duration(value, state):
+    header = ("Strict-Transport-Security", f"max-age={value}")
+    row = _evaluate(200, header)["hsts"]
+    assert row[0] == state
+    if state == ev.OBSERVED:
+        assert "only this host" in row[1] and "one-year target" in row[1]
+    assert (
+        _evaluate(200, ("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload"))["hsts"][0]
+        == ev.OBSERVED
+    )
+
+
+@pytest.mark.parametrize(
+    ("origin", "credentials", "expected"),
+    [
+        ("*", "true", ev.UNUSABLE),
+        ("*", None, ev.OBSERVED),
+        ("null", "true", ev.WEAK),
+        ("https://web.test/", None, ev.UNUSABLE),
+        ("https://web.test?MARKQUERY", None, ev.UNUSABLE),
+        ("https://MARKQUERY@web.test", None, ev.UNUSABLE),
+        ("https://web.test", "TRUE", ev.UNUSABLE),
+        ("https://web.test", "true", ev.OBSERVED),
+        (None, "true", ev.NOT_CHECKABLE),
+    ],
+)
+def test_passive_cors_limits(origin, credentials, expected):
+    headers = []
+    if origin:
+        headers.append(("Access-Control-Allow-Origin", origin))
+    if credentials:
+        headers.append(("Access-Control-Allow-Credentials", credentials))
+    state, summary = _evaluate(200, *headers)["cors"]
+    assert state == expected and "MARKQUERY" not in summary
+    if origin == "*" and credentials:
+        assert "block credentialed reads" in summary and "without credentials" in summary
+
+
+def test_browser_policy_context():
+    keys = {"permissions-policy", "coop", "coep", "corp"}
+    absent = _evaluate(200)
+    assert all(absent[key][0] == ev.NOT_SET for key in keys)
+    headers = [
+        ("Permissions-Policy", "geolocation=*, camera=(), microphone=(self)"),
+        ("Cross-Origin-Opener-Policy", 'same-origin; report-to="MARKSTATE"'),
+        ("Cross-Origin-Embedder-Policy", "require-corp"),
+        ("Cross-Origin-Resource-Policy", "same-site"),
+    ]
+    rows = _evaluate(200, *headers)
+    assert all(rows[key][0] == ev.OBSERVED for key in keys)
+    assert "camera disabled" in rows["permissions-policy"][1]
+    assert "microphone same origin" in rows["permissions-policy"][1]
+    assert "geolocation all origins" in rows["permissions-policy"][1]
+    assert "MARKSTATE" not in str(rows)
+    assert not keys.intersection(_evaluate(302, *headers))
+    assert keys.intersection(_evaluate(200, *headers, media="application/json")) == {"corp"}
+    unknown = _evaluate(200, *((name, "MARKSTATE") for name, _ in headers))
+    assert all(unknown[key][0] == ev.NOT_CHECKABLE for key in keys)
+    assert "MARKSTATE" not in str(unknown)
+
+
+def test_browser_policy_projection(tmp_path):
+    from jsonschema import Draft202012Validator
+    from renderers import compose_threat_model as compose
+
+    from appsec_analyzer import resource_root
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    url = "http://app.test/"
+    http, rows = ev.evaluate(
+        200,
+        [
+            ("content-type", "text/html"),
+            (
+                "content-security-policy",
+                "default-src 'self'; script-src-elem 'unsafe-inline'; object-src 'none'; base-uri *",
+            ),
+            ("content-security-policy-report-only", "script-src 'nonce-MARKNONCE'"),
+            ("permissions-policy", 'camera=("https://MARKSTATE.test")'),
+            ("cross-origin-opener-policy", "same-origin"),
+            ("cross-origin-embedder-policy", "credentialless"),
+            ("cross-origin-resource-policy", "same-origin"),
+        ],
+        parse_target(url),
+    )
+    doc = _completed(target=url, http=http, headers=rows, tls=None)
+    block = phase.deployment_block(url, None, doc)
+    assert len(rows) == len(ev.HEADERS) == 18
+    assert block["https_check"]["headers"] == rows
+    schema = yaml.safe_load((resource_root() / "schemas/threat-model.output.schema.yaml").read_text())
+    validator = Draft202012Validator(schema["properties"]["meta"]["properties"]["deployment"])
+    validator.validate(block)
+    report = compose._render_deployment_https_check(
+        _mk_ctx(tmp_path, yaml_data={"meta": {"deployment": block}}), None, {}
+    )
+    text = " ".join(render_text(doc, width=120).split())
+    for item in (
+        "allows arbitrary inline scripts",
+        "credentialless",
+        "Cross-Origin-Opener-Policy",
+        "CSP object-src",
+        "restricted",
+    ):
+        assert item in report and item in text
+    assert all(mark not in json.dumps(block) + report + text for mark in MARKS)
+    assert "Content-Security-Policy" in start_check(doc)[1]
+
+
+def test_hsts_on_ip_and_uncertain_csp_are_not_reported_as_protection():
+    http, rows = ev.evaluate(
+        200,
+        [("content-type", "text/html"), ("strict-transport-security", "max-age=31536000")],
+        parse_target("https://192.0.2.18/"),
+    )
+    assert rows[0]["id"] == "hsts" and rows[0]["state"] == ev.NOT_APPLICABLE
+    _, policies = ev.evaluate(
+        200,
+        [("content-type", "text/html"), ("content-security-policy", "script-src 'unrecognized'")],
+        parse_target("https://app.test/"),
+    )
+    csp = next(row for row in policies if row["id"] == "csp")
+    assert start_check(_completed(http=http, headers=[csp], tls={"days_remaining": 60}))[0] == "·"

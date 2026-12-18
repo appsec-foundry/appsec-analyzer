@@ -9,6 +9,8 @@ from appsec_analyzer import ENGINE_VERSION
 from appsec_analyzer.https_check.evaluate import (
     MISSING,
     NOT_APPLICABLE,
+    NOT_CHECKABLE,
+    NOTICE,
     STATES,
     UNUSABLE,
     WEAK,
@@ -46,6 +48,7 @@ def limits(route_kind: str, scheme: str = "https") -> str:
             "older versions."
         )
     text += (
+        " Observed records a setting. Restricted applies only to the behavior named in that row."
         " No Origin header was sent, so a server that reflects any origin in its CORS answer is not detected. An "
         "answer, a timeout, or an error from this machine says nothing about reachability from other networks."
     )
@@ -138,7 +141,7 @@ def counts(rows: list[dict], separator: str = " · ", *, named: bool = False) ->
     for state in STATES:
         headers = [row["header"] for row in rows if row["state"] == state]
         if headers:
-            names = f" ({', '.join(headers)})" if named and state in (WEAK, MISSING, UNUSABLE) else ""
+            names = f" ({', '.join(headers)})" if named and state in (NOTICE, WEAK, MISSING, UNUSABLE) else ""
             parts.append(f"{len(headers)} {state}{names}")
     return separator.join(parts)
 
@@ -178,7 +181,8 @@ def start_check(document: dict) -> tuple[str, str]:
     open_ = any(row["state"] in (WEAK, MISSING, UNUSABLE) for row in rows)
     if open_ or http.get("notice") or renewal == "warning":
         return "⚠", text
-    return ("·" if renewal == "notice" else "✓"), text
+    uncertain = any(row["state"] == NOTICE or (row["state"] == NOT_CHECKABLE and row["id"] != "cors") for row in rows)
+    return ("·" if renewal == "notice" or uncertain else "✓"), text
 
 
 def route_text(route: dict) -> str:
