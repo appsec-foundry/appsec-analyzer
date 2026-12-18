@@ -49,6 +49,41 @@ def is_injection(finding: dict) -> bool:
     return bool(finding_cwes(finding) & INJECTION_CWES)
 
 
+FIXED_KINDS = frozenset({"constant", "configuration"})
+
+
 def has_unprotected_input(values: list[dict]) -> bool:
     """External influence and missing or failed protection must coincide on the same path."""
     return any(row.get("kind") == "outside" and row.get("safeguard") in ("absent", "ineffective") for row in values)
+
+
+def supports_exploitation(source: dict) -> bool:
+    """An incomplete decision cannot authorize confirmation, even after a later promotion."""
+    values = source.get("values") or []
+    return (
+        source.get("kind") == "outside"
+        and all(row.get("kind") in FIXED_KINDS | {"outside"} for row in values)
+        and has_unprotected_input(values)
+    )
+
+
+def injection_counts(findings, sites):
+    """Count register rows once and excluded operations by distinct source location."""
+    from collections import Counter
+
+    from shared._finding_state import is_review_contradicted
+
+    counts = Counter()
+    for finding in findings:
+        source = finding.get("input_source")
+        if not source and not is_injection(finding):
+            continue
+        if is_review_contradicted(finding):
+            counts["contradicted"] += 1
+        else:
+            kind = (source or {}).get("kind")
+            counts[kind if kind in ("outside", "unknown") else "unrecorded"] += 1
+    excluded = {
+        (row.get("repository_id"), row["file"], row.get("line")) for site in sites for row in [site["evidence"]]
+    }
+    return counts, len(excluded)

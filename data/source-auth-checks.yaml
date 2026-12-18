@@ -629,6 +629,7 @@ checks:
       - "**/*.js"
       - "**/*.jsx"
       - "**/*.mjs"
+      - "**/*.cjs"
     exclude_file_patterns:
       - "**/*.test.*"
       - "**/*.spec.*"
@@ -652,7 +653,7 @@ checks:
     # logs around inserts/updates/deletes. Parameterized queries (placeholders
     # outside the SQL string) do not interpolate inside the backtick, so they
     # do not match.
-    pattern: '(?is)`[^`]*(?:\bSELECT\b[^`]*\bFROM\b|\bINSERT\b[^`]*\bINTO\b|\bUPDATE\b[^`]*\bSET\b|\bDELETE\b[^`]*\bFROM\b)[^`]*\$\{[^}]*\}|\.(?:query|raw|\$queryRawUnsafe|\$executeRawUnsafe)\s*\(\s*(?P<quote>["''])\s*(?:SELECT|INSERT|UPDATE|DELETE)\b(?:(?!(?P=quote))[^\n]){0,1000}(?P=quote)\s*\+'
+    pattern: '(?is)`[^`]*(?:\bSELECT\b[^`]*\bFROM\b|\bINSERT\b[^`]*\bINTO\b|\bUPDATE\b[^`]*\bSET\b|\bDELETE\b[^`]*\bFROM\b)[^`]*\$\{[^}]*\}|\.(?:query|execute|raw|\$queryRawUnsafe|\$executeRawUnsafe)\s*\(\s*(?P<quote>["''])\s*(?:SELECT|INSERT|UPDATE|DELETE)\b(?:(?!(?P=quote))[^\n]){0,1000}(?P=quote)\s*\+'
     counter_scope: line
     counter_window: 0
     counter_patterns: []
@@ -678,6 +679,7 @@ checks:
       - "**/*.js"
       - "**/*.jsx"
       - "**/*.mjs"
+      - "**/*.cjs"
     exclude_file_patterns:
       - "**/*.test.*"
       - "**/*.spec.*"
@@ -720,6 +722,7 @@ checks:
       - "**/*.js"
       - "**/*.jsx"
       - "**/*.mjs"
+      - "**/*.cjs"
     exclude_file_patterns:
       - "**/*.test.*"
       - "**/*.spec.*"
@@ -760,6 +763,7 @@ checks:
       - "**/*.js"
       - "**/*.jsx"
       - "**/*.mjs"
+      - "**/*.cjs"
     exclude_file_patterns:
       - "**/*.test.*"
       - "**/*.spec.*"
@@ -839,7 +843,7 @@ checks:
     file_patterns: ["**/*.java"]
     exclude_file_patterns:
       ["**/test/**", "**/tests/**", "**/*Test.java", "**/*Tests.java", "**/target/**", "**/build/**"]
-    pattern: '(?is)\.(queryForList|queryForObject|createQuery|createNativeQuery|prepareStatement|executeQuery|executeUpdate|execute)\s*\(\s*"[^"]*\b(?:SELECT|INSERT|UPDATE|DELETE|FROM|WHERE)\b[^"]*"\s*\+'
+    pattern: '(?is)\.(query|queryForList|queryForObject|createQuery|createNativeQuery|prepareStatement|executeQuery|executeUpdate|execute)\s*\(\s*"[^"]*\b(?:SELECT|INSERT|UPDATE|DELETE|FROM|WHERE)\b[^"]*"\s*\+'
     # Binding one argument says nothing about another concatenated expression.
     counter_scope: line
     counter_window: 0

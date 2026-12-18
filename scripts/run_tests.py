@@ -212,6 +212,7 @@ GROUPS = {
         assessment_state
         evidence_exploit_conditions
         injection_depth
+        injection_paths
         multi_repo_analysis
         multi_repo_builder
         multi_repo_figures
@@ -697,7 +698,7 @@ SOURCE_TESTS = {
         "assessment_sources multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas schema_integrity check_target_specificity multi_repo_builder multi_repo_figures multi_repo_exports"
     ),
     "scripts/contexts/multi_repo_analysis.py": _tests(
-        "injection_depth multi_repo_analysis evidence_exploit_conditions serving_units multi_repo_boundaries multi_repo_controller check_target_specificity finding_state gate_preconditions shared_paths stride_outputs multi_repo_builder multi_repo_exports threat_fixture"
+        "injection_paths injection_depth multi_repo_analysis evidence_exploit_conditions serving_units multi_repo_boundaries multi_repo_controller check_target_specificity finding_state gate_preconditions shared_paths stride_outputs multi_repo_builder multi_repo_exports threat_fixture"
     ),
     "schemas/multi-repo-architecture.schema.json": _tests(
         "multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
@@ -849,6 +850,8 @@ SOURCE_TESTS = {
         validate_intermediate
     """),
     "schemas/source-auth-findings.schema.yaml": _tests("""
+        injection_paths
+        source_auth_scanner
         authnz_report
         authz_confirm
         check_target_specificity
@@ -1761,6 +1764,7 @@ SOURCE_TESTS = {
         figure1b_compose
     """),
     "scripts/exporters/export_sarif.py": _tests("""
+        injection_paths
         injection_depth
         script_layout
         check_target_specificity
@@ -2192,6 +2196,7 @@ SOURCE_TESTS = {
         build_threat_model_yaml
     """),
     "scripts/analyzers/source_auth_scanner.py": _tests("""
+        injection_paths
         injection_depth
         assessment_scanner_findings
         validate_assessment_architecture
@@ -2478,6 +2483,7 @@ SOURCE_TESTS = {
     """),
     "scripts/model/build_threat_model_yaml.py": _tests(
         """
+        injection_paths
         injection_depth
         actor_presentation
         build_threat_model_yaml
@@ -2849,6 +2855,7 @@ SOURCE_TESTS = {
         figure1b_svg
     """),
     "scripts/renderers/compose_threat_model.py": _tests("""
+        injection_paths
         injection_depth
         multi_repo_assessment
         report_anatomy
@@ -4771,6 +4778,7 @@ SOURCE_TESTS = {
     """),
     "scripts/model/merge_threats.py": _tests(
         """
+        injection_paths
         injection_depth
         assessment_scanner_findings
         multi_repo_controller
@@ -4838,11 +4846,14 @@ SOURCE_TESTS = {
         stride_outputs
         threat_fixture
     """),
+    "scripts/analyzers/injection_flow.py": _tests("injection_paths injection_depth multi_repo_analysis"),
     "scripts/analyzers/injection_source.py": _tests("""
+        injection_paths
         scanner_review_regressions
         source_auth_scanner
     """),
     "scripts/shared/_injection.py": _tests("""
+        injection_paths
         threat_fixture
         injection_depth
         case_analysis
@@ -4981,6 +4992,7 @@ SOURCE_TESTS = {
         weakness_signals
     """),
     "scripts/model/promote_verified_abuse_cases.py": _tests("""
+        injection_paths
         injection_depth
         check_target_specificity
         gate_preconditions

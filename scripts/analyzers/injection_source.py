@@ -15,7 +15,7 @@ CONFIGURATION = "configuration"
 
 _LITERAL = r"""(?:"(?:\\.|[^"\\$])*"|'(?:\\.|[^'\\])*'|-?\d+(?:\.\d+)?)"""
 _NAME = r"[A-Za-z_]\w*"
-_STRING = re.compile(r"""(?P<prefix>[fF]?)(?P<q>["'`])(?P<body>(?:\\.|(?!(?P=q))[^\\])*)(?P=q)""")
+STRING_LITERAL = re.compile(r"""(?P<prefix>[fF]?)(?P<q>["'`])(?P<body>(?:\\.|(?!(?P=q))[^\\])*)(?P=q)""")
 _SEPARATOR = re.compile(r"\s*[+,]\s*")
 _TERM = re.compile(rf"{_NAME}|-?\d+(?:\.\d+)?")
 
@@ -23,7 +23,7 @@ _TERM = re.compile(rf"{_NAME}|-?\d+(?:\.\d+)?")
 def _region(text: str, start: int, end: int) -> str | None:
     """Read the entire matched template or call, including every argument."""
     if text[start] == "`":
-        literal = _STRING.match(text, start)
+        literal = STRING_LITERAL.match(text, start)
         if literal is None or literal.end() < end:
             return None
         # The catalog can match just the template inside a larger expression.
@@ -48,12 +48,14 @@ def _values(region: str, suffix: str) -> set[str] | None:
     names = set()
     offset = 0
     while offset < len(region):
-        literal = _STRING.match(region, offset)
+        literal = STRING_LITERAL.match(region, offset)
         if literal:
             body = literal["body"]
             if literal["q"] == "`" or literal["prefix"]:
                 template = literal["q"] == "`"
-                if (template and suffix not in {"js", "ts", "jsx", "tsx"}) or (literal["prefix"] and suffix != "py"):
+                if (template and suffix not in {"js", "ts", "jsx", "tsx", "mjs", "cjs"}) or (
+                    literal["prefix"] and suffix != "py"
+                ):
                     return None
                 marker = r"\$" if template else ""
                 fields = re.compile(marker + rf"\{{\s*({_NAME})\s*\}}")
@@ -137,7 +139,7 @@ def _declaration(text: str, code: str, name: str, start: int, suffix: str) -> tu
 def classify(text: str, start: int, end: int, file_rel: str, sink_line: int) -> dict | None:
     """Cite a simple literal or the declarations of all its inserted values."""
     suffix = file_rel.rsplit(".", 1)[-1]
-    if suffix not in {"java", "js", "ts", "jsx", "tsx", "py"}:
+    if suffix not in {"java", "js", "ts", "jsx", "tsx", "mjs", "cjs", "py"}:
         return None
     region = _region(text, start, end)
     if region is None:

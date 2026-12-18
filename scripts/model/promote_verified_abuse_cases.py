@@ -37,7 +37,7 @@ from pathlib import Path
 import yaml
 from shared._atomic_io import atomic_write_text
 from shared._finding_state import is_refuted, record_evidence
-from shared._injection import has_unprotected_input, is_injection
+from shared._injection import is_injection, supports_exploitation
 from shared._register_titles import HEADING_SOFT_MAX, clamp_mitigation_title, clamp_title
 from shared._severity_policy import normalize_risks
 
@@ -47,6 +47,8 @@ from model.merge_threats import (
     _evidence_identity_key,
     _exploit_path,
     _locations,
+    _primary_evidence,
+    _review_identity,
     _review_reason,
     _settle_input_source,
     _unscored,
@@ -200,7 +202,7 @@ def _confirm_reviewed_finding(finding: dict) -> None:
         normalize_risks([finding])
     source = finding.get("input_source") or {}
     if source.get("kind") == "unknown" or (
-        (is_injection(finding) or source.get("values")) and not has_unprotected_input(source.get("values") or [])
+        (is_injection(finding) or source.get("values")) and not supports_exploitation(source)
     ):
         finding["evidence_tier"] = _UNPROVEN_TIER
         finding.pop("cvss_v4", None)
@@ -343,18 +345,24 @@ def _registered_components(output_dir: Path) -> list:
     return components if isinstance(components, list) else []
 
 
-def _same_object_finding(threats: list[dict], candidate: dict) -> str | None:
+def _same_object_finding(threats: list[dict], candidate: dict, *, source_review=False) -> str | None:
     """T-ID of a live finding with the candidate's evidence identity, if any.
 
-    Uses the merge pass's identity (file, positive line, CWE family) so
-    promotion and merging agree on what "the same finding" is. A refuted
+    An independent injection review applies only to the same operation.
+    Legacy bindings use the merge pass's location and CWE family. A refuted
     finding never absorbs a confirmed step.
     """
-    key = _evidence_identity_key(candidate)
+
+    def identity(finding):
+        if source_review and is_injection(candidate):
+            return _review_identity(finding, _primary_evidence(finding))
+        return _evidence_identity_key(finding)
+
+    key = identity(candidate)
     if key is None:
         return None
     for threat in threats:
-        if isinstance(threat, dict) and not is_refuted(threat) and _evidence_identity_key(threat) == key:
+        if isinstance(threat, dict) and not is_refuted(threat) and identity(threat) == key:
             return threat.get("t_id")
     return None
 
@@ -379,11 +387,7 @@ def _review_injection(threat, decision, merged, step, case_match, verdict):
     reason = _review_reason(decision) or "The independent review could not establish the input source."
     refuted = decision.get("verdict") == "refuted"
     source = threat.get("input_source") or {}
-    if (
-        decision.get("verdict") != "verified"
-        or source.get("kind") != "outside"
-        or not has_unprotected_input(source.get("values", []))
-    ):
+    if decision.get("verdict") != "verified" or not supports_exploitation(source):
         _unscored(threat)
         if decision:
             record_evidence(threat, "ambiguous")
@@ -504,20 +508,26 @@ def promote(output_dir: Path, *, review_injection=None) -> tuple[int, list[str]]
             key = (case_id, step_no, str(evidence.get("file")), evidence.get("line"))
             t_id = existing.get(key)
             basis = "promoted_source_probe" if step_match.get("match_basis") == "source_probe" else "promoted"
+            component_id, component_name = _component_for(str(evidence["file"]), components)
             if not t_id:
                 # A finding already at the same code location and weakness family
                 # is the same finding: bind the step to it instead of promoting a
                 # duplicate the merge pass, which already ran, can no longer fold.
                 t_id = _same_object_finding(
                     threats,
-                    {"evidence": {"file": str(evidence["file"]), "line": evidence.get("line")}, "cwe": meta["cwe"]},
+                    {
+                        "evidence": {"file": str(evidence["file"]), "line": evidence.get("line")},
+                        "cwe": meta["cwe"],
+                        "scenario": scenario,
+                        "component_id": component_id,
+                    },
+                    source_review=review_injection is not None,
                 )
                 if t_id:
                     basis = "finding"
                     existing[key] = t_id
             if not t_id:
                 t_id = _next_t_id(threats)
-                component_id, component_name = _component_for(str(evidence["file"]), components)
                 threat = {
                     "t_id": t_id,
                     "title": meta["title"],

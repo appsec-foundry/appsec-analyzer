@@ -2346,6 +2346,14 @@ def build_attack_surface(routes: dict | None, sidecar: dict | None = None) -> tu
                 collapsed[ep] = (entry, rid)
             else:
                 prev, prev_rid = collapsed[ep]
+                # The endpoint summary is shared. A finding needs the login status
+                # and source of its own registration, before either is combined.
+                registrations = prev.setdefault("registrations", {})
+                for item, route_id in ((prev, prev_rid), (entry, rid)):
+                    if route_id and route_id not in registrations:
+                        registrations[route_id] = {key: item[key] for key in ("auth_required", "notes")}
+                if not registrations:
+                    prev.pop("registrations")
                 states = (prev.get("auth_required"), entry.get("auth_required"))
                 prev["auth_required"] = (
                     False if any(v is False for v in states) else True if all(v is True for v in states) else None

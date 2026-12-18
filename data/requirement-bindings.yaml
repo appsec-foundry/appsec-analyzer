@@ -1118,6 +1118,7 @@ requirements:
 
   REQ-009:
     applies_to:
+      - scripts/analyzers/injection_flow.py
       - scripts/orchestrator/assessment_test_cases.py
       - scripts/runtime/assessment_host.py
       - scripts/runtime/assessment_jobs.py
@@ -1179,6 +1180,13 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_injection_paths.py::test_language_paths
+      - tests/test_injection_paths.py::test_scanner_reports_injection_languages
+      - tests/test_injection_paths.py::test_distinct_inputs_at_use
+      - tests/test_injection_paths.py::test_assignment_to_stored_input
+      - tests/test_injection_paths.py::test_fixed_inputs_need_complete_evidence
+      - tests/test_injection_paths.py::test_protected_llm_output_stays_unconfirmed
+      - tests/test_injection_paths.py::test_injection_review_identity
       - tests/test_injection_depth.py::test_postchecked_duplicates_exclude_every_verification_id
       - tests/test_injection_depth.py::test_two_callers_preserve_access_and_separate_protection
       - tests/test_injection_depth.py::test_excluded_verification_locations_leave_the_appendix_counts
@@ -1702,6 +1710,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_injection_paths.py::test_sarif_injection_paths
       - tests/test_authnz_review_cli.py::test_review_runs_real_scanners_retains_signals_and_exports_both_formats
       - tests/test_authnz_review_cli.py::test_exporter_can_reexport_saved_report_to_json_without_model
       - tests/test_profiles.py::test_report_attributes_are_literal_text
@@ -3295,6 +3304,8 @@ requirements:
 
   REQ-054:
     applies_to:
+      - scripts/model/build_threat_model_yaml.py
+      - schemas/threat-model.output.schema.yaml
       - scripts/orchestrator/orchestration_controller.py
       - scripts/contexts/multi_repo_analysis.py
       - scripts/model/merge_threats.py
@@ -3310,6 +3321,8 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_injection_paths.py::test_shared_entry_point_keeps_registration
+      - tests/test_injection_paths.py::test_injection_summary_and_paths
       - tests/test_multi_repo_builder.py::test_value_paths_reach_the_report
       - tests/test_compose_threat_model.py::test_a_finding_card_shows_its_traced_data_flow_as_plain_text
       - tests/test_compose_threat_model.py::test_a_data_flow_names_its_entry_point_parameter_and_shared_location_once
