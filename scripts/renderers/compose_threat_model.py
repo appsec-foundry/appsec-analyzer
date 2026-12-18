@@ -151,6 +151,7 @@ import renderers._business_relevance as _business_relevance
 import renderers._severity_rollup as _severity_rollup
 import renderers.inline_code_formatter as _inline_code_formatter
 import renderers.team_questions as _team_questions
+from renderers import finding_flow
 from renderers.actor_presentation import attacker_display, inventory_actors
 from renderers.compact_tables import (
     MAX_TABLE_WIDTH,
@@ -16910,15 +16911,6 @@ _CONTROL_STATUS = {
     "bypassed": "bypassed",
 }
 
-# REQ-054: how a request carries a value, in reader wording.
-_INPUT_LOCATION = {
-    "json": "JSON field",
-    "form": "form field",
-    "query": "query parameter",
-    "path": "path parameter",
-    "header": "header",
-}
-_ROUTE_SITE = re.compile(r"^(registered|handler): (\S+:\d+)$")
 _MAX_ENTRY_ROUTES = 3
 _MAX_PARAMETERS = 4
 
@@ -16939,101 +16931,27 @@ def _plain(value: Any) -> str:
     return _safe_boundary_text(value).rstrip(".") if str(value or "").strip() else ""
 
 
-def _route_site(notes: Any) -> str:
-    """Where the route inventory found the route's registration, from the notes it wrote for the entry."""
-    sites = {}
-    for part in str(notes or "").split(";"):
-        if match := _ROUTE_SITE.match(part.strip()):
-            sites.setdefault(match.group(1), match.group(2))
-    site = sites.get("registered") or sites.get("handler")
-    return _code_span(site) if site else ""
-
-
 def _entry_lines(t: dict, surface: Any) -> list[str]:
-    """REQ-054: the entry points of the finding's routes, as the route inventory found them in the code.
-
-    A route without a login is reachable from the internet only if the application is exposed there; the
-    repository does not show that, so the line states it as a condition.
-    """
-    wanted = {str(route) for route in t.get("route_ids") or [] if route}
-    if not wanted or not isinstance(surface, list):
-        return []
-    entries = []
-    for entry in surface:
-        if not isinstance(entry, dict) or not entry.get("entry_point"):
-            continue
-        routes = entry.get("route_ids") or []
-        registrations = entry.get("registrations") or {}
-        for route_id in routes:
-            if route_id not in wanted:
-                continue
-            if len(routes) == 1 and not registrations:
-                entries.append(entry)
-            else:
-                # Earlier results kept only a combined login flag and the union of
-                # all locations. Neither identifies the requested registration.
-                registration = registrations.get(route_id) or {}
-                entries.append({"entry_point": entry["entry_point"], **registration, "route_id": route_id})
+    entries = finding_flow.entries_for(t, surface)
     lines = []
     for entry in entries[:_MAX_ENTRY_ROUTES]:
-        auth = entry.get("auth_required")
-        public = "public-by-design" in str(entry.get("notes") or "")
-        if auth is True:
-            access = "login required"
-        elif auth is False:
-            access = "no login required; reachable from the internet if the application is exposed there"
-        elif public:
-            access = (
-                "public by design, no login check found; reachable from the internet if the application is "
-                "exposed there"
-            )
-        else:
-            access = "whether a login is required was not determined"
-        site = _route_site(entry.get("notes"))
-        route = f" ({_code_span(entry['route_id'])})" if entry.get("route_id") else ""
-        where = f" (route at {site})" if site else " (registration not recorded)" if route else ""
-        lines.append(f"- Entry: {_code_span(entry['entry_point'])}{route} · {access}{where}")
+        route = f" ({_code_span(entry.route_id)})" if entry.shared else ""
+        where = (
+            f" (route at {_code_span(entry.site)})" if entry.site else " (registration not recorded)" if route else ""
+        )
+        lines.append(f"- Entry: {_code_span(entry.point)}{route} · {entry.access}{where}")
     if len(entries) > _MAX_ENTRY_ROUTES:
         lines.append(f"- Entry: and {len(entries) - _MAX_ENTRY_ROUTES} further entry points")
     return lines
 
 
 def _parameter_line(t: dict) -> str:
-    """REQ-054: the request parameters that carry the input, as the analysis named them.
-
-    The names come from the finding and its verification plan, which are model text; they stay plain text.
-    """
-    named: list[tuple[str, str]] = []
-    context = t.get("verification_context") if isinstance(t.get("verification_context"), dict) else {}
-    for variant in context.get("variants") or []:
-        request = variant.get("request") if isinstance(variant, dict) else None
-        inputs = request.get("inputs") if isinstance(request, dict) else None
-        for item in inputs or []:
-            if isinstance(item, dict) and str(item.get("name") or "").strip():
-                pair = (_INPUT_LOCATION.get(str(item.get("location")), "parameter"), str(item["name"]).strip())
-                if pair not in named:
-                    named.append(pair)
-    affected = str(t.get("affected_parameter") or "").strip()
-    if affected and all(name != affected for _, name in named):
-        named.insert(0, ("parameter", affected))
+    named = finding_flow.parameters(t)
     if not named:
         return ""
     shown = [f"{kind} {_code_span(name)}" for kind, name in named[:_MAX_PARAMETERS]]
     more = len(named) - _MAX_PARAMETERS
     return "- Parameter: " + ", ".join(shown) + (f" and {more} more" if more > 0 else "")
-
-
-def _data_flow_status(t: dict) -> str:
-    """How far the traced data flow was checked. The analysis reads code; it never runs the system."""
-    if _finding_state.is_review_contradicted(t) or _finding_state.is_discredited(t):
-        checked = "the evidence review did not confirm it"
-    elif _finding_state.is_carried_from_prior(t):
-        checked = "checked in the code by the evidence review of an earlier assessment"
-    elif _finding_state.evidence_established(t):
-        checked = "checked in the code by the evidence review"
-    else:
-        checked = "not checked by the evidence review"
-    return f"{checked}; not tested against a running system"
 
 
 def _data_flow_card(t: dict, surface: Any = None) -> str:
@@ -17071,7 +16989,7 @@ def _data_flow_card(t: dict, surface: Any = None) -> str:
             where = f" at {place}" if (place := _trace_place(location)) else ""
         explanation = _plain(control.get("explanation"))
         lines.append(f"- Safeguard: {status}{where}" + (f": {explanation}" if explanation else ""))
-    return f"**Data flow:** {_data_flow_status(t)}\n\n" + "\n".join(lines)
+    return f"**Data flow:** {finding_flow.review_status(t)}\n\n" + "\n".join(lines)
 
 
 _EXPLOIT_PATH_PARTS = (("access", "Access"), ("effect", "Effect"), ("controls", "Controls"))

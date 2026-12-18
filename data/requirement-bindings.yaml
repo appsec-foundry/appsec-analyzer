@@ -1294,6 +1294,7 @@ requirements:
 
   REQ-011:
     applies_to:
+      - scripts/exporters/export_svg.py
       - appsec_analyzer/assessment/events.py
       - scripts/orchestrator/assessment_review.py
       - appsec_analyzer/assessment/scope.py
@@ -1322,6 +1323,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_public_export_cli.py::test_svg_export_from_yaml
       - tests/test_assessment_review.py::test_abuse_coverage_distinguishes_checked_partial_and_missing_results
       - tests/test_multi_repo_assessment.py::test_closing_summary_aligns_values_keeps_extensions_and_names_review_gaps
       - tests/test_assessment_scope.py::test_resolved_organization_settings_reach_startup_and_downstream_case_consumers
@@ -1694,6 +1696,7 @@ requirements:
 
   REQ-014:
     applies_to:
+      - scripts/renderers/finding_flow.py
       - scripts/model/merge_threats.py
       - scripts/orchestrator/assessment_test_cases.py
       - scripts/orchestrator/assessment_workspace.py
@@ -1723,6 +1726,12 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_public_export_cli.py::test_svg_export_from_yaml
+      - tests/test_public_export_cli.py::test_svg_reviewed_paths
+      - tests/test_public_export_cli.py::test_svg_path_boundaries
+      - tests/test_public_export_cli.py::test_svg_export_rejects_collisions
+      - tests/test_public_export_cli.py::test_svg_export_separates_unchecked_steps_and_keeps_labels_inert
+      - tests/test_public_export_cli.py::test_svg_export_without_diagrams
       - tests/test_injection_paths.py::test_sarif_injection_paths
       - tests/test_authnz_review_cli.py::test_review_runs_real_scanners_retains_signals_and_exports_both_formats
       - tests/test_authnz_review_cli.py::test_exporter_can_reexport_saved_report_to_json_without_model
@@ -1764,6 +1773,7 @@ requirements:
 
   REQ-015:
     applies_to:
+      - scripts/renderers/finding_flow.py
       - appsec_analyzer/exports.py
       - appsec_analyzer/saved_assessment.py
       - appsec_analyzer/export_assets.py
@@ -1782,6 +1792,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_public_export_cli.py::test_svg_export_from_yaml
       - tests/test_public_export_cli.py::test_yaml_export_verifies_a_large_optional_pdf
       - tests/test_public_export_cli.py::test_public_export_runs_without_provider_and_preserves_model
       - tests/test_public_export_cli.py::test_export_rejects_untrusted_saved_state
@@ -3317,6 +3328,8 @@ requirements:
 
   REQ-054:
     applies_to:
+      - scripts/renderers/finding_flow.py
+      - scripts/exporters/export_svg.py
       - scripts/model/build_threat_model_yaml.py
       - schemas/threat-model.output.schema.yaml
       - scripts/orchestrator/orchestration_controller.py
@@ -3334,6 +3347,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_public_export_cli.py::test_svg_export_from_yaml
       - tests/test_injection_paths.py::test_shared_entry_point_keeps_registration
       - tests/test_injection_paths.py::test_injection_summary_and_paths
       - tests/test_multi_repo_builder.py::test_value_paths_reach_the_report

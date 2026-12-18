@@ -272,6 +272,10 @@ The optional version-1 `verification_context` is analysis data, never execution 
 
 ## REQ-014: Use results in other tools
 
+On request, export one standalone SVG for each finding in the register with a recorded `mechanism_trace` or reviewed input paths with cited locations, and each abuse case with recorded steps in `abuse_case_analysis.cases`. Read the validated saved model, including results without Markdown. Keep the report unchanged. Identify the finding or case, steps and directed connections with stable identifiers. Preserve recorded evidence, verdicts, safeguards and gaps, distinguishing unchecked steps from checked steps with inconclusive results. Never infer intermediate calls or treat a safeguard as a downstream operation. Report when there are no diagrams. Run locally without model calls or additional credentials.
+
+Show the ordered citations of each reviewed input path, including shared locations, branches and joins. Keep path membership, evidence order and safeguard results distinct for each value and caller. A shared citation establishes a common source location, without establishing that the values are interchangeable. Keep repeated visits and repository identities distinct. Mark missing steps and never bridge a gap. Do not construct paths from scanner hints, contradicted reviews or unrelated evidence. Keep the compact trace when detailed paths are unavailable.
+
 Export a separate SARIF code flow for each reviewed injection path with cited locations, in the recorded order. Keep the repository identity of each step in combined assessments. Omit unsupported steps and never infer a path from a verdict or a list of unrelated evidence. Preserve the existing treatment of contradicted findings, excluded sites and older assessments.
 
 Publish an HTML report, Markdown, and structured YAML, and offer requested PDF, SARIF, Threat Dragon, and pentest-task exports. Preserve applicable references, requirements results, abuse outcomes, and bounded context provenance. Explain unsupported content and missing export tools.

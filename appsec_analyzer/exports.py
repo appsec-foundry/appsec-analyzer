@@ -11,6 +11,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import yaml
+
 from appsec_analyzer import INTERFACE_VERSION, resource_root
 from appsec_analyzer.artifacts import MAX_DELIVERABLE_BYTES, publish_exclusive, read_bounded
 from appsec_analyzer.saved_assessment import SavedAssessmentError as ExportError
@@ -18,7 +20,7 @@ from appsec_analyzer.saved_assessment import load_assessment as _load
 from appsec_analyzer.saved_assessment import validate_directory as _directory
 
 MAX_CONVERSION_BYTES = 32 * 1024 * 1024
-FORMATS = ("markdown", "yaml", "html", "pdf", "sarif", "threatdragon", "pentest-tasks")
+FORMATS = ("markdown", "yaml", "html", "pdf", "sarif", "threatdragon", "pentest-tasks", "svg")
 
 
 def _run(arguments: list[str], work: Path) -> None:
@@ -108,6 +110,19 @@ def _export_assessment(assessment: str, output: str, formats: tuple[str, ...]) -
             )
         if "yaml" in formats:
             selected[stem + ".yaml"] = files[stem + ".yaml"]
+        if "svg" in formats:
+            from exporters.export_svg import diagrams
+
+            total = 0
+            for name, body in diagrams(yaml.safe_load(files[stem + ".yaml"])):
+                if name in files or name in selected:
+                    raise ExportError("ambiguous SVG diagram name; no export was published")
+                total += len(body)
+                if total > MAX_CONVERSION_BYTES:
+                    raise ExportError("SVG diagrams exceed the conversion limit; no export was published")
+                selected[name] = body
+            if not total:
+                warnings.append("No traced finding data flows or recorded abuse cases to export as SVG.")
         if "html" in formats or "pdf" in formats:
             _documents(work, stem, files, formats)
             if "pdf" in formats:
