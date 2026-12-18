@@ -59,5 +59,22 @@ def test_the_observation_reaches_the_report_but_no_model_role(tmp_path, monkeypa
     block = model["meta"]["deployment"]
     assert (block["base_url"], block["expected_exposure"]) == ("https://app.test/login", "internal")
     assert block["https_check"]["headers"][0]["summary"] == "MARKSUMMARY missing"
+    assert block["https_check"]["tls"]["renewal"]["state"] == "notice"
+    advice = block["https_check"]["headers"][0]["recommendation"]
+    assert "positive max-age" in advice
+    assert all(advice not in prompt for prompts in host.prompts.values() for prompt in prompts)
     report = (out / "appsec-assessment.md").read_text()
     assert "### HTTPS Check of the Deployment" in report and "MARKISSUER CA" in report
+    assert advice in report and "| Renewal | notice |" in report
+
+    from exporters.export_html import export_html
+
+    from appsec_analyzer import resource_root
+
+    html = tmp_path / "report.html"
+    css = resource_root() / "scripts/assets/print.css"
+    assert export_html(out / "appsec-assessment.md", html, use_mermaid=False, css_path=css) == 0
+    # The report wraps long table cells at word boundaries.
+    page = html.read_text().replace("<br/>", " ")
+    assert advice in page and block["https_check"]["tls"]["renewal"]["summary"] in page
+    assert len(calls) == 1

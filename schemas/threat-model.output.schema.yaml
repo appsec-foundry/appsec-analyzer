@@ -142,6 +142,13 @@ properties:
                   issuer: {type: [string, "null"], maxLength: 130}
                   not_after: {type: [string, "null"], pattern: '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$'}
                   days_remaining: {type: [integer, "null"]}
+                  renewal:
+                    type: object
+                    additionalProperties: false
+                    required: [state, summary]
+                    properties:
+                      state: {enum: [ok, notice, warning]}
+                      summary: {type: string, maxLength: 160}
               http:
                 type: [object, "null"]
                 additionalProperties: false
@@ -150,6 +157,7 @@ properties:
                   status: {type: integer, minimum: 100, maximum: 599}
                   content_type: {type: [string, "null"], maxLength: 130}
                   ignored_header_lines: {type: integer, minimum: 0}
+                  notice: {type: string, maxLength: 160}
                   redirect:
                     type: [object, "null"]
                     additionalProperties: false
@@ -170,6 +178,7 @@ properties:
                     header: {type: string, maxLength: 60}
                     state: {enum: [observed, weak, missing, unusable, not checkable, not applicable]}
                     summary: {type: string, maxLength: 300}
+                    recommendation: {type: string, maxLength: 300}
               limits: {type: string, maxLength: 800}
               answer: {type: string, maxLength: 400}
       schema_version:

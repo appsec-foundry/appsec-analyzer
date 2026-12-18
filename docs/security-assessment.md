@@ -517,7 +517,13 @@ With `--base-url URL`, `assess` also checks the TLS settings, certificate, and s
 - The report shows the result in the section HTTPS Check of the Deployment under System Overview, in Markdown, HTML, and YAML (`meta.deployment`). The result describes the deployment, not a commit or one repository of a combined assessment.
 - No model sees the result. It changes no finding, severity, ranking, or score.
 - A failed check appears in the report and does not stop the assessment.
-- `--resume` reuses a completed check with the same address and expected exposure and otherwise checks once more. Re-rendering and exports use the saved result.
+- `--resume` reuses a completed check when the scheme, host, port, full path, query and expected exposure match. A fragment change alone makes no difference. If an earlier run lacks the information to compare requests, Analyzer checks once more. Re-rendering and exports use the saved result.
+
+Use the HTTP status to decide whether you checked the intended page. A 404 or 5xx response may show the headers of an error page. A 401 or 403 can be expected for an anonymous request. The standalone command returns 0 for any completed response, 1 if the check failed and 2 for invalid input.
+
+For a valid certificate, the check shows the full days remaining at check time. More than 30 days is OK. With 8–30 days left, a notice suggests confirming the renewal schedule. With 7 days or less, a warning calls for immediate attention. Less than a day still counts as valid until the expiry time. A certificate validation error stops the request.
+
+The command and report suggest fixes for each weak, missing or unusable protection. The same guidance appears in `check-https --json` and in the report under `meta.deployment.https_check`. Look for the optional fields `http.notice`, `tls.renewal` and `headers[].recommendation`. Earlier reports may omit these fields.
 
 `--pentest-target` stays a separate option for pentest exports; neither option takes the other's value.
 

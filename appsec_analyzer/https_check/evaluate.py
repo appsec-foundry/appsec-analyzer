@@ -33,6 +33,52 @@ HEADERS = {
     "cors": "Access-Control-Allow-Origin",
     "version-headers": "Server and framework versions",
 }
+_RECOMMENDATIONS = {
+    "https-redirect": "HTTP traffic can be read or changed in transit. Redirect this path directly to its HTTPS URL.",
+    "hsts": (
+        "Browsers may still use HTTP. Once HTTPS works on this host, set a positive max-age over HTTPS "
+        "and increase it after testing."
+    ),
+    "content-type-options": "To prevent type guessing, serve the correct Content-Type and set X-Content-Type-Options to nosniff.",
+    "referrer-policy": "Set Referrer-Policy to strict-origin-when-cross-origin or stricter to limit which URL details other sites receive.",
+    "csp": (
+        "To limit injected scripts, enforce a script-src policy with per-response nonces or script hashes. "
+        "Remove broad sources, unsafe-inline and unsafe-eval after testing."
+    ),
+    "csp-report-only": "An empty trial policy tests nothing. Supply the policy you intend to test or remove this header.",
+    "framing": (
+        "To prevent clickjacking, set CSP frame-ancestors to 'none' if embedding is unnecessary. "
+        "Otherwise list only the origins that need to embed this page."
+    ),
+    "cors": (
+        "Remove CORS headers if other sites need no access. For credentialed reads, allow only a specific "
+        "trusted origin after checking it against an allow-list."
+    ),
+    "version-headers": "Versions reveal the software in use. Disable version banners at the server or reverse proxy and keep the software patched.",
+}
+
+
+def with_guidance(document: dict) -> dict:
+    """Annotate fresh observations and validated report projections from the same fixed rules."""
+    tls = document.get("tls")
+    days = tls.get("days_remaining") if tls else None
+    if type(days) is int and days >= 0:
+        if days <= 7:
+            state, summary = "warning", "Check automatic renewal now and replace the certificate before it expires."
+        elif days <= 30:
+            state, summary = "notice", "Confirm that renewal is scheduled before expiry."
+        else:
+            state, summary = "ok", "More than 30 full days remain."
+        tls["renewal"] = {"state": state, "summary": summary}
+    http = document.get("http")
+    if http and (http["status"] == 404 or 500 <= http["status"] <= 599):
+        http["notice"] = "These headers may belong to an error page. Check the URL and service before relying on them."
+    for row in document["headers"]:
+        if row["state"] in (WEAK, MISSING, UNUSABLE):
+            row["recommendation"] = _RECOMMENDATIONS[row["id"]]
+    return document
+
+
 _MEDIA = re.compile(r"[a-z0-9!#$&^_.+-]{1,60}/[a-z0-9!#$&^_.+-]{1,60}")
 _HOST = re.compile(r"[a-z0-9.-]{1,253}|\[[0-9a-f:.]{2,45}\]")
 _DIRECTIVE = re.compile(r"[a-z0-9-]{1,60}")

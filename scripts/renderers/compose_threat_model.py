@@ -16409,6 +16409,13 @@ def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, 
     failure = check.get("failure")
     if isinstance(failure, dict):
         lines.append(f"| Check failed | {_cell(failure.get('stage'))} | {_cell(failure.get('detail'))} |")
+    http = check.get("http")
+    if isinstance(http, dict):
+        lines.append(
+            f"| Response | HTTP {http.get('status')} | {_cell(http.get('content_type') or 'no content type')} |"
+        )
+        if http.get("notice"):
+            lines.append(f"| Response context | Notice | {_cell(http['notice'])} |")
     tls = check.get("tls")
     if isinstance(tls, dict):
         lines.append(f"| TLS | {_cell(tls.get('version'))} | {_cell(tls.get('cipher'))} |")
@@ -16416,18 +16423,24 @@ def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, 
         if tls.get("issuer"):
             certificate += f", issued by {tls['issuer']}"
         if tls.get("not_after"):
-            certificate += f", expires {tls['not_after']} ({tls.get('days_remaining')} days)"
+            certificate += f", expires {tls['not_after']}"
+            days = tls.get("days_remaining")
+            if days is not None:
+                certificate += " (less than one day)" if days == 0 else f" ({days} {'day' if days == 1 else 'days'})"
         lines.append(f"| Certificate | valid | {_cell(certificate)} |")
+        renewal = tls.get("renewal")
+        if isinstance(renewal, dict):
+            lines.append(f"| Renewal | {_cell(renewal.get('state'))} | {_cell(renewal.get('summary'))} |")
     elif str(check.get("target") or "").startswith("http://"):
         lines.append("| TLS | not used | this address uses unencrypted HTTP |")
-    http = check.get("http")
-    if isinstance(http, dict):
-        lines.append(
-            f"| Response | HTTP {http.get('status')} | {_cell(http.get('content_type') or 'no content type')} |"
-        )
+    advice = []
     for row in check.get("headers") or []:
         if isinstance(row, dict):
             lines.append(f"| {_cell(row.get('header'))} | {_cell(row.get('state'))} | {_cell(row.get('summary'))} |")
+            if row.get("recommendation"):
+                advice.append(f"- **{_cell(row.get('header'))}** — {_cell(row['recommendation'])}")
+    if advice:
+        lines += ["", "**Recommendations**", "", *advice]
     lines += ["", _cell(check.get("limits"))]
     return "\n".join(lines).rstrip() + "\n"
 
