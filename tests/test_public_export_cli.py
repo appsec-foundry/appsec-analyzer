@@ -208,6 +208,55 @@ def _svg_model():
     return model
 
 
+@pytest.mark.parametrize(
+    "options, extensions",
+    [
+        ([], {"html", "yaml"}),
+        (["--html"], {"html", "yaml"}),
+        (["--svg"], {"html", "yaml", "svg"}),
+        (["--svg", "--pdf"], {"html", "yaml", "svg", "pdf"}),
+        (["--formats", "svg"], {"svg"}),
+        (["--formats", "markdown", "yaml"], {"md", "yaml"}),
+        (["--html", "--formats", "svg", "--svg", "--html"], {"html", "svg"}),
+    ],
+)
+def test_export_format_selection(tmp_path, capsys, options, extensions):
+    """REQ-014: additive switches apply to the selected formats, independent of argument order."""
+    from appsec_analyzer import cli
+
+    source = _bundle(tmp_path, extra={"appsec-assessment.yaml": yaml.safe_dump(_svg_model()).encode()})
+    output = tmp_path / "export"
+    status = cli.main(["export", "--assessment", str(source), "--output", str(output), *options])
+    captured = capsys.readouterr()
+    if "pdf" in extensions and not shutil.which("weasyprint"):
+        assert status == 2 and "weasyprint is required" in captured.err
+        assert not list(output.iterdir())
+        return
+    assert status == 0, captured.err
+    public = json.loads(captured.out)
+    expected = {"data-flow-F-001.svg" if ext == "svg" else f"appsec-assessment.{ext}" for ext in extensions}
+    assert public["model_calls"] == 0
+    assert set(public["deliverables"]) == {p.name for p in output.iterdir()} == expected
+    if "html" in extensions:
+        assert "Saved assessment" in (output / "appsec-assessment.html").read_text()
+    if "pdf" in extensions:
+        assert (output / "appsec-assessment.pdf").read_bytes().startswith(b"%PDF")
+
+
+def test_export_document_switches_without_markdown(tmp_path, capsys):
+    from appsec_analyzer import cli
+
+    source = _bundle(tmp_path, markdown=None, extra={"appsec-assessment.yaml": yaml.safe_dump(_svg_model()).encode()})
+    output = tmp_path / "export"
+    command = ["export", "--assessment", str(source), "--output", str(output)]
+    for options in ([], ["--svg"], ["--formats", "yaml", "--html"], ["--formats", "yaml", "--pdf"]):
+        assert cli.main([*command, *options]) == 2
+        assert "need the Markdown report" in capsys.readouterr().err
+        assert not output.exists()
+    assert cli.main([*command, "--formats", "yaml", "--svg"]) == 0
+    assert set(json.loads(capsys.readouterr().out)["deliverables"]) == {"appsec-assessment.yaml", "data-flow-F-001.svg"}
+
+
 def test_svg_export_separates_unchecked_steps_and_keeps_labels_inert(tmp_path):
     model = _svg_model()
     step = dict(

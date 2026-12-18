@@ -1726,6 +1726,8 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_public_export_cli.py::test_export_format_selection
+      - tests/test_public_export_cli.py::test_export_document_switches_without_markdown
       - tests/test_public_export_cli.py::test_svg_export_from_yaml
       - tests/test_public_export_cli.py::test_svg_reviewed_paths
       - tests/test_public_export_cli.py::test_svg_path_boundaries
@@ -1792,6 +1794,8 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_public_export_cli.py::test_export_format_selection
+      - tests/test_public_export_cli.py::test_export_document_switches_without_markdown
       - tests/test_public_export_cli.py::test_svg_export_from_yaml
       - tests/test_public_export_cli.py::test_yaml_export_verifies_a_large_optional_pdf
       - tests/test_public_export_cli.py::test_public_export_runs_without_provider_and_preserves_model
