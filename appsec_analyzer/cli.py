@@ -493,9 +493,12 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
         "--formats",
         nargs="+",
         choices=EXPORT_FORMATS,
-        default=["markdown", "yaml"],
-        help="Default: markdown yaml. Select svg for separate data flow diagrams with reviewed paths and abuse case diagrams.",
+        default=["html", "yaml"],
+        help="Replace the default selection (html yaml). For diagrams alone, use --formats svg.",
     )
+    export.add_argument("--svg", action="store_true", help="Add separate finding data flow and abuse case diagrams")
+    export.add_argument("--html", action="store_true", help="Add the HTML report (included by default)")
+    export.add_argument("--pdf", action="store_true", help="Add the PDF report (requires WeasyPrint)")
     review = commands.add_parser(
         "review",
         help="Work on a saved assessment with Claude Code or Codex",
@@ -2087,7 +2090,11 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
         if ns.command == "export":
             from appsec_analyzer.exports import export_assessment
 
-            print(json.dumps(export_assessment(ns.assessment, ns.output, tuple(ns.formats)), sort_keys=True))
+            formats = list(ns.formats)
+            for name in ("svg", "html", "pdf"):
+                if getattr(ns, name) and name not in formats:
+                    formats.append(name)
+            print(json.dumps(export_assessment(ns.assessment, ns.output, tuple(formats)), sort_keys=True))
             return 0
         if ns.command == "review":
             from appsec_analyzer.review import review_assessment

@@ -578,24 +578,28 @@ Offline tests cover the handoff, but live interactive behavior and the assistant
 
 ## Exports and compatibility
 
-Exports can be requested on `assess`, or generated later without model calls:
+To export a saved assessment as HTML and YAML without model calls, run
 
 ```sh
 appsec-analyzer export --assessment /path/to/assessment \
-  --output /path/to/new-export --formats markdown yaml html pdf sarif threatdragon pentest-tasks
+  --output /path/to/new-export
 ```
+
+Add `--svg` for separate diagrams, `--pdf` for a PDF, or both for all four outputs. The `--html` switch explicitly requests the HTML report. Each format is written once.
+
+Use `--formats` to replace the default selection. For example, `--formats markdown yaml` gives the previous default files. The switches also work with an explicit selection. For example, `--formats yaml --svg` writes YAML and diagrams without HTML.
 
 `export` requires a completed `.assessment-state.json`, a model that passes the current schema, and artifacts matching every recorded digest. The source directory must be owned by the current user and private (mode 0700). The destination must not exist and must be outside Git checkouts and separate from the source; its parent must exist. Analyzer creates it with mode 0700 and publishes files with mode 0600. An interrupted or failed export is not a completed bundle; retry into a new directory. The saved assessment is left unchanged. Older standalone files without compatible state require explicit migration or reassessment.
 
 A saved assessment can contain up to 64 MiB per published file and 128 MiB across all published files, including optional exports and stamped copies. Analyzer checks these limits before publishing and when opening the result for export or review.
 
-The default formats are `markdown yaml`. Markdown, HTML and PDF require the recorded Markdown report, which a run with `--no-markdown` does not keep. HTML needs no additional program; PDF requires WeasyPrint. Document conversion embeds only recorded local images, validated embedded SVG, and diagrams that the built-in renderer draws from shapes and encoded text; it rejects active markup and external image resources. HTML draws Mermaid diagrams with that renderer, without a browser; a diagram it cannot draw stays a code block, with a warning. PDF keeps Mermaid source as a code block, with a warning. SARIF and pentest tasks retain the existing evidence and CWE filters, and Threat Dragon is a lossy diagram projection. Keep YAML for the complete model. Missing tools, modified inputs or failed validation cause exit 2 without a success result; success returns JSON with artifact digests and `model_calls: 0`.
+Markdown, HTML and PDF require the saved Markdown report. If the run used `--no-markdown`, select formats that use only YAML, such as `--formats yaml svg`. HTML needs no additional program; PDF requires WeasyPrint. Document conversion embeds only recorded local images, validated embedded SVG, and diagrams that the built-in renderer draws from shapes and encoded text; it rejects active markup and external image resources. HTML draws Mermaid diagrams with that renderer, without a browser; a diagram it cannot draw stays a code block, with a warning. PDF keeps Mermaid source as a code block, with a warning. SARIF and pentest tasks retain the existing evidence and CWE filters, and Threat Dragon is a lossy diagram projection. Keep YAML for the complete model. Missing tools, modified inputs or failed validation cause exit 2 without a success result; success returns JSON with artifact digests and `model_calls: 0`.
 
 `results` checks the hashes of already published files. The published model is `appsec-assessment.yaml`.
 
 ### Export individual SVG diagrams
 
-Use the saved assessment directory and a new export directory outside Git checkouts. Add `svg` to any other requested formats, or request it alone.
+Use `--svg` to add diagrams to the HTML and YAML export. For diagrams alone, run
 
 ```sh
 appsec-analyzer export --assessment /path/to/assessment \
