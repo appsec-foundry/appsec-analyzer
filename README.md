@@ -105,7 +105,7 @@ The report also covers the build pipeline. Open the diagram for a closer look.
 </picture>
 </a>
 
-Add `--sarif` to write a file you can import into a code scanning tool. You can also use `export` after the assessment finishes. See [export formats and prerequisites](docs/security-assessment.md#exports-and-compatibility) for PDF, OWASP Threat Dragon, and other formats.
+Add `--sarif` to write a file you can import into a code scanning tool. After an assessment, use `export --formats svg` to save each traced finding data flow and each recorded abuse case as a [separate diagram](docs/security-assessment.md#export-individual-svg-diagrams). The diagrams show where reviewed input paths branch or meet. See [export formats and prerequisites](docs/security-assessment.md#exports-and-compatibility) for PDF, OWASP Threat Dragon, and other formats.
 
 ## Security and data use
 

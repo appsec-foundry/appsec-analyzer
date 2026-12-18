@@ -584,4 +584,30 @@ The default formats are `markdown yaml`. Markdown, HTML and PDF require the reco
 
 `results` checks the hashes of already published files. The published model is `appsec-assessment.yaml`.
 
+### Export individual SVG diagrams
+
+Use the saved assessment directory and a new export directory outside Git checkouts. Add `svg` to any other requested formats, or request it alone.
+
+```sh
+appsec-analyzer export --assessment /path/to/assessment \
+  --output /path/to/new-export --formats svg
+```
+
+The command reads the saved YAML, so it also works after `assess --no-markdown`. It leaves the report unchanged and needs no model calls or extra programs. The diagrams can contain internal file paths, routes and case descriptions.
+
+Files are named `data-flow-<finding-id>.svg` and `abuse-case-<case-id>.svg`. Remove the fixed prefix and the `.svg` extension to get the exact report ID, including its hyphens and leading zeros. When combining exports from different assessments, pair the ID with the `run_id` from the export JSON.
+
+- `data-flow-F-007.svg` shows the recorded input, its connection to the affected code and the safeguard for finding F-007. A finding in the register gets a diagram if it has a recorded trace or a reviewed input path with a usable source location. Alternative entry points share one step.
+- `abuse-case-AC-T-002.svg` shows the steps and verdicts of abuse case AC-T-002. Unchecked steps are labelled separately. Catalog entries without recorded steps get no diagram.
+
+When a review records several inputs or callers, follow the path labels (P1, P2, …) and arrows. A shared step means that the paths cite the same source location. Each path keeps its own safeguard result. The arrows show the order of the recorded evidence. A gap interrupts the arrows. The compact trace and the detailed paths appear separately in the same file when both are available.
+
+The JSON response lists the generated files and their digests. If neither kind of diagram is available, the response includes a warning.
+
+Tools can read the SVG root's `id` and `data-kind` (`data-flow` or `abuse-case`). Each step is a group with `data-step` and a stable `id`, such as `F-007-input` or `AC-T-002-step-1`. Each connection has its own `id` and refers to the step IDs through `data-from` and `data-to`. Source references use `data-file`, `data-line` and, when available, `data-repository-id` and `data-sha256`. Abuse case steps carry `data-verdict`, `data-unverified` and any linked `data-finding-id`. These identifiers refer to the saved assessment. Use the YAML for the complete model.
+
+For each reviewed path, the group with `data-path` gives the input name (`data-name`), source kind (`data-source`), safeguard result (`data-safeguard`) and ordered step IDs (`data-steps`). Steps and connections list the path IDs they belong to in `data-paths`. These lists use spaces as separators. Follow the same path ID through a shared step to keep different callers separate. A step with `data-gap="true"` has no usable citation and no connecting arrows.
+
+### Other workflows
+
 Interactive triage, automated code fixes, baseline installation, and plugin hooks are not part of the public Analyzer CLI. The separate [security score](security-score.md) gives a limited deterministic indication without model calls. The independent [AuthNZ review](authnz-review.md) checks authentication and authorization through Claude CLI without a prior assessment. To check a single abuse case, see the [Threat Analyst guide](threat-analyst.md).

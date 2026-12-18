@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+### Added
+
+- Export traced finding data flows and recorded abuse cases as [individual SVG diagrams](docs/security-assessment.md#export-individual-svg-diagrams) for use in other tools. Follow each reviewed input through shared and separate steps.
+
 ### Changed
 
 - [Injection reviews](docs/security-assessment.md#how-injection-findings-are-rated) now follow assignments, callers and stored values across more languages and check safeguards on each path, including findings from automatic checks and abuse cases. Additional SQL patterns and deeper checks can increase model costs.

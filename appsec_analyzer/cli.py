@@ -20,6 +20,7 @@ from appsec_analyzer import ENGINE_VERSION, INTERFACE_VERSION, resource_root
 from appsec_analyzer.artifacts import read_bounded as _bounded_file
 from appsec_analyzer.assessment.request import PAUSE_PHASES
 from appsec_analyzer.execution_limits import DEFAULT_MAX_PARALLEL, MAX_PARALLEL
+from appsec_analyzer.exports import FORMATS as EXPORT_FORMATS
 from appsec_analyzer.hosts import CLAUDE_TOKEN_VARIABLES
 from appsec_analyzer.targets import base_url as _base_url
 from appsec_analyzer.targets import pentest_target as _pentest_target
@@ -489,8 +490,9 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
     export.add_argument(
         "--formats",
         nargs="+",
-        choices=("markdown", "yaml", "html", "pdf", "sarif", "threatdragon", "pentest-tasks"),
+        choices=EXPORT_FORMATS,
         default=["markdown", "yaml"],
+        help="Default: markdown yaml. Select svg for separate data flow diagrams with reviewed paths and abuse case diagrams.",
     )
     review = commands.add_parser(
         "review",
