@@ -638,7 +638,7 @@ class AssessmentJobs:
         if self.on_gap is not None:
             self.on_gap(dict(gap))
 
-    def _remember(self, role, selector, artifact):
+    def _remember(self, role, selector, group, artifact):
         findings = []
         threats = artifact.get("threats", []) if role == "stride_analyzer" else []
         for threat in threats[:200]:
@@ -655,6 +655,7 @@ class AssessmentJobs:
             self.accepted_results[selector] = {
                 "role": role,
                 "selector": selector,
+                "budget_group": group,
                 "finding_count": len(threats),
                 "findings": findings,
             }
@@ -882,7 +883,7 @@ class AssessmentJobs:
                 )
                 self._record(role)
                 self.budget.accepted(group, role, receipt["usd"])
-                self._remember(role, selector, artifact)
+                self._remember(role, selector, group, artifact)
                 if trace:
                     trace.emit("job_reused", **({"revalidated": True} if revalidate else {}))
                 if self.on_reused is not None:
@@ -939,6 +940,7 @@ class AssessmentJobs:
                 {
                     "role": role,
                     "selector": selector,
+                    "budget_group": group,
                     "reason": reason,
                     "budget": True,
                     **({"limit": "time"} if timed else {}),
@@ -972,6 +974,7 @@ class AssessmentJobs:
                 {
                     "role": role,
                     "selector": selector,
+                    "budget_group": group,
                     "reason": reason,
                     "failure_code": failure["reason"],
                     **({"refusal_category": failure["refusal_category"]} if "refusal_category" in failure else {}),
@@ -1005,7 +1008,7 @@ class AssessmentJobs:
         elapsed = time.monotonic() - started
         self._record(role, seconds=elapsed, calls=result.calls)
         self.budget.accepted(group, role, result.usd, elapsed, model_seconds=model_seconds)
-        self._remember(role, selector, artifact)
+        self._remember(role, selector, group, artifact)
         if trace:
             trace.emit("job_accepted", calls=result.calls)
         return ExchangeResult(artifact, result.source_slices, result.calls, result.usd)

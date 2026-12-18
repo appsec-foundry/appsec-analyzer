@@ -1444,6 +1444,7 @@ requirements:
       - tests/test_mitigation_register.py::test_an_incomplete_proposal_leaves_the_card_as_it_was
       - tests/test_export_html.py::test_a_proposed_change_becomes_rows_by_line_kind_even_inside_a_long_fence
       - tests/test_multi_repo_assessment.py::test_fix_proposals_send_each_located_finding_once_and_attach_the_checked_changes
+      - tests/test_multi_repo_assessment.py::test_fix_batches_share_only_the_matching_component_context
       - tests/test_multi_repo_assessment.py::test_published_findings_carry_their_checked_proposed_change
       - tests/test_compose_threat_model_cov2.py::TestRenderThreatCardEvidenceSnippet::test_every_severity_and_weakness_class_shows_its_lines
       - tests/test_compose_threat_model_cov2.py::TestRenderThreatCardEvidenceSnippet::test_a_finding_at_many_locations_shows_three_excerpts_and_lists_all
@@ -2496,6 +2497,8 @@ requirements:
     coverage: partial
     guards:
       - tests/test_profiles.py::test_codex_cli_standard_reasoning_overrides
+      - tests/test_assessment_host.py::test_overlapping_reads_show_each_line_once_and_preserve_limits_and_receipts
+      - tests/test_assessment_host.py::test_prompt_overlap_keeps_distinct_sources_and_gaps_without_growing_the_packet
       - tests/test_single_repo_controller.py::test_nonpositive_duration_is_rejected_by_cli_and_controller
       - tests/test_rate_limit_pause.py::test_only_one_pending_call_checks_recovery_before_other_workers_restart
       - tests/test_rate_limit_pause.py::test_a_success_from_before_the_outage_cannot_release_waiting_workers
@@ -3373,6 +3376,7 @@ requirements:
   REQ-048:
     applies_to:
       - scripts/model/analysis_contributions.py
+      - scripts/runtime/assessment_jobs.py
       - scripts/orchestrator/orchestration_controller.py
       - scripts/renderers/compose_threat_model.py
       - schemas/threat-model.output.schema.yaml
@@ -3385,6 +3389,7 @@ requirements:
     guards:
       - tests/test_analysis_contributions.py::test_comparison_counts_all_systemic_locations_and_never_claims_semantic_novelty
       - tests/test_analysis_contributions.py::test_persistence_uses_receipted_jobs_and_charged_cost_without_model_calls
+      - tests/test_analysis_contributions.py::test_split_survey_charges_include_each_group_once_even_after_reuse_and_failure
       - tests/test_compose_threat_model.py::test_run_statistics_include_recorded_analysis_contributions
       - tests/test_multi_repo_assessment.py::test_root_causes_are_synthesized_after_abuse_verification
 

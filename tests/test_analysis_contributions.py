@@ -75,6 +75,30 @@ def test_report_rendering_import_needs_only_the_packaged_engine(tmp_path):
     assert result.returncode == 0, result.stderr
 
 
+def test_split_survey_charges_include_each_group_once_even_after_reuse_and_failure(tmp_path):
+    from tests.test_assessment_jobs import setup
+
+    answer = {"action": "complete", "reads": [], "artifact": {"result": "accepted"}}
+    jobs, host, kwargs, _ = setup(tmp_path, replies=[answer, answer, answer, {}, answer])
+    kwargs["role"] = "stride_analyzer"
+    for part in ("1/2", "2/2"):
+        job = dict(kwargs, selector=f"stride:api:{part}", budget_group="stride:api")
+        jobs.execute(**job)
+        jobs.execute(**job)  # Revalidating the receipt must keep its original group.
+    jobs.execute(**dict(kwargs, selector="stride:web"))
+    jobs.execute(**dict(kwargs, selector="coverage:api:1/2", budget_group="coverage:api", on_failure=lambda _: {}))
+    jobs.execute(**dict(kwargs, role="evidence_verifier", selector="evidence:api"))
+    assert host.calls == 5 and len(jobs.gaps) == 1
+    assert jobs.budget.spent_usd == pytest.approx(0.05)
+
+    (tmp_path / ".threats-merged.json").write_text('{"threats":[]}')
+    (tmp_path / "threat-model.yaml").write_text("meta: {}\nthreats: []\n")
+    costs = rows(persist(tmp_path, jobs, SimpleNamespace()))
+    assert costs["survey"]["recorded_usd"] == pytest.approx(0.04)
+    assert costs["evidence_review"]["recorded_usd"] == pytest.approx(0.01)
+    assert host.calls == 5
+
+
 @pytest.mark.parametrize("tamper", [False, True])
 @pytest.mark.parametrize("receipt_state", ["valid", "missing", "stale"])
 def test_persistence_uses_receipted_jobs_and_charged_cost_without_model_calls(tmp_path, tamper, receipt_state):
