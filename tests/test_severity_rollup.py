@@ -343,6 +343,14 @@ def test_low_cell_reports_na_only_when_nothing_could_be_counted():
     assert sr.low_cell({"meta": {"register_severity_floor": "low"}}, {"low": 3}) == "3"
 
 
+def test_low_cell_counts_low_findings_that_reached_the_register_above_the_floor():
+    data = {"meta": {"register_severity_floor": "medium"}, "threats": [{"risk": "Low"}, {"risk": "Medium"}]}
+    assert sr.low_suppressed(data) is False
+    assert sr.low_cell(data, {"low": 1}) == "1"
+    data["threats"] = [{"risk": "Medium"}]
+    assert sr.low_suppressed(data) is True
+
+
 # ---------------------------------------------------------------------------
 # per-finding display basis (RA-20)
 # ---------------------------------------------------------------------------

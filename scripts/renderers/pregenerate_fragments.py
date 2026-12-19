@@ -448,7 +448,7 @@ def _unanalysed_clause(row: dict) -> str:
     files = row["files"]
     singular, plural = _UNANALYSED_REASONS[row["reason"]]
     # A path comes from the repository, so it cannot end the code span around it.
-    paths = [str(path).replace("`", "'") for path in row["examples"]]
+    paths = [str(path).replace("`", "'") for path in row["examples"][:3]]
     rest = f" and {files - len(paths)} more" if files > len(paths) else ""
     return f"{files} {singular if files == 1 else plural} ({', '.join(f'`{path}`' for path in paths)}{rest})"
 
@@ -2278,11 +2278,6 @@ def gen_assets(yaml_data: dict) -> str:
         rows.append([f"**{name}**<br/>{desc}" if desc else f"**{name}**", str(level), findings_cell(a)])
     # Raw HTML, because the ID lists keep their severity grouping only outside the Markdown label passes.
     lines.append(fixed_table(("Asset", "Sensitivity (assumed)", "Findings"), rows, (46, 16, 38)))
-    lines.append("")
-    lines.append(
-        "*Sensitivity is assumed from the code, not set by your organization. No finding linked means that no "
-        "finding is tied to this asset yet. It does not mean the asset is safe.*"
-    )
     lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
@@ -4466,12 +4461,7 @@ def gen_security_architecture_v2(yaml_data: dict, depth: str = "standard") -> st
     # Verdict legend — the two red verdicts are not interchangeable, and the
     # distinction tells the reader whether to FIX an existing control or ADD a
     # new one. Emitted once, deterministically, so every §6 reader has the key.
-    lines.append(
-        "**How to read the verdicts.** Every control category (and every "
-        "sub-control below it) carries exactly one status. The two red "
-        "verdicts do **not** mean the same thing — this is the distinction "
-        "that decides what you have to do about a finding:"
-    )
+    lines.append("**How to read the verdicts.**")
     lines.append("")
     lines.append("| Status | Meaning | What to do |")
     lines.append("|---|---|---|")
@@ -4482,14 +4472,6 @@ def gen_security_architecture_v2(yaml_data: dict, depth: str = "standard") -> st
     lines.append("| 🟠 Weak | Present, but has exploitable gaps | Strengthen it |")
     lines.append("| 🟡 Partial | Present, but with meaningful gaps | Close the gap |")
     lines.append("| 🟢 Adequate | Control is present and sound | Nothing, keep it |")
-    lines.append("")
-    lines.append(
-        'So "🔴 Unsafe" on a control category does *not* mean the control is '
-        "absent — it means the control exists but does not hold (e.g. an MD5 "
-        'password hash, a raw-SQL query path, a hardcoded signing key). "🔴 '
-        'Missing" is reserved for controls that were never built (e.g. no '
-        "Content-Security-Policy header)."
-    )
     lines.append("")
 
     # §6.13 summarizes the categories; it has no controls or findings of its own to rate.

@@ -1099,7 +1099,7 @@ def test_the_report_section_renders_the_observation_and_is_absent_without_it(tmp
     )
     assert "| TLS | TLSv1.3 | TLS_AES_128_GCM_SHA256 |" in out
     assert "| Strict-Transport-Security | missing | missing: x |" in out
-    assert "changes no finding, severity, or score" in out
+    assert "It does not change any finding, severity, or score." in out
     legacy = phase.deployment_block("https://app.test/login", "internal", _completed())
     legacy["https_check"]["tls"].pop("renewal")
     legacy["https_check"]["headers"][0].pop("recommendation")

@@ -458,7 +458,8 @@ def test_a_finding_in_one_component_keeps_other_components_outcomes_and_disable_
     out = _appendix(tmp_path, rows, [{"id": "T-001", "risk": "High"}])
     attention, other = out.split("### Other items", 1)
     assert ">Order API<" in attention and 'href="#f-001"' in attention
-    assert "TC-AUTHZ-01 (Web Client)" in other
+    # Not applicable names no components: every component the appendix leaves unnamed has it.
+    assert ("TC-AUTHZ-01 (Web Client)" in other) is (outcome != "not_applicable")
     assert {"no_finding": "No finding, no control", "not_applicable": "Not applicable", "disabled": "Disabled"}[
         outcome
     ] in other
@@ -584,11 +585,11 @@ def test_appendix_lists_components_a_test_case_does_not_apply_to_in_one_row(cata
     out = compose._render_appendix_test_cases(
         _mk_ctx(tmp_path, yaml_data={"test_case_results": block, "components": names}), None, {}
     )
-    # The item is named once, in the compact list, with its anchor and the components it does not apply to.
+    # The item is named once, in the compact list, with its anchor and without a component list.
     other = out.split("### Other items", 1)[1]
     assert out.count("TC-AUTHZ-04") == 1 and '<a id="tc-authz-04"></a>TC-AUTHZ-04' in other
-    assert "Not applicable for all components: " in other
-    # When another component has another outcome, the not-applicable ones are named.
+    assert "Not applicable: " in other and "for all components" not in other
+    # When another component has another outcome, only that one is named; the rest stay not applicable.
     rows[1].update(outcome="no_finding", reason="every candidate location was rejected with evidence")
     out = compose._render_appendix_test_cases(
         _mk_ctx(tmp_path, yaml_data={"test_case_results": block, "components": names}), None, {}
@@ -596,7 +597,7 @@ def test_appendix_lists_components_a_test_case_does_not_apply_to_in_one_row(cata
     (authz,) = [line for line in out.splitlines() if line.startswith("- **AuthZ**")]
     no_finding, not_applicable = authz.split("; Not applicable: ", 1)
     assert "TC-AUTHZ-04 (Store)" in no_finding
-    assert "TC-AUTHZ-04 Tenant data stays isolated (Order API, CI)" in not_applicable
+    assert "TC-AUTHZ-04" in not_applicable and "(Order API, CI)" not in authz
 
 
 @pytest.mark.parametrize(

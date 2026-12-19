@@ -48,7 +48,6 @@ def limits(route_kind: str, scheme: str = "https") -> str:
             "older versions."
         )
     text += (
-        " Observed records a setting. Restricted applies only to the behavior named in that row."
         " No Origin header was sent, so a server that reflects any origin in its CORS answer is not detected. An "
         "answer, a timeout, or an error from this machine says nothing about reachability from other networks."
     )
