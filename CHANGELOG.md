@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
-- Export traced finding data flows and recorded abuse cases as [individual SVG diagrams](docs/security-assessment.md#export-individual-svg-diagrams) for use in other tools. Follow each reviewed input through shared and separate steps.
+- Export traced finding data flows and recorded abuse cases as [individual SVG diagrams](docs/security-assessment.md#export-individual-svg-diagrams) for use in other tools, kept in their own `diagrams` folder of the export. Follow each reviewed input through shared and separate steps.
 
 ### Changed
 

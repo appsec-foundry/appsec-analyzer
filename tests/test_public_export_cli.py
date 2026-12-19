@@ -172,8 +172,8 @@ def test_svg_export_from_yaml(tmp_path):
     assert public["model_calls"] == 0 and not public["warnings"]
     assert (output / "appsec-assessment.yaml").read_bytes() == REPORT.read_bytes()
     model = yaml.safe_load(REPORT.read_bytes())
-    flows = {f"data-flow-F-{t['id'][2:]}.svg" for t in model["threats"] if t.get("mechanism_trace")}
-    cases = {f"abuse-case-{c['id']}.svg" for c in model["abuse_case_analysis"]["cases"]}
+    flows = {f"diagrams/data-flow-F-{t['id'][2:]}.svg" for t in model["threats"] if t.get("mechanism_trace")}
+    cases = {f"diagrams/abuse-case-{c['id']}.svg" for c in model["abuse_case_analysis"]["cases"]}
     assert len(flows) == 10 and len(cases) == 14
     assert set(public["deliverables"]) == flows | cases | {"appsec-assessment.yaml"}
     for name in flows | cases:
@@ -182,7 +182,7 @@ def test_svg_export_from_yaml(tmp_path):
         assert public["deliverables"][name] == hashlib.sha256(path.read_bytes()).hexdigest()
         root = ET.parse(path).getroot()
         assert root.tag == "{http://www.w3.org/2000/svg}svg"
-        assert name == f"{root.get('data-kind')}-{root.get('id')}.svg"
+        assert name == f"diagrams/{root.get('data-kind')}-{root.get('id')}.svg"
         kind = "Data flow" if name in flows else "Abuse case"
         assert _visible_text(root, "kind") == f"{kind} · {root.get('id')}"
         caption = root.find("./{*}text[@data-role='caption']")
@@ -193,16 +193,16 @@ def test_svg_export_from_yaml(tmp_path):
         steps = [node.get("id") for node in root.findall("./*[@data-step]")]
         edges = [(node.get("data-from"), node.get("data-to")) for node in root.findall("./*[@data-from]")]
         assert edges == list(zip(steps, steps[1:]))
-    login = ET.parse(output / "data-flow-F-007.svg")
+    login = ET.parse(output / "diagrams" / "data-flow-F-007.svg")
     assert _visible_text(login, "heading") == "SQL injection in login query allows authentication bypass"
     assert _visible_text(login, "caption") == "The trace shows no safeguard for the JSON field “email” at login.ts:34."
-    assert "unconfirmed" in _visible_text(ET.parse(output / "data-flow-F-032.svg"), "caption")
+    assert "unconfirmed" in _visible_text(ET.parse(output / "diagrams" / "data-flow-F-032.svg"), "caption")
     assert login.find(".//*[@id='F-007-input']").get("data-file") == "routes/login.ts"
     assert login.find(".//*[@id='F-007-sink']").get("data-line") == "34"
     assert login.find(".//*[@id='F-007-control']").get("data-status") == "absent-at-sink"
     assert login.find(".//*[@data-entry-point='POST /rest/user/login']") is not None
     assert "not tested against a running system" in "".join(login.getroot().itertext())
-    case = ET.parse(output / "abuse-case-AC-T-002.svg")
+    case = ET.parse(output / "diagrams" / "abuse-case-AC-T-002.svg")
     assert case.getroot().get("data-verdict") == "fully_viable"
     assert case.find(".//*[@id='AC-T-002-step-1']").get("data-finding-id") == "F-005"
     assert case.find(".//*[@id='AC-T-002-step-2']").get("data-finding-id") == "F-013"
@@ -213,11 +213,11 @@ def test_svg_export_from_yaml(tmp_path):
     )
     registration = "F-013 · Registration lets callers set their own role"
     assert _visible_text(case.find(".//*[@data-step='step-2']"), "finding") == registration
-    single = ET.parse(output / "abuse-case-AC-B-002.svg")
+    single = ET.parse(output / "diagrams" / "abuse-case-AC-B-002.svg")
     assert _visible_text(single, "caption") == registration
     assert single.find(".//*[@data-finding-id='F-013']") is not None
     assert single.find(".//*[@data-role='finding']") is None
-    unresolved = ET.parse(output / "abuse-case-AC-B-004.svg")
+    unresolved = ET.parse(output / "diagrams" / "abuse-case-AC-B-004.svg")
     assert "could not establish" in _visible_text(unresolved, "caption")
     assert unresolved.find(".//*[@data-finding-id]") is None
 
@@ -260,9 +260,14 @@ def test_export_format_selection(tmp_path, capsys, options, extensions):
         return
     assert status == 0, captured.err
     public = json.loads(captured.out)
-    expected = {"data-flow-F-001.svg" if ext == "svg" else f"appsec-assessment.{ext}" for ext in extensions}
+    expected = {"diagrams/data-flow-F-001.svg" if ext == "svg" else f"appsec-assessment.{ext}" for ext in extensions}
     assert public["model_calls"] == 0
-    assert set(public["deliverables"]) == {p.name for p in output.iterdir()} == expected
+    written = {str(p.relative_to(output)) for p in output.rglob("*") if p.is_file()}
+    assert set(public["deliverables"]) == written == expected
+    if "svg" in extensions:
+        assert (output / "diagrams").stat().st_mode & 0o777 == 0o700
+    else:
+        assert not (output / "diagrams").exists()
     if "html" in extensions:
         assert "Saved assessment" in (output / "appsec-assessment.html").read_text()
     if "pdf" in extensions:
@@ -280,7 +285,10 @@ def test_export_document_switches_without_markdown(tmp_path, capsys):
         assert "need the Markdown report" in capsys.readouterr().err
         assert not output.exists()
     assert cli.main([*command, "--formats", "yaml", "--svg"]) == 0
-    assert set(json.loads(capsys.readouterr().out)["deliverables"]) == {"appsec-assessment.yaml", "data-flow-F-001.svg"}
+    assert set(json.loads(capsys.readouterr().out)["deliverables"]) == {
+        "appsec-assessment.yaml",
+        "diagrams/data-flow-F-001.svg",
+    }
 
 
 def test_svg_export_separates_unchecked_steps_and_keeps_labels_inert(tmp_path):
@@ -337,21 +345,21 @@ def test_svg_export_separates_unchecked_steps_and_keeps_labels_inert(tmp_path):
     after = export_assessment(str(source), str(output), ("html", "svg"))
     assert after["deliverables"]["appsec-assessment.html"] == before["deliverables"]["appsec-assessment.html"]
     assert set(before["deliverables"]) == {"appsec-assessment.html"}
-    flow = ET.parse(output / "data-flow-F-001.svg")
+    flow = ET.parse(output / "diagrams" / "data-flow-F-001.svg")
     assert flow.find(".//{*}script") is None
     assert "value</text><script>" in _visible_text(flow, "caption")
     assert flow.find(".//*[@data-step='input']").get("data-file") == 'src/<tag a="b">&.ts'
     assert "</text><script>" in "".join(flow.getroot().itertext())
     assert flow.find(".//*[@data-step='entry']") is None
     assert "not identified" in "".join(flow.getroot().itertext())
-    case = ET.parse(output / "abuse-case-AC-T-101.svg")
+    case = ET.parse(output / "diagrams" / "abuse-case-AC-T-101.svg")
     assert _visible_text(case, "caption") == "Step 2 was not checked. The verdict is provisional."
     steps = case.findall("./*[@data-step]")
     assert [s.get("data-unverified") for s in steps] == ["false", "true"]
     assert "Inconclusive" in "".join(steps[0].itertext())
     assert "Unchecked" in "".join(steps[1].itertext())
     assert case.find(".//{*}script") is None
-    linked = ET.parse(output / "abuse-case-AC-T-102.svg")
+    linked = ET.parse(output / "diagrams" / "abuse-case-AC-T-102.svg")
     assert linked.find(".//{*}script") is None
     assert _visible_text(linked, "caption") == "F-002 · Unescaped <script> & text"
     repeated = export_assessment(str(source), str(tmp_path / "repeat"), ("svg",))
@@ -406,9 +414,9 @@ def test_svg_reviewed_paths(tmp_path):
     source = _bundle(tmp_path, markdown=None, extra={"appsec-assessment.yaml": yaml.safe_dump(model).encode()})
     output = tmp_path / "paths"
     result = export_assessment(str(source), str(output), ("svg",))
-    assert set(result["deliverables"]) == {"data-flow-F-001.svg"}
+    assert set(result["deliverables"]) == {"diagrams/data-flow-F-001.svg"}
     assert result["model_calls"] == 0
-    root = ET.parse(output / "data-flow-F-001.svg").getroot()
+    root = ET.parse(output / "diagrams" / "data-flow-F-001.svg").getroot()
     assert "P1–P2" in _visible_text(root, "caption")
     paths = root.findall("./*[@data-path]")
     assert [p.get("data-safeguard") for p in paths] == ["effective", "absent"]
