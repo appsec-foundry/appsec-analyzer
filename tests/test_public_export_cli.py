@@ -192,7 +192,13 @@ def test_svg_export_from_yaml(tmp_path):
         assert len(set(ids)) == len(ids)
         steps = [node.get("id") for node in root.findall("./*[@data-step]")]
         edges = [(node.get("data-from"), node.get("data-to")) for node in root.findall("./*[@data-from]")]
-        assert edges == list(zip(steps, steps[1:]))
+        if name in flows:
+            assert edges == list(zip(steps, steps[1:]))
+        else:
+            # A sequence diagram: every step is one arrow between parties, never an edge between steps.
+            assert not edges
+            assert len(root.findall("./*[@data-step]/*[@data-role='arrow']")) == len(steps)
+            assert root.find("./*[@data-participant='Attacker']") is not None
     login = ET.parse(output / "diagrams" / "data-flow-F-007.svg")
     assert _visible_text(login, "heading") == "SQL injection in login query allows authentication bypass"
     assert _visible_text(login, "caption") == "The trace shows no safeguard for the JSON field “email” at login.ts:34."
@@ -208,11 +214,12 @@ def test_svg_export_from_yaml(tmp_path):
     assert case.find(".//*[@id='AC-T-002-step-2']").get("data-finding-id") == "F-013"
     assert _visible_text(case, "caption").startswith("Goal · Enumerate and exfiltrate other users' records")
     assert case.find(".//*[@data-role='goal']") is None
-    assert _visible_text(case.find(".//*[@data-step='step-1']"), "finding").startswith(
-        "F-005 · Missing object ownership"
+    assert "F-005 · Critical · Missing object ownership" in _visible_text(
+        case.find(".//*[@data-step='step-1']"), "finding"
     )
     registration = "F-013 · Registration lets callers set their own role"
-    assert _visible_text(case.find(".//*[@data-step='step-2']"), "finding") == registration
+    assert _visible_text(case.find(".//*[@data-step='step-2']"), "finding").startswith("Works because: F-013 · ")
+    assert _visible_text(case.find(".//*[@data-step='step-2']"), "finding").endswith(registration[8:])
     single = ET.parse(output / "diagrams" / "abuse-case-AC-B-002.svg")
     assert _visible_text(single, "caption") == registration
     assert single.find(".//*[@data-finding-id='F-013']") is not None
@@ -356,14 +363,166 @@ def test_svg_export_separates_unchecked_steps_and_keeps_labels_inert(tmp_path):
     assert _visible_text(case, "caption") == "Step 2 was not checked. The verdict is provisional."
     steps = case.findall("./*[@data-step]")
     assert [s.get("data-unverified") for s in steps] == ["false", "true"]
-    assert "Inconclusive" in "".join(steps[0].itertext())
-    assert "Unchecked" in "".join(steps[1].itertext())
+    assert "not decided" in "".join(steps[0].itertext())
+    assert "not checked" in "".join(steps[1].itertext())
+    assert "did not reach this step" in _visible_text(steps[1], "reason")
     assert case.find(".//{*}script") is None
     linked = ET.parse(output / "diagrams" / "abuse-case-AC-T-102.svg")
     assert linked.find(".//{*}script") is None
     assert _visible_text(linked, "caption") == "F-002 · Unescaped <script> & text"
     repeated = export_assessment(str(source), str(tmp_path / "repeat"), ("svg",))
     assert repeated["deliverables"] == {k: v for k, v in after["deliverables"].items() if k.endswith(".svg")}
+
+
+def _diagram_parts():
+    from appsec_analyzer.engine import initialize
+
+    initialize()
+    from exporters.export_svg import diagrams
+
+    return diagrams
+
+
+def test_svg_data_flow_shows_route_functions_code_and_fix():
+    """REQ-014: a data flow explains itself from the entry route down to the fix."""
+    diagrams = _diagram_parts()
+    model = _svg_model()
+    finding = model["threats"][0]
+    read, check, sink = (dict(file="routes/search.ts", line=n) for n in (21, 22, 23))
+    finding["mechanism_trace"] = {
+        "input": read,
+        "sink": sink,
+        "connection": "req.query.q becomes criteria and reaches the SQL text.",
+        "control": {"status": "ineffective", "location": check, "explanation": "Truncation is not escaping."},
+    }
+    finding["verification_context"] = {"variants": [{"request": {"inputs": [{"name": "q", "location": "query"}]}}]}
+    # The value's recorded name supplies the variable the code passes it through.
+    path = [read, check, sink]
+    finding["input_source"] = dict(
+        kind="outside", basis="review", reason="One caller", values=[_reviewed_value("criteria (req.query.q)", path)]
+    )
+    finding["cwe"] = "CWE-89"
+    finding["source_lines"] = [
+        dict(file="routes/search.ts", line=21, code="let criteria = req.query.q ?? ''", function="searchProducts"),
+        dict(file="routes/search.ts", line=22, code="criteria = criteria.substring(0, 200)", function="searchProducts"),
+        dict(file="routes/search.ts", line=23, code="query(`... '%${criteria}%'`)", function="searchProducts"),
+    ]
+    model["attack_surface"] = [
+        {"entry_point": "GET /rest/other", "notes": "handler: routes/search.ts:2", "route_ids": ["R-001"]},
+        {"entry_point": "GET /rest/products/search", "notes": "handler: routes/search.ts:19", "route_ids": ["R-002"]},
+        {"entry_point": "GET /rest/later", "notes": "handler: routes/search.ts:40", "route_ids": ["R-003"]},
+    ]
+    model["mitigations"] = [
+        {
+            "id": "M-009",
+            "title": "Use bound parameters",
+            "priority": "P1",
+            "threat_ids": [finding["id"]],
+            "steps": ["Pass the term as a replacement."],
+        },
+    ]
+    finding["mitigation_ids"] = ["M-009"]
+    root = ET.fromstring(next(diagrams(model))[1])
+    route = root.find(".//*[@data-entry-point]")
+    assert route.get("data-entry-point") == "GET /rest/products/search"
+    assert route.get("data-match") == "handler-location"
+    assert "".join(route.find("./*[@data-role='route']").itertext()) == "/rest/products/search?q=…"
+    assert root.find("./*[@data-role='trust-boundary']") is not None
+    assert root.find("./*[@data-role='function']").get("data-function") == "searchProducts"
+    assert [n.get("data-step") for n in root.findall("./*[@data-step]")] == ["entry", "input", "control", "sink"]
+    assert root.find("./*[@id='F-001-control']").get("data-status") == "ineffective"
+    code = root.find("./*[@id='F-001-sink']/*[@data-role='code']")
+    assert "".join(code.itertext()) == "query(`... '%${criteria}%'`)"
+    assert {n.text for n in root.findall(".//{*}tspan[@data-role='taint']")} == {"criteria", "q"}
+    fix = root.find("./*[@id='F-001-sink']//*[@data-role='note']")
+    assert _visible_text(fix, "note-heading") == "Fix · M-009 · P1"
+    assert "Use bound parameters: Pass the term as a replacement." in _visible_text(fix, "explanation")
+    assert "red underlined" in _visible_text(root, "legend")
+    # A result without recorded lines still names every location.
+    del finding["source_lines"]
+    old = ET.fromstring(next(diagrams(model))[1])
+    assert old.find(".//*[@data-role='code']") is None
+    assert old.find("./*[@data-role='function']") is None
+    assert old.find("./*[@id='F-001-sink']").get("data-line") == "23"
+    assert "blue frame" not in _visible_text(old, "legend")
+
+
+def test_svg_abuse_case_draws_actions_between_parties_with_reasons_and_fixes():
+    """REQ-014: an abuse case shows each step as an action between parties, why it is open and what breaks it."""
+    diagrams = _diagram_parts()
+    model = _svg_model()
+    del model["threats"][0]["mechanism_trace"]
+    finding = model["threats"][1]
+    finding_id = "F-" + finding["id"][2:]
+    base = dict(controls_found=[], unverified=False, evidence=None, finding_id=None)
+    steps = [
+        dict(
+            base,
+            step=1,
+            outcome="Script runs",
+            verdict="confirmed",
+            finding_id=finding_id,
+            evidence=dict(file="about.ts", line=120),
+            action="Run script in the victim's browser",
+            reason="Input reaches the trusted HTML.",
+            **{"from": "Attacker", "to": "Victim browser"},
+        ),
+        dict(
+            base,
+            step=2,
+            outcome="Token sent",
+            verdict="inconclusive",
+            action="Reuse the token",
+            reason="Whether the server accepts a replayed token is not in the sources.",
+            **{"from": "attacker", "to": "API server\x07"},
+        ),
+        dict(base, step=3, outcome="Unreached", verdict="inconclusive", unverified=True),
+    ]
+    model["mitigations"] = [
+        {"id": "M-004", "title": "Stop trusting HTML", "priority": "P2", "threat_ids": [finding["id"]]}
+    ]
+    model["abuse_case_analysis"] = {
+        "status": "completed",
+        "reason": None,
+        "catalog_evaluated": [],
+        "cases": [
+            dict(
+                id="AC-T-201",
+                title="Account takeover",
+                source="technical",
+                actor="Internet attacker",
+                goal="Act as another user",
+                prerequisite="",
+                combined_risk="High",
+                chain_verdict="inconclusive",
+                verification_complete=False,
+                unverified_steps=[3],
+                matched_finding_ids=[finding_id],
+                blocking_mitigation_ids=["M-004"],
+                steps=steps,
+            ),
+        ],
+    }
+    name, body = [item for item in diagrams(model) if item[0].startswith("abuse-case")][0]
+    root = ET.fromstring(body)
+    assert [p.get("data-participant") for p in root.findall("./*[@data-participant]")] == [
+        "Attacker",
+        "Victim browser",
+        "API server",
+    ]
+    one, two, three = root.findall("./*[@data-step]")
+    assert _visible_text(one, "step") == "1 · Run script in the victim's browser"
+    assert _visible_text(one, "action") == "Run script in the victim's browser"
+    assert one.find(".//*[@data-role='reason-heading']") is None  # A confirmed step needs no reason.
+    assert one.find("./*[@data-mitigation-id='M-004']") is not None
+    assert _visible_text(two, "reason-heading") == "Why open"
+    assert "replayed token" in _visible_text(two, "reason")
+    assert "stroke-dasharray" in ET.tostring(two.find("./*[@data-role='arrow']")).decode()
+    assert _visible_text(three, "step") == "3 · Unreached"
+    assert "not checked" in "".join(three.itertext())
+    assert "\x07" not in body.decode()
+    assert "Steps 1 confirmed" not in _visible_text(root, "verdict")
+    assert "Step 1 confirmed in the code · Step 2 not decided · Step 3 not checked" in _visible_text(root, "verdict")
 
 
 def _reviewed_value(name, evidence, safeguard="unknown"):

@@ -1157,6 +1157,10 @@ properties:
                     maxItems: 16
                     items: {type: string, minLength: 1, maxLength: 300}
                   unverified: {type: boolean}
+                  action: {type: string, minLength: 1, maxLength: 80}
+                  from: {type: string, minLength: 1, maxLength: 60}
+                  to: {type: string, minLength: 1, maxLength: 60}
+                  reason: {type: string, minLength: 1, maxLength: 600}
       catalog_evaluated:
         type: array
         items:
@@ -1851,6 +1855,21 @@ properties:
                 status: {enum: [absent-at-sink, ineffective, bypassed]}
                 location: {type: object, additionalProperties: false, required: [file, line], properties: {file: {type: string, minLength: 1, maxLength: 512}, line: {type: integer, minimum: 1}}}
                 explanation: {type: string, minLength: 20, maxLength: 500}
+        source_lines:
+          description: >-
+            REQ-014: the source line and enclosing function at each location the finding's data flow cites,
+            read from the repository during the assessment. A line that may hold a secret has no code.
+          type: array
+          maxItems: 64
+          items:
+            type: object
+            additionalProperties: false
+            required: [file, line, code, function]
+            properties:
+              file: {type: string, minLength: 1, maxLength: 512}
+              line: {type: integer, minimum: 1}
+              code: {type: [string, "null"], maxLength: 300}
+              function: {type: [string, "null"], maxLength: 120}
         boundary_refs:
           type: array
           maxItems: 2

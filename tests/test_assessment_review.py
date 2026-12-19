@@ -208,6 +208,9 @@ def _verifier(evidence_line=17, read=(10, 20)):
                         "excerpt": SINK.strip(),
                     },
                     "controls_found": [],
+                    "action": "Send an expression to evaluate",
+                    "from": "Attacker",
+                    "to": "Edge service",
                 }
             ],
         }

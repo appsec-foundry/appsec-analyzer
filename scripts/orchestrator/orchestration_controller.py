@@ -494,6 +494,8 @@ def _run_auto_emitter_pass(output_dir: Path, cfg: dict[str, Any], receipts: list
         # Role names depend on the self-registration result above.
         ("model/emit_role_names.py", (str(output_dir),)),
         ("model/enrich_asset_links.py", (str(output_dir),)),
+        # REQ-014: the cited code of each data flow, before the secret mask runs over the model.
+        ("model/emit_source_lines.py", (str(output_dir), "--repo-root", repo_root)),
         ("validators/secret_scan.py", ("--mask", str(output_dir / "threat-model.yaml"))),
     )
     for name, args in steps:

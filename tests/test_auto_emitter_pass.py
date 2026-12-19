@@ -34,6 +34,7 @@ EXPECTED_SEQUENCE = (
     "analyzers/detect_public_repo.py",
     "model/emit_role_names.py",
     "model/enrich_asset_links.py",
+    "model/emit_source_lines.py",
     "validators/secret_scan.py",
 )
 MINIMAL = {"meta": {}, "threats": [], "security_controls": [], "assets": [], "mitigations": []}
