@@ -113,9 +113,107 @@ def embed_images(page: str, base_dir: Path) -> str:
     return _SOURCE_ATTR_RE.sub(lambda m: f'{m[1]}="{_data_uri(m[2], base_dir)}"', page)
 
 
+def _flow_card(rows: list[list[Token]], status: str, md: MarkdownIt) -> str:
+    """Group alternative entries before the input, affected code and safeguard."""
+
+    def inline(parts: list[Token]) -> str:
+        return md.renderer.renderInline(parts, md.options, {})
+
+    entry, source, sink, safeguard = [], [], [], []
+    footer = ""
+    single_route = sum(row[0].content.startswith("Entry: ") for row in rows) == 1
+    for parts in rows:
+        label = parts[0].content
+        if parts[0].type != "text":
+            return ""
+        if label.startswith("Entry: "):
+            # Keep each access condition next to its route when there are alternatives.
+            if (
+                single_route
+                and label == "Entry: "
+                and len(parts) in (3, 5)
+                and parts[1].type == "code_inline"
+                and parts[2].content.startswith(" · ")
+            ):
+                route = f"<strong>{inline(parts[1:2])}</strong>"
+                note = inline(parts[2:]).removeprefix(" · ")
+                if len(parts) == 5 and parts[2].content.endswith(" (route at ") and parts[4].content == ")":
+                    route += f'<span class="flow-site">{inline(parts[3:4])}</span>'
+                    note = html.escape(parts[2].content.removeprefix(" · ").removesuffix(" (route at "))
+                entry.append(route)
+                footer = f'<div class="flow-access">{note}</div>'
+            else:
+                entry.append(inline(parts))
+        elif label.startswith("Parameter: "):
+            entry.append(inline(parts).removeprefix("Parameter: "))
+        elif label == "Input read and used at " and len(parts) >= 2 and parts[1].type == "code_inline":
+            source.append(f"<strong>Input read</strong> at {inline(parts[1:2])}")
+            shared = "on the same line" if re.search(r":\d+$", parts[1].content) else "at the same location"
+            sink.append(f"<strong>Affected code</strong> {shared}{inline(parts[2:])}")
+        elif label == "Input read at ":
+            source.append(f"<strong>Input read</strong> at {inline(parts[1:])}")
+        elif label.startswith("Affected code"):
+            sink.append(inline(parts).replace("Affected code", "<strong>Affected code</strong>", 1))
+        elif label.startswith("Safeguard: "):
+            text = inline(parts)
+            if text.startswith("Safeguard: none"):
+                text = text.replace("Safeguard: none", "<strong>Missing safeguard</strong>", 1)
+            else:
+                text = text.replace("Safeguard:", "<strong>Safeguard:</strong>", 1)
+            safeguard.append(text)
+        else:
+            return ""
+
+    if not entry or not (source or sink):
+        return ""
+    if safeguard:
+        target = sink or source
+        target[-1] += f'<div class="flow-control">{"<br>".join(safeguard)}</div>'
+    steps = []
+    for kind, icon, lines in (("entry", "↦", entry), ("input", "&lt;/&gt;", source), ("sink", "!", sink)):
+        if lines:
+            steps.append(f'<li class="flow-{kind}"><span aria-hidden="true">{icon}</span>{"<br>".join(lines)}</li>')
+    return (
+        '<section class="data-flow"><div class="flow-head"><strong>Data flow</strong>'
+        f"<span>{html.escape(status)}</span></div><ol>{''.join(steps)}</ol>{footer}</section>\n"
+    )
+
+
+def _render_flows(doc: list[Token], md: MarkdownIt) -> list[Token]:
+    """Recognize only the composer's flat data-flow list. Keep other Markdown intact."""
+    result = []
+    start = 0
+    prefix = "**Data flow:** "
+    for i, token in enumerate(doc):
+        if token.type != "inline" or token.level != 1 or not token.content.startswith(prefix):
+            continue
+        if i + 2 >= len(doc) or doc[i - 1].type != "paragraph_open" or doc[i + 2].type != "bullet_list_open":
+            continue
+        rows = []
+        j = i + 3
+        # Each list item wraps one paragraph containing one inline token.
+        while j + 4 < len(doc) and doc[j].type == "list_item_open" and doc[j + 4].type == "list_item_close":
+            parts = doc[j + 2].children
+            if not parts or any(
+                p.type not in {"text", "code_inline", "em_open", "em_close", "strong_open", "strong_close"}
+                for p in parts
+            ):
+                break
+            rows.append(parts)
+            j += 5
+        if j >= len(doc) or doc[j].type != "bullet_list_close":
+            continue
+        if card := _flow_card(rows, token.content.removeprefix(prefix), md):
+            result.extend(doc[start : i - 1])
+            result.append(Token("html_block", "", 0, content=card))
+            start = j + 1
+    return result + doc[start:]
+
+
 def markdown_to_page(markdown: str, *, title: str, css: str, base_dir: Path) -> str:
     """One standalone HTML5 page with the stylesheet and images embedded."""
-    body = parser().render(markdown)
+    md = parser()
+    body = md.renderer.render(_render_flows(md.parse(markdown), md), md.options, {})
     # A pipe table whose header cells are all empty has no header row.
     body = _EMPTY_HEADER_RE.sub("", body)
     body = embed_images(body, base_dir)
