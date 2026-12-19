@@ -608,7 +608,7 @@ appsec-analyzer export --assessment /path/to/assessment \
 
 The command reads the saved YAML, so it also works after `assess --no-markdown`. It leaves the report unchanged and needs no model calls or extra programs. The diagrams can contain internal file paths, routes and case descriptions.
 
-Files are named `data-flow-<finding-id>.svg` and `abuse-case-<case-id>.svg`. Remove the fixed prefix and the `.svg` extension to get the exact report ID, including its hyphens and leading zeros. When combining exports from different assessments, pair the ID with the `run_id` from the export JSON.
+The diagrams go into the `diagrams` folder of the export, apart from the reports. Files are named `data-flow-<finding-id>.svg` and `abuse-case-<case-id>.svg`, and the export JSON lists them with that folder, such as `diagrams/data-flow-F-007.svg`. Remove the fixed prefix and the `.svg` extension to get the exact report ID, including its hyphens and leading zeros. When combining exports from different assessments, pair the ID with the `run_id` from the export JSON.
 
 - `data-flow-F-007.svg` names the finding and briefly explains where the input goes and what the review found about its safeguards. A finding in the register gets a diagram if it has a recorded trace or a reviewed input path with a usable source location. Alternative entry points share one step.
 - `abuse-case-AC-T-002.svg` shows the attack goal and each step’s verdict. Look for the linked finding’s ID and title beside the step or, for a single confirmed step, in the caption. The caption flags incomplete checks. Catalog entries without recorded steps get no diagram.
