@@ -540,10 +540,8 @@ EXPLAINED = {
     method: controller._AssessmentConsole.EXPLAINED + text
     for method, text in controller._AssessmentConsole.EXPLANATIONS.items()
 }
-# Where a threat analysis row's continuation lines start: under its method's text, after the time stamp,
-# the grid's columns and the method column.
-UNDER_METHOD = " " * 66
-# The detail column, after the method column.
+# The detail column, after the method column: where a threat analysis row's continuation lines and a method's
+# explanation start.
 DETAIL_COLUMN = " " * 76
 
 
@@ -841,7 +839,7 @@ def test_default_console_writes_every_line_in_one_column_grid():
             "~28%",
             "2m",
             "~13m",
-            f"Survey    start · 2 components\n{UNDER_METHOD}{EXPLAINED['Survey']}",
+            f"Survey    start · 2 components\n{DETAIL_COLUMN}{EXPLAINED['Survey']}",
         ),
         # Every STRIDE component gets its own line, so a model status within
         # the heartbeat interval adds none.
@@ -1263,13 +1261,13 @@ def test_each_threat_analysis_method_says_in_plain_words_what_it_does():
     console.close()
     details = [_unwrapped(row[5]) for row in _rows(lines)]
     # The scanners get a start line of their own, right after the phase's; the others explain under their start
-    # line, and the evidence review above its counts.
+    # line, Verify after the cost estimate that belongs to its start, and the evidence review below its counts.
     assert details[1] == f"Scanners  start\n{EXPLAINED['Scanners']}"
     assert f"Survey    start · 2 components\n{EXPLAINED['Survey']}" in details
     assert f"Evidence  3 checked · 3 confirmed · 0 unclear · 0 refuted\n{EXPLAINED['Evidence']}" in details
     assert (
-        f"Verify    start · 2 components\n{EXPLAINED['Verify']}\n"
-        "≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run"
+        "Verify    start · 2 components\n"
+        f"≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run\n{EXPLAINED['Verify']}"
     ) in details
     # Each says it once, in the wording agreed with users.
     said = [line.removeprefix("Evidence  ") for detail in details for line in detail.split("\n") if "› " in line]
@@ -1300,21 +1298,22 @@ def test_a_terminal_colours_a_method_explanation_and_wraps_it_under_its_text(mon
     _, *rest = row.split("\n")
     colour = console.st("x", "agent").partition("x")[0]
     explanation = [line for line in rest if colour in line]
-    # Every line of the explanation carries the models' colour, right under the start; the cost estimate after it
-    # does not.
-    assert len(explanation) > 1 and rest[: len(explanation)] == explanation
+    # Every line of the explanation carries the models' colour, after the cost estimate that belongs to the start;
+    # the estimate does not. Nothing else on the row does, not even the model the start line names.
+    assert len(explanation) > 1 and rest[-len(explanation) :] == explanation
     assert all(line.lstrip(" ").startswith(colour) for line in explanation)
-    cost = " ".join(_ANSI.sub("", line).strip() for line in rest[len(explanation) :])
+    assert colour not in row.split("\n")[0]
+    cost = " ".join(_ANSI.sub("", line).strip() for line in rest[: -len(explanation)])
     assert cost == "≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run"
     plain = [_ANSI.sub("", line) for line in explanation]
-    # It starts under the method's name, keeps its fixed width and continues under its text, after the marker.
+    # It starts in the detail column, keeps its fixed width and continues under its text, after the marker.
     marker = plain[0].index("›")
-    assert marker == _ANSI.sub("", row).index("Verify")
+    assert marker == _ANSI.sub("", row).index("start")
     assert all(len(line) - marker <= controller._AssessmentConsole.EXPLANATION_WIDTH for line in plain)
     assert all(line.index(line.strip()[0]) == marker + 2 for line in plain[1:])
     assert " ".join(line.strip() for line in plain) == EXPLAINED["Verify"]
     # The cost estimate stays under the detail text.
-    assert _ANSI.sub("", rest[len(explanation)]).index("≈") == _ANSI.sub("", row).index("start")
+    assert _ANSI.sub("", rest[0]).index("≈") == marker
 
 
 def test_a_component_row_leaves_the_budget_to_the_method_and_phase_lines():
@@ -1595,7 +1594,8 @@ def test_the_phase_models_leave_out_roles_without_a_model():
     assert short("claude-sonnet-4-6-v1:0") == "sonnet-4-6-v1:0"
 
 
-def test_the_models_of_a_phase_start_line_are_coloured():
+def test_the_models_of_a_phase_start_line_leave_the_explanation_colour_to_the_explanation():
+    """The models' colour marks a method's explanation; a model named on its start line would read as part of it."""
     rows = []
     console = controller._AssessmentConsole(False, rows.append, clock=_Clock(), live=False)
     from renderers.term_style import Style
@@ -1608,8 +1608,9 @@ def test_the_models_of_a_phase_start_line_are_coloured():
     console.step("Surveying component: API (1/2)")
     console.close()
     start = next(row for row in rows if "start · 2 components" in _ANSI.sub("", row))
+    head = start.split("\n")[0]
     for name in ("Opus 5.5", "Sonnet 5.5", "Haiku"):
-        assert console.st(name, "agent") in start
+        assert name in head and console.st(name, "agent") not in head
 
 
 def test_verbose_console_keeps_the_grid_and_adds_every_step_and_call():
@@ -3503,7 +3504,7 @@ def test_every_stride_component_gets_its_own_line_and_the_abuse_cases_one_list(c
     # in completion order; a terminal shows the running ones as bars instead of start lines.
     started = ["Survey    started · Gateway", "Survey    started · Ledger ?[2J?"]
     assert listed == [
-        f"Survey    start · 2 components\n{UNDER_METHOD}{EXPLAINED['Survey']}",
+        f"Survey    start · 2 components\n{DETAIL_COLUMN}{EXPLAINED['Survey']}",
         *([] if live else started),
         # The concurrent cases are named once, listed under their group's name; a start prints no line.
         "Technical  2 cases to verify\n" + " " * 66 + "AC-901  Replay a signed callback\n" + " " * 66 + "AC-902?[2J",
@@ -4577,7 +4578,8 @@ def test_root_causes_are_synthesized_after_abuse_verification(tmp_path, monkeypa
 
 # ── Terminal colour ──────────────────────────────────────────────────────────
 
-_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# Colour codes and the column moves that keep a terminal row in its grid.
+_ANSI = re.compile(r"\x1b\[[0-9;]*[mG]")
 
 
 def test_a_compact_lineup_counts_the_roles_of_each_model_and_a_verbose_one_names_them():
@@ -4748,6 +4750,27 @@ def test_colour_changes_no_column_of_the_console(monkeypatch, capsys):
     facts = lambda lines: [line for line in lines if " : " in line]  # noqa: E731
     assert facts(stripped) == facts(plain_lines)
     assert _rows(stripped) == _rows(plain_lines)
+
+
+def test_a_terminal_row_moves_to_the_progress_column_after_its_event_mark():
+    """A terminal may draw ✓ or ⚠ two cells wide; the row then still continues in its grid column."""
+    lines = []
+    console = controller._AssessmentConsole(False, lines.append, clock=_Clock(), live=False)
+    from renderers.term_style import ANSI_RE, Style
+
+    console.st = Style(True)
+    console.plan_components(1)
+    console.step("Running deterministic source scanners")
+    console.step("Surveying component: API (1/1)")
+    console.step("Analyzed component: API · 2 findings (1/1)")
+    for event in ("·", "✓"):
+        row = next(line for line in lines if f"  {event}  " in _ANSI.sub("", line))
+        # The move counts from the line's start, time stamp included, and lands after the event column.
+        plain = _ANSI.sub("", row)
+        jump = re.search(r"\x1b\[(\d+)G", row)
+        assert jump and int(jump[1]) - 1 == plain.index(f"  {event}  ") + 2 + console._EVENT_WIDTH + 2
+        # Neither a plain log nor a width check counts the move as text.
+        assert "\x1b" not in ANSI_RE.sub("", row)
 
 
 def test_an_injected_writer_stays_plain_under_forced_colour(monkeypatch):
@@ -5523,9 +5546,9 @@ def test_verification_is_a_second_threat_analysis_step_whose_share_never_falls()
     # so the start line names what the phase does and the scope.
     assert [(event, detail) for _, event, _, _, _, detail in rows] == [
         ("start", THREATS),
-        ("·", f"Scanners  start\n{UNDER_METHOD}{EXPLAINED['Scanners']}"),
+        ("·", f"Scanners  start\n{DETAIL_COLUMN}{EXPLAINED['Scanners']}"),
         ("·", "Scanners  4 hits · 0s"),
-        ("·", f"Survey    start · 2 components\n{UNDER_METHOD}{EXPLAINED['Survey']}"),
+        ("·", f"Survey    start · 2 components\n{DETAIL_COLUMN}{EXPLAINED['Survey']}"),
         ("·", "Survey    started · API"),
         ("·", "Survey    started · Web"),
         ("✓", "Survey    1/2 API · 2 findings · 1m00s"),
@@ -5533,8 +5556,9 @@ def test_verification_is_a_second_threat_analysis_step_whose_share_never_falls()
         ("·", "Survey    done · 2 components · 3 findings · 1m05s"),
         (
             "·",
-            f"Verify    start · 2 components\n{UNDER_METHOD}{EXPLAINED['Verify']}\n"
-            f"{DETAIL_COLUMN}≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run",
+            f"Verify    start · 2 components\n"
+            f"{DETAIL_COLUMN}≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run\n"
+            f"{DETAIL_COLUMN}{EXPLAINED['Verify']}",
         ),
         ("·", "Verify    started · API"),
         ("·", "Verify    started · Web"),
@@ -6281,10 +6305,10 @@ def test_live_taint_counts_follow_parallel_batches_and_clear_on_failure(capsys, 
         with pytest.raises(RuntimeError):
             with controller._taint_progress(send, "API", [{"cwe": ["CWE-79"]}]):
                 shown = frame()
-                assert "Taint review · 2 candidates" in shown and shown.count("API") == 1
+                assert "Dataflow review · 2 candidates" in shown and shown.count("API") == 1
                 raise RuntimeError("interrupted")
-        assert "Taint review · 1 candidate" in frame()
-    assert "Taint review" not in frame()
+        assert "Dataflow review · 1 candidate" in frame()
+    assert "Dataflow review" not in frame()
     controller._AssessmentConsole.clear_status()
 
 
@@ -6298,8 +6322,8 @@ def test_taint_progress_log_only_reports_injection_batches():
     with controller._taint_progress(send, "API", [{"cwe": "CWE-862"}]):
         assert lines == []
     with controller._taint_progress(send, "API\n", [{"cwe": "CWE-89", "title": "private"}]):
-        assert "Taint     start" in lines[0] and "traces where each inserted value comes from" in lines[0]
-        assert "Taint     API? · checking 1 injection candidate" in lines[1]
+        assert "Dataflow  start" in lines[0] and "traces where each inserted value comes from" in lines[0]
+        assert "Dataflow  API? · checking 1 injection candidate" in lines[1]
     # A batch that ends without a review result names no outcome.
     assert len(lines) == 3 and "review ended for 1 injection candidate without a result" in lines[-1]
     assert "private" not in str(lines)
@@ -6343,14 +6367,14 @@ def test_taint_review_is_a_visible_step_of_the_threat_analysis():
     with controller._taint_progress(send, "Worker", [{"local_id": "W-1", "cwe": "CWE-918"}]) as reviewed:
         # A failed review stands for itself with decisions that name no source.
         reviewed(controller._unreviewed_evidence({}, [{"local_id": "W-1", "evidence": {"file": "w.py"}}]))
-    starts = [line for line in lines if "Taint     start" in line]
+    starts = [line for line in lines if "Dataflow  start" in line]
     assert len(starts) == 1
     [api] = [line for line in lines if "✓" in line and "API" in line]
-    assert "Taint     API · 4 injection candidates · 1 from outside input · 1 of unknown origin" in api
+    assert "Dataflow  API · 4 injection candidates · 1 from outside input · 1 of unknown origin" in api
     assert "1 only constants or fixed configuration · 1 refuted" in api
     [worker] = [line for line in lines if "✓" in line and "Worker" in line]
-    assert "Taint     Worker · 1 injection candidate · 1 not reviewed" in worker
+    assert "Dataflow  Worker · 1 injection candidate · 1 not reviewed" in worker
     console.close()
-    [done] = [line for line in lines if "Taint     done" in line]
+    [done] = [line for line in lines if "Dataflow  done" in line]
     assert "done · 2 components · 5 injection candidates · 1 from outside input · 1 of unknown origin" in done
     assert "1 refuted · 1 not reviewed" in done
