@@ -1232,7 +1232,7 @@ def test_scanner_findings_reach_the_merge_through_independent_review(tmp_path):
     _, reviews, merged = controller._assessment_stride(
         scope, jobs, architecture, controls, [], progress=messages.append
     )
-    taint = [message for message in messages if message.startswith("Taint review · ")]
+    taint = [message for message in messages if message.startswith("Dataflow review · ")]
     assert len(taint) == 2
     assert "checking 1 injection candidate" in taint[0]
     # The end names how the review decided the candidate's inserted values.

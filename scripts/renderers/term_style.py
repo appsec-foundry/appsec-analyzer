@@ -27,7 +27,8 @@ import textwrap
 from typing import IO, Mapping
 
 RESET = "\033[0m"
-ANSI_RE = re.compile(r"\033\[[0-9;]*m")
+# Colour codes and the cursor moves to a column (``G``) that keep a row in its grid; neither takes a cell.
+ANSI_RE = re.compile(r"\033\[[0-9;]*[mG]")
 # Frames of the spinner that marks a live status line on a terminal.
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 

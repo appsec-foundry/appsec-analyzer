@@ -130,7 +130,7 @@ class TaintProgress:
             action = "reviewed"
         else:
             action = "review ended for"
-        return f"Taint review · {self.name} · {action} {self.candidates} injection {noun}{self.outcome_text()}"
+        return f"Dataflow review · {self.name} · {action} {self.candidates} injection {noun}{self.outcome_text()}"
 
 
 AssessmentEvent = ComponentProgress | TaintProgress | AbuseCoverage | ArchitectCoverage

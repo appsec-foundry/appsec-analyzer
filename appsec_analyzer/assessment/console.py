@@ -844,8 +844,8 @@ class _AssessmentConsole:
         "Verify": "fixed verification catalog",
     }
     # What each threat analysis method and the evidence review do, in plain words for readers who skipped the header:
-    # a line under the method's start, above the evidence review's counts. The marker sets it apart in a plain log;
-    # a terminal shows it in the models' colour.
+    # a line under the method's start, below the evidence review's counts, in the text column. The marker sets it
+    # apart in a plain log; a terminal shows it in the models' colour, which no other part of a row uses.
     EXPLAINED = "› "
     # Most columns an explanation line takes, its marker included.
     EXPLANATION_WIDTH = 64
@@ -855,7 +855,7 @@ class _AssessmentConsole:
         "Survey": "an AI model reads each component's code like a security reviewer, guided by the six STRIDE threat"
         " categories, and reports every weakness it finds",
         "Evidence": "an AI model rechecks the findings against the code they cite",
-        "Taint": "while rechecking injection findings, an AI model traces where each inserted value comes from and"
+        "Dataflow": "while rechecking injection findings, an AI model traces where each inserted value comes from and"
         " whether a safeguard protects it",
         "Verify": 'an AI model works through a fixed checklist, such as "is access to a record limited to its owner?",'
         " at every place in the code it applies to",
@@ -1120,7 +1120,9 @@ class _AssessmentConsole:
         if self.columns() - 1 - start < self._LIST_MIN_WIDTH:
             start = stamp
         # The spinner, a space, two spaces after the name and the bar leave the rest to the name and label.
-        labels = {key: f"Taint review · {_count_noun(count, 'candidate')}" for key, count in self.taint_active.items()}
+        labels = {
+            key: f"Dataflow review · {_count_noun(count, 'candidate')}" for key, count in self.taint_active.items()
+        }
         label_width = max(map(len, labels.values()), default=15)
         if labels and self.columns() - 1 - start < label_width + self.BAR_WIDTH + 14:
             start = stamp
@@ -1450,9 +1452,9 @@ class _AssessmentConsole:
                     self.current = f"0/{components} components done"
                     shown = self._VERIFY_SHOWN.match(text)
                     agents = f" {models}" if (models := self.phase_agents("Verify")) else ""
-                    # The explanation follows the start; the cost estimate after it takes its own line.
+                    # The cost estimate belongs to the start and takes its own line; the explanation follows both.
                     head, rest = (f"start · {shown[1]}{agents}", shown[2].removeprefix(" · ")) if shown else (text, "")
-                    self.record("·", "\n".join(part for part in (head, self._explained("Verify"), rest) if part), now)
+                    self.record("·", "\n".join(part for part in (head, rest, self._explained("Verify")) if part), now)
                 self.shown = (self.current, round(100 * self.done))
                 return True
             if text.startswith(self._VERIFY_DONE):
@@ -1681,7 +1683,7 @@ class _AssessmentConsole:
         # the text after it.
         method = self.method if event not in ("start", "done") else ""
         width = self._CASE_GROUP_WIDTH if self.phase == "Abuse cases" else self._METHOD_WIDTH
-        if self.phase == "Consolidation" and detail.startswith(("Merge · ", "Injection · ", "Taint · ")):
+        if self.phase == "Consolidation" and detail.startswith(("Merge · ", "Injection · ", "Dataflow · ")):
             method, _, detail = detail.partition(" · ")
         lead = f"{method:<{width}}  " if method else ""
         # A list of abuse cases starts under its group's name, so the name takes no width from the titles.
@@ -1699,7 +1701,7 @@ class _AssessmentConsole:
             if not self.wraps() and "\n" not in detail:
                 return row.rstrip()
             head = row[: len(row) - len(detail)]
-            indent, pieces = self._wrap_detail(len(head), detail, now, live, label, len(lead))
+            indent, pieces = self._wrap_detail(len(head), detail, now, live, label)
             return self._join(head, indent, pieces)
         # Colour wraps each padded column, so the grid keeps its widths.
         st, role = self.st, ("accent" if live else self.EVENT_ROLES.get(event))
@@ -1709,11 +1711,14 @@ class _AssessmentConsole:
             phase_cell = st(f"{phase:<{self._PHASE_WIDTH}}", "accent")
         event_cell = st(f"{event:<{self._EVENT_WIDTH}}", role or "muted")
         run_cell = st(run if detail or bar else run.rstrip(), "muted")
-        head = f"{phase_cell}  {event_cell}  {run_cell}  {st(lead, 'bold') if lead else ''}{bar}"
+        # Some terminals draw an event mark such as ✓ or ⚠ two cells wide; the cursor then moves to the
+        # progress column, so the rest of the row stays in the grid.
+        column = len(self._stamp(now)) + 2 + self._PHASE_WIDTH + 2 + self._EVENT_WIDTH + 2
+        head = f"{phase_cell}  {event_cell}  \033[{column + 1}G{run_cell}  {st(lead, 'bold') if lead else ''}{bar}"
         # A long detail wraps under its own column instead of at the screen edge.
         # The budget figure stays whole across a wrap, which splits only at plain spaces.
         kept = self._SPENT.sub(lambda found: found[0].replace(" ", "\xa0"), detail)
-        indent, pieces = self._wrap_detail(len(ANSI_RE.sub("", head)), kept, now, live, label, len(lead))
+        indent, pieces = self._wrap_detail(len(ANSI_RE.sub("", head)), kept, now, live, label)
         # The amount's colour ends with a reset, so a warning line takes its colour up again after it.
         rest = ("warn",) if event == "⚠" else ()
         cells = [
@@ -1721,32 +1726,26 @@ class _AssessmentConsole:
             for p in pieces
         ]
         cells = [st(piece, "warn") if event == "⚠" and piece else piece for piece in cells]
-        # A method's explanation and the lines it wraps to stand out in the models' colour.
-        # Its continuation lines hang exactly by the marker's width; lines indented further belong to the
-        # detail column, such as a cost estimate after the explanation.
+        # A method's explanation and the lines it wraps to stand out in the models' colour, which no other part
+        # of a row takes, so a model named on a start line does not read as part of the explanation.
+        # Its continuation lines hang by the marker's width.
         explaining, hang = False, " " * len(self.EXPLAINED)
         for index, piece in enumerate(cells):
-            continued = piece.startswith(hang) and not piece.startswith(hang + " ")
-            explaining = piece.startswith(self.EXPLAINED) or (explaining and continued)
+            explaining = piece.startswith(self.EXPLAINED) or (explaining and piece.startswith(hang))
             if explaining:
                 cells[index] = st(piece, "agent")
-        if event == "start" or (method and detail.startswith("start")):
-            # The models of the phase's or the method's roles carry the colour the header gives its models.
-            key = method or self.phase or ""
-            for name in dict.fromkeys(model for _, model in self.phase_models.get(key, [])):
-                cells = [piece.replace(name, st(name, "agent")) for piece in cells]
         return self._join(head, indent, cells)
 
     def _wrap_detail(
-        self, head: int, detail: str, now: float, live: bool = False, label: int = 0, under: int = 0
+        self, head: int, detail: str, now: float, live: bool = False, label: int = 0
     ) -> tuple[int, list[str]]:
         """(indent, pieces) of a detail after a `head` columns wide grid head.
 
         A long detail continues under its own column. The entries of a list and the
         rest of the status line, which `live` breaks between its parts, start `label`
         columns before the detail; where the window leaves that column narrower than
-        `_LIST_MIN_WIDTH`, they start after the time stamp. A method's explanation starts
-        `under` columns before the detail, under the method's name. Where --width leaves the
+        `_LIST_MIN_WIDTH`, they start after the time stamp. A method's explanation is
+        such an entry, so it starts in the text column too. Where --width leaves the
         column narrower than `_LIST_MIN_WIDTH`, the detail starts on the next line after the time stamp.
         """
         indent = len(self._stamp(now)) + 2 + head
@@ -1771,22 +1770,17 @@ class _AssessmentConsole:
             start = indent - label
             if wrapped and self.columns() - 1 - start < self._LIST_MIN_WIDTH:
                 start = len(self._stamp(now)) + 2
-            # A method's explanation starts under the method's name and keeps a fixed width: it reads as one
-            # block, and a window a little narrower than the line width does not push its last word away.
-            explain_at = indent - under
-            if wrapped and self.columns() - 1 - explain_at < self._LIST_MIN_WIDTH:
-                explain_at = start
-            base = min(start, explain_at)
             first, *entries = detail.split("\n")
             pieces = wrap(first, fit)
-            pieces[1:] = [" " * (indent - base) + piece for piece in pieces[1:]]
+            pieces[1:] = [" " * (indent - start) + piece for piece in pieces[1:]]
             for entry in entries:
+                # A method's explanation keeps a fixed width: it reads as one block, and a window a little
+                # narrower than the line width does not push its last word away.
+                width = self.columns() - 1 - start
                 if entry.startswith(self.EXPLAINED):
-                    width = min(self.EXPLANATION_WIDTH, self.columns() - 1 - explain_at)
-                    pieces += [" " * (explain_at - base) + piece for piece in wrap(entry, width)]
-                else:
-                    pieces += [" " * (start - base) + piece for piece in wrap(entry, self.columns() - 1 - start)]
-            return base, pieces
+                    width = min(self.EXPLANATION_WIDTH, width)
+                pieces += wrap(entry, width)
+            return start, pieces
         if len(detail) <= fit:
             return indent, [detail]
         if fit >= 20 and live:
@@ -2192,13 +2186,13 @@ class _AssessmentConsole:
         )
 
     def _taint_line(self, detail: str, now: float, event: str = "·") -> None:
-        """A taint review line: in the threat analysis in its own method column, elsewhere after ``Taint · ``."""
+        """A taint review line: in the threat analysis in its own method column, elsewhere after ``Dataflow · ``."""
         if self.phase == "Threat analysis":
-            method, self.method = self.method, "Taint"
+            method, self.method = self.method, "Dataflow"
             self.record(event, detail, now)
             self.method = method
         else:
-            self.record(event, "Taint · " + detail, now)
+            self.record(event, "Dataflow · " + detail, now)
 
     def _taint_step(self, event: TaintProgress, now: float) -> None:
         """The taint review of injection candidates as a visible step (REQ-009).
@@ -2218,7 +2212,7 @@ class _AssessmentConsole:
             if event.active:
                 if self.taint_started is None:
                     self.taint_started = now
-                    self._taint_line("start\n" + self._explained("Taint"), now)
+                    self._taint_line("start\n" + self._explained("Dataflow"), now)
                 if not running:
                     self.taint_units[name] = {"started": now, "candidates": 0, "outcome": Counter()}
                     if not self.live:
