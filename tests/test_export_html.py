@@ -682,3 +682,88 @@ def test_the_golden_report_converts_completely_without_pandoc(tmp_path):
     assert body.count("<table") == 27 and body.count("<thead>") == 26 and body.count('class="cover-page"') == 1
     assert body.count('src="data:image/svg+xml;base64,') >= 14 + 3
     assert '<pre class="mermaid"' not in body and "<script" not in body.lower()
+
+
+def test_data_flow_in_html_and_print(tmp_path):
+    from renderers.compose_threat_model import _data_flow_card
+
+    place = {"file": "routes/login.ts", "line": 34}
+    finding = {
+        "evidence_basis": "llm-verified",
+        "route_ids": ["R-1"],
+        "affected_parameter": "email<script>",
+        "mechanism_trace": {
+            "input": place,
+            "sink": place,
+            "connection": "The field reaches the query.",
+            "control": {"status": "absent-at-sink", "location": place, "explanation": "No <bind> parameters."},
+        },
+    }
+    route = {
+        "entry_point": "POST /login",
+        "route_ids": ["R-1"],
+        "auth_required": False,
+        "notes": "registered: server.ts:633",
+    }
+    md = tmp_path / "report.md"
+    md.write_text(_data_flow_card(finding, [route]))
+    css = Path(export_html.__file__).parents[1] / "assets" / "print.css"
+    screen, paper = tmp_path / "report.html", tmp_path / "print.html"
+    assert export_html.export_html(md, screen, use_mermaid=False, css_path=css) == 0
+    export_pdf.md_to_html(md, paper, css, "Report")
+    for path in (screen, paper):
+        page = path.read_text()
+        flow = page.split('<section class="data-flow">')[1].split("</section>")[0]
+        assert flow.index("POST /login") < flow.index("Input read") < flow.index("Affected code")
+        assert "server.ts:633" in flow and flow.count("routes/login.ts:34") == 1
+        assert "on the same line" in flow and "Missing safeguard" in flow
+        assert "email&lt;script&gt;" in flow and "No &lt;bind&gt; parameters" in flow
+        assert "checked in the code" in flow and "not tested against a running system" in flow
+        assert "no login required" in flow and "if the application is exposed" in flow
+        assert ".data-flow li" in page
+
+
+def test_flow_alternatives_and_incomplete_evidence(tmp_path):
+    from exporters.markdown_html import markdown_to_page
+    from renderers.compose_threat_model import _data_flow_card
+
+    routes = [
+        {"entry_point": "GET /one", "route_ids": ["one"], "auth_required": True},
+        {"entry_point": "GET /two", "route_ids": ["two"], "auth_required": False},
+    ]
+    finding = {
+        "route_ids": ["one", "two"],
+        "mechanism_trace": {
+            "input": {"file": "first.py", "line": 3},
+            "sink": {"file": "last.py", "line": 4},
+            "control": {"status": "ineffective", "explanation": "Only checks length."},
+        },
+    }
+    first = _data_flow_card(finding, routes)
+    second = _data_flow_card({"mechanism_trace": {"sink": {"file": "other.py"}}})
+    page = markdown_to_page(first + "\n\n" + second, title="Report", css="", base_dir=tmp_path)
+    _, one, two = page.split('<section class="data-flow">')
+    assert one.count('class="flow-entry"') == 1
+    assert one.index("GET /one") < one.index("login required") < one.index("GET /two") < one.index("no login required")
+    assert one.index("first.py:3") < one.index("last.py:4") < one.index("ineffective")
+    assert "not checked by the evidence review" in two and "not identified" in two
+    assert "other.py" in two and "Input read" not in two and "Missing safeguard" not in two
+
+
+def test_ordinary_or_unrecognized_lists_keep_their_contents(tmp_path):
+    from exporters.markdown_html import markdown_to_page
+
+    md = """**Data flow:** unchecked
+
+- Entry: unknown
+- Input read at `one.py`
+- Additional detail
+
+**How it could be exploited:**
+
+- Entry: unknown
+- Affected code at `two.py`
+"""
+    page = markdown_to_page(md, title="Report", css="", base_dir=tmp_path)
+    assert '<section class="data-flow">' not in page
+    assert page.count("<ul>") == 2 and "Additional detail" in page

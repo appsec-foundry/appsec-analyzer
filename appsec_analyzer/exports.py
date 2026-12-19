@@ -21,6 +21,8 @@ from appsec_analyzer.saved_assessment import validate_directory as _directory
 
 MAX_CONVERSION_BYTES = 32 * 1024 * 1024
 FORMATS = ("markdown", "yaml", "html", "pdf", "sarif", "threatdragon", "pentest-tasks", "svg")
+# REQ-014: the separate SVG diagrams go into this folder of the export, apart from the reports.
+DIAGRAM_DIR = "diagrams"
 
 
 def _run(arguments: list[str], work: Path) -> None:
@@ -115,12 +117,12 @@ def _export_assessment(assessment: str, output: str, formats: tuple[str, ...]) -
 
             total = 0
             for name, body in diagrams(yaml.safe_load(files[stem + ".yaml"])):
-                if name in files or name in selected:
+                if name in files or f"{DIAGRAM_DIR}/{name}" in selected:
                     raise ExportError("ambiguous SVG diagram name; no export was published")
                 total += len(body)
                 if total > MAX_CONVERSION_BYTES:
                     raise ExportError("SVG diagrams exceed the conversion limit; no export was published")
-                selected[name] = body
+                selected[f"{DIAGRAM_DIR}/{name}"] = body
             if not total:
                 warnings.append("No traced finding data flows or recorded abuse cases to export as SVG.")
         if "html" in formats or "pdf" in formats:
@@ -177,6 +179,9 @@ def _export_assessment(assessment: str, output: str, formats: tuple[str, ...]) -
         for name, body in files.items():
             if read_bounded(source / name, MAX_DELIVERABLE_BYTES) != body:
                 raise ExportError("assessment changed during export; no export was published")
+        if any(name.startswith(DIAGRAM_DIR + "/") for name in selected):
+            # The destination is this run's fresh private directory, so the folder is new as well.
+            (destination / DIAGRAM_DIR).mkdir(mode=0o700)
         for name, body in selected.items():
             publish_exclusive(destination / name, body)
     return {

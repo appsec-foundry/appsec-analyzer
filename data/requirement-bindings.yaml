@@ -3336,6 +3336,8 @@ requirements:
 
   REQ-054:
     applies_to:
+      - scripts/exporters/markdown_html.py
+      - scripts/assets/print.css
       - scripts/renderers/finding_flow.py
       - scripts/exporters/export_svg.py
       - scripts/model/build_threat_model_yaml.py
@@ -3355,6 +3357,8 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_export_html.py::test_data_flow_in_html_and_print
+      - tests/test_export_html.py::test_flow_alternatives_and_incomplete_evidence
       - tests/test_public_export_cli.py::test_svg_export_from_yaml
       - tests/test_injection_paths.py::test_shared_entry_point_keeps_registration
       - tests/test_injection_paths.py::test_injection_summary_and_paths
