@@ -1271,6 +1271,9 @@ class _AssessmentConsole:
 
     # The widest a terminal line gets without --width; longer lines are hard to read on a wide window.
     DEFAULT_COLUMNS = 140
+    # The width of a line where no width is known, such as in a viewer of piped output: narrower than the most a
+    # terminal gets, since such a viewer breaks a longer line at its own width, back at column 0.
+    UNKNOWN_COLUMNS = 120
 
     # The narrowest column a list stays in, and the ``ID  `` that starts one of its entries.
     _LIST_MIN_WIDTH = 40
@@ -1286,7 +1289,7 @@ class _AssessmentConsole:
         """Columns a line may use: the terminal's, at most --width or 140; --width alone off a terminal.
 
         Forced colour off a terminal, such as through `| tee`, takes the width COLUMNS or a terminal on standard
-        output names, at most 140, and 140 where none does: Python's guess of 80 columns would move the detail
+        output names, at most 140, and 120 where none does: Python's guess of 80 columns would move the detail
         column's continuation lines after the time stamp.
         """
         columns = shutil.get_terminal_size().columns
@@ -1295,7 +1298,7 @@ class _AssessmentConsole:
             if sys.stderr.isatty():
                 return min(columns, _AssessmentConsole.DEFAULT_COLUMNS)
             if color_enabled(sys.stderr):
-                known = shutil.get_terminal_size((_AssessmentConsole.DEFAULT_COLUMNS, 24)).columns
+                known = shutil.get_terminal_size((_AssessmentConsole.UNKNOWN_COLUMNS, 24)).columns
                 return min(known, _AssessmentConsole.DEFAULT_COLUMNS)
             return columns
         return min(columns, limit) if sys.stderr.isatty() else limit
