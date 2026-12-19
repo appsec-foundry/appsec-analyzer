@@ -324,7 +324,7 @@ For full assessments, retain bounded private diagnostics across compatible resum
 
 ## REQ-055: Find your way in a result
 
-`assess` writes `README.md` into every completed result directory; no option leaves it out. Analyzer builds it from a packaged template and the saved model without a model call. The run records it with its hash like every other result file, so `review` and `export` refuse a result whose guide was changed. Saved results without a guide keep opening in `review` and `export`.
+`assess` writes `README.md` into every completed result directory; no option leaves it out. Analyzer builds it from a packaged template and the saved model without a model call. The run records it with its hash like every other result file, so `review` and `export` refuse a result whose guide was changed. Saved results without a guide keep opening in `review` and `export`. A `README.md` in the output directory that Analyzer did not write stays as it is; the run then writes no guide and says so.
 
 The guide starts with a YAML block with fixed keys: guide version; generator name, version and source repository, with links to the release and its output schema for a release version and none for a development build; schema and analysis version; generation time; depth; examined commit; the authoritative file; counts per section; findings by severity and by evidence status; mitigations by priority; the status of abuse case analysis, business context, requirements catalog and accepted risks; and the counts of unexamined components, unanalysed files and undecided targets. Each status distinguishes a part that did not run from one that ran and found nothing.
 
