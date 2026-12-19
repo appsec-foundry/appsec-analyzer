@@ -972,7 +972,33 @@ properties:
                 explanation:
                   $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/mechanism_trace/properties/control/properties/explanation
         source_lines:
-          $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/source_lines
+          type: array
+          maxItems: 64
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - file
+            - line
+            - code
+            - function
+            - repository_id
+            - sha256
+            properties:
+              file:
+                $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/source_lines/items/properties/file
+              line:
+                $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/source_lines/items/properties/line
+              code:
+                $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/source_lines/items/properties/code
+              function:
+                $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/source_lines/items/properties/function
+              repository_id:
+                type: string
+                pattern: ^repo-[a-f0-9]{16}$
+              sha256:
+                type: string
+                pattern: ^[a-f0-9]{64}$
         boundary_refs:
           type: array
           maxItems: 2
