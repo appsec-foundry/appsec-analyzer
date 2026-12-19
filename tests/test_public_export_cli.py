@@ -139,6 +139,10 @@ def test_export_of_a_result_without_markdown_keeps_yaml_formats(tmp_path):
     assert set(result["deliverables"]) == {"appsec-assessment.yaml", "appsec-assessment.sarif.json"}
 
 
+def _visible_text(root, role):
+    return " ".join(root.find(f".//{{*}}text[@data-role='{role}']").itertext())
+
+
 def test_svg_export_from_yaml(tmp_path):
     """REQ-014: both kinds are independent files, with no report conversion or model needed."""
     from tests.test_full_run_fixture import REPORT
@@ -179,12 +183,20 @@ def test_svg_export_from_yaml(tmp_path):
         root = ET.parse(path).getroot()
         assert root.tag == "{http://www.w3.org/2000/svg}svg"
         assert name == f"{root.get('data-kind')}-{root.get('id')}.svg"
+        kind = "Data flow" if name in flows else "Abuse case"
+        assert _visible_text(root, "kind") == f"{kind} · {root.get('id')}"
+        caption = root.find("./{*}text[@data-role='caption']")
+        assert 1 <= len(caption.findall("{*}tspan")) <= 2
+        assert _visible_text(root, "caption") == root.findtext("{*}desc")
         ids = [node.get("id") for node in root.iter() if node.get("id")]
         assert len(set(ids)) == len(ids)
         steps = [node.get("id") for node in root.findall("./*[@data-step]")]
         edges = [(node.get("data-from"), node.get("data-to")) for node in root.findall("./*[@data-from]")]
         assert edges == list(zip(steps, steps[1:]))
     login = ET.parse(output / "data-flow-F-007.svg")
+    assert _visible_text(login, "heading") == "SQL injection in login query allows authentication bypass"
+    assert _visible_text(login, "caption") == "The trace shows no safeguard for the JSON field “email” at login.ts:34."
+    assert "unconfirmed" in _visible_text(ET.parse(output / "data-flow-F-032.svg"), "caption")
     assert login.find(".//*[@id='F-007-input']").get("data-file") == "routes/login.ts"
     assert login.find(".//*[@id='F-007-sink']").get("data-line") == "34"
     assert login.find(".//*[@id='F-007-control']").get("data-status") == "absent-at-sink"
@@ -194,6 +206,20 @@ def test_svg_export_from_yaml(tmp_path):
     assert case.getroot().get("data-verdict") == "fully_viable"
     assert case.find(".//*[@id='AC-T-002-step-1']").get("data-finding-id") == "F-005"
     assert case.find(".//*[@id='AC-T-002-step-2']").get("data-finding-id") == "F-013"
+    assert _visible_text(case, "caption").startswith("Goal · Enumerate and exfiltrate other users' records")
+    assert case.find(".//*[@data-role='goal']") is None
+    assert _visible_text(case.find(".//*[@data-step='step-1']"), "finding").startswith(
+        "F-005 · Missing object ownership"
+    )
+    registration = "F-013 · Registration lets callers set their own role"
+    assert _visible_text(case.find(".//*[@data-step='step-2']"), "finding") == registration
+    single = ET.parse(output / "abuse-case-AC-B-002.svg")
+    assert _visible_text(single, "caption") == registration
+    assert single.find(".//*[@data-finding-id='F-013']") is not None
+    assert single.find(".//*[@data-role='finding']") is None
+    unresolved = ET.parse(output / "abuse-case-AC-B-004.svg")
+    assert "could not establish" in _visible_text(unresolved, "caption")
+    assert unresolved.find(".//*[@data-finding-id]") is None
 
 
 def _svg_model():
@@ -259,6 +285,7 @@ def test_export_document_switches_without_markdown(tmp_path, capsys):
 
 def test_svg_export_separates_unchecked_steps_and_keeps_labels_inert(tmp_path):
     model = _svg_model()
+    model["threats"][0]["affected_parameter"] = "value</text><script>"
     step = dict(
         step=1,
         outcome="No decision",
@@ -290,6 +317,20 @@ def test_svg_export_separates_unchecked_steps_and_keeps_labels_inert(tmp_path):
             )
         ],
     }
+    # A linked finding can supply the caption even if it has no data flow of its own.
+    model["threats"][1]["title"] = "Unescaped <script> & text (server.js:12)"
+    cases = model["abuse_case_analysis"]["cases"]
+    cases.append(
+        dict(
+            cases[0],
+            id="AC-T-102",
+            chain_verdict="fully_viable",
+            verification_complete=True,
+            unverified_steps=[],
+            matched_finding_ids=["F-002"],
+            steps=[dict(step, verdict="confirmed", finding_id="F-002", outcome="Records are accessible")],
+        )
+    )
     source = _bundle(tmp_path, extra={"appsec-assessment.yaml": yaml.safe_dump(model).encode()})
     output = tmp_path / "svg"
     before = export_assessment(str(source), str(tmp_path / "plain"), ("html",))
@@ -298,22 +339,53 @@ def test_svg_export_separates_unchecked_steps_and_keeps_labels_inert(tmp_path):
     assert set(before["deliverables"]) == {"appsec-assessment.html"}
     flow = ET.parse(output / "data-flow-F-001.svg")
     assert flow.find(".//{*}script") is None
+    assert "value</text><script>" in _visible_text(flow, "caption")
     assert flow.find(".//*[@data-step='input']").get("data-file") == 'src/<tag a="b">&.ts'
     assert "</text><script>" in "".join(flow.getroot().itertext())
     assert flow.find(".//*[@data-step='entry']") is None
     assert "not identified" in "".join(flow.getroot().itertext())
     case = ET.parse(output / "abuse-case-AC-T-101.svg")
+    assert _visible_text(case, "caption") == "Step 2 was not checked. The verdict is provisional."
     steps = case.findall("./*[@data-step]")
     assert [s.get("data-unverified") for s in steps] == ["false", "true"]
     assert "Inconclusive" in "".join(steps[0].itertext())
     assert "Unchecked" in "".join(steps[1].itertext())
     assert case.find(".//{*}script") is None
+    linked = ET.parse(output / "abuse-case-AC-T-102.svg")
+    assert linked.find(".//{*}script") is None
+    assert _visible_text(linked, "caption") == "F-002 · Unescaped <script> & text"
     repeated = export_assessment(str(source), str(tmp_path / "repeat"), ("svg",))
     assert repeated["deliverables"] == {k: v for k, v in after["deliverables"].items() if k.endswith(".svg")}
 
 
 def _reviewed_value(name, evidence, safeguard="unknown"):
     return dict(name=name, kind="outside", safeguard=safeguard, flow=f"Path for {name}", evidence=evidence)
+
+
+@pytest.mark.parametrize(
+    ("safeguard", "explanation"),
+    [
+        ("effective", "an effective safeguard"),
+        ("ineffective", "does not protect"),
+        ("absent", "no safeguard"),
+        ("unknown", "could not determine"),
+    ],
+)
+def test_svg_single_input_caption(safeguard, explanation):
+    from appsec_analyzer.engine import initialize
+
+    initialize()
+    from exporters.export_svg import diagrams
+
+    model = _svg_model()
+    finding = model["threats"][0]
+    del finding["mechanism_trace"]
+    value = _reviewed_value("email", [dict(file="login.ts", line=4)], safeguard)
+    finding["input_source"] = dict(kind="outside", basis="review", reason="One caller", values=[value])
+    root = ET.fromstring(next(diagrams(model))[1])
+    caption = _visible_text(root, "caption")
+    assert "P1" in caption and "email" in caption and explanation in caption
+    assert root.find(".//*[@data-step='sink']") is None
 
 
 def test_svg_reviewed_paths(tmp_path):
@@ -337,6 +409,7 @@ def test_svg_reviewed_paths(tmp_path):
     assert set(result["deliverables"]) == {"data-flow-F-001.svg"}
     assert result["model_calls"] == 0
     root = ET.parse(output / "data-flow-F-001.svg").getroot()
+    assert "P1–P2" in _visible_text(root, "caption")
     paths = root.findall("./*[@data-path]")
     assert [p.get("data-safeguard") for p in paths] == ["effective", "absent"]
     assert paths[1].get("data-name") == 'import <script> & "x"'

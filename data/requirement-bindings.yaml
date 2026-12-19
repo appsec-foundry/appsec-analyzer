@@ -1730,6 +1730,7 @@ requirements:
       - tests/test_public_export_cli.py::test_export_format_selection
       - tests/test_public_export_cli.py::test_export_document_switches_without_markdown
       - tests/test_public_export_cli.py::test_svg_export_from_yaml
+      - tests/test_public_export_cli.py::test_svg_single_input_caption
       - tests/test_public_export_cli.py::test_svg_reviewed_paths
       - tests/test_public_export_cli.py::test_svg_path_boundaries
       - tests/test_public_export_cli.py::test_svg_export_rejects_collisions
