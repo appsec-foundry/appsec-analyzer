@@ -289,6 +289,7 @@ requirements:
       - specs/changes/deployment-check-guidance/proposal.md
       - specs/changes/browser-header-checks/proposal.md
       - specs/changes/https-check-response-evidence/proposal.md
+      - specs/changes/deployment-response-context/proposal.md
     coverage: partial
     guards:
       - tests/test_https_check_controller.py::test_the_observation_reaches_the_report_but_no_model_role
@@ -331,6 +332,12 @@ requirements:
       - tests/test_https_check.py::test_the_report_shows_evidence_and_older_records_stay_valid
       - tests/test_https_check.py::test_open_check_results_link_to_findings_controls_and_the_summary
       - tests/test_https_check.py::test_the_report_links_never_change_ratings
+      - tests/test_https_check.py::test_response_context_and_report_links
+      - tests/test_https_check.py::test_json_cache_guidance_and_evidence
+      - tests/test_https_check.py::test_no_unnamed_cookie_or_query_values_reach_results
+      - tests/test_https_check.py::test_gateway_failure_does_not_establish_reachability
+      - tests/test_https_check.py::test_quick_check_omits_absent_controls
+      - tests/test_https_check_controller.py::test_failed_check_warns_and_publishes
 
   REQ-042:
     applies_to:
