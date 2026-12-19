@@ -274,6 +274,8 @@ requirements:
       - appsec_analyzer/assessment/request.py
       - scripts/orchestrator/orchestration_controller.py
       - scripts/renderers/compose_threat_model.py
+      - scripts/renderers/deployment_check_links.py
+      - templates/fragments/operational-strengths.md.j2
       - schemas/threat-model.output.schema.yaml
       - schemas/threat-model.output-v2.schema.yaml
       - data/sections-contract.yaml
@@ -286,6 +288,7 @@ requirements:
       - specs/changes/https-deployment-check/proposal.md
       - specs/changes/deployment-check-guidance/proposal.md
       - specs/changes/browser-header-checks/proposal.md
+      - specs/changes/https-check-response-evidence/proposal.md
     coverage: partial
     guards:
       - tests/test_https_check_controller.py::test_the_observation_reaches_the_report_but_no_model_role
@@ -322,6 +325,12 @@ requirements:
       - tests/test_https_check.py::test_passive_cors_limits
       - tests/test_https_check.py::test_browser_policy_context
       - tests/test_https_check.py::test_browser_policy_projection
+      - tests/test_https_check.py::test_cookie_attributes_are_rated_without_reading_values
+      - tests/test_https_check.py::test_the_evidence_keeps_only_evaluated_headers_masked_and_bounded
+      - tests/test_https_check.py::test_a_check_returns_masked_evidence_from_its_one_request
+      - tests/test_https_check.py::test_the_report_shows_evidence_and_older_records_stay_valid
+      - tests/test_https_check.py::test_open_check_results_link_to_findings_controls_and_the_summary
+      - tests/test_https_check.py::test_the_report_links_never_change_ratings
 
   REQ-042:
     applies_to:

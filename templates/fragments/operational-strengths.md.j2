@@ -28,6 +28,8 @@
       overrides    — { intentionally_vulnerable_or_deficient, bottom_line }
       overflow_count — extra controls beyond the rendered cluster set (0 normally)
       show_intro / show_mitigates / section7_present — booleans
+      deployment_note — REQ-053: open deployment check results on the cluster's
+                     topic with a link to the check; the rating itself stays.
       empty_banner — italic paragraph rendered when `rows` is empty after the
                      strengths-only filter; empty string otherwise.
 -#}
@@ -44,7 +46,7 @@ Operational controls rated Adequate or Partial — grouped into broad clusters. 
 | Strength | What's in Place | Effectiveness{% if show_mitigates %} | Open gaps{% endif %} |
 |---|---|---{% if show_mitigates %}|---{% endif %}|
 {%- for r in rows %}
-| **{{ r.label }}** | {{ r.what_in_place }} | {{ effectiveness_badge(r.effectiveness) }}{% if r.effectiveness_note and not show_mitigates %} — {{ r.effectiveness_note }}{% endif %}{% if show_mitigates %} | {{ r.mitigates | format_open_gaps if r.mitigates else '—' }}{% endif %} |
+| **{{ r.label }}** | {{ r.what_in_place }} | {{ effectiveness_badge(r.effectiveness) }}{% if r.effectiveness_note and not show_mitigates %} — {{ r.effectiveness_note }}{% endif %}{% if r.deployment_note %}<br/>⚠️ {{ r.deployment_note }}{% endif %}{% if show_mitigates %} | {{ r.mitigates | format_open_gaps if r.mitigates else '—' }}{% endif %} |
 {%- endfor %}
 
 {% if overflow_count > 0 -%}

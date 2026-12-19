@@ -168,17 +168,37 @@ properties:
                       host: {type: [string, "null"], maxLength: 260}
               headers:
                 type: array
-                maxItems: 18
+                maxItems: 19
                 items:
                   type: object
                   additionalProperties: false
                   required: [id, header, state, summary]
                   properties:
-                    id: {enum: [https-redirect, hsts, content-type-options, referrer-policy, csp, csp-report-only, object-src, base-uri, form-action, connect-src, upgrade-insecure-requests, framing, permissions-policy, coop, coep, corp, cors, version-headers]}
+                    id: {enum: [https-redirect, hsts, content-type-options, referrer-policy, csp, csp-report-only, object-src, base-uri, form-action, connect-src, upgrade-insecure-requests, framing, permissions-policy, coop, coep, corp, cors, version-headers, cookies]}
                     header: {type: string, maxLength: 60}
                     state: {enum: [observed, restricted, notice, weak, missing, unusable, not checkable, not set, not applicable]}
                     summary: {type: string, maxLength: 300}
                     recommendation: {type: string, maxLength: 300}
+              evidence:
+                type: object
+                description: >-
+                  The status and the evaluated headers of the response as evidence. Set-Cookie, Location,
+                  credential headers, and unevaluated headers are never included; CSP nonces and hashes and URL
+                  query values are masked. Older records have no excerpt.
+                additionalProperties: false
+                required: [status_line, headers]
+                properties:
+                  status_line: {type: string, pattern: '^HTTP [1-5][0-9][0-9]$'}
+                  headers:
+                    type: array
+                    maxItems: 24
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [name, value]
+                      properties:
+                        name: {enum: [Content-Type, Strict-Transport-Security, X-Content-Type-Options, Referrer-Policy, Content-Security-Policy, Content-Security-Policy-Report-Only, X-Frame-Options, Permissions-Policy, Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy, Cross-Origin-Resource-Policy, Access-Control-Allow-Origin, Access-Control-Allow-Credentials, Server, X-Powered-By, X-AspNet-Version, X-AspNetMvc-Version]}
+                        value: {type: string, maxLength: 400, pattern: '^[^`\x00-\x1f\x7f]*$'}
               limits: {type: string, maxLength: 800}
               answer: {type: string, maxLength: 400}
       schema_version:
