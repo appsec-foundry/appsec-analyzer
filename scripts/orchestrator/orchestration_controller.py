@@ -5489,6 +5489,8 @@ def _assessment_publish(
                     (staging / name).unlink()
         else:
             warnings.append("The Markdown report was kept because the HTML report was not written.")
+    # REQ-055: the reading guide lists the files above and is recorded and checked like them.
+    warnings.extend(_write_result_guide(staging, output, document, delivered, slug))
     from appsec_analyzer.artifacts import MAX_DELIVERABLE_BYTES, MAX_DELIVERABLE_TOTAL
 
     sizes = [(staging / name).stat().st_size for name in delivered]
@@ -5506,6 +5508,32 @@ def _assessment_publish(
     # Appended: warnings collected before publication, such as excluded files, stay named.
     delivered_warnings.extend(warnings)
     return delivered
+
+
+def _write_result_guide(staging: Path, output: Path, document: dict, delivered: dict[str, str], slug: str) -> list[str]:
+    """Write README.md (REQ-055) into ``staging`` and record its hash in ``delivered``; return warnings.
+
+    A README.md that Analyzer did not write stays: the sole checkout's docs/security
+    (MR-6) keeps the project's own files beside the results.
+    """
+    from renderers.render_result_guide import GUIDE_NAME, generator_info, is_guide, render_guide
+    from runtime.assessment_state import STATE_NAME
+
+    if os.path.lexists(output / GUIDE_NAME) and not is_guide(output / GUIDE_NAME):
+        return [f"{GUIDE_NAME} was not written because the output directory holds a {GUIDE_NAME} of its own."]
+
+    copies = {}
+    for name in delivered if slug else ():
+        try:
+            copies[stamp_threat_model._stamped_name(name, slug)] = name
+        except ValueError:  # a name without a stampable prefix has no copy
+            continue
+    files = {name: copies.get(name, name) for name in [*delivered, GUIDE_NAME, STATE_NAME]}
+    generated = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    body = render_guide(document, files, generator=generator_info(), generated=generated).encode("utf-8")
+    (staging / GUIDE_NAME).write_bytes(body)
+    delivered[GUIDE_NAME] = hashlib.sha256(body).hexdigest()
+    return []
 
 
 def _html_export_args(extra: list[str]) -> list[str]:

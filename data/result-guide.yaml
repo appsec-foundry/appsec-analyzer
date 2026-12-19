@@ -1,0 +1,132 @@
+# REQ-055: the fixed parts of the reading guide (README.md) in every assessment result.
+# Field paths use the output schema's names: `section[].field` steps into list items.
+# tests/test_result_guide.py checks every path here against schemas/threat-model.output.schema.yaml.
+
+guide_version: 1
+
+# One fixed line per file the run can write. A --slug copy is described by the name it copies.
+files:
+  README.md: This guide.
+  appsec-assessment.yaml: The complete model and the authoritative source for every list and count.
+  appsec-assessment.md: The Markdown report.
+  appsec-assessment.html: The HTML report, with the figures embedded.
+  appsec-assessment.pdf: The PDF report.
+  appsec-assessment.sarif.json: Findings in SARIF for code scanning tools.
+  appsec-assessment.threatdragon.json: A diagram projection for OWASP Threat Dragon; it leaves out most finding detail.
+  pentest-tasks.yaml: Test tasks for a penetration test, derived from the findings.
+  appsec-assessment.figure1.svg: Figure 1, the components with their findings.
+  appsec-assessment.figure1-dark.svg: Figure 1 for dark backgrounds.
+  appsec-assessment.figure1-detail.svg: Figure 1 in detail.
+  appsec-assessment.figure1b.svg: Figure 1b, the data flows.
+  appsec-assessment.figure1b-dark.svg: Figure 1b for dark backgrounds.
+  appsec-assessment.figure2.svg: Figure 2, the attack paths.
+  appsec-assessment.figure2-dark.svg: Figure 2 for dark backgrounds.
+  .assessment-state.json: The run record with the hash of every file listed here; review and export check it.
+
+# Typical questions and the model sections that answer them.
+questions:
+  - question: How serious is the overall result?
+    sections: [verdict, critical_findings]
+  - question: Which findings matter most?
+    sections: [critical_findings, threats]
+  - question: What should be fixed first?
+    sections: [mitigations, critical_findings]
+  - question: How could an attacker combine findings?
+    sections: [abuse_case_analysis]
+  - question: Which problems recur across the code?
+    sections: [weaknesses, tier_root_causes, meta_findings]
+  - question: How is the system built?
+    sections: [components, data_flows, external_entities, trust_boundaries, actors]
+  - question: Where can an attacker get in?
+    sections: [attack_surface, trust_boundaries]
+  - question: Which protections exist?
+    sections: [security_controls]
+  - question: Which security test cases were checked?
+    sections: [test_case_results, test_case_findings]
+  - question: Were the security requirements met?
+    sections: [requirements_compliance]
+  - question: What was not examined?
+    sections: [meta.unexamined_source, meta.unanalysed_source, meta.undecided_targets]
+
+# Each ID family, where its entries live, and the fields that point to other entries.
+id_families:
+  - family: Finding
+    pattern: T-001
+    id: threats[].id
+    links:
+      - threats[].mitigation_ids
+      - threats[].component
+      - threats[].actor_ids
+      - threats[].boundary_refs[].boundary_id
+  - family: Mitigation
+    pattern: M-001
+    id: mitigations[].id
+    links:
+      - mitigations[].threat_ids
+  - family: Critical and High finding
+    pattern: T-001
+    id: critical_findings[].threat_id
+    links:
+      - critical_findings[].mitigation_id
+  - family: Abuse case
+    pattern: AC-B-001
+    id: abuse_case_analysis.cases[].id
+    links:
+      - abuse_case_analysis.cases[].matched_finding_ids
+      - abuse_case_analysis.cases[].blocking_mitigation_ids
+      - abuse_case_analysis.cases[].steps[].finding_id
+  - family: Weakness
+    pattern: W-001
+    id: weaknesses[].id
+    links:
+      - weaknesses[].instances[].id
+  - family: Library or practice finding
+    pattern: MF-001
+    id: meta_findings[].id
+    links:
+      - meta_findings[].recommended_mitigation_id
+  - family: Component
+    pattern: component-…
+    id: components[].id
+    links:
+      - threats[].component
+      - assets[].component_refs[].component_id
+  - family: Trust boundary
+    pattern: tb-1
+    id: trust_boundaries[].id
+    links:
+      - trust_boundaries[].adjacent_finding_ids
+  - family: Data flow
+    pattern: df-001
+    id: data_flows[].id
+    links: []
+  - family: Actor
+    pattern: ACT-D-01
+    id: actors[].id
+    links: []
+  - family: Test case
+    pattern: TC-AUTHZ-01
+    id: test_case_results.results[].test_case_id
+    links:
+      - test_case_results.results[].finding_ids
+      - test_case_results.results[].component_id
+  - family: Test case finding
+    pattern: TCF-001
+    id: test_case_findings[].id
+    links:
+      - test_case_findings[].test_case_ids
+      - test_case_findings[].survey_finding_ids
+  - family: Requirement
+    pattern: catalog ID
+    id: requirements_compliance.requirements[].id
+    links:
+      - requirements_compliance.requirements[].finding_ids
+
+# Fields the guide's reading rules and tables name; checked against the schema like the paths above.
+fields:
+  - threats[].risk
+  - threats[].evidence_basis
+  - mitigations[].priority
+  - mitigations[].kind
+  - abuse_case_analysis.cases[].combined_risk
+  - abuse_case_analysis.cases[].chain_verdict

@@ -312,8 +312,11 @@ def test_single_repository_controller_publishes_a_complete_report(tmp_path, monk
     assert json.loads((out / ".assessment-state.json").read_text())["status"] == "complete"
 
 
-def _publication_without_markdown(tmp_path, monkeypatch, *, html):
-    """Publish a small report with --no-markdown and --slug while the HTML converter succeeds or fails."""
+def _publication_without_markdown(tmp_path, monkeypatch, *, html, readme=None):
+    """Publish a small report with --no-markdown and --slug while the HTML converter succeeds or fails.
+
+    ``readme`` is the content of a README.md already in the output directory.
+    """
     from model.finalize_component_inventory import component_inventory_fingerprint
     from orchestrator import assessment_workspace as ws
 
@@ -346,6 +349,8 @@ def _publication_without_markdown(tmp_path, monkeypatch, *, html):
         component_inventory_fingerprint=component_inventory_fingerprint(original["components"]),
     )
     scope.output.mkdir()
+    if readme is not None:
+        (scope.output / "README.md").write_text(readme)
     workspace = tmp_path / "render"
     workspace.mkdir()
     (workspace / "threat-model.yaml").write_text(yaml.safe_dump(ws.legacy_model(original, names)))
@@ -370,9 +375,32 @@ def test_publication_without_markdown_leaves_html_and_yaml(tmp_path, monkeypatch
     """REQ-014: --no-markdown publishes the HTML report and model without the Markdown report, figures or copies."""
     output, delivered, warnings = _publication_without_markdown(tmp_path, monkeypatch, html=True)
     published = {"appsec-assessment.yaml", "appsec-assessment.html"}
-    assert set(delivered) == published | {name.replace("assessment.", "assessment-copy.") for name in published}
+    copies = {name.replace("assessment.", "assessment-copy.") for name in published}
+    assert set(delivered) == published | copies | {"README.md"}
     assert {path.name for path in output.iterdir()} == set(delivered)
     assert not any("Markdown" in warning for warning in warnings)
+    # REQ-055: the guide lists what was written, and its recorded hash is its own.
+    guide = (output / "README.md").read_text(encoding="utf-8")
+    listed = set(re.findall(r"^- `([^`]+)`:", guide.split("## Files", 1)[1].split("\n## ", 1)[0], re.M))
+    assert listed == set(delivered) | {".assessment-state.json"}
+    assert delivered["README.md"] == hashlib.sha256((output / "README.md").read_bytes()).hexdigest()
+
+
+def test_publication_keeps_a_readme_it_did_not_write(tmp_path, monkeypatch):
+    """REQ-055: a project's own README.md beside the results (MR-6) stays; an earlier guide is replaced."""
+    own = "# Security documents\n\nWritten by the team.\n"
+    output, delivered, warnings = _publication_without_markdown(tmp_path, monkeypatch, html=True, readme=own)
+    assert (output / "README.md").read_text() == own
+    assert "README.md" not in delivered
+    assert "README.md was not written because the output directory holds a README.md of its own." in warnings
+
+    earlier = "---\nguide_version: 1\n---\n\n# Reading guide\n"
+    (tmp_path / "again").mkdir()
+    output, delivered, warnings = _publication_without_markdown(
+        tmp_path / "again", monkeypatch, html=True, readme=earlier
+    )
+    assert "README.md" in delivered and (output / "README.md").read_text() != earlier
+    assert not any("README.md" in warning for warning in warnings)
 
 
 def test_publication_keeps_markdown_when_the_html_report_is_missing(tmp_path, monkeypatch):
