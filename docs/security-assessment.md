@@ -606,8 +606,8 @@ The command reads the saved YAML, so it also works after `assess --no-markdown`.
 
 Files are named `data-flow-<finding-id>.svg` and `abuse-case-<case-id>.svg`. Remove the fixed prefix and the `.svg` extension to get the exact report ID, including its hyphens and leading zeros. When combining exports from different assessments, pair the ID with the `run_id` from the export JSON.
 
-- `data-flow-F-007.svg` shows the recorded input, its connection to the affected code and the safeguard for finding F-007. A finding in the register gets a diagram if it has a recorded trace or a reviewed input path with a usable source location. Alternative entry points share one step.
-- `abuse-case-AC-T-002.svg` shows the steps and verdicts of abuse case AC-T-002. Unchecked steps are labelled separately. Catalog entries without recorded steps get no diagram.
+- `data-flow-F-007.svg` names the finding and briefly explains where the input goes and what the review found about its safeguards. A finding in the register gets a diagram if it has a recorded trace or a reviewed input path with a usable source location. Alternative entry points share one step.
+- `abuse-case-AC-T-002.svg` shows the attack goal and each step’s verdict. Look for the linked finding’s ID and title beside the step or, for a single confirmed step, in the caption. The caption flags incomplete checks. Catalog entries without recorded steps get no diagram.
 
 When a review records several inputs or callers, follow the path labels (P1, P2, …) and arrows. A shared step means that the paths cite the same source location. Each path keeps its own safeguard result. The arrows show the order of the recorded evidence. A gap interrupts the arrows. The compact trace and the detailed paths appear separately in the same file when both are available.
 

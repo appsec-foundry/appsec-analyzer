@@ -10,6 +10,7 @@ from dataclasses import asdict
 
 from renderers import finding_flow
 from renderers._severity_rollup import display_id, register_threats
+from shared import _finding_state
 from shared._finding_locator import strip_trailing_locator
 
 from exporters.input_paths import InputPath, Step, reviewed_paths, steps
@@ -30,7 +31,7 @@ def _color(index: int) -> str:
 class _Diagram:
     """Draw linear steps and branching paths with the same node, edge and evidence conventions."""
 
-    def __init__(self, kind: str, identifier: str, title: str):
+    def __init__(self, kind: str, identifier: str, title: str, caption: str):
         self.identifier = identifier
         self.root = ET.Element(
             "svg",
@@ -42,10 +43,19 @@ class _Diagram:
                 "font-family": "DejaVu Sans, sans-serif",
             },
         )
-        ET.SubElement(self.root, "title").text = f"{identifier} · {title}"
+        label = "Data flow" if kind == "data-flow" else "Abuse case"
+        ET.SubElement(self.root, "title").text = f"{label} · {identifier} · {title}"
+        ET.SubElement(self.root, "desc").text = caption
         ET.SubElement(self.root, "rect", width="100%", height="100%", fill="#ffffff")
-        self.y = 31
-        self.text(self.root, "heading", f"{identifier} · {title}", size=17, color=_INK, bold=True)
+        header = ET.SubElement(self.root, "rect", width="100%", fill="#eff6ff")
+        self.y = 27
+        self.text(self.root, "kind", f"{label} · {identifier}", size=13, color=_BLUE, bold=True)
+        self.y += 4
+        self.text(self.root, "heading", title, size=17, color=_INK, bold=True)
+        self.y += 3
+        self.text(self.root, "caption", caption, size=15, color=_INK)
+        header.set("height", str(self.y))
+        self.y += 25
         self.previous = ""
         self.positions: dict[str, tuple[int, int]] = {}
         self.width = _WIDTH
@@ -139,7 +149,7 @@ class _Diagram:
         return ET.tostring(self.root, encoding="utf-8")
 
 
-def _trace(diagram: _Diagram, finding: dict, surface: list) -> None:
+def _trace(diagram: _Diagram, finding: dict, surface: list, parameters: list[tuple[str, str]]) -> None:
     trace = finding["mechanism_trace"]
     entries = finding_flow.entries_for(finding, surface)
     if entries:
@@ -154,7 +164,7 @@ def _trace(diagram: _Diagram, finding: dict, surface: list) -> None:
     else:
         diagram.text(diagram.root, "gap", "Entry point not identified in the route inventory")
     source = diagram.step("input", "Input read")
-    for kind, name in finding_flow.parameters(finding):
+    for kind, name in parameters:
         diagram.text(source, "parameter", f"{kind} {name}", color=_INK)
     diagram.evidence(source, trace["input"])
     sink = diagram.step("sink", "Affected code", color=_RED, connection=trace["connection"])
@@ -213,25 +223,84 @@ def _input_paths(diagram: _Diagram, paths: list[InputPath]) -> None:
         legend.set("data-steps", " ".join(sequences[i]))
 
 
+def _flow_caption(finding: dict, paths: list[InputPath], parameters: list[tuple[str, str]]) -> str:
+    trace = finding.get("mechanism_trace")
+    if not trace:
+        if len(paths) == 1:
+            name = paths[0].name.strip()
+            value = f"“{name}”" if 0 < len(name) <= 32 else "the input"
+            return {
+                "effective": f"The review found an effective safeguard for {value} on P1.",
+                "ineffective": f"The safeguard on P1 does not protect {value}.",
+                "absent": f"The review found no safeguard for {value} on P1.",
+                "unknown": f"The review could not determine what protects {value} on P1.",
+            }[paths[0].safeguard]
+        return f"Follow P1–P{len(paths)} to compare the inputs and their safeguards."
+
+    # Only name a single input when the trace has an unambiguous label.
+    value = "the input"
+    if len(parameters) == 1 and len(parameters[0][1]) <= 32:
+        value = f"the {parameters[0][0]} “{parameters[0][1]}”"
+    sink = trace["sink"]
+    file = sink["file"].rsplit("/", 1)[-1]
+    site = f"{file}:{sink['line']}" if file and len(file) <= 40 else "the affected code"
+    if _finding_state.is_review_contradicted(finding) or _finding_state.is_discredited(finding):
+        return f"The reported path from {value} to {site} remains unconfirmed."
+    return {
+        "absent-at-sink": f"The trace shows no safeguard for {value} at {site}.",
+        "ineffective": f"The safeguard fails to protect {value} at {site}.",
+        "bypassed": f"The trace shows {value} reaching {site} despite the safeguard.",
+    }[trace["control"]["status"]]
+
+
 def _flow(identifier: str, finding: dict, surface: list, paths: list[InputPath]) -> bytes:
-    diagram = _Diagram("data-flow", identifier, strip_trailing_locator(finding["title"]))
+    parameters = finding_flow.parameters(finding) if finding.get("mechanism_trace") else []
+    caption = _flow_caption(finding, paths, parameters)
+    diagram = _Diagram("data-flow", identifier, strip_trailing_locator(finding["title"]), caption)
     diagram.text(diagram.root, "review", finding_flow.review_status(finding))
     if finding.get("mechanism_trace"):
-        _trace(diagram, finding, surface)
+        _trace(diagram, finding, surface, parameters)
     if paths:
         _input_paths(diagram, paths)
     return diagram.finish()
 
 
-def _case(case: dict) -> bytes:
-    diagram = _Diagram("abuse-case", case["id"], case["title"])
+def _case_caption(case: dict, titles: dict[str, str]) -> tuple[str, str]:
+    """Promote one short detail to the header without repeating it below."""
+    if not case["verification_complete"]:
+        unchecked = case["unverified_steps"]
+        gap = (
+            f"Step {unchecked[0]} was not checked."
+            if len(unchecked) == 1
+            else f"{len(unchecked)} steps were not checked."
+        )
+        return f"{gap} The verdict is provisional.", ""
+    if case["chain_verdict"] == "fully_viable" and len(case["steps"]) == 1:
+        finding = case["steps"][0]["finding_id"]
+        if titles.get(finding):
+            return f"{finding} · {titles[finding]}", "finding"
+    goal = " ".join(case["goal"].split())
+    if goal and len(goal) <= 120:
+        return f"Goal · {goal}", "goal"
+    explanation = {
+        "fully_viable": "The code review confirmed the full attack path.",
+        "partially_blocked": "A safeguard limits part of the attack.",
+        "mitigated": "Safeguards block the attack path.",
+        "inconclusive": "The review could not establish the full attack path.",
+    }[case["chain_verdict"]]
+    return explanation, ""
+
+
+def _case(case: dict, titles: dict[str, str]) -> bytes:
+    caption, promoted = _case_caption(case, titles)
+    diagram = _Diagram("abuse-case", case["id"], case["title"], caption)
     diagram.root.set("data-verdict", case["chain_verdict"])
     diagram.root.set("data-verification-complete", str(case["verification_complete"]).lower())
     verdict = case["chain_verdict"].replace("_", " ")
     verification = "Verification complete" if case["verification_complete"] else "Verification incomplete"
     diagram.text(diagram.root, "verdict", f"{verdict.capitalize()} · {verification}", color=_BLUE, bold=True)
     for field in ("actor", "goal", "prerequisite"):
-        if case[field]:
+        if case[field] and field != promoted:
             diagram.text(diagram.root, field, f"{field.capitalize()} · {case[field]}")
     for step in case["steps"]:
         number = step["step"]
@@ -242,7 +311,9 @@ def _case(case: dict) -> bytes:
         group.set("data-unverified", str(step["unverified"]).lower())
         if finding := step["finding_id"]:
             group.set("data-finding-id", finding)
-            diagram.text(group, "finding", finding, color=_BLUE)
+            if promoted != "finding":
+                title = titles.get(finding)
+                diagram.text(group, "finding", f"{finding} · {title}" if title else finding, color=_INK, bold=True)
         diagram.text(group, "outcome", step["outcome"] or "No outcome recorded", color=_INK)
         diagram.evidence(group, step["evidence"])
         for control in step["controls_found"]:
@@ -253,7 +324,8 @@ def _case(case: dict) -> bytes:
 def diagrams(model: dict) -> Iterator[tuple[str, bytes]]:
     """Only recorded cases with steps and findings with traces get files. Never use titles as paths."""
     qualified = model.get("meta", {}).get("schema_version") == 2
-    for finding in register_threats(model):
+    findings = register_threats(model)
+    for finding in findings:
         paths = reviewed_paths(finding, qualified)
         if not finding.get("mechanism_trace") and not any(any(path.locations) for path in paths):
             continue
@@ -261,8 +333,9 @@ def diagrams(model: dict) -> Iterator[tuple[str, bytes]]:
         if not re.fullmatch(r"F-[0-9]{3,100}", identifier):
             raise ValueError("invalid SVG finding ID")
         yield f"data-flow-{identifier}.svg", _flow(identifier, finding, model.get("attack_surface", []), paths)
+    titles = {display_id(t["id"]): strip_trailing_locator(t["title"]) for t in findings}
     for case in model.get("abuse_case_analysis", {}).get("cases", []):
         identifier = case["id"]
         if not re.fullmatch(r"(?:AC-T|AC-B|AC|ORG-AC|REPO-AC|MODEL-AC)-[0-9]{3,100}", identifier):
             raise ValueError("invalid SVG abuse case ID")
-        yield f"abuse-case-{identifier}.svg", _case(case)
+        yield f"abuse-case-{identifier}.svg", _case(case, titles)
