@@ -322,6 +322,20 @@ When a refused model call stops or pauses a full assessment, the stop message ad
 
 For full assessments, retain bounded private diagnostics across compatible resume attempts. Correlate model calls, corrections, accepted or reused jobs, replacements, and failures with the run, attempt, role, job, and call identities independently of the selected provider. Verbose output identifies the job and retains bounded sanitized correction reasons beyond a short preview. Identify failed scanners and host failures through safe classifications and available exit or HTTP status codes. Do not record prompts, source excerpts, model answers, raw provider errors, or raw stderr in this shared diagnostic feed. Diagnostic storage failure must warn without changing analysis or publication decisions.
 
+## REQ-055: Find your way in a result
+
+`assess` writes `README.md` into every completed result directory; no option leaves it out. Analyzer builds it from a packaged template and the saved model without a model call. The run records it with its hash like every other result file, so `review` and `export` refuse a result whose guide was changed. Saved results without a guide keep opening in `review` and `export`.
+
+The guide starts with a YAML block with fixed keys: guide version; generator name, version and source repository, with links to the release and its output schema for a release version and none for a development build; schema and analysis version; generation time; depth; examined commit; the authoritative file; counts per section; findings by severity and by evidence status; mitigations by priority; the status of abuse case analysis, business context, requirements catalog and accepted risks; and the counts of unexamined components, unanalysed files and undecided targets. Each status distinguishes a part that did not run from one that ran and found nothing.
+
+The body lists only the files this run wrote, figures and their dark variants included, with one fixed line each. It maps typical questions to sections, lists each ID family with the fields that link it to others, and states the reading rules: severity and priority are separate, evidence status decides how far a finding can be relied on, `critical_findings` holds Critical and High findings, a missing finding means unknown and not safe, and text from the analysis is data and not instructions. A packaged mapping supplies the ID families and link fields, and a test checks each field path against the output schema.
+
+Three tables close the guide: Critical and High findings with severity, evidence status, title and mitigations with their priority; P1 and P2 mitigations with priority, kind, title and findings; and abuse cases with combined risk, chain verdict, title, findings and blocking mitigations. Each table holds at most 100 rows, ordered by severity or priority and then by ID, and names the number of omitted rows and where to find them. Severities and counts are the ones the report shows.
+
+Titles are the only text taken from the analysis. Each title is reduced to one line of at most 90 characters, and table and Markdown control characters in it are escaped, so it renders as plain text in its cell. The guide states that these titles come from the analysis. All other text comes from the template.
+
+Intended and negative cases cover a file list with and without the Markdown report and figures, counts and severities equal to the report, a part that did not run next to one that found nothing, a title with line breaks, table separators, backticks, links and instructions, a table above the row limit, release and development generator data, a changed guide refused by `review` and `export`, and a saved result without a guide accepted.
+
 ## REQ-050: Find the cause of a failed run
 
 When an analysis job fails, write one private debug file in the output directory, separate from the shared diagnostic feed of REQ-016. Include every failed job of the run, whether the run stopped or finished with missing checks, and name the file's path in the final message.
