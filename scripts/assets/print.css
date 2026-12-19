@@ -376,3 +376,71 @@ nav.toc a {
    * horizontally rather than overflow the page card. */
   table { font-size: 0.95rem; }
 }
+
+/* Finding data flows share one layout in the browser and in print. */
+.data-flow {
+  margin: .9em 0;
+  padding: .85em 1em;
+  border: 1px solid #d5dfed;
+  border-radius: .75em;
+  color: #172f4a;
+  overflow-wrap: anywhere;
+  break-inside: avoid;
+}
+.flow-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-bottom: .6em;
+  border-bottom: 1px solid #d5dfed;
+}
+.flow-head strong { margin-right: 1em; font-size: 1.08em; }
+.flow-head span, .flow-access, .flow-site { font-size: .87em; color: #465e79; }
+.data-flow ol { margin: 1em 0 .25em; padding: 0; list-style: none; }
+.data-flow li {
+  position: relative;
+  padding: .15em 0 .15em 3.2em;
+  margin: 0;
+  min-height: 2em;
+  line-height: 1.5;
+  break-inside: avoid;
+}
+.data-flow li + li { margin-top: 1.5em; }
+.data-flow li > span[aria-hidden] {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 2.2em;
+  height: 2.2em;
+  line-height: 2.2;
+  text-align: center;
+  font-weight: bold;
+  color: #135cbb;
+  background: #edf4ff;
+  border: 1px solid #bbd5fc;
+  border-radius: 50%;
+}
+.data-flow li + li::before {
+  content: "↓";
+  position: absolute;
+  left: 0;
+  top: -1.12em;
+  width: 1.8em;
+  line-height: 1;
+  text-align: center;
+  color: #135cbb;
+  font-size: 1.3em;
+}
+.data-flow li.flow-sink::before, .data-flow .flow-sink > span[aria-hidden],
+.flow-control { color: #af2c11; }
+.data-flow .flow-sink > span[aria-hidden] { background: #fff4f0; border-color: #efb6a8; }
+.data-flow code { color: #174e97; background: #edf4ff; font-size: .94em; }
+.data-flow strong code { color: inherit; background: transparent; padding: 0; }
+.flow-site { float: right; margin-left: .5em; max-width: 100%; }
+.flow-site code { background: transparent; color: inherit; }
+.flow-control { margin-top: .4em; padding: .42em .7em; background: #fcf1ed; border-radius: .35em; }
+.flow-access { border-top: 1px solid #d5dfed; margin-top: 1em; padding-top: .65em; }
+@media screen and (max-width: 600px) {
+  .flow-site { display: block; float: none; margin-left: 0; }
+}
