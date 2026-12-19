@@ -494,7 +494,7 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
         nargs="+",
         choices=EXPORT_FORMATS,
         default=["html", "yaml"],
-        help="Replace the default selection (html yaml). For diagrams alone, use --formats svg.",
+        help="Replace the default selection (html yaml). For finding data flow and abuse case diagrams alone, use --formats svg.",
     )
     export.add_argument("--svg", action="store_true", help="Add separate finding data flow and abuse case diagrams")
     export.add_argument("--html", action="store_true", help="Add the HTML report (included by default)")
