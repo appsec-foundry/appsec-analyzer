@@ -4925,7 +4925,10 @@ def test_without_width_a_terminal_wraps_every_line_at_140_columns(monkeypatch, c
 
 
 def test_forced_colour_off_a_terminal_keeps_every_line_in_the_detail_column(monkeypatch, capsys):
-    """Piped output in forced colour wraps as on a terminal: at 140 columns where no width is known, not at 80."""
+    """Piped output in forced colour wraps as on a terminal: at 120 columns where no width is known, not at 80.
+
+    A viewer of piped output breaks a longer line at its own width, back at column 0; 120 columns fit a usual one.
+    """
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.delenv("COLUMNS", raising=False)
     monkeypatch.setenv("FORCE_COLOR", "1")
@@ -4937,20 +4940,22 @@ def test_forced_colour_off_a_terminal_keeps_every_line_in_the_detail_column(monk
 
     monkeypatch.setattr("os.get_terminal_size", no_terminal)
     assert controller._AssessmentConsole.wraps()
-    assert controller._AssessmentConsole.columns() == 140
+    assert controller._AssessmentConsole.columns() == 120
     console = controller._AssessmentConsole(False, clock=_Clock(), live=False)
     console.phase, console.method = "Threat analysis", "Scanners"
     console.record("·", "start\n" + console._explained("Scanners"))
     console.method = "Survey"
     console.record("✓", "1/9 SQLite Embedded Store · 0 findings · 14s · USD 1.59 of 20.00 used at API prices")
     lines = [_ANSI.sub("", line) for line in capsys.readouterr().err.splitlines() if line.strip()]
-    column, method = lines[0].index("start"), lines[0].index("Scanners")
-    # The explanation stands under the method's name and the budget figure under the detail text, not after the
-    # time stamp or at column 0.
-    assert lines[1][:method].strip() == "" and lines[1][method:].startswith("› fixed rules")
+    column = lines[0].index("start")
+    # The explanation and the budget figure stand under the detail text, not after the time stamp or at column 0.
+    assert lines[1].startswith(" " * column + "› fixed rules")
+    # The explanation continues under its text after the marker.
+    assert lines[2].startswith(" " * (column + 2)) and lines[2][column + 2] != " "
     survey = next(index for index, line in enumerate(lines) if "1/9 SQLite" in line)
-    assert lines[survey + 1] == " " * column + "USD 1.59 of 20.00 used at API prices"
-    assert all(len(line) <= 139 for line in lines)
+    assert lines[survey + 1].startswith(" " * column) and lines[survey + 1][column] != " "
+    assert lines[survey + 1].endswith("USD 1.59 of 20.00 used at API prices")
+    assert all(len(line) <= 119 for line in lines)
 
 
 @pytest.mark.parametrize("value", ["59", "0", "wide"])
