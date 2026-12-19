@@ -11,7 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - Every assessment result now includes a [`README.md`](docs/security-assessment.md#output-and-continuation) that lists its files, gives the main counts and shows how findings, mitigations and abuse cases relate. A `README.md` of your own in the output directory stays as it is.
-- Export traced finding data flows and recorded abuse cases as [individual SVG diagrams](docs/security-assessment.md#export-individual-svg-diagrams) for use in other tools, kept in their own `diagrams` folder of the export. Follow each reviewed input through shared and separate steps.
+- Export traced finding data flows and recorded abuse cases as [individual SVG diagrams](docs/security-assessment.md#export-individual-svg-diagrams) that can be read without the report, kept in their own `diagrams` folder of the export. Data flows show the route, functions, code lines and fix; abuse cases show each attacker step as an arrow between the parts of the system involved.
 
 ### Changed
 

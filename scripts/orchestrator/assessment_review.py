@@ -67,6 +67,11 @@ _FINDING_REVIEW = {
 }
 
 
+def _LABEL(limit: int) -> dict:  # noqa: N802 - a schema fragment like the constants above
+    """A short label of model text; the canonical analysis keeps it as one line of plain text."""
+    return {"type": "string", "minLength": 1, "maxLength": limit}
+
+
 class AssessmentReviewError(ValueError):
     """A combined review stage cannot run faithfully or its gate failed."""
 
@@ -94,9 +99,16 @@ def _verdict_schema(candidate: str, steps: list[int]) -> dict:
                         "reason",
                         "evidence",
                         "controls_found",
+                        "action",
+                        "from",
+                        "to",
                     ],
                     "properties": {
                         "step": {"enum": steps},
+                        # REQ-014: the step as one arrow between two parts of the system in the exported diagram.
+                        "action": _LABEL(80),
+                        "from": _LABEL(60),
+                        "to": _LABEL(60),
                         "verdict": {"enum": ["confirmed", "blocked", "refuted", "inconclusive"]},
                         # A completed exchange has no interrupted step.
                         "state": {"const": "decided"},
@@ -400,7 +412,12 @@ def _verify_candidate(scope, jobs, names, workspace: Path, candidate: str, *, in
             "requires evidence. source_slices are current controller-served evidence and need no repeated read. "
             "Reuse prior_findings only for the same operation and claim; they do not prove the entire case. "
             "Investigate the remaining prerequisites and request missing permitted source before leaving them open. "
-            "matched_finding_id is null or an id the candidate supplies. If this check settles or contradicts "
+            "matched_finding_id is null or an id the candidate supplies. For each step also give action, a short "
+            "imperative phrase of what the attacker does in this step (such as 'Steal the session token'), and "
+            "from and to, the two parties the step passes between, named consistently across the steps: "
+            "'Attacker' for the attacker, otherwise a short name of the part of the system or person involved "
+            "(such as 'Victim browser' or 'API server'). "
+            "If this check settles or contradicts "
             "the full bound finding, return finding_review with its exact finding_id, independent evidence, "
             "verdict and reason. For a previously open finding, condition_resolution must explain how the new "
             "evidence resolves the recorded uncertainty and cite the supporting source beyond its original anchor. "

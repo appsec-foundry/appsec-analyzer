@@ -826,6 +826,31 @@ def test_main_writes_fragment_and_sidecar_validates(tmp_path: Path):
         assert case["combined_risk"] in {"Critical", "High", "Medium", "Low", "Informational"}
 
 
+def test_step_arrows_and_reasons_reach_the_validated_model(tmp_path: Path):
+    """REQ-014: the exported diagram draws each checked step from the verifier's action and parties."""
+    verdicts = json.loads(json.dumps(_FULLY_VIABLE))
+    first, second, third = verdicts["verdicts"][0]["step_verdicts"]
+    first.update(action="Run script\nin the victim's browser", reason="Input reaches the trusted HTML.")
+    first.update({"from": "Attacker", "to": "Victim\x00 browser"})
+    second.update(action="Steal the session token " + "x" * 120, reason="The token is script readable.")
+    second.update({"from": "Victim browser"})  # Without a target the step has no arrow.
+    third.update(action="Reuse the token", state="pending", reason="pre-seed: checking")
+    third.update({"from": "Attacker", "to": "API server"})
+    _setup(tmp_path, verdicts)
+    assert rac.main(["--output-dir", str(tmp_path)]) == 0
+    steps = yaml.safe_load((tmp_path / "threat-model.yaml").read_text())["abuse_case_analysis"]["cases"][0]["steps"]
+    assert {k: steps[0][k] for k in ("action", "from", "to", "reason")} == {
+        "action": "Run script in the victim's browser",
+        "from": "Attacker",
+        "to": "Victim browser",
+        "reason": "Input reaches the trusted HTML.",
+    }
+    assert "action" not in steps[1] and steps[1]["reason"] == "The token is script readable."
+    # An unchecked step keeps neither an arrow nor its pre-seed reason.
+    assert steps[2]["unverified"] is True
+    assert not {"action", "from", "to", "reason"} & set(steps[2])
+
+
 def test_main_no_models_removes_stale_fragment(tmp_path: Path):
     # Pre-seed a stale fragment, then run with no verdicts → it must be removed
     frag = tmp_path / ".fragments"

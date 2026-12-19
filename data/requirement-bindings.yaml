@@ -1728,7 +1728,12 @@ requirements:
       - appsec_analyzer/exports.py
       - appsec_analyzer/export_assets.py
       - scripts/model/build_threat_model_yaml.py
+      - scripts/model/emit_source_lines.py
+      - scripts/renderers/render_abuse_cases.py
+      - scripts/orchestrator/assessment_review.py
+      - agents/appsec-abuse-case-verifier.md
       - schemas/threat-model.output.schema.yaml
+      - schemas/threat-model.output-v2.schema.yaml
       - docs/threat-dragon-export.md
       - docs/internal/contracts/requirement-acceptance.md
     decisions:
@@ -1752,6 +1757,13 @@ requirements:
       - tests/test_public_export_cli.py::test_svg_export_rejects_collisions
       - tests/test_public_export_cli.py::test_svg_export_separates_unchecked_steps_and_keeps_labels_inert
       - tests/test_public_export_cli.py::test_svg_export_without_diagrams
+      - tests/test_public_export_cli.py::test_svg_data_flow_shows_route_functions_code_and_fix
+      - tests/test_public_export_cli.py::test_svg_abuse_case_draws_actions_between_parties_with_reasons_and_fixes
+      - tests/test_emit_source_lines.py::test_enclosing_function_skips_siblings_and_statements
+      - tests/test_emit_source_lines.py::test_source_lines_reads_only_cited_lines_inside_the_repository
+      - tests/test_emit_source_lines.py::test_source_lines_never_record_secrets
+      - tests/test_emit_source_lines.py::test_apply_writes_valid_lines_and_recomputes
+      - tests/test_render_abuse_cases.py::test_step_arrows_and_reasons_reach_the_validated_model
       - tests/test_injection_paths.py::test_sarif_injection_paths
       - tests/test_authnz_review_cli.py::test_review_runs_real_scanners_retains_signals_and_exports_both_formats
       - tests/test_authnz_review_cli.py::test_exporter_can_reexport_saved_report_to_json_without_model

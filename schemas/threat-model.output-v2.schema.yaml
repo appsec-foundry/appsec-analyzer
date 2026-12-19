@@ -588,6 +588,14 @@ properties:
                     $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/abuse_case_analysis/properties/cases/items/properties/steps/items/properties/controls_found
                   unverified:
                     $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/abuse_case_analysis/properties/cases/items/properties/steps/items/properties/unverified
+                  action:
+                    $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/abuse_case_analysis/properties/cases/items/properties/steps/items/properties/action
+                  from:
+                    $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/abuse_case_analysis/properties/cases/items/properties/steps/items/properties/from
+                  to:
+                    $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/abuse_case_analysis/properties/cases/items/properties/steps/items/properties/to
+                  reason:
+                    $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/abuse_case_analysis/properties/cases/items/properties/steps/items/properties/reason
       catalog_evaluated:
         $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/abuse_case_analysis/properties/catalog_evaluated
   tier_root_causes:
@@ -963,6 +971,8 @@ properties:
                       pattern: ^[a-f0-9]{64}$
                 explanation:
                   $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/mechanism_trace/properties/control/properties/explanation
+        source_lines:
+          $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/source_lines
         boundary_refs:
           type: array
           maxItems: 2

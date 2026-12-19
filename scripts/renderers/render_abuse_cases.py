@@ -33,6 +33,7 @@ import functools
 import html
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -183,6 +184,25 @@ def _step_status_icon(verdict: str, controls_found: list) -> str:
 
 
 _PRESEED_REASON_PREFIXES = ("pre-seed", "preseed")
+
+
+_ARROW_LIMITS = {"action": 80, "from": 60, "to": 60}
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def _step_arrow(sv: dict) -> dict:
+    """REQ-014: the verifier's short action and the two parties of a step, each as one line of plain text.
+
+    The labels are model text. They are kept only when all three are present, so a diagram never draws an
+    arrow without both ends or a label.
+    """
+    arrow = {}
+    for key, limit in _ARROW_LIMITS.items():
+        value = " ".join(_CONTROL_CHARS.sub(" ", str(sv.get(key) or "")).split())
+        if not value:
+            return {}
+        arrow[key] = value if len(value) <= limit else value[: limit - 1].rstrip() + "…"
+    return arrow
 
 
 def _step_unverified(sv: dict) -> bool:
@@ -365,6 +385,8 @@ def render_case(
                 ],
                 "unverified": unverified,
                 "reason": whole_sentences(sv.get("reason") or "", _REASON_LIMIT),
+                # REQ-014: a checked step's arrow in the exported diagram; an unchecked one has none.
+                **({} if unverified else _step_arrow(sv)),
             }
         )
 
@@ -441,6 +463,9 @@ def build_canonical_analysis(
                 "evidence": row.get("evidence_ref"),
                 "controls_found": list(row.get("controls_found") or []),
                 "unverified": bool(row.get("unverified")),
+                # REQ-014: the exported diagram draws the step from these and says why an open step is open.
+                **{key: row[key] for key in ("action", "from", "to") if row.get(key)},
+                **({"reason": row["reason"][:600]} if row.get("reason") and not row.get("unverified") else {}),
             }
             for row in (model.get("rows") or [])
         ]

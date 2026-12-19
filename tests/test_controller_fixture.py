@@ -145,6 +145,9 @@ class WebApplicationHost(FullHost):
                 reason="The fixture host does not judge abuse cases.",
                 evidence=None,
                 controls_found=[],
+                action="Try the step",
+                to="Application",
+                **{"from": "Attacker"},
             )
             for row in body.get("chain") or body.get("steps") or []
         ]
