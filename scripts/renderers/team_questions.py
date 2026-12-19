@@ -33,10 +33,6 @@ _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 CONSOLE_HEADER = "Open questions for the team:"
 REPORT_HEADING = "### Open Questions for the Team"
-REPORT_INTRO = (
-    "The code cannot answer these questions; the people who own the business and the deployment can. "
-    "Each question states under it what its answer changes."
-)
 # Naming an asset does not answer its criticality. Only an explicit, sourced
 # answer projected by the control analyst settles that question for its scope.
 ASSET_CRITICALITY_IMPACT = (

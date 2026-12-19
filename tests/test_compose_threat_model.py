@@ -1942,7 +1942,7 @@ def test_actor_inventory_discloses_findings_missing_from_displayed_counts(tmp_pa
     result = compose._render_actor_inventory(ctx, people)
     assert "🟠 1" in result
     assert "2 findings (1 Critical, 1 High) have no assigned actor" in result
-    assert "does not mean they are out of reach" in result
+    assert "does not mean they are out of reach" not in result
     model["threats"] = model["threats"][:1]
     assert "not represented" not in compose._render_actor_inventory(ctx, people)
 
@@ -3330,10 +3330,9 @@ def test_remediation_priorities_empty_register_retains_table_contract(tmp_path):
     assert not _remediation_rows(rendered)
 
 
-def test_figure1_intro_does_not_link_an_absent_boundary_catalog():
+def test_figure1_intro_does_not_point_to_the_boundary_catalog():
     facts = {"components": 1, "layers": 1, "external_services": 0, "scenarios": 0}
-    assert "#trust-boundaries" not in compose._figure1_intro("Records", facts, has_boundaries=False)
-    assert "#trust-boundaries" in compose._figure1_intro("Records", facts, has_boundaries=True)
+    assert "#trust-boundaries" not in compose._figure1_intro("Records", facts)
 
 
 def test_top_mitigations_put_declared_business_context_first_within_a_priority(tmp_path: Path) -> None:
@@ -3919,7 +3918,7 @@ class TestSecurityPostureV2:
         assert data["routes"][0]["weakness_ids"] == ["W-031"]
         assert all(not r["weakness_ids"] for r in data["routes"][1:])
         assert "(W-031)" in " ".join(t.text or "" for t in root.findall(".//{*}text"))
-        assert "Each numbered route names one example finding" in out
+        assert "Each route: one example finding" in out
 
     def test_v2_invalid_figure_data_stops_publication(self, tmp_path):
         ctx, _ = self._build_ctx(tmp_path, self._yaml_seven_classes())
@@ -6269,7 +6268,7 @@ def test_render_figure1_svg_skill_config_false_is_file_reference(tmp_path: Path)
 )
 def test_figure1_intro_states_what_the_figure_shows_for_this_system(project, facts, expected):
     intro = compose._figure1_intro(project, facts)
-    assert intro == expected + " The complete boundary catalogue remains in [§1 Trust Boundaries](#trust-boundaries)."
+    assert intro == expected
 
 
 def test_render_figure1_svg_prefers_the_data_flow_diagram(tmp_path: Path) -> None:
@@ -6808,7 +6807,7 @@ def test_ms_open_questions_follow_remediation_priorities(monkeypatch) -> None:
     report_questions = compose._render_ms_open_questions(_Ctx())
 
     assert report_questions.startswith("### Open Questions for the Team\n\n")
-    assert compose._team_questions.REPORT_INTRO in report_questions
+    assert "The code cannot answer" not in report_questions
     # The ambiguous T-002 needs triage, not a team decision: no verification bullet.
     assert "F-002" not in report_questions
     for value in (

@@ -5362,7 +5362,7 @@ def _figure_basename_for_md(md_name: str) -> str:
     return published_name(f"{Path(md_name).stem}.figure1.svg")
 
 
-def _figure1_intro(project: str, facts: dict, *, runtime: bool = False, has_boundaries: bool = True) -> str:
+def _figure1_intro(project: str, facts: dict, *, runtime: bool = False) -> str:
     """Introduce Figure 1 with this system's facts; the in-figure legend explains the notation."""
     system = f"{project} has {pluralize(facts['components'], 'component')} in {pluralize(facts['layers'], 'layer')}"
     if runtime:
@@ -5374,10 +5374,7 @@ def _figure1_intro(project: str, facts: dict, *, runtime: bool = False, has_boun
         shown += " and where the attack scenario below begins"
     elif facts["scenarios"]:
         shown += f" and where each of the {facts['scenarios']} attack scenarios below begins"
-    intro = f"{system}. {shown}."
-    if has_boundaries:
-        intro += " The complete boundary catalogue remains in [§1 Trust Boundaries](#trust-boundaries)."
-    return intro
+    return f"{system}. {shown}."
 
 
 def _figure1_display_data(ctx: RenderContext) -> dict:
@@ -5576,7 +5573,6 @@ def _render_figure1_svg(ctx: RenderContext, attack_paths_data: dict, attack_taxo
         (figure_data.get("project") or {}).get("name") or "The system",
         overview_facts(figure_data, attack_paths_data, attack_taxonomy, actor_labels=actor_labels, scenarios=scenarios),
         runtime=split,
-        has_boundaries=bool(_ordered_trust_boundaries(ctx)),
     )
     if paged:
         try:
@@ -6790,12 +6786,7 @@ def _build_ms_abuse_chain_line(ctx: RenderContext) -> str:
         segs.append(f"{len(viable)} fully viable ({_links(viable)})")
     if partial:
         segs.append(f"{len(partial)} partially blocked ({_links(partial)})")
-    return (
-        "**Verified attack chains.** " + "; ".join(segs) + ". These chains combine individual findings into end-to-end "
-        "exploitation paths verified step-by-step against the code — see "
-        "[§9 Abuse Cases](#9-abuse-cases) for the per-step breakdown and "
-        "blocking mitigations."
-    )
+    return "**Verified attack chains.** " + "; ".join(segs) + ". Steps in [§9 Abuse Cases](#9-abuse-cases)."
 
 
 def _verified_chain_map(ctx: RenderContext) -> dict[str, list[str]]:
@@ -7077,11 +7068,8 @@ def _render_security_posture_at_a_glance(ctx: RenderContext, env: jinja2.Environ
     # re-prepended so the caption text is preserved.
     figure2_svg_md = _render_figure2_svg(ctx, figure1_paths, attack_taxonomy, impact_taxonomy)
     figure2_intro = (
-        "Each numbered route names one example finding from the corresponding Top Threats group with its access "
-        "prerequisite, the register weakness it is linked to, and the group's potential business harm, which depends "
-        "on deployment and affected assets. W-IDs in parentheses link the example to an existing weakness. The attack "
-        "step, affected component and technical consequence are listed in the findings register. "
-        "Red arrows indicate attacks; dashed red arrows involve a victim; grey arrows lead to potential harm."
+        "Each route: one example finding, the access it needs, its weakness (W-ID) and the potential harm. "
+        "Red = attack · dashed red = victim involved · grey = potential harm."
     )
     figure2_block = f"{figure2_intro}\n\n{figure2_svg_md}" if figure2_svg_md else diagram_md
 
@@ -7792,9 +7780,7 @@ def _render_mitigations(ctx: RenderContext, env: jinja2.Environment, section: di
         out.append("No mitigation is recorded. See [§10 Mitigation Register](#10-mitigation-register).")
     elif ranked:
         out.append(
-            "The root causes behind the findings, ranked by severity, each with the measures to do first. "
-            "The lasting fix under a root cause removes it and every finding it causes. "
-            "Every mitigation that fixes a Critical finding is listed. "
+            "Root causes by severity, with the measures to do first. "
             "Details in the [§7 Weakness Register](#7-weakness-register) and the "
             "[§10 Mitigation Register](#10-mitigation-register)."
         )
@@ -8115,9 +8101,7 @@ def _render_operational_strengths(ctx: RenderContext, env: jinja2.Environment, s
     overrides_path = ctx.fragments_dir / "operational-strengths-overrides.json"
     overrides: dict[str, Any] = {
         "intentionally_vulnerable_or_deficient": "structurally deficient",
-        "bottom_line": (
-            "These controls narrow specific attack surfaces but none eliminates a Critical finding on its own."
-        ),
+        "bottom_line": "",
     }
     if overrides_path.is_file():
         try:
@@ -9209,7 +9193,7 @@ def _ai_exposure_parts(ctx: RenderContext, data: dict) -> tuple[str, str]:
         where = f"[{cid}](#{cid.lower()}) {plain_text(name)}".rstrip() if cid else "this system"
     intro = (
         f"The findings below concern the language-model integration in {where}, grouped by the OWASP Top 10 for "
-        "LLM Applications. Rows run from the most severe finding down."
+        "LLM Applications."
     )
     # The generator writes a summary only when the table cannot hold every category.
     if summary := (data.get("summary") or "").strip():
@@ -9854,7 +9838,7 @@ def _render_ms_open_questions(ctx: RenderContext) -> str:
     # order (RA-13). A reader scans the decisions first; the ids are the jump-off
     # into §7/§8. `_team_questions.is_report_question_line` keys on that trailing
     # parenthetical to keep the enrichment passes off these bullets.
-    out = [_team_questions.REPORT_HEADING, "", _team_questions.REPORT_INTRO, ""]
+    out = [_team_questions.REPORT_HEADING, ""]
     # The impact rides on its own indented continuation line, never appended to
     # the bullet: `is_report_question_line` anchors on the reference tail ending
     # the bullet, and a trailing clause would silently re-enable title enrichment
@@ -15625,8 +15609,7 @@ def _render_actor_inventory(ctx: RenderContext, people: list[dict]) -> str:
         lines.extend(
             [
                 "",
-                f"{len(unassigned)} findings ({summary}) have no assigned actor. "
-                "That does not mean they are out of reach.",
+                f"{len(unassigned)} findings ({summary}) have no assigned actor.",
             ]
         )
     return "\n".join(lines) + "\n"
@@ -16398,9 +16381,8 @@ def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, 
     lines = [
         "### HTTPS Check of the Deployment",
         "",
-        f"One anonymous request to `{check.get('target')}` at {check.get('checked_at')} from the machine that ran "
-        f"the assessment, {way}. It describes the deployment at that time, not a commit or one of the assessed "
-        "repositories, and it changes no finding, severity, or score.",
+        f"`{check.get('target')}` at {check.get('checked_at')}, {way}. "
+        "It does not change any finding, severity, or score.",
         "",
         f"Expected exposure according to the operator: {block.get('expected_exposure')}. {check.get('answer') or ''}".rstrip(),
         "",
@@ -16788,7 +16770,11 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
                 and (outcome != "disabled" or row["reason"] == reason)
                 and row.get("scope") == "component"
             ]
-            if where and len(where) == len(scoped_components):
+            # Not applicable is the outcome of every component the item names under no other label,
+            # so its component list would only repeat the rest of the system.
+            if outcome == "not_applicable":
+                pass
+            elif where and len(where) == len(scoped_components):
                 label += " for all components"
             elif where:
                 entry += f" ({', '.join(where)})"
@@ -16799,7 +16785,7 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
         lines += [
             "### Other items",
             "",
-            "Other outcomes by component, plus items this run did not examine. No finding does not prove a control.",
+            "An examined item is not applicable in every component this appendix does not name for it.",
             "",
         ]
         for aspect, groups in rest.items():
@@ -17148,8 +17134,6 @@ def _render_trust_boundary_catalog(ctx: RenderContext, env: jinja2.Environment, 
     names = component_names(ctx.yaml_data)
     lines = [
         "### Trust Boundaries",
-        "",
-        "Each row names a crossing and the condition it relies on. A modelled crossing does not prove that its control works.",
         "",
         "| Crossing | Required condition | Control | Status and findings |",
         "|---|---|---|---|",
@@ -17918,15 +17902,9 @@ def _render_threat_register(ctx: RenderContext, env: jinja2.Environment, section
     lines.append(section["heading"])
     lines.append("")
     lines.append(
-        "Findings are grouped by severity (Critical → High → Medium → Low); "
-        "within a tier they are ordered by attack vektor (Repo-Read → "
-        "Internet-Anon → Internet-User → Victim-Required). Every finding card "
-        "shows **Severity · Component · Location**, **Reliability**, **Issue**, "
-        "**Fix**, and **Classification** (with external CWE / OWASP links). The "
-        "fix carries its priority, effort, steps, and a **Check**; a fix for "
-        "several findings stands on the first of their cards. **Check first**, "
-        "**Evidence**, **Root cause**, violated requirements, the weakness, and "
-        "the trust boundary gap appear when they apply."
+        "Grouped by severity, then by attack vector (Repo-Read → Internet-Anon → "
+        "Internet-User → Victim-Required). A fix shared by several findings stands "
+        "on the first of their cards."
     )
     lines.append("")
     # Risk Distribution: always show Critical/High/Medium/Low; show Info
