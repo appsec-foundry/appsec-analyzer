@@ -532,6 +532,7 @@ With `--base-url URL`, `assess` also checks the TLS settings, certificate, and s
 - It sends one anonymous GET to the given path and follows no redirect.
 - The report shows the result in the section HTTPS Check of the Deployment under System Overview, in Markdown, HTML, and YAML (`meta.deployment`). The result describes the deployment, not a commit or one repository of a combined assessment.
 - No model sees the result. It changes no finding, severity, ranking, or score.
+- Weak, missing or unusable results are linked to the rest of the report. A line in the Management Summary names them after Security Posture. Finding cards, Top Threats groups, Operational Strengths and §6 control categories on the same topic carry a note with a link to the check, and each recommendation in the check lists the related findings and control categories. For example, a missing CSP is noted on cross-site scripting findings and in Browser and Cross-Origin Controls. The topics come from a fixed table of finding CWEs, strength groups and control categories, so a note can occasionally sit next to a finding the observation does not affect.
 - A failed check appears in the report and does not stop the assessment.
 - `--resume` reuses a completed check when the scheme, host, port, full path, query and expected exposure match. A fragment change alone makes no difference. If an earlier run lacks the information to compare requests, Analyzer checks once more. Re-rendering and exports use the saved result.
 
@@ -539,7 +540,9 @@ Use the HTTP status to decide whether you checked the intended page. A 404 or 5x
 
 For a valid certificate, the check shows the full days remaining at check time. More than 30 days is OK. With 8–30 days left, a notice suggests confirming the renewal schedule. With 7 days or less, a warning calls for immediate attention. Less than a day still counts as valid until the expiry time. A certificate validation error stops the request.
 
-The command and report suggest fixes for each weak, missing or unusable protection. The same guidance appears in `check-https --json` and in the report under `meta.deployment.https_check`. Look for the optional fields `http.notice`, `tls.renewal` and `headers[].recommendation`. Earlier reports may omit these fields.
+Below the results, the command and report show the evidence: the status and the evaluated headers of the response, one per line. Other headers, cookies, `Location` and the body are left out. CSP nonces and hashes and URL query values appear as `…`, and long values are shortened. The start checks of `assess` show no header values. Results saved before this excerpt existed have none.
+
+The command and report suggest fixes for each weak, missing or unusable protection. The same guidance appears in `check-https --json` and in the report under `meta.deployment.https_check`. Look for the optional fields `http.notice`, `tls.renewal`, `headers[].recommendation` and `evidence`. Earlier reports may omit these fields.
 
 `--pentest-target` stays a separate option for pentest exports; neither option takes the other's value.
 
@@ -550,6 +553,7 @@ The command and assessment report distinguish a setting the server sent (`observ
 - **CSP.** On HTML pages, Analyzer checks script elements, inline event handlers and evaluation of strings as code separately. For example, `script-src-elem 'unsafe-inline'` can permit inline scripts even with `default-src 'self'`. Enforced policies apply together. A report-only policy blocks nothing. The check also covers embedded objects, base URLs, form submissions and framing, and describes connection limits and upgrades of insecure requests. It does not assess individual trusted hosts, nonce quality or policies in the page body.
 - **HSTS.** For HTTPS domain names, Analyzer flags a lifetime below 180 days as weak. From 180 to under 365 days it shows a notice. A year meets the Analyzer target. A short lifetime can be intentional during rollout. The result says whether the rule includes subdomains. Preloading is optional.
 - **CORS.** A wildcard permits public reads without credentials. A wildcard combined with credential permission is unusable for credentialed reads. The check sends no `Origin` header, so it cannot determine whether the server reflects arbitrary origins or exposes private data.
+- **Cookies.** For each cookie the response sets, Analyzer names the cookie and its `Secure`, `HttpOnly` and `SameSite` attributes. It never shows the value. Over HTTPS, a cookie without `Secure` is weak, and `SameSite=None` without `Secure` is weak because browsers reject it. A missing `HttpOnly` is a notice, because scripts may need some cookies; session cookies should have it. Over HTTP, the redirect result covers the transport. Cookies set later, for example after sign-in or by scripts, are not part of this one anonymous request.
 - **Optional policies.** For HTML, Analyzer describes simple camera, microphone and geolocation rules in Permissions-Policy, window relationships in Cross-Origin-Opener-Policy (COOP) and embedding in Cross-Origin-Embedder-Policy (COEP). It also describes Cross-Origin-Resource-Policy (CORP) for resource responses. An absent optional policy is `not set`. Unsupported rules are `not checkable`. Neither result establishes a security defect.
 
 ## Review an assessment with AI

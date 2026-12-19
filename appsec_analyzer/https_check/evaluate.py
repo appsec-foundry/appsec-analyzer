@@ -1,8 +1,9 @@
 """Interpret the status and headers of one HTTPS response (REQ-053).
 
-Every result has a state and a summary in fixed words. Raw header values never leave
-this module, so CSP nonces, cookies, and redirect queries cannot reach output or stored results;
-only product and version names of the version headers are shown, reduced to safe characters.
+Every result has a state and a summary in fixed words. Summaries copy no raw header values,
+so CSP nonces, cookie values, and redirect queries cannot reach them; only product and version names
+of the version headers and cookie names are shown, reduced to safe characters. The masked response
+excerpt that serves as evidence comes from the evidence module.
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ HEADERS = {
     "https-redirect": "Redirect to HTTPS",
     "cors": "Access-Control-Allow-Origin",
     "version-headers": "Server and framework versions",
+    "cookies": "Set-Cookie attributes",
 }
 _RECOMMENDATIONS = {
     "https-redirect": "HTTP traffic can be read or changed in transit. Redirect this path directly to its HTTPS URL.",
@@ -69,6 +71,10 @@ _RECOMMENDATIONS = {
         "for private data and enable credentials only when needed."
     ),
     "version-headers": "Versions reveal the software in use. Disable version banners at the server or reverse proxy and keep the software patched.",
+    "cookies": (
+        "Set Secure on every cookie served over HTTPS and HttpOnly on cookies that scripts do not need, "
+        "such as session cookies. Use SameSite=Lax or Strict unless cross-site use is required."
+    ),
 }
 
 
@@ -553,6 +559,63 @@ def _version_headers(headers) -> dict:
     return _row("version-headers", OBSERVED, "product names without versions: " + "; ".join(shown))
 
 
+# Cookie name characters without those the stored summary refuses (| and `).
+_COOKIE_NAME = re.compile(r"[!#$%&'*+.^_~0-9A-Za-z-]{1,40}")
+_MAX_COOKIES_SHOWN = 6
+
+
+def _cookies(headers, target: Target) -> dict:
+    """Secure, HttpOnly and SameSite of each cookie the response sets; cookie values are never read further."""
+    values = _values(headers, "set-cookie")
+    if not values:
+        return _row("cookies", NOT_SET, "this response sets no cookies")
+    https = target.scheme == "https"
+    described, gaps, notes = [], False, False
+    for value in values:
+        pair, _, rest = value.partition(";")
+        name = pair.partition("=")[0].strip()
+        name = name if _COOKIE_NAME.fullmatch(name) else "unnamed"
+        attributes = {}
+        for part in rest.split(";"):
+            key, _, val = part.strip().partition("=")
+            if key:
+                attributes.setdefault(key.strip().lower(), val.strip().lower())
+        secure, http_only = "secure" in attributes, "httponly" in attributes
+        same_site = attributes.get("samesite")
+        flags = []
+        if not secure:
+            flags.append("no Secure")
+            gaps = gaps or https
+        if same_site == "none" and not secure:
+            # Browsers reject SameSite=None without Secure, so the cookie may not be stored at all.
+            flags.append("SameSite=None without Secure")
+            gaps = True
+        if not http_only:
+            flags.append("no HttpOnly")
+            notes = True
+        if same_site in ("lax", "strict", "none"):
+            flags.append(f"SameSite={same_site.capitalize()}")
+        else:
+            flags.append("SameSite not set" if same_site is None else "SameSite invalid")
+        if secure:
+            flags.insert(0, "Secure")
+        if http_only:
+            flags.insert(1 if secure else 0, "HttpOnly")
+        described.append(f"{name} ({', '.join(dict.fromkeys(flags))})")
+    head = f"{len(values)} {'cookie' if len(values) == 1 else 'cookies'}: "
+    # Name as many cookies as fit, and count the rest.
+    for shown in range(min(len(described), _MAX_COOKIES_SHOWN), 0, -1):
+        rest = len(described) - shown
+        summary = head + "; ".join(described[:shown]) + (f"; {rest} more" if rest else "")
+        if len(summary) <= 300:
+            break
+    if gaps:
+        return _row("cookies", WEAK, summary)
+    if notes:
+        return _row("cookies", NOTICE, summary)
+    return _row("cookies", OBSERVED, summary)
+
+
 def evaluate(
     status: int, headers: list[tuple[str, str]], target: Target, ignored_lines: int = 0
 ) -> tuple[dict, list[dict]]:
@@ -565,5 +628,5 @@ def evaluate(
     rows += [_hsts(headers, target), _content_type_options(headers, kind), _referrer_policy(headers, kind)]
     rows += _csp(headers, kind)
     rows += _browser_policies(headers, kind)
-    rows += [_cors(headers), _version_headers(headers)]
+    rows += [_cors(headers), _version_headers(headers), _cookies(headers, target)]
     return http, rows

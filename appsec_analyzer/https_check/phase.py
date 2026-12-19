@@ -15,6 +15,7 @@ from pathlib import Path
 
 from appsec_analyzer.artifacts import read_bounded
 from appsec_analyzer.https_check.evaluate import HEADERS, STATES, with_guidance
+from appsec_analyzer.https_check.evidence import validated as validated_evidence
 from appsec_analyzer.https_check.service import (
     SCHEMA_VERSION,
     STAGES,
@@ -95,6 +96,7 @@ def run_phase(
             "tls": None,
             "http": None,
             "headers": [],
+            "evidence": None,
             "limits": limits(route["kind"], target.scheme),
         }
     say(*start_check(document))
@@ -211,6 +213,8 @@ def _check(document) -> dict | None:
         "headers": headers,
         "limits": limits(route["kind"], scheme_of(document)),
     }
+    if document["outcome"] == "completed" and (evidence := validated_evidence(document.get("evidence"))):
+        observed["evidence"] = evidence
     # Derive all explanations from the validated values, even on resume.
     observed["answer"] = answer(observed)
     return with_guidance(observed)

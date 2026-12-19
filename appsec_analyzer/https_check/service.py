@@ -17,11 +17,13 @@ from appsec_analyzer.https_check.evaluate import (
     evaluate,
     with_guidance,
 )
+from appsec_analyzer.https_check.evidence import excerpt, text_lines
 from appsec_analyzer.https_check.target import EXPOSURES, TargetError, parse_target
 from appsec_analyzer.https_check.transport import CheckFailure, exchange, plan_route
 from appsec_analyzer.terminal import field
 
-SCHEMA_VERSION = 1
+# Version 2 adds the response excerpt and the cookie row; an older record is checked again on resume.
+SCHEMA_VERSION = 2
 USER_AGENT = f"appsec-analyzer/{ENGINE_VERSION} (check-https)"
 STAGES = {
     "dns": "name resolution",
@@ -90,6 +92,7 @@ def check(url: str, exposure: str = "unknown", *, now: datetime | None = None) -
                 "tls": failure.tls,
                 "http": None,
                 "headers": [],
+                "evidence": None,
                 "limits": limits(route.kind, target.scheme),
             }
         )
@@ -103,6 +106,7 @@ def check(url: str, exposure: str = "unknown", *, now: datetime | None = None) -
             "tls": result.tls,
             "http": http,
             "headers": rows,
+            "evidence": excerpt(result.status, result.headers),
             "limits": limits(route.kind, target.scheme),
         }
     )
@@ -255,5 +259,8 @@ def render_text(document: dict, *, width: int = 88) -> str:
             lines += ["", "Recommendations"]
             for row in advice:
                 lines += _wrapped("  • ", f"{row['header']} — {row['recommendation']}", width)
+    if evidence := document.get("evidence"):
+        lines += ["", "Response excerpt (evaluated headers only; nonces, hashes, and query values masked)"]
+        lines += [f"  {field(line)}" for line in text_lines(evidence)]
     lines += ["", *textwrap.wrap(document["limits"], width)]
     return "\n".join(lines)

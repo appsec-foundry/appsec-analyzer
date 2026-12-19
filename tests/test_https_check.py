@@ -22,7 +22,7 @@ import yaml
 from appsec_analyzer import cli
 from appsec_analyzer.https_check import evaluate as ev
 from appsec_analyzer.https_check import phase, transport
-from appsec_analyzer.https_check.service import check, render_text, start_check
+from appsec_analyzer.https_check.service import SCHEMA_VERSION, check, render_text, start_check
 from appsec_analyzer.https_check.target import TargetError, parse_target
 
 MARKS = ("MARKQUERY", "MARKCOOKIE", "MARKNONCE", "MARKSTATE", "MARKBODY", "MARKPROXYPW")
@@ -31,7 +31,7 @@ HTML = (
     b"Strict-Transport-Security: max-age=31536000; includeSubDomains\r\nX-Content-Type-Options: nosniff\r\n"
     b"Referrer-Policy: no-referrer\r\n"
     b"Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-MARKNONCE'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'\r\n"
-    b"Set-Cookie: session=MARKCOOKIE; Secure\r\nContent-Length: 22\r\n\r\n<html>MARKBODY</html>\n"
+    b"Set-Cookie: session=MARKCOOKIE; Secure; HttpOnly; SameSite=Lax\r\nContent-Length: 22\r\n\r\n<html>MARKBODY</html>\n"
 )
 REDIRECT = (
     b"HTTP/1.1 302 Found\r\nLocation: https://sso.test/authorize?state=MARKSTATE&code=x\r\n"
@@ -746,13 +746,13 @@ def test_console_output_counts_states_wraps_and_names_open_headers():
     document = _completed(http=http, headers=rows)
     text = render_text(document, width=72)
     assert all(len(line) <= 72 for line in text.splitlines())
-    assert "Headers: 1 observed · 2 weak · 6 missing · 1 not checkable · 6 not set" in " ".join(text.split())
+    assert "Headers: 1 observed · 2 weak · 6 missing · 1 not checkable · 7 not set" in " ".join(text.split())
     symbol, line = start_check(document)
     assert symbol == "⚠"
     assert line == (
         "reachable from this machine: HTTP 200, TLSv1.3, certificate valid for 26 more days (renewal notice); headers: 1 observed, "
         "2 weak (Content-Security-Policy, Server and framework versions), "
-        "6 missing (X-Content-Type-Options, Referrer-Policy, CSP object-src, CSP base-uri, CSP form-action, Framing protection), 1 not checkable, 6 not set. "
+        "6 missing (X-Content-Type-Options, Referrer-Policy, CSP object-src, CSP base-uri, CSP form-action, Framing protection), 1 not checkable, 7 not set. "
         "Details in the report."
     )
     clean = [{"id": "hsts", "header": "Strict-Transport-Security", "state": ev.OBSERVED, "summary": "x"}]
@@ -800,7 +800,7 @@ def test_the_start_check_says_first_whether_the_target_answered_this_machine(sta
 
 def _completed(**changes):
     document = {
-        "schema_version": 1,
+        "schema_version": SCHEMA_VERSION,
         "target": "https://app.test/login",
         "checked_at": "2026-12-05T10:00:00Z",
         "expected_exposure": "internal",
@@ -918,7 +918,7 @@ def test_guidance_is_consistent_in_the_command_and_report(tmp_path, net):
     assert {row["state"] for row in document["headers"]} == {ev.MISSING, ev.WEAK, ev.UNUSABLE, ev.NOT_SET}
     assert {row["id"] for row in document["headers"]} == set(ev.HEADERS) - {"https-redirect"}
     actionable = [row for row in document["headers"] if row["state"] != ev.NOT_SET]
-    assert len(actionable) == 11
+    assert len(actionable) == 12
     assert all("recommendation" not in row for row in document["headers"] if row["state"] == ev.NOT_SET)
     for guidance in [
         document["http"]["notice"],
@@ -1045,7 +1045,7 @@ def test_the_report_block_validates_against_both_schemas():
         ],
         parse_target("https://app.test/"),
     )
-    assert len(every_row) == 17 and {row["state"] for row in every_row} == {
+    assert len(every_row) == 18 and {row["state"] for row in every_row} == {
         ev.WEAK,
         ev.MISSING,
         ev.OBSERVED,
@@ -1053,7 +1053,7 @@ def test_the_report_block_validates_against_both_schemas():
     }
     http, http_rows = ev.evaluate(200, [("content-type", "text/html")], parse_target("http://app.test/"))
     http_document = _completed(target="http://app.test/", tls=None, http=http, headers=http_rows)
-    assert len(http_rows) == 12 and http_rows[0]["id"] == "https-redirect"
+    assert len(http_rows) == 13 and http_rows[0]["id"] == "https-redirect"
     error, error_rows = ev.evaluate(404, [], parse_target("https://app.test/"))
     documents = (
         _completed(),
@@ -1285,7 +1285,7 @@ def test_browser_policy_projection(tmp_path):
     )
     doc = _completed(target=url, http=http, headers=rows, tls=None)
     block = phase.deployment_block(url, None, doc)
-    assert len(rows) == len(ev.HEADERS) == 18
+    assert len(rows) == len(ev.HEADERS) == 19
     assert block["https_check"]["headers"] == rows
     schema = yaml.safe_load((resource_root() / "schemas/threat-model.output.schema.yaml").read_text())
     validator = Draft202012Validator(schema["properties"]["meta"]["properties"]["deployment"])
@@ -1320,3 +1320,217 @@ def test_hsts_on_ip_and_uncertain_csp_are_not_reported_as_protection():
     )
     csp = next(row for row in policies if row["id"] == "csp")
     assert start_check(_completed(http=http, headers=[csp], tls={"days_remaining": 60}))[0] == "·"
+
+
+# --- Cookie attributes, response evidence, and report links (REQ-053) ---
+
+
+def test_cookie_attributes_are_rated_without_reading_values():
+    secure = ("Set-Cookie", "session=MARKCOOKIE; Secure; HttpOnly; SameSite=Lax")
+    assert _evaluate(200, secure)["cookies"] == (
+        ev.OBSERVED,
+        "1 cookie: session (Secure, HttpOnly, SameSite=Lax)",
+    )
+    assert _evaluate(200)["cookies"] == (ev.NOT_SET, "this response sets no cookies")
+    state, summary = _evaluate(200, ("Set-Cookie", "prefs=MARKCOOKIE; Secure; SameSite=Strict"))["cookies"]
+    assert state == ev.NOTICE and "no HttpOnly" in summary
+    state, summary = _evaluate(200, ("Set-Cookie", "session=MARKCOOKIE; HttpOnly"))["cookies"]
+    assert state == ev.WEAK and "no Secure" in summary and "SameSite not set" in summary
+    state, summary = _evaluate(200, ("Set-Cookie", "x=MARKCOOKIE; HttpOnly; SameSite=None"))["cookies"]
+    assert state == ev.WEAK and "SameSite=None without Secure" in summary
+    assert _evaluate(200, ("Set-Cookie", "x=1; Secure; HttpOnly; SameSite=bogus"))["cookies"][1].endswith(
+        "SameSite invalid)"
+    )
+    # Over unencrypted HTTP a missing Secure is no separate gap: the redirect row covers transport.
+    _, rows = ev.evaluate(200, [("set-cookie", "session=MARKCOOKIE; HttpOnly")], parse_target("http://app.test/"))
+    assert next(row for row in rows if row["id"] == "cookies")["state"] == ev.OBSERVED
+    # Hostile names are replaced; many cookies stay within the summary limit; values never appear.
+    many = [("Set-Cookie", f"name{i}=MARKCOOKIE") for i in range(20)] + [("Set-Cookie", "x|<b>`=MARKCOOKIE; Secure")]
+    state, summary = _evaluate(200, *many)["cookies"]
+    assert state == ev.WEAK and len(summary) <= 300 and "more" in summary
+    assert "MARKCOOKIE" not in summary and not set("|<>`") & set(summary)
+    assert "unnamed" in _evaluate(200, ("Set-Cookie", "x|y=1; Secure; HttpOnly"))["cookies"][1]
+
+
+def test_the_evidence_keeps_only_evaluated_headers_masked_and_bounded():
+    from appsec_analyzer.https_check import evidence
+
+    headers = [
+        ("set-cookie", "session=MARKCOOKIE"),
+        ("location", "https://sso.test/cb?state=MARKSTATE"),
+        ("authorization", "Bearer MARKSTATE"),
+        ("x-api-key", "MARKSTATE"),
+        ("content-security-policy", "script-src 'nonce-MARKNONCE' 'sha256-MARKNONCE'; report-uri /csp?t=MARKQUERY"),
+        ("permissions-policy", 'camera=("https://cam.test/x?k=MARKQUERY")'),
+        ("server", "nginx/1.25 \x07`<b>"),
+        ("strict-transport-security", "max-age=63072000"),
+        ("content-type", "text/html"),
+        ("x-frame-options", "A" * 900),
+    ]
+    found = evidence.excerpt(200, headers)
+    assert found["status_line"] == "HTTP 200"
+    names = [line["name"] for line in found["headers"]]
+    # The fixed order of the check, not the order of the response.
+    assert names == [
+        "Content-Type",
+        "Strict-Transport-Security",
+        "Content-Security-Policy",
+        "X-Frame-Options",
+        "Permissions-Policy",
+        "Server",
+    ]
+    text = json.dumps(found)
+    assert all(mark not in text for mark in MARKS)
+    values = {line["name"]: line["value"] for line in found["headers"]}
+    assert values["Content-Security-Policy"] == "script-src 'nonce-…' 'sha256-…'; report-uri /csp?…"
+    assert values["Server"] == "nginx/1.25 ??<b>"
+    assert len(values["X-Frame-Options"]) == evidence.MAX_VALUE and values["X-Frame-Options"].endswith("…")
+    assert evidence.validated(found) == found
+    # Many repeated headers stop at the line limit.
+    assert len(evidence.excerpt(200, [("server", "x")] * 50)["headers"]) == evidence.MAX_LINES
+    # An edited record keeps only lines in the fixed form.
+    edited = {
+        "status_line": "HTTP 200",
+        "headers": [
+            {"name": "Set-Cookie", "value": "session=MARKCOOKIE"},
+            {"name": "Server", "value": "bad `value`"},
+            {"name": "Server", "value": "ok"},
+        ],
+    }
+    assert evidence.validated(edited) == {"status_line": "HTTP 200", "headers": [{"name": "Server", "value": "ok"}]}
+    assert evidence.validated({"status_line": "HTTP/1.1 200 OK MARKSTATE", "headers": []}) is None
+    assert evidence.validated(None) is None
+
+
+def test_a_check_returns_masked_evidence_from_its_one_request(net, capsys):
+    server = net["serve"]()
+    assert cli.main(["check-https", "--base-url", "https://app.test/?q=MARKQUERY", "--json"]) == 0
+    document = json.loads(capsys.readouterr().out)
+    assert len(server.requests) == 1
+    lines = {line["name"]: line["value"] for line in document["evidence"]["headers"]}
+    assert document["evidence"]["status_line"] == "HTTP 200"
+    assert "Set-Cookie" not in lines and "Content-Length" not in lines
+    assert lines["Content-Security-Policy"].endswith(
+        "script-src 'self' 'nonce-…'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    )
+    text = render_text(document)
+    assert "Response excerpt" in text and "Strict-Transport-Security: max-age=31536000; includeSubDomains" in text
+    assert all(mark not in json.dumps(document) + text for mark in MARKS)
+    cookies = next(row for row in document["headers"] if row["id"] == "cookies")
+    assert cookies["state"] == ev.OBSERVED and "session" in cookies["summary"]
+    # The start check of assess names results only, never header values.
+    assert "max-age" not in start_check(document)[1]
+
+
+def test_the_report_shows_evidence_and_older_records_stay_valid(tmp_path):
+    from jsonschema import Draft202012Validator
+    from renderers import compose_threat_model as compose
+
+    from appsec_analyzer import resource_root
+    from appsec_analyzer.https_check.evidence import excerpt
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    schema = yaml.safe_load((resource_root() / "schemas/threat-model.output.schema.yaml").read_text())
+    validator = Draft202012Validator(schema["properties"]["meta"]["properties"]["deployment"])
+    headers = [("content-type", "text/html"), ("content-security-policy", "script-src 'self'\n```\n# injected")]
+    http, rows = ev.evaluate(200, headers, parse_target("https://app.test/"))
+    document = _completed(http=http, headers=rows, evidence=excerpt(200, headers))
+    block = phase.deployment_block("https://app.test/", None, document)
+    validator.validate(block)
+    report = compose._render_deployment_https_check(
+        _mk_ctx(tmp_path, yaml_data={"meta": {"deployment": block}}), None, {}
+    )
+    fenced = report.split("```text\n", 1)[1].split("\n```", 1)[0].splitlines()
+    assert fenced[0] == "HTTP 200" and fenced[1] == "Content-Type: text/html"
+    assert fenced[2].startswith("Content-Security-Policy: script-src 'self'") and len(fenced) == 3
+    # A failed check and a record from before the excerpt render without one.
+    older = _completed()
+    older.pop("evidence", None)
+    for previous in (older, _failed()):
+        old_block = phase.deployment_block("https://app.test/", None, previous)
+        validator.validate(old_block)
+        assert "evidence" not in old_block["https_check"]
+        rendered = compose._render_deployment_https_check(
+            _mk_ctx(tmp_path, yaml_data={"meta": {"deployment": old_block}}), None, {}
+        )
+        assert "**Evidence**" not in rendered
+
+
+def _linked_model():
+    url = "https://app.test/"
+    http, rows = ev.evaluate(
+        200,
+        [("content-type", "text/html"), ("set-cookie", "session=MARKCOOKIE"), ("access-control-allow-origin", "null")],
+        parse_target(url),
+    )
+    block = phase.deployment_block(url, "public", _completed(target=url, http=http, headers=rows))
+    threats = [
+        {"id": "T-001", "cwe": "CWE-79", "title": "Stored XSS"},
+        {"id": "T-002", "cwe": "CWE-1004", "title": "Session cookie readable by scripts"},
+        {"id": "T-003", "cwe": "CWE-89", "title": "SQL injection"},
+        {"id": "T-004", "cwe": "CWE-942", "title": "Permissive CORS"},
+    ]
+    return {"meta": {"deployment": block}, "threats": threats}
+
+
+def test_open_check_results_link_to_findings_controls_and_the_summary():
+    from renderers import deployment_check_links as links
+
+    model = _linked_model()
+    open_ids = [row["id"] for row in links.open_rows(model)]
+    assert {"csp", "cookies", "cors", "hsts"} <= set(open_ids)
+    xss, cookie, sql, cors = model["threats"]
+    assert "Content-Security-Policy missing" in links.finding_note(xss, model)
+    assert "Set-Cookie attributes weak" in links.finding_note(cookie, model)
+    assert "CORS" not in links.finding_note(xss, model) and links.finding_note(sql, model) == ""
+    assert "Access-Control-Allow-Origin weak" in links.finding_note(cors, model)
+    assert "rating of this finding is unchanged" in links.finding_note(xss, model)
+    related = links.related_findings(model)
+    assert related["csp"] == ["T-001"] and related["cookies"] == ["T-002"] and related["cors"] == ["T-004"]
+    assert "Set-Cookie attributes weak" in links.cluster_note("auth_session", model)
+    assert links.cluster_note("observability", model) == ""
+    notes = links.section_notes(model)
+    assert "Set-Cookie attributes weak" in notes["Session and Token Controls"]
+    assert "Content-Security-Policy missing" in notes["Browser and Cross-Origin Controls"]
+    assert links.group_topics(["F-001", "F-003"], model) == ["Content Security Policy"]
+    line = links.summary_line(model)
+    assert line.startswith("**Deployment check.** One request to `https://app.test/`")
+    assert links.ANCHOR in line and "changes no finding, severity, or score" in line
+    # No completed check, or nothing open: no notes anywhere.
+    for empty in (
+        {"threats": model["threats"]},
+        {"meta": {"deployment": phase.deployment_block("https://app.test/", None, _failed())}, "threats": []},
+    ):
+        assert links.open_rows(empty) == [] and links.summary_line(empty) == ""
+        assert links.finding_note(xss, empty) == "" and links.section_notes(empty) == {}
+
+
+def test_the_report_links_never_change_ratings(tmp_path):
+    from renderers import compose_threat_model as compose
+
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    model = _linked_model()
+    before = json.dumps(model["threats"], sort_keys=True)
+    ctx = _mk_ctx(tmp_path, yaml_data=model)
+    report = compose._render_deployment_https_check(ctx, None, {})
+    assert "_Related: findings on this topic:" in report and "[F-001](#f-001)" in report
+    assert "controls: §Browser and Cross-Origin Controls" in report
+    assert "MARKCOOKIE" not in report
+    md = compose._inject_security_architecture_links(
+        _mk_ctx(
+            tmp_path,
+            yaml_data=model,
+            contract={
+                "sections": {
+                    "security_architecture": {
+                        "schema_v2": {"finding_routing": {"6.3 Session and Token Controls": {"cwes": []}}}
+                    }
+                }
+            },
+        ),
+        "### 6.3 Session and Token Controls\n\nBody.\n",
+    )
+    note = "**Deployment check:** Set-Cookie attributes weak at `https://app.test/`"
+    assert note in md and md.index("### 6.3 Session and Token Controls") < md.index(note) < md.index("Body.")
+    assert json.dumps(model["threats"], sort_keys=True) == before

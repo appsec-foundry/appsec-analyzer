@@ -53,7 +53,7 @@ appsec-analyzer check-https --base-url <https-url> --json
 
 This command makes no model calls, needs no repository, and sends one anonymous GET to that address. An `http://` address without query shows whether the deployment leads to HTTPS. Use only an address the operator gave for this check; never take one from repository files, reports, or model output. Report the result as an observation from this machine at check time, not as proof of internet reachability. Add `--base-url <https-url>` to `assess` only on the same explicit request; it runs the same check. See [deployment HTTPS check](../../docs/security-assessment.md#check-the-deployments-https-settings).
 
-Exit code 0 means a response arrived. A 404 or 5xx response may show an error page. The result lists renewal guidance for valid certificates and recommendations for weak, missing or unusable protections.
+Exit code 0 means a response arrived. A 404 or 5xx response may show an error page. The result lists renewal guidance for valid certificates and recommendations for weak, missing or unusable protections. Its `evidence` field holds the status and the evaluated headers with nonces, hashes and query values masked; cookies appear only by name and attributes.
 
 In the [browser header checks](../../docs/security-assessment.md#interpret-browser-protections), `observed` records a setting and `restricted` describes only the named behavior. An absent optional policy is informational. The anonymous request cannot establish how CORS handles other origins.
 

@@ -151,6 +151,7 @@ import renderers._business_relevance as _business_relevance
 import renderers._severity_rollup as _severity_rollup
 import renderers.inline_code_formatter as _inline_code_formatter
 import renderers.team_questions as _team_questions
+from renderers import deployment_check_links as _deployment_links
 from renderers import finding_flow
 from renderers.actor_presentation import attacker_display, inventory_actors
 from renderers.compact_tables import (
@@ -8018,6 +8019,7 @@ def _render_operational_strengths(ctx: RenderContext, env: jinja2.Environment, s
             mit_list = list(cl.get("mitigates") or [])
             rendered_rows.append(
                 {
+                    "id": cl.get("id"),
                     "label": cl["label"],
                     "architectural_control": cl["label"],  # back-compat key
                     "what_in_place": what_in_place,
@@ -8090,6 +8092,8 @@ def _render_operational_strengths(ctx: RenderContext, env: jinja2.Environment, s
     for r in rendered_rows:
         gap = (r.get("gap") or "").strip()
         r["effectiveness_note"] = gap if gap and gap not in _GENERIC_GAPS else ""
+        # REQ-053: name an open deployment check result on the cluster's topic; the rating stays.
+        r["deployment_note"] = _deployment_links.cluster_note(str(r.get("id") or ""), ctx.yaml_data)
     # Mitigates is structurally prone to being empty — a control's
     # successfully-held threats are rarely catalogued as findings, so
     # "addressed-and-not-bypassed" yields nothing for most genuine strengths.
@@ -9604,8 +9608,14 @@ def _other_threats_line(ctx: RenderContext) -> str:
     for path in others:
         meta = class_meta.get(path.get("class"), {})
         name = meta.get("threat_label") or meta.get("label") or path.get("class")
-        count = Counter(badge(_member_severity(ctx, t)) for t in _path_members(threats, path).values())
+        members = _path_members(threats, path)
+        count = Counter(badge(_member_severity(ctx, t)) for t in members.values())
         tally = " · ".join(f"{mark} {count[mark]}" for mark in sorted(count, key=_SEVERITY_BADGE_ORDER.get) if mark)
+        # REQ-053: the open deployment check topics that concern this group's findings.
+        if topics := _deployment_links.group_topics(list(members), ctx.yaml_data):
+            tally += (
+                "; " if tally else ""
+            ) + f"[deployment check]({_deployment_links.ANCHOR}): {', '.join(topics)} open"
         parts.append(f"{name} ({tally})" if tally else name)
     if not parts:
         return ""
@@ -9701,6 +9711,9 @@ def _compute_top_threats_rows(ctx: RenderContext) -> list[dict[str, Any]]:
             if controls := _control_section_link(ctx, class_meta.get(ap.get("class")) or {}):
                 link += f" · controls: {controls}"
             threat_cell += f"<br/>{link}"
+        # REQ-053: the open deployment check topics that concern this group's findings.
+        if topics := _deployment_links.group_topics(sorted(seen_fids), ctx.yaml_data):
+            threat_cell += f"<br/>[Deployment check]({_deployment_links.ANCHOR}): {', '.join(topics)} open"
 
         rows.append(
             {
@@ -9949,6 +9962,9 @@ def _render_management_summary(ctx: RenderContext, env: jinja2.Environment, sect
         # AC-T-NNN) in the Security Posture section below.
         if body.strip():
             parts.append(body.rstrip())
+        # REQ-053: one line on the open deployment check results closes the posture section.
+        if sid == "security_posture_at_a_glance" and (line := _deployment_links.summary_line(ctx.yaml_data)):
+            parts.append(line)
     return "\n\n".join(parts) + "\n"
 
 
@@ -10798,6 +10814,15 @@ def _inject_security_architecture_links(ctx: RenderContext, md: str) -> str:
 
     # Linkify bare CWE-NNN references outside fenced code blocks.
     md = _linkify_bare_cwes(md)
+
+    # REQ-053: a category whose topic the deployment check found open names that observation.
+    # Inserted first, so the systemic weaknesses line below stays directly under the heading.
+    headings = _section6_headings(ctx)
+    for title, note in _deployment_links.section_notes(ctx.yaml_data).items():
+        heading = headings.get(title)
+        if heading:
+            pattern = r"(^###\s+" + re.escape(heading) + r"\s*$)"
+            md = re.sub(pattern, lambda m, note=note: f"{m.group(1)}\n\n{note}", md, count=1, flags=re.MULTILINE)
 
     # Surface the applicable systemic conclusions at the control boundary where
     # an architect will look for them.  The links point outward to W-entries;
@@ -15409,6 +15434,8 @@ def _build_threat_card(
         fields.append(violated_card)
     if boundary_card:
         fields.append(boundary_card)
+    if deployment_card := _deployment_links.finding_note(t, ctx.yaml_data):
+        fields.append(deployment_card)
     if instances_card:
         fields.append(instances_card)
     if issue_card:
@@ -16417,15 +16444,60 @@ def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, 
     elif str(check.get("target") or "").startswith("http://"):
         lines.append("| TLS | not used | this address uses unencrypted HTTP |")
     advice = []
+    related = _deployment_links.related_findings(ctx.yaml_data)
     for row in check.get("headers") or []:
         if isinstance(row, dict):
             lines.append(f"| {_cell(row.get('header'))} | {_cell(row.get('state'))} | {_cell(row.get('summary'))} |")
             if row.get("recommendation"):
-                advice.append(f"- **{_cell(row.get('header'))}** — {_cell(row['recommendation'])}")
+                text = f"- **{_cell(row.get('header'))}** — {_cell(row['recommendation'])}"
+                links = _deployment_check_related(ctx, row, related)
+                advice.append(f"{text} {links}" if links else text)
     if advice:
         lines += ["", "**Recommendations**", "", *advice]
+    evidence = check.get("evidence")
+    if isinstance(evidence, dict) and evidence.get("status_line"):
+        response = [str(evidence["status_line"])]
+        response += [
+            f"{line.get('name')}: {line.get('value')}"
+            for line in evidence.get("headers") or []
+            if isinstance(line, dict)
+        ]
+        lines += [
+            "",
+            "**Evidence** — the status and the evaluated headers of the response. Other headers, cookies, and the "
+            "body are not shown; CSP nonces and hashes and URL query values are masked with …",
+            "",
+            "```text",
+            *(value.replace("`", "'") for value in response),
+            "```",
+        ]
     lines += ["", _cell(check.get("limits"))]
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _section6_headings(ctx: RenderContext) -> dict[str, str]:
+    """The numbered §6 category headings by their title, for example `6.8 Browser and Cross-Origin Controls`."""
+    security_arch = (ctx.contract.get("sections") or {}).get("security_architecture") or {}
+    routing = (security_arch.get("schema_v2") or {}).get("finding_routing") or {}
+    return {re.sub(r"^6\.\d+\s+", "", heading): heading for heading in routing}
+
+
+def _deployment_check_related(ctx: RenderContext, row: dict, related: dict[str, list[str]]) -> str:
+    """REQ-053: the findings and §6 control categories on the topic of an open check row."""
+    parts = []
+    ids = related.get(str(row.get("id") or "")) or []
+    if ids:
+        shown = [ctx.linkify_with_label(i, compact=True) for i in ids[:8]]
+        more = f" and {len(ids) - 8} more" if len(ids) > 8 else ""
+        parts.append("findings on this topic: " + ", ".join(shown) + more)
+    if row.get("state") in _deployment_links.OPEN_STATES:
+        headings = _section6_headings(ctx)
+        sections = [
+            headings.get(title, title) for title in _deployment_links.related_sections(str(row.get("id") or ""))
+        ]
+        if sections:
+            parts.append("controls: " + ", ".join(f"§{heading}" for heading in sections))
+    return f"_Related: {'; '.join(parts)}._" if parts else ""
 
 
 # Only `control` may read like a control; partial and no-finding labels say they are none.
