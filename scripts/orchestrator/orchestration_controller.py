@@ -7043,8 +7043,9 @@ def _stop(headline: str, *rows: tuple[str, str], stream=None) -> None:
     """Print how a run stopped in the shared stop format; it names what the run absorbed and the debug file."""
     rows = (*rows, *_earlier_rows())
     if _RunDebug.path:
-        rows = (*rows, ("Debug file", f"{_RunDebug.path} (failed analysis jobs; private)"))
-    print(stop_message(headline, *rows), file=stream or sys.stderr, flush=True)
+        rows = (*rows, ("Debug file", f"failed analysis jobs; private\n{_RunDebug.path}"))
+    stream = stream or sys.stderr
+    print(stop_message(headline, *rows, st=Style.for_stream(stream)), file=stream, flush=True)
 
 
 def _resume_rows(before: str = "", *, capacity: bool = False) -> list[tuple[str, str]]:
@@ -7167,7 +7168,7 @@ def _assess_main(argv: list[str], *, api_profile=None, run_profile=None) -> int:
         if isinstance(exc, TransportError) and exc.reason == "rate_limit":
             until = ""
             if exc.retry_after_s:
-                until = f"after {time.strftime('%H:%M', time.localtime(time.time() + exc.retry_after_s))}, "
+                until = f"after {time.strftime('%H:%M %Z', time.localtime(time.time() + exc.retry_after_s))}, "
             # The allowance is used up; fewer parallel jobs would not change the wait.
             rows = [("Reason", "Claude usage limit reached" if exc.usage_window else "provider rate limit")]
             rows += _provider_rows(exc)
