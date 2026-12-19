@@ -364,7 +364,16 @@ def test_a_check_reports_tls_certificate_and_headers_from_one_request(net, capsy
     assert tls["version"] in ("TLSv1.2", "TLSv1.3") and tls["host"] == "app.test" and tls["cipher"]
     assert tls["issuer"] == "Analyzer Test CA, Example Test" and tls["days_remaining"] in (2, 3)
     assert tls["renewal"]["state"] == "warning"
-    assert document["http"] == {"status": 200, "content_type": "text/html", "redirect": None, "ignored_header_lines": 0}
+    assert document["http"] == {
+        "status": 200,
+        "content_type": "text/html",
+        "redirect": None,
+        "ignored_header_lines": 0,
+        "response_kind": "html",
+        "representative": True,
+        "limitation": None,
+        "reachability": "answered",
+    }
     assert (
         _row(document, "hsts")["summary"] == "max-age=31536000 (365 days), includeSubDomains. Meets the one-year target"
     )
@@ -750,7 +759,7 @@ def test_console_output_counts_states_wraps_and_names_open_headers():
     symbol, line = start_check(document)
     assert symbol == "⚠"
     assert line == (
-        "reachable from this machine: HTTP 200, TLSv1.3, certificate valid for 26 more days (renewal notice); headers: 1 observed, "
+        "reachable from this machine: HTTP 200 (HTML), TLSv1.3, certificate valid for 26 more days (renewal notice); headers: 1 observed, "
         "2 weak (Content-Security-Policy, Server and framework versions), "
         "6 missing (X-Content-Type-Options, Referrer-Policy, CSP object-src, CSP base-uri, CSP form-action, Framing protection), 1 not checkable, 7 not set. "
         "Details in the report."
@@ -817,6 +826,7 @@ def _completed(**changes):
         },
         "http": {
             "status": 302,
+            **ev.response_context(302, "text/html", empty=False, proxy=False),
             "content_type": "text/html",
             "redirect": {"scheme": "https", "same_host": False, "host": "sso.test"},
             "ignored_header_lines": 0,
@@ -916,7 +926,11 @@ def test_guidance_is_consistent_in_the_command_and_report(tmp_path, net):
     )
     assert len(server.requests) == 1
     assert {row["state"] for row in document["headers"]} == {ev.MISSING, ev.WEAK, ev.UNUSABLE, ev.NOT_SET}
-    assert {row["id"] for row in document["headers"]} == set(ev.HEADERS) - {"https-redirect"}
+    assert {row["id"] for row in document["headers"]} == set(ev.HEADERS) - {
+        "https-redirect",
+        "content-type",
+        "cache-control",
+    }
     actionable = [row for row in document["headers"] if row["state"] != ev.NOT_SET]
     assert len(actionable) == 12
     assert all("recommendation" not in row for row in document["headers"] if row["state"] == ev.NOT_SET)
@@ -950,7 +964,7 @@ def test_the_assess_phase_checks_once_records_failures_and_reuses_a_completed_re
     assert phase.run_phase(url, "internal", tmp_path, resume=True, say=say)["outcome"] == "completed"
     assert lines[-1] == (
         "⚠",
-        "reachable from this machine: HTTP 302, a redirect to sso.test, TLSv1.3, certificate valid for 26 more days (renewal notice); headers: "
+        "reachable from this machine: HTTP 302, a redirect to sso.test (redirect, limited), TLSv1.3, certificate valid for 26 more days (renewal notice); headers: "
         "1 missing (Strict-Transport-Security). Details in the report.",
     )
     assert phase.run_phase(url, "internal", tmp_path, resume=True, say=say)["outcome"] == "completed"
@@ -1285,7 +1299,8 @@ def test_browser_policy_projection(tmp_path):
     )
     doc = _completed(target=url, http=http, headers=rows, tls=None)
     block = phase.deployment_block(url, None, doc)
-    assert len(rows) == len(ev.HEADERS) == 19
+    assert len(rows) == 19
+    assert {row["id"] for row in rows} == set(ev.HEADERS) - {"content-type", "cache-control"}
     assert block["https_check"]["headers"] == rows
     schema = yaml.safe_load((resource_root() / "schemas/threat-model.output.schema.yaml").read_text())
     validator = Draft202012Validator(schema["properties"]["meta"]["properties"]["deployment"])
@@ -1534,3 +1549,176 @@ def test_the_report_links_never_change_ratings(tmp_path):
     note = "**Deployment check:** Set-Cookie attributes weak at `https://app.test/`"
     assert note in md and md.index("### 6.3 Session and Token Controls") < md.index(note) < md.index("Body.")
     assert json.dumps(model["threats"], sort_keys=True) == before
+
+
+@pytest.mark.parametrize(
+    ("status", "media", "extra", "kind", "representative"),
+    [
+        (200, "text/html", [], "html", True),
+        (200, "application/xhtml+xml", [], "html", True),
+        (201, "application/json; charset=utf-8", [], "json", True),
+        (200, "application/vnd.test+json", [], "json", True),
+        (200, "application/problem+json", [], "json", False),
+        (403, "application/problem+json", [], "json", False),
+        (302, "text/html", [("content-length", "0"), ("location", "/signin")], "redirect", False),
+        (204, "text/html", [], "no_content", False),
+        (205, "application/json", [], "no_content", False),
+        (304, "text/html", [], "no_content", False),
+        (200, "text/html", [("content-length", "0")], "no_content", False),
+        (200, "text/plain", [], "other", False),
+        (200, None, [], "unknown", False),
+        (200, "invalid", [], "unknown", False),
+        (200, "text/html", [("content-type", "application/json")], "unknown", False),
+        *((status, "text/html", [], "html", False) for status in (401, 403, 404, 405, 429, 500, 502, 503, 504)),
+    ],
+)
+def test_response_context_and_report_links(tmp_path, status, media, extra, kind, representative):
+    from renderers import compose_threat_model as compose
+    from renderers import deployment_check_links as links
+
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    model = _linked_model()
+    url = "https://app.test/api"
+    headers = [("set-cookie", "session=MARKCOOKIE"), *extra]
+    if media:
+        headers.append(("content-type", media))
+    http, rows = ev.evaluate(status, headers, parse_target(url))
+    assert (http["response_kind"], http["representative"]) == (kind, representative)
+    doc = _completed(target=url, http=http, headers=rows)
+    if kind != "html":
+        assert _row(doc, "csp")["state"] == _row(doc, "framing")["state"] == ev.NOT_APPLICABLE
+    if kind == "no_content":
+        assert _row(doc, "content-type-options")["state"] == ev.NOT_APPLICABLE
+    assert bool(http["limitation"]) is not representative
+    model["meta"]["deployment"] = phase.deployment_block(url, None, doc)
+    check = model["meta"]["deployment"]["https_check"]
+    assert check["http"] == http
+    assert bool(links.summary_line(model)) is representative
+    assert bool(links.finding_note(model["threats"][0], model)) is (kind == "html" and representative)
+    assert bool(links.finding_note(model["threats"][1], model)) is representative
+    assert bool(links.cluster_note("auth_session", model)) is representative
+    assert bool(links.group_topics(["F-002"], model)) is representative
+    assert bool(links.section_notes(model)) is representative
+    section = compose._render_deployment_https_check(_mk_ctx(tmp_path, yaml_data=model), None, {})
+    assert ("_Related:" in section) is representative
+    assert "Set-Cookie attributes" in section and "Recommendations" in section
+    if not representative:
+        assert http["limitation"] in section and "limited" in start_check(doc)[1]
+        assert http["limitation"] in " ".join(render_text(doc).split())
+        # A changed private record cannot promote an error into a representative response.
+        http.update(representative=True, limitation="MARKSTATE")
+        assert phase.deployment_block(url, None, doc)["https_check"]["http"] == check["http"]
+
+
+@pytest.mark.parametrize(
+    ("cache", "expected"),
+    [
+        (None, "For sensitive JSON"),
+        ("private, no-cache", "For sensitive JSON"),
+        ("private, NO-STORE", "asks caches"),
+        ('test="x,no-store,y"', "Verify no-store"),
+    ],
+)
+def test_json_cache_guidance_and_evidence(net, capsys, tmp_path, cache, expected):
+    from jsonschema import Draft202012Validator
+    from renderers import compose_threat_model as compose
+
+    from appsec_analyzer import resource_root
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    header = f"Cache-Control: {cache}\r\n" if cache else ""
+    server = net["serve"](
+        response=(
+            f"HTTP/1.1 200 OK\r\nContent-Type: application/vnd.test+json; charset=UTF-8\r\n{header}\r\nMARKBODY"
+        ).encode()
+    )
+    url = "https://app.test/api"
+    assert cli.main(["check-https", "--base-url", url, "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["http"]["response_kind"] == "json" and "JSON" in start_check(doc)[1]
+    assert _row(doc, "content-type")["state"] == ev.OBSERVED
+    assert _row(doc, "cache-control")["state"] not in (ev.MISSING, ev.WEAK, ev.UNUSABLE)
+    assert expected in _row(doc, "cache-control")["summary"]
+    values = {row["name"]: row["value"] for row in doc["evidence"]["headers"]}
+    assert values.get("Cache-Control") == cache
+    block = phase.deployment_block(url, None, doc)
+    assert "MARKBODY" not in json.dumps(block)
+    assert block["https_check"]["headers"] == doc["headers"]
+    schema = yaml.safe_load((resource_root() / "schemas/threat-model.output.schema.yaml").read_text())
+    Draft202012Validator(schema["properties"]["meta"]["properties"]["deployment"]).validate(block)
+    report = compose._render_deployment_https_check(
+        _mk_ctx(tmp_path, yaml_data={"meta": {"deployment": block}}), None, {}
+    )
+    assert expected in report and expected in " ".join(render_text(doc).split())
+    assert len(server.requests) == 1
+
+
+def test_no_unnamed_cookie_or_query_values_reach_results(tmp_path, net):
+    from renderers import compose_threat_model as compose
+
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    server = net["serve"](
+        response=(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n"
+            b"Set-Cookie: MARKCOOKIE; Secure; HttpOnly\r\n"
+            b"Server: Example/1.0 (https://a.test/p?t=MARKSTATE)\r\n"
+            b"Content-Security-Policy: report-uri /r?a=x,MARKQUERY;y=MARKQUERY'abc\r\n"
+            b"Cache-Control: private, extension=MARKBODY\r\n\r\n"
+        )
+    )
+    url = "https://app.test/login"
+    messages = []
+
+    def run():
+        return phase.run_phase(url, None, tmp_path, resume=True, say=lambda *args: messages.append(args))
+
+    doc = run()
+    assert "unnamed" in _row(doc, "cookies")["summary"]
+    assert "Example/1.0" in _row(doc, "version-headers")["summary"]
+    saved = (tmp_path / phase.ARTIFACT).read_text()
+    block = phase.deployment_block(url, None, doc)
+    assert phase.deployment_block(url, None, run()) == block
+    assert len(server.requests) == 1
+    section = compose._render_deployment_https_check(
+        _mk_ctx(tmp_path, yaml_data={"meta": {"deployment": block}}), None, {}
+    )
+    output = section + saved + render_text(doc) + json.dumps([doc, messages, block])
+    assert all(mark not in output for mark in MARKS)
+    legacy = json.loads(saved)
+    legacy["schema_version"] = 2
+    (tmp_path / phase.ARTIFACT).write_text(json.dumps(legacy))
+    run()
+    assert len(server.requests) == 2
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_gateway_failure_does_not_establish_reachability(net, monkeypatch, capsys, status):
+    proxy = HttpProxy(f"HTTP/1.1 {status} Error\r\nContent-Type: text/html\r\n\r\n".encode())
+    net["dns"]["proxy.test"] = ["192.0.2.8"]
+    net["ports"]["192.0.2.8"] = proxy.port
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.test:8080")
+    url = "http://app.test/api"
+    try:
+        assert cli.main(["check-https", "--base-url", url, "--json"]) == 0
+        doc = json.loads(capsys.readouterr().out)
+        assert doc["http"]["reachability"] == "unknown"
+        assert _row(doc, "https-redirect")["state"] == ev.NOT_CHECKABLE
+        assert "reachability unknown" in start_check(doc)[1]
+        assert "Reachable: unknown" in " ".join(render_text(doc).split())
+        saved = phase.deployment_block(url, None, doc)["https_check"]
+        assert "could not confirm" in saved["answer"] and saved["http"] == doc["http"]
+        assert net["resolved"] == ["proxy.test"]
+    finally:
+        proxy.close()
+
+
+def test_quick_check_omits_absent_controls(tmp_path):
+    from renderers import compose_threat_model as compose
+
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    ctx = _mk_ctx(tmp_path, yaml_data=_linked_model(), eval_context={"render_security_architecture": False})
+    check = compose._render_deployment_https_check(ctx, None, {})
+    assert "controls: §" not in check and "[F-001](#f-001)" in check

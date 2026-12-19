@@ -12,6 +12,7 @@ import ipaddress
 import re
 from urllib.parse import urljoin, urlsplit
 
+from appsec_analyzer.https_check.evidence import mask_secrets
 from appsec_analyzer.https_check.target import Target
 
 OBSERVED, WEAK, MISSING, UNUSABLE, NOT_CHECKABLE, NOT_APPLICABLE = (
@@ -45,6 +46,8 @@ HEADERS = {
     "cors": "Access-Control-Allow-Origin",
     "version-headers": "Server and framework versions",
     "cookies": "Set-Cookie attributes",
+    "content-type": "Content-Type",
+    "cache-control": "Cache-Control",
 }
 _RECOMMENDATIONS = {
     "https-redirect": "HTTP traffic can be read or changed in transit. Redirect this path directly to its HTTPS URL.",
@@ -92,7 +95,10 @@ def with_guidance(document: dict) -> dict:
         tls["renewal"] = {"state": state, "summary": summary}
     http = document.get("http")
     if http and (http["status"] == 404 or 500 <= http["status"] <= 599):
-        http["notice"] = "These headers may belong to an error page. Check the URL and service before relying on them."
+        http["notice"] = (
+            http.get("limitation")
+            or "These headers may belong to an error page. Check the URL and service before relying on them."
+        )
     for row in document["headers"]:
         if row["state"] in (WEAK, MISSING, UNUSABLE, NOTICE) and row["id"] in _RECOMMENDATIONS:
             row["recommendation"] = _RECOMMENDATIONS[row["id"]]
@@ -139,8 +145,71 @@ def _media_type(headers) -> str | None:
     values = _values(headers, "content-type")
     if not values:
         return None
+    if len(values) != 1:
+        return "invalid"
     media = values[0].split(";", 1)[0].strip().lower()
     return media if _MEDIA.fullmatch(media) else "invalid"
+
+
+def response_context(status: int, media: str | None, *, empty: bool, proxy: bool) -> dict:
+    """Classify this representation, never the application behind the URL."""
+    if status in _REDIRECTS:
+        kind = "redirect"
+    elif status in (204, 205, 304) or empty:
+        kind = "no_content"
+    elif not media or not _MEDIA.fullmatch(media):
+        kind = "unknown"
+    elif media in _HTML:
+        kind = "html"
+    elif media == "application/json" or media.endswith("+json"):
+        kind = "json"
+    else:
+        kind = "other"
+
+    gateway = status in (502, 504) or (proxy and status >= 500)
+    if gateway:
+        reason = "A gateway or proxy may have answered. Application reachability is unknown."
+    elif status in (401, 403):
+        reason = "Access was denied. The headers may describe a sign-in or denial page."
+    elif status == 404 or status >= 500:
+        reason = "These headers may belong to an error page. Check the URL, method and service."
+    elif status >= 400:
+        reason = "The server rejected this request. Check the URL and method."
+    elif kind == "redirect":
+        reason = "Only the redirect was checked. The destination was not requested."
+    elif kind == "no_content":
+        reason = "There is no response content to assess as a document."
+    elif kind == "unknown":
+        reason = "Content-Type is missing or ambiguous. Send one valid media type for the response."
+    elif media == "application/problem+json":
+        reason = "The response describes a problem and may differ from normal API results."
+    elif kind == "other" or not 200 <= status < 300:
+        reason = "This response does not establish the protections of an HTML document or JSON API."
+    else:
+        reason = None
+    return {
+        "response_kind": kind,
+        "representative": reason is None,
+        "reachability": "unknown" if gateway else "answered",
+        "limitation": reason,
+    }
+
+
+def _json_headers(headers) -> list[dict]:
+    content = _row("content-type", OBSERVED, "declares JSON. Check that the body matches the declared media type.")
+    values = _values(headers, "cache-control")
+    # Never mistake a quoted extension value for a no-store directive.
+    if any('"' in value for value in values):
+        cache = _row("cache-control", NOT_CHECKABLE, "quoted directives. Verify no-store for sensitive JSON.")
+    elif any(token.strip().lower() == "no-store" for value in values for token in value.split(",")):
+        cache = _row("cache-control", OBSERVED, "no-store asks caches not to store this response")
+    else:
+        cache = _row(
+            "cache-control",
+            OBSERVED if values else NOT_SET,
+            "The response omits no-store. For sensitive JSON, use Cache-Control: no-store. Actual caching was not tested.",
+        )
+    return [content, cache]
 
 
 def _redirect(status: int, headers, target: Target) -> dict | None:
@@ -219,6 +288,8 @@ def _hsts(headers, target: Target) -> dict:
 def _content_type_options(headers, kind: str) -> dict:
     values = _values(headers, "x-content-type-options")
     if not values:
+        if kind == "no_content":
+            return _row("content-type-options", NOT_APPLICABLE, "no response content to sniff")
         if kind == "redirect":
             return _row("content-type-options", NOT_APPLICABLE, "not set; a redirect has no content to sniff")
         return _row("content-type-options", MISSING, "missing: browsers may guess the content type of this response")
@@ -519,7 +590,7 @@ def _permissions(values: list[str]) -> dict:
 
 def _browser_policies(headers, kind: str) -> list[dict]:
     """Describe optional settings without copying origins, feature lists or reporting endpoints."""
-    if kind == "redirect":
+    if kind in ("redirect", "no_content"):
         return []
     rows = []
     if kind == "html":
@@ -548,7 +619,7 @@ def _version_headers(headers) -> dict:
         values = _values(headers, key)
         if not values:
             continue
-        value = " ".join(_PRODUCT_UNSAFE.sub("?", values[0]).split())[:45]
+        value = " ".join(_PRODUCT_UNSAFE.sub("?", mask_secrets(values[0])).split())[:45]
         if value:
             shown.append(f"{name}: {value}")
             versions = versions or bool(_VERSION.search(values[0]))
@@ -573,8 +644,9 @@ def _cookies(headers, target: Target) -> dict:
     described, gaps, notes = [], False, False
     for value in values:
         pair, _, rest = value.partition(";")
-        name = pair.partition("=")[0].strip()
-        name = name if _COOKIE_NAME.fullmatch(name) else "unnamed"
+        # A pair without "=" is a value with no name.
+        name, equals, _ = pair.partition("=")
+        name = name.strip() if equals and _COOKIE_NAME.fullmatch(name.strip()) else "unnamed"
         attributes = {}
         for part in rest.split(";"):
             key, _, val = part.strip().partition("=")
@@ -617,14 +689,29 @@ def _cookies(headers, target: Target) -> dict:
 
 
 def evaluate(
-    status: int, headers: list[tuple[str, str]], target: Target, ignored_lines: int = 0
+    status: int, headers: list[tuple[str, str]], target: Target, ignored_lines: int = 0, *, proxy: bool = False
 ) -> tuple[dict, list[dict]]:
     """The HTTP facts and the header rows for one response."""
     media = _media_type(headers)
     redirect = _redirect(status, headers, target)
-    kind = "redirect" if redirect is not None else "html" if media in _HTML else "other"
-    http = {"status": status, "content_type": media, "redirect": redirect, "ignored_header_lines": ignored_lines}
-    rows = [_https_redirect(status, redirect)] if target.scheme == "http" else []
+    empty = _values(headers, "content-length") == ["0"] and not _values(headers, "transfer-encoding")
+    context = response_context(status, media, empty=empty, proxy=proxy)
+    kind = context["response_kind"]
+    http = {
+        "status": status,
+        "content_type": media,
+        "redirect": redirect,
+        "ignored_header_lines": ignored_lines,
+        **context,
+    }
+    rows = []
+    if target.scheme == "http":
+        if context["reachability"] == "unknown":
+            rows.append(_row("https-redirect", NOT_CHECKABLE, "a gateway error cannot establish the target's redirect"))
+        else:
+            rows.append(_https_redirect(status, redirect))
+    if kind == "json":
+        rows += _json_headers(headers)
     rows += [_hsts(headers, target), _content_type_options(headers, kind), _referrer_policy(headers, kind)]
     rows += _csp(headers, kind)
     rows += _browser_policies(headers, kind)

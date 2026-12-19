@@ -532,11 +532,21 @@ With `--base-url URL`, `assess` also checks the TLS settings, certificate, and s
 - It sends one anonymous GET to the given path and follows no redirect.
 - The report shows the result in the section HTTPS Check of the Deployment under System Overview, in Markdown, HTML, and YAML (`meta.deployment`). The result describes the deployment, not a commit or one repository of a combined assessment.
 - No model sees the result. It changes no finding, severity, ranking, or score.
-- Weak, missing or unusable results are linked to the rest of the report. A line in the Management Summary names them after Security Posture. Finding cards, Top Threats groups, Operational Strengths and §6 control categories on the same topic carry a note with a link to the check, and each recommendation in the check lists the related findings and control categories. For example, a missing CSP is noted on cross-site scripting findings and in Browser and Cross-Origin Controls. The topics come from a fixed table of finding CWEs, strength groups and control categories, so a note can occasionally sit next to a finding the observation does not affect.
-- A failed check appears in the report and does not stop the assessment.
-- `--resume` reuses a completed check when the scheme, host, port, full path, query and expected exposure match. A fragment change alone makes no difference. If an earlier run lacks the information to compare requests, Analyzer checks once more. Re-rendering and exports use the saved result.
+- For a representative response, the report links weak, missing or unusable results to related topics. A line in the Management Summary names them after Security Posture. Finding cards, Top Threats groups, Operational Strengths and §6 control categories on the same topic carry a note with a link to the check, and each recommendation in the check lists the related findings and control categories. For example, a missing CSP is noted on cross-site scripting findings and in Browser and Cross-Origin Controls. The topics come from a fixed table of finding CWEs, strength groups and control categories, so a note can occasionally sit next to a finding the observation does not affect.
+- If the check fails, the assessment continues. The start and closing warnings remain visible with `--quiet`. The report and `.run-issues.json` record the cause. Invalid input, such as a URL with credentials, still stops the run before the check.
+- `--resume` reuses a completed check when the scheme, host, port, full path, query and expected exposure match. A fragment change alone makes no difference. If an older run lacks the request comparison, response context or current masking rules, Analyzer checks once more. Re-rendering and exports use the saved result.
 
-Use the HTTP status to decide whether you checked the intended page. A 404 or 5xx response may show the headers of an error page. A 401 or 403 can be expected for an anonymous request. The standalone command returns 0 for any completed response, 1 if the check failed and 2 for invalid input.
+Use the status and response type to decide whether you checked the intended page. The request prefers HTML. An API can return an HTML login page or an error from a gateway. Analyzer reads only the headers and cannot tell whether the body matches the declared type. The standalone command returns 0 for any completed response, 1 if the check failed and 2 for invalid input.
+
+| Response | What the check establishes |
+| --- | --- |
+| Successful HTML or XHTML | Document checks include script and framing restrictions. |
+| Successful JSON, including media types ending in `+json` | Check the declared Content-Type. For sensitive data, look for `Cache-Control: no-store`. Its absence alone is no defect. The check cannot establish what caches stored. |
+| Redirect, no content, problem details, other or unknown type | The result is limited to this response. The check cannot establish how a normal page or API result is protected. |
+| HTTP 401 or 403 | The endpoint denied anonymous access. The headers may describe a sign-in or denial page. |
+| HTTP 404, 405 or other error | Check the path, method and service. HTTP 502 and 504, or a 5xx through a configured proxy, leave application reachability unknown. |
+
+Only successful 2xx HTML and JSON responses with no indication of empty content or problem details count as representative for this request. Limited observations and advice stay in the deployment section. In structured results, see `http.response_kind`, `http.representative`, `http.limitation` and `http.reachability`. Older reports may lack these fields.
 
 For a valid certificate, the check shows the full days remaining at check time. More than 30 days is OK. With 8–30 days left, a notice suggests confirming the renewal schedule. With 7 days or less, a warning calls for immediate attention. Less than a day still counts as valid until the expiry time. A certificate validation error stops the request.
 

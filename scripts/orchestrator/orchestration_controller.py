@@ -6056,6 +6056,13 @@ def assess_repositories(
                 deployment = deployment_block(
                     getattr(ns, "base_url", None), getattr(ns, "expected_exposure", None), https_check
                 )
+                if https_check and https_check["outcome"] == "failed":
+                    from appsec_analyzer.https_check.service import start_check
+
+                    warning = f"HTTPS check failed — {start_check(https_check)[1]}"
+                    warnings.append(warning)
+                    if ns.quiet:
+                        print(f"⚠ {warning} Source assessment continues.", file=sys.stderr, flush=True)
                 from appsec_analyzer.platform_settings.projection import model_context as platform_context
 
                 platform = platform_context(platform_settings)

@@ -13,6 +13,7 @@ import re
 # The headers the check evaluates, in the order the excerpt shows them.
 NAMES = {
     "content-type": "Content-Type",
+    "cache-control": "Cache-Control",
     "strict-transport-security": "Strict-Transport-Security",
     "x-content-type-options": "X-Content-Type-Options",
     "referrer-policy": "Referrer-Policy",
@@ -39,24 +40,33 @@ VALUE = re.compile(r"[\x20-\x5f\x61-\x7e…]{0,%d}" % (MAX_VALUE + 1))
 
 _KEY_SOURCE = re.compile(r"'(nonce|sha256|sha384|sha512)-[^']*'", re.IGNORECASE)
 # A query in any URL, absolute or relative, such as a token in a CSP report address.
-_QUERY = re.compile(r"\?[^\s;,'\"]+")
+# Commas, apostrophes and semicolons are legal query characters. When a
+# delimiter is ambiguous, hide the whole token up to whitespace or a double quote.
+_QUERY = re.compile(r'\?[^\s"]+')
 _UNSAFE = re.compile(r"[^\x20-\x5f\x61-\x7e…]")
+
+
+def mask_secrets(value: str) -> str:
+    """Redact before reducing the character set for evidence or a version summary."""
+    value = _KEY_SOURCE.sub(lambda m: f"'{m[1].lower()}-{MASK}'", value)
+    return _QUERY.sub("?" + MASK, value)
 
 
 def masked(value: str) -> str:
     """One header value with secrets replaced, unsafe characters removed, and its length bounded."""
-    value = _KEY_SOURCE.sub(lambda m: f"'{m[1].lower()}-{MASK}'", value)
-    value = _QUERY.sub("?" + MASK, value)
+    value = mask_secrets(value)
     value = " ".join(_UNSAFE.sub("?", value).split())
     if len(value) > MAX_VALUE:
         value = value[: MAX_VALUE - 1] + MASK
     return value
 
 
-def excerpt(status: int, headers: list[tuple[str, str]]) -> dict:
+def excerpt(status: int, headers: list[tuple[str, str]], *, json_response: bool = False) -> dict:
     """The status and the evaluated headers of one response, masked and bounded."""
     lines = []
     for key, name in NAMES.items():
+        if key == "cache-control" and not json_response:
+            continue
         for header, value in headers:
             if header == key and len(lines) < MAX_LINES:
                 lines.append({"name": name, "value": masked(value)})
@@ -74,7 +84,8 @@ def validated(evidence) -> dict | None:
         {"name": line["name"], "value": line["value"]}
         for line in evidence["headers"][:MAX_LINES]
         if isinstance(line, dict)
-        and line.get("name") in names
+        and isinstance(line.get("name"), str)
+        and line["name"] in names
         and isinstance(line.get("value"), str)
         and len(line["value"]) <= MAX_VALUE
         and VALUE.fullmatch(line["value"])

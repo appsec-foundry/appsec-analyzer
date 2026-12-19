@@ -20,10 +20,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The findings overview flags unconfirmed exploitation and manual checks, including injection findings with unknown sources at Medium or below. The report counts locations with fixed inputs separately and SARIF shows the cited steps for each reviewed input path.
 - The [data flow](docs/security-assessment.md#how-injection-findings-are-rated) on a finding card now names the HTTP entry point, login requirement and request parameters and says whether the review checked the flow in the code. Routes sharing a URL and method keep their own login details.
 - Verification now also checks Java code that evaluates expressions or templates, such as SpEL, OGNL, Groovy or FreeMarker, and Java code that deserializes data with Jackson default typing, XStream, SnakeYAML, Kryo, Hessian or Fastjson. Results for Java projects can contain more findings, and assessments can make more model calls.
-- The [deployment HTTPS check](docs/security-assessment.md#check-the-deployments-https-settings) flags possible error pages, shows when to renew certificates and suggests fixes for weak or missing protections. It now distinguishes script and event handler rules, flags short HSTS lifetimes and explains CORS and optional browser policies. It also rates cookie attributes and shows the received headers as evidence, and the report notes its open results next to related findings, strengths and controls.
+- The [deployment HTTPS check](docs/security-assessment.md#check-the-deployments-https-settings) explains certificate renewal, browser policies, cookie attributes and JSON cache settings with masked header evidence. Only representative responses add notes to related findings, strengths, controls and the summary.
 
 ### Fixed
 
+- Deployment reports now hide unnamed cookie values and query values that could appear in header evidence or server descriptions.
+- A failed deployment check now warns you even with `--quiet`. The assessment continues and records the cause.
 - A protected value could appear exploitable, or a fixed value could hide another input at the same location. Injection reviews now check that the evidence covers the affected operation and each identified input.
 - `scan-sources` now identifies Go, C#, Ruby, Dart and Kotlin findings by their source language. Earlier scans labelled them as Node.js or Java.
 - When a LiteLLM gateway budget is used up, `assess` now stops at once and says so, instead of reporting an unnamed host error. Stop messages also show the HTTP status, the exit code and, with Claude CLI, the provider's own error message.

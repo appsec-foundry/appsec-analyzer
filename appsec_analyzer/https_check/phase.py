@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from appsec_analyzer.artifacts import read_bounded
-from appsec_analyzer.https_check.evaluate import HEADERS, STATES, with_guidance
+from appsec_analyzer.https_check.evaluate import HEADERS, STATES, response_context, with_guidance
 from appsec_analyzer.https_check.evidence import validated as validated_evidence
 from appsec_analyzer.https_check.service import (
     SCHEMA_VERSION,
@@ -97,7 +97,7 @@ def run_phase(
             "http": None,
             "headers": [],
             "evidence": None,
-            "limits": limits(route["kind"], target.scheme),
+            "limits": limits(route["kind"], target.scheme, failed=True),
         }
     say(*start_check(document))
     from shared._atomic_io import atomic_write_json
@@ -127,7 +127,7 @@ def _tls(tls) -> dict | None:
     }
 
 
-def _http(http) -> dict | None:
+def _http(http, *, proxy: bool) -> dict | None:
     if not isinstance(http, dict) or type(http.get("status")) is not int or not 100 <= http["status"] <= 599:
         return None
     redirect = http.get("redirect")
@@ -141,11 +141,13 @@ def _http(http) -> dict | None:
     else:
         redirect = None
     ignored = http.get("ignored_header_lines")
+    media = _text(http.get("content_type"), 130)
     return {
         "status": http["status"],
-        "content_type": _text(http.get("content_type"), 130),
+        "content_type": media,
         "redirect": redirect,
         "ignored_header_lines": ignored if type(ignored) is int and ignored >= 0 else 0,
+        **response_context(http["status"], media, empty=http.get("response_kind") == "no_content", proxy=proxy),
     }
 
 
@@ -183,7 +185,7 @@ def _check(document) -> dict | None:
         }
     else:
         failure = None
-    http = _http(document.get("http")) if document["outcome"] == "completed" else None
+    http = _http(document.get("http"), proxy=route["kind"] == "proxy") if document["outcome"] == "completed" else None
     if document["outcome"] == "completed" and http is None:
         return None
     if not isinstance(document.get("headers"), list) or len(document["headers"]) > len(HEADERS):
@@ -211,7 +213,7 @@ def _check(document) -> dict | None:
         "tls": _tls(document.get("tls")),
         "http": http,
         "headers": headers,
-        "limits": limits(route["kind"], scheme_of(document)),
+        "limits": limits(route["kind"], scheme_of(document), failed=document["outcome"] == "failed"),
     }
     if document["outcome"] == "completed" and (evidence := validated_evidence(document.get("evidence"))):
         observed["evidence"] = evidence

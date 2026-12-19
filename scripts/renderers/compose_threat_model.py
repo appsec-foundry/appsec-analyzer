@@ -16424,7 +16424,13 @@ def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, 
         lines.append(
             f"| Response | HTTP {http.get('status')} | {_cell(http.get('content_type') or 'no content type')} |"
         )
-        if http.get("notice"):
+        if kind := http.get("response_kind"):
+            label = kind.upper() if kind in ("html", "json") else kind.replace("_", " ")
+            detail = http.get("limitation") or "Representative of this request only."
+            if not http.get("representative"):
+                detail = f"Limited. {detail} Observations stay in this section."
+            lines.append(f"| Response context | {_cell(label)} | {_cell(detail)} |")
+        elif http.get("notice"):
             lines.append(f"| Response context | Notice | {_cell(http['notice'])} |")
     tls = check.get("tls")
     if isinstance(tls, dict):
@@ -16490,7 +16496,7 @@ def _deployment_check_related(ctx: RenderContext, row: dict, related: dict[str, 
         shown = [ctx.linkify_with_label(i, compact=True) for i in ids[:8]]
         more = f" and {len(ids) - 8} more" if len(ids) > 8 else ""
         parts.append("findings on this topic: " + ", ".join(shown) + more)
-    if row.get("state") in _deployment_links.OPEN_STATES:
+    if row.get("id") in related and ctx.eval_context.get("render_security_architecture", True):
         headings = _section6_headings(ctx)
         sections = [
             headings.get(title, title) for title in _deployment_links.related_sections(str(row.get("id") or ""))

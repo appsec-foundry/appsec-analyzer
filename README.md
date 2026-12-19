@@ -179,7 +179,9 @@ The command sends one anonymous GET without a model call. It follows no redirect
 
 The [browser header checks](docs/security-assessment.md#interpret-browser-protections) explain how long HSTS lasts, which scripts the page permits and what the CORS response reveals. The result describes what this machine observed on that request. It can't establish which other networks can reach the site or which older TLS versions the server accepts.
 
-Add `--base-url URL` to `assess` to include the [HTTPS check](docs/security-assessment.md#check-the-deployments-https-settings) in the report.
+The check distinguishes HTML from JSON, including API responses with a `+json` media type. For JSON it explains the declared type and cache settings. An error page or redirect tells you little about the intended endpoint.
+
+Add `--base-url URL` to `assess` to include the [HTTPS check](docs/security-assessment.md#check-the-deployments-https-settings) in the report. If the check fails, the assessment warns you and continues, even with `--quiet`. Only representative responses add notes to related findings and the management summary.
 
 ### Version
 

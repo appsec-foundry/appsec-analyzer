@@ -423,7 +423,8 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
         description=(
             "Check one HTTPS address of a deployment: the negotiated TLS version and cipher suite,\n"
             "certificate validation against the local trust store, renewal timing, and security headers.\n"
-            "Reports possible error pages and suggests fixes for weak, missing or unusable protections.\n"
+            "Identifies the response type and explains when the result is limited.\n"
+            "Checks Content-Type and Cache-Control for JSON and suggests fixes for weak protections.\n"
             "Checks HSTS duration, CSP rules for HTML and CORS without sending an Origin header.\n"
             "Also describes Permissions-Policy, COOP, COEP and CORP where applicable.\n"
             "Sends one anonymous GET to the given path; follows no redirect and reads no response body.\n"
@@ -721,7 +722,8 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
         type=_base_url,
         metavar="URL",
         help=(
-            "Check one deployment URL with an anonymous GET. Report TLS, certificate renewal and header advice. "
+            "Check one deployment URL with an anonymous GET. Report TLS, certificate renewal and header advice "
+            "for the response type. A failed check warns and the assessment continues. "
             "The check makes no model calls and follows no redirects"
         ),
     )

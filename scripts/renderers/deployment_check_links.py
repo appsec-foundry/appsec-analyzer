@@ -85,7 +85,11 @@ def check_of(yaml_data: dict) -> dict | None:
     meta = (yaml_data or {}).get("meta") or {}
     deployment = meta.get("deployment") if isinstance(meta, dict) else None
     check = deployment.get("https_check") if isinstance(deployment, dict) else None
-    return check if isinstance(check, dict) and check.get("outcome") == "completed" else None
+    if not isinstance(check, dict) or check.get("outcome") != "completed":
+        return None
+    # Keep limited and older, unclassified observations in the deployment section.
+    http = check.get("http")
+    return check if isinstance(http, dict) and http.get("representative") is True else None
 
 
 def open_rows(yaml_data: dict) -> list[dict]:

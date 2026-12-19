@@ -22,8 +22,8 @@ from appsec_analyzer.https_check.target import EXPOSURES, TargetError, parse_tar
 from appsec_analyzer.https_check.transport import CheckFailure, exchange, plan_route
 from appsec_analyzer.terminal import field
 
-# Version 2 adds the response excerpt and the cookie row; an older record is checked again on resume.
-SCHEMA_VERSION = 2
+# Earlier private records may contain unmasked values and lack the response context.
+SCHEMA_VERSION = 3
 USER_AGENT = f"appsec-analyzer/{ENGINE_VERSION} (check-https)"
 STAGES = {
     "dns": "name resolution",
@@ -35,12 +35,17 @@ STAGES = {
 }
 
 
-def limits(route_kind: str, scheme: str = "https") -> str:
+def limits(route_kind: str, scheme: str = "https", *, failed: bool = False) -> str:
+    if failed:
+        return (
+            "The check stopped before receiving a usable HTTP response. No response headers were rated. "
+            "This failure says nothing about reachability from other networks."
+        )
     if scheme == "http":
         text = (
             "One anonymous GET over unencrypted HTTP from the machine that ran Analyzer, at the time shown; "
-            "redirects were not followed and the response body was not read. The answer shows whether this "
-            "address leads to HTTPS; it does not check the HTTPS address itself."
+            "redirects were not followed and the response body was not read. The check looks for an HTTPS "
+            "redirect. It does not check the HTTPS address itself."
         )
     else:
         text = (
@@ -93,10 +98,10 @@ def check(url: str, exposure: str = "unknown", *, now: datetime | None = None) -
                 "http": None,
                 "headers": [],
                 "evidence": None,
-                "limits": limits(route.kind, target.scheme),
+                "limits": limits(route.kind, target.scheme, failed=True),
             }
         )
-    http, rows = evaluate(result.status, result.headers, target, result.ignored_lines)
+    http, rows = evaluate(result.status, result.headers, target, result.ignored_lines, proxy=route.kind == "proxy")
     return with_guidance(
         {
             **document,
@@ -106,7 +111,7 @@ def check(url: str, exposure: str = "unknown", *, now: datetime | None = None) -
             "tls": result.tls,
             "http": http,
             "headers": rows,
-            "evidence": excerpt(result.status, result.headers),
+            "evidence": excerpt(result.status, result.headers, json_response=http["response_kind"] == "json"),
             "limits": limits(route.kind, target.scheme),
         }
     )
@@ -135,6 +140,8 @@ def answer(document: dict) -> str:
         failure = document.get("failure") or {}
         return f"From this machine, the check failed at the {STAGES.get(failure.get('stage'), 'check')} stage: {failure.get('detail')}."
     scheme = scheme_of(document)
+    if document["http"].get("reachability") == "unknown":
+        return f"This machine received HTTP {document['http']['status']}. It could not confirm that the application answered."
     return f"From this machine, the {scheme.upper()} endpoint answered with {_response(document['http'], scheme)}."
 
 
@@ -167,9 +174,14 @@ def start_check(document: dict) -> tuple[str, str]:
     rows, tls = document.get("headers") or [], document.get("tls") or {}
     http = document["http"]
     response = _response(http, scheme_of(document))
+    if http.get("response_kind"):
+        response += f" ({response_label(http)})"
     if http.get("notice"):
         response += " (possible error page)"
-    facts = [f"reachable from this machine: {response}"]
+    reach = (
+        "application reachability unknown" if http.get("reachability") == "unknown" else "reachable from this machine"
+    )
+    facts = [f"{reach}: {response}"]
     if tls.get("version"):
         facts.append(tls["version"])
     renewal = (tls.get("renewal") or {}).get("state")
@@ -186,6 +198,12 @@ def start_check(document: dict) -> tuple[str, str]:
         return "⚠", text
     uncertain = any(row["state"] == NOTICE or (row["state"] == NOT_CHECKABLE and row["id"] != "cors") for row in rows)
     return ("·" if renewal == "notice" or uncertain else "✓"), text
+
+
+def response_label(http: dict) -> str:
+    kind = http["response_kind"]
+    name = kind.upper() if kind in ("html", "json") else kind.replace("_", " ")
+    return name if http["representative"] else f"{name}, limited"
 
 
 def route_text(route: dict) -> str:
@@ -225,11 +243,13 @@ def render_text(document: dict, *, width: int = 88) -> str:
     ]
     http = document.get("http")
     if http:
-        facts.append(("Reachable:", "yes, from this machine"))
+        facts.append(("Reachable:", "unknown" if http.get("reachability") == "unknown" else "yes, from this machine"))
         media = http.get("content_type") or "no content type"
         facts.append(("Response:", f"{field(_response(http, scheme_of(document)))}, {field(media)}"))
-        if http.get("notice"):
-            facts.append(("Notice:", http["notice"]))
+        if http.get("response_kind"):
+            facts.append(("Type:", response_label(http)))
+        if reason := http.get("notice") or http.get("limitation"):
+            facts.append(("Notice:", reason))
         if http.get("ignored_header_lines"):
             facts.append(("", f"{http['ignored_header_lines']} malformed header lines were ignored"))
     else:
