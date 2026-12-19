@@ -97,8 +97,8 @@ def restore_review_coverage(detail: str) -> ReviewCoverage:
 
 # How the taint review decided an injection candidate's inserted values, in the order the console lists them.
 TAINT_OUTCOMES = {
-    "outside": "outside input",
-    "unknown": "unknown source",
+    "outside": "from outside input",
+    "unknown": "of unknown origin",
     "internal": "only constants or fixed configuration",
     "refuted": "refuted",
     "unreviewed": "not reviewed",
@@ -119,7 +119,7 @@ class TaintProgress:
     outcome: tuple[tuple[str, int], ...] = ()
 
     def outcome_text(self) -> str:
-        """`` · 2 outside input · 1 unknown source``; "" without an outcome."""
+        """`` · 2 from outside input · 1 of unknown origin``; "" without an outcome."""
         return "".join(f" · {count} {TAINT_OUTCOMES[key]}" for key, count in self.outcome if count)
 
     def text(self) -> str:

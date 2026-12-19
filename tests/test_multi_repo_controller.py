@@ -1236,7 +1236,7 @@ def test_scanner_findings_reach_the_merge_through_independent_review(tmp_path):
     assert len(taint) == 2
     assert "checking 1 injection candidate" in taint[0]
     # The end names how the review decided the candidate's inserted values.
-    assert taint[1].endswith("reviewed 1 injection candidate · 1 outside input")
+    assert taint[1].endswith("reviewed 1 injection candidate · 1 from outside input")
     receiver = next(r.repository_id for r in scope.repositories if r.root.name == "receiver")
     [scanned] = [t for t in merged["threats"] if t["source"] == "source-scan"]
     assert scanned["evidence"]["repository_id"] == receiver

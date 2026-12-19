@@ -210,7 +210,8 @@ def usage_text(before: dict, after: dict, *, show_costs: bool | None = None) -> 
     if tokens > 0 and after["itemised"] - before["itemised"] == calls:
         parts.append(f"{_tokens(tokens)} tokens")
     if show_costs and (spent := spent_text(after)):
-        parts.append(spent)
+        # Two amounts on one line: the step's own cost first, then the run's total, named as such.
+        parts.append("total " + spent)
     return " · ".join(parts)
 
 
@@ -221,15 +222,28 @@ KEPT = ("Status", "finished steps are kept")
 RESUME = "run the same command again with --resume"
 
 
-def stop_message(headline: str, *rows: tuple[str, str]) -> str:
-    """A run's stop as one block: a blank line, the headline, then labelled rows.
+def stop_message(headline: str, *rows: tuple[str, str], st: Style | None = None) -> str:
+    """A run's stop as one block: a blank line, the headline with its reason, what to do next, then labelled rows.
 
     ``⏸`` marks a stop that ``--resume`` continues and ``✗`` one to look into first.
-    A long row wraps under its own text column, as under ``--width``.
+    The reason ends the headline and ``Continue`` follows it, so a reader who skims sees both first; on a
+    terminal they carry colour. A long row wraps under its own text column, as under ``--width``; a row's
+    text after a line break, such as a file path, stands whole on its own line so it can be copied.
     """
+    st = st or Style(False)
+    rows = list(rows)
+    reason = next((row for row in rows if row[0] == "Reason"), None)
+    if reason:
+        rows.remove(reason)
+        headline = f"{headline}: {reason[1]}"
+    rows.sort(key=lambda row: row[0] != "Continue")
     indent = " " * (2 + STOP_LABEL_WIDTH + 2)
-    lines = ["", headline]
-    lines += [_AssessmentConsole.fit(f"  {label:<{STOP_LABEL_WIDTH}}  {text}", indent) for label, text in rows]
+    lines = ["", st(_AssessmentConsole.fit(headline), "critical" if headline.startswith("✗") else "warn", "bold")]
+    for label, text in rows:
+        first, *whole = text.split("\n")
+        row = _AssessmentConsole.fit(f"  {label:<{STOP_LABEL_WIDTH}}  {first}", indent)
+        lines.append(st(row, "bold") if label == "Continue" else row)
+        lines += [f"    {line}" for line in whole]
     return "\n".join(lines)
 
 
@@ -833,6 +847,8 @@ class _AssessmentConsole:
     # a line under the method's start, above the evidence review's counts. The marker sets it apart in a plain log;
     # a terminal shows it in the models' colour.
     EXPLAINED = "› "
+    # Most columns an explanation line takes, its marker included.
+    EXPLANATION_WIDTH = 64
     EXPLANATIONS = {
         "Scanners": "fixed rules search code and configuration for known weak spots, such as routes without a login"
         " check (no AI)",
@@ -1503,7 +1519,8 @@ class _AssessmentConsole:
             if started:
                 # The terminal shows running components on its status line; a log gets a row for each.
                 if not self.live and unit["running"] + unit["done"] == 1:
-                    self.record("·", f"component {number} started · {name}", now)
+                    # Only the component's done line counts, so a start names no number of its own.
+                    self.record("·", f"started · {name}", now)
                 return True
             if not finished:
                 return True
@@ -1517,7 +1534,8 @@ class _AssessmentConsole:
             if unit["reused"] >= total:
                 self.method_reused["Verify"] += 1
             else:
-                parts.append(_duration(now - unit["started"]) + self._spent())
+                # The budget used so far comes on the method's done line and the status line, not on each component.
+                parts.append(_duration(now - unit["started"]))
             self.record("⚠" if gaps else "✓", " · ".join(parts), now)
             self.shown = (self.current, round(100 * self.done))
             return True
@@ -1554,11 +1572,6 @@ class _AssessmentConsole:
         before = self.step_usage.pop(step, None)
         cost = usage_text(before, self.usage_mark(), show_costs=self.show_costs) if before and self.usage_mark else ""
         return f" · {cost}" if cost else ""
-
-    def _spent(self) -> str:
-        """`` · USD 7.90 of 20.00 spent`` for a finished component; "" when the run shows no USD amounts."""
-        text = spent_text(self.usage_mark()) if self.show_costs and self.usage_mark else ""
-        return f" · {text}" if text else ""
 
     def _advance(self, fraction: float) -> None:
         """Record ``fraction`` of the current phase as finished."""
@@ -1686,7 +1699,7 @@ class _AssessmentConsole:
             if not self.wraps() and "\n" not in detail:
                 return row.rstrip()
             head = row[: len(row) - len(detail)]
-            indent, pieces = self._wrap_detail(len(head), detail, now, live, label)
+            indent, pieces = self._wrap_detail(len(head), detail, now, live, label, len(lead))
             return self._join(head, indent, pieces)
         # Colour wraps each padded column, so the grid keeps its widths.
         st, role = self.st, ("accent" if live else self.EVENT_ROLES.get(event))
@@ -1700,7 +1713,7 @@ class _AssessmentConsole:
         # A long detail wraps under its own column instead of at the screen edge.
         # The budget figure stays whole across a wrap, which splits only at plain spaces.
         kept = self._SPENT.sub(lambda found: found[0].replace(" ", "\xa0"), detail)
-        indent, pieces = self._wrap_detail(len(ANSI_RE.sub("", head)), kept, now, live, label)
+        indent, pieces = self._wrap_detail(len(ANSI_RE.sub("", head)), kept, now, live, label, len(lead))
         # The amount's colour ends with a reset, so a warning line takes its colour up again after it.
         rest = ("warn",) if event == "⚠" else ()
         cells = [
@@ -1709,9 +1722,12 @@ class _AssessmentConsole:
         ]
         cells = [st(piece, "warn") if event == "⚠" and piece else piece for piece in cells]
         # A method's explanation and the lines it wraps to stand out in the models' colour.
-        explaining = False
+        # Its continuation lines hang exactly by the marker's width; lines indented further belong to the
+        # detail column, such as a cost estimate after the explanation.
+        explaining, hang = False, " " * len(self.EXPLAINED)
         for index, piece in enumerate(cells):
-            explaining = piece.startswith(self.EXPLAINED) or (explaining and piece.startswith("  "))
+            continued = piece.startswith(hang) and not piece.startswith(hang + " ")
+            explaining = piece.startswith(self.EXPLAINED) or (explaining and continued)
             if explaining:
                 cells[index] = st(piece, "agent")
         if event == "start" or (method and detail.startswith("start")):
@@ -1722,14 +1738,15 @@ class _AssessmentConsole:
         return self._join(head, indent, cells)
 
     def _wrap_detail(
-        self, head: int, detail: str, now: float, live: bool = False, label: int = 0
+        self, head: int, detail: str, now: float, live: bool = False, label: int = 0, under: int = 0
     ) -> tuple[int, list[str]]:
         """(indent, pieces) of a detail after a `head` columns wide grid head.
 
         A long detail continues under its own column. The entries of a list and the
         rest of the status line, which `live` breaks between its parts, start `label`
         columns before the detail; where the window leaves that column narrower than
-        `_LIST_MIN_WIDTH`, they start after the time stamp. Where --width leaves the
+        `_LIST_MIN_WIDTH`, they start after the time stamp. A method's explanation starts
+        `under` columns before the detail, under the method's name. Where --width leaves the
         column narrower than `_LIST_MIN_WIDTH`, the detail starts on the next line after the time stamp.
         """
         indent = len(self._stamp(now)) + 2 + head
@@ -1754,10 +1771,22 @@ class _AssessmentConsole:
             start = indent - label
             if wrapped and self.columns() - 1 - start < self._LIST_MIN_WIDTH:
                 start = len(self._stamp(now)) + 2
+            # A method's explanation starts under the method's name and keeps a fixed width: it reads as one
+            # block, and a window a little narrower than the line width does not push its last word away.
+            explain_at = indent - under
+            if wrapped and self.columns() - 1 - explain_at < self._LIST_MIN_WIDTH:
+                explain_at = start
+            base = min(start, explain_at)
             first, *entries = detail.split("\n")
             pieces = wrap(first, fit)
-            pieces[1:] = [" " * (indent - start) + piece for piece in pieces[1:]]
-            return start, [*pieces, *(piece for entry in entries for piece in wrap(entry, self.columns() - 1 - start))]
+            pieces[1:] = [" " * (indent - base) + piece for piece in pieces[1:]]
+            for entry in entries:
+                if entry.startswith(self.EXPLAINED):
+                    width = min(self.EXPLANATION_WIDTH, self.columns() - 1 - explain_at)
+                    pieces += [" " * (explain_at - base) + piece for piece in wrap(entry, width)]
+                else:
+                    pieces += [" " * (start - base) + piece for piece in wrap(entry, self.columns() - 1 - start)]
+            return base, pieces
         if len(detail) <= fit:
             return indent, [detail]
         if fit >= 20 and live:
@@ -2070,7 +2099,8 @@ class _AssessmentConsole:
         if prefix == "Evidence · ":
             # It reviews survey findings and scanner hits, so it is a line of neither method.
             method, self.method = self.method, "Evidence"
-            self.record("·", self._explained("Evidence") + "\n" + text[len(prefix) :], now)
+            # Like the other methods' explanations, it stands under the method's line.
+            self.record("·", text[len(prefix) :] + "\n" + self._explained("Evidence"), now)
             self.method = method
             return
         if prefix in self.FINAL_STEPS:
@@ -2141,7 +2171,7 @@ class _AssessmentConsole:
             corrected = sum(self.corrections.values())
             if self.final_step:
                 step, started, before = self.final_step
-                note = f" · {_count_noun(corrected - before, 'answer')} corrected" if corrected > before else ""
+                note = f" · {_count_noun(corrected - before, 'model answer')} repaired" if corrected > before else ""
                 self.record("✓", f"{step} · {_duration(now - started)}{note}", now)
             self.final_step = (name, now, corrected) if name else None
             self.current = name
@@ -2208,10 +2238,11 @@ class _AssessmentConsole:
             self.taint_totals["candidates"] += unit["candidates"]
             self.taint_totals.update(unit["outcome"])
             outcome = self._taint_outcome(unit["outcome"])
-            took = f" · {_duration(now - unit['started'])}{self._spent()}"
+            took = f" · {_duration(now - unit['started'])}"
             found = _count_noun(unit["candidates"], "injection candidate")
             if outcome:
-                self._taint_line(f"{self.taint_done} {name} · {found}{outcome}{took}", now, "✓")
+                # No count: which components have injection candidates is known only as they come.
+                self._taint_line(f"{name} · {found}{outcome}{took}", now, "✓")
             else:
                 self._taint_line(f"{name} · review ended for {found} without a result{took}", now)
 
@@ -2252,9 +2283,9 @@ class _AssessmentConsole:
                 if position:
                     self.count = (max(position[1], self.count[0] if self.count else 0), "component")
                 self.units[name] = {"done": 0, "total": None, "stage": "STRIDE", "started": now}
-                line = f"component {position[0]}/{position[1]} · {name}" if position else name
+                # Only the done line counts components; a start's slot number read as a second count.
                 if not self.live:
-                    self.record("·", line, now)
+                    self.record("·", f"started · {name}", now)
             elif event.stage == "job":
                 unit = self.units.get(name)
                 if position:
@@ -2274,14 +2305,14 @@ class _AssessmentConsole:
                 if event.reused:
                     self.method_reused["Survey"] += 1
                 elif unit:
-                    finished += f" · {_duration(now - unit['started'])}{self._spent()}"
+                    finished += f" · {_duration(now - unit['started'])}"
             total = self.count[0] if self.count else 0
             if total:
                 self._advance(self._survey_share() * self._surveyed(total))
                 # Under concurrency no single component is current; the bars name the running ones.
                 self.current = f"{self.units_done}/{total} components done"
             if finished is not None:
-                # Counts completions, so it names no start slot such as a start line's "component 4/9".
+                # Counts completions in the order they end.
                 # Its own event, so `done` marks only a phase's end.
                 self.record("✓", f"{self.units_done}/{total or '?'} {finished}", now)
             # A permanent line names the component; the heartbeat need not repeat the count.
@@ -2387,8 +2418,12 @@ class _AssessmentConsole:
             produced.extend(coverage.values())
             if self.corrections:
                 total = sum(self.corrections.values())
-                roles = ", ".join(f"{role} {count}" for role, count in sorted(self.corrections.items()))
-                produced.append(f"{_count_noun(total, 'answer')} corrected ({roles})")
+                # A rejected model answer that a correction repaired; with one role its count is the total.
+                single = len(self.corrections) == 1
+                roles = ", ".join(
+                    role if single else f"{role} {count}" for role, count in sorted(self.corrections.items())
+                )
+                produced.append(f"{_count_noun(total, 'model answer')} repaired ({roles})")
             produced.extend(
                 f"{_count_noun(count - 1, f'more {role} job')} skipped for {limit}"
                 for (role, limit), count in self.budget_skips.items()
