@@ -405,7 +405,12 @@ def test_svg_data_flow_shows_route_functions_code_and_fix():
     finding["source_lines"] = [
         dict(file="routes/search.ts", line=21, code="let criteria = req.query.q ?? ''", function="searchProducts"),
         dict(file="routes/search.ts", line=22, code="criteria = criteria.substring(0, 200)", function="searchProducts"),
-        dict(file="routes/search.ts", line=23, code="query(`... '%${criteria}%'`)", function="searchProducts"),
+        dict(
+            file="routes/search.ts",
+            line=23,
+            code="query(`... '%${criteria}%'`) // vuln-code-snippet vuln-line",
+            function="searchProducts",
+        ),
     ]
     model["attack_surface"] = [
         {"entry_point": "GET /rest/other", "notes": "handler: routes/search.ts:2", "route_ids": ["R-001"]},
@@ -438,6 +443,13 @@ def test_svg_data_flow_shows_route_functions_code_and_fix():
     assert _visible_text(fix, "note-heading") == "Fix · M-009 · P1"
     assert "Use bound parameters: Pass the term as a replacement." in _visible_text(fix, "explanation")
     assert "red underlined" in _visible_text(root, "legend")
+    # The path passes only the lines drawn above: one line names it instead of repeating its steps.
+    assert root.find("./*[@data-role='paths']") is None
+    assert root.find("./*[@data-path='1']").get("data-safeguard")
+    shown = _visible_text(root, "paths-shown")
+    assert shown.startswith("Reviewed input path P1 · criteria (req.query.q) · ")
+    assert shown.endswith("passes only the lines shown")
+    assert "P1, P2" not in _visible_text(root, "legend")
     # A result without recorded lines still names every location.
     del finding["source_lines"]
     old = ET.fromstring(next(diagrams(model))[1])
@@ -445,6 +457,29 @@ def test_svg_data_flow_shows_route_functions_code_and_fix():
     assert old.find("./*[@data-role='function']") is None
     assert old.find("./*[@id='F-001-sink']").get("data-line") == "23"
     assert "blue frame" not in _visible_text(old, "legend")
+
+
+@pytest.mark.parametrize(
+    "file, code, drawn",
+    [
+        ("a.ts", "query(sql) // vuln-code-snippet vuln-line", "query(sql)"),
+        ("a.ts", "fetch('http://host/x') /* note */", "fetch('http://host/x')"),
+        ("a.ts", "get(`//${host}`)", "get(`//${host}`)"),
+        ("a.js", r"s.replace(/a\/\//g, '')", r"s.replace(/a\/\//g, '')"),
+        ("a.java", "f(/* keep */ x);", "f(/* keep */ x);"),
+        ("a.py", "run(cmd)  # noqa: S602", "run(cmd)"),
+        ("a.py", "q = f'#{x} %s' % y", "q = f'#{x} %s' % y"),
+        ("a.ts", "// only a comment", "// only a comment"),
+        ("a.ts", "x = 'it\\'s // here'", "x = 'it\\'s // here'"),
+        ("a.html", "<a href='x'> // text", "<a href='x'> // text"),
+    ],
+)
+def test_svg_code_drops_the_comment_that_ends_a_line(file, code, drawn):
+    """REQ-014: a comment after the code takes room in the diagram; string contents and other files stay."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from exporters.export_svg import _without_comment
+
+    assert _without_comment(code, file) == drawn
 
 
 def test_svg_abuse_case_draws_actions_between_parties_with_reasons_and_fixes():

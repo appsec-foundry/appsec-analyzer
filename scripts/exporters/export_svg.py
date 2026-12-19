@@ -240,8 +240,48 @@ def _lines_by_site(finding: dict) -> dict[tuple[str, int], dict]:
     by_site = {}
     for row in rows[:64]:
         if isinstance(row, dict) and isinstance(row.get("file"), str) and type(row.get("line")) is int:
+            code = row.get("code")
+            if isinstance(code, str):
+                row = {**row, "code": _without_comment(code, row["file"])}
             by_site[(row["file"], row["line"])] = row
     return by_site
+
+
+_SLASH_COMMENTS = {"c", "cc", "cpp", "cs", "dart", "go", "h", "hpp", "java", "js", "jsx", "kt", "kts", "mjs", "cjs"}
+_SLASH_COMMENTS |= {"php", "rs", "scala", "swift", "ts", "tsx"}
+_HASH_COMMENTS = {"bash", "php", "pl", "py", "rb", "sh", "yaml", "yml"}
+
+
+def _without_comment(code: str, file: str) -> str:
+    """REQ-014: the code without the comment that ends it, which only takes room in the diagram.
+
+    Markers inside string literals stay. A marker counts only after whitespace, so a regular
+    expression such as /a\\/\\// is kept. A comment followed by more code stays, and a line
+    that is only a comment stays as recorded.
+    """
+    suffix = file.rsplit(".", 1)[-1].lower() if "." in file else ""
+    slash, hash_ = suffix in _SLASH_COMMENTS, suffix in _HASH_COMMENTS
+    quote = ""
+    i = 0
+    while i < len(code):
+        char = code[i]
+        if quote:
+            if char == "\\":
+                i += 2
+                continue
+            if char == quote:
+                quote = ""
+        elif char in "'\"`":
+            quote = char
+        elif i and code[i - 1] in " \t":
+            if slash and code.startswith("//", i) or hash_ and char == "#":
+                return code[:i].rstrip() or code
+            if slash and code.startswith("/*", i):
+                end = code.find("*/", i + 2)
+                if end < 0 or not code[end + 2 :].strip():
+                    return code[:i].rstrip() or code
+        i += 1
+    return code
 
 
 def _site(location: dict | None) -> tuple[str, int] | None:
@@ -705,11 +745,40 @@ class _Flow:
         c.text(c.root, "legend", " · ".join(parts), size=11, color=_MUTED)
 
 
-def _input_paths(canvas: _Canvas, flow: _Flow, paths: list[InputPath], covered: set) -> None:
+def _input_paths(canvas: _Canvas, flow: _Flow, paths: list[InputPath], covered: set) -> bool:
+    """Draw the reviewed input paths; True when they are drawn as their own lanes."""
     # The trace and the detailed citations are independent records. Do not invent
     # an edge from the trace's sink to the first citation, or between callers.
     c = canvas
+    shown = bool(covered) and all(
+        location and not location.repository_id and (location.file, location.line) in covered
+        for path in paths
+        for location in path.locations
+    )
     c.y += 15
+    if shown:
+        # Every path passes only the lines the trace above already shows: name the paths in one line each
+        # result, instead of repeating their steps and the flow the trace already explains.
+        groups: dict[tuple[str, str, str], list[int]] = {}
+        for i, path in enumerate(paths, 1):
+            ET.SubElement(
+                c.root,
+                "g",
+                {
+                    "id": f"{c.identifier}-path-{i}",
+                    "data-path": str(i),
+                    "data-name": path.name,
+                    "data-source": path.kind,
+                    "data-safeguard": path.safeguard,
+                },
+            )
+            groups.setdefault((path.name, path.kind, path.safeguard), []).append(i)
+        for (name, kind, safeguard), indices in groups.items():
+            label = ", ".join(f"P{i}" for i in indices)
+            line = f"Reviewed input {'paths' if len(indices) > 1 else 'path'} {label} · {name} · {kind} · "
+            line += f"safeguard {safeguard} · {'each passes' if len(indices) > 1 else 'passes'} only the lines shown"
+            c.text(c.root, "paths-shown", line, size=12, color=_MUTED)
+        return False
     c.text(c.root, "paths", "Reviewed input paths", size=15, color=_INK, bold=True)
     sequences: dict[int, list[str]] = {}
     legends = {}
@@ -731,15 +800,6 @@ def _input_paths(canvas: _Canvas, flow: _Flow, paths: list[InputPath], covered: 
         heading = f"P{i} · {path.name} · {path.kind} · safeguard {path.safeguard}"
         c.text(legend, "value", heading, color=_color(i), bold=True)
         c.text(legend, "flow", path.flow, color=_TEXT)
-    if covered and all(
-        location and not location.repository_id and (location.file, location.line) in covered
-        for path in paths
-        for location in path.locations
-    ):
-        # Every path passes only the lines the trace above already shows; repeating them adds nothing.
-        c.y += 4
-        c.text(c.root, "paths-shown", "Each path passes only the lines shown above.", color=_MUTED)
-        return
     c.width += (len(paths) - 1) * _LANE
     positions: dict[str, tuple[int, int]] = {}
     offset = c.width - _WIDTH
@@ -784,6 +844,7 @@ def _input_paths(canvas: _Canvas, flow: _Flow, paths: list[InputPath], covered: 
             sequences[i].append(node.attrib["id"])
     for i, legend in legends.items():
         legend.set("data-steps", " ".join(sequences[i]))
+    return True
 
 
 def _path_ids(identifier: str, indices: list[int]) -> str:
@@ -836,9 +897,8 @@ def _flow(identifier: str, finding: dict, model: dict, paths: list[InputPath]) -
         flow.boundary()
         flow.trace()
         covered = {_site(trace["input"]), _site(trace["sink"]), _site(trace["control"]["location"])} - {None}
-    if paths:
-        _input_paths(canvas, flow, paths, covered)
-    flow.legend(bool(paths))
+    lanes = bool(paths) and _input_paths(canvas, flow, paths, covered)
+    flow.legend(lanes)
     return canvas.finish()
 
 
