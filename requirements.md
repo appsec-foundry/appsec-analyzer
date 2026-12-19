@@ -62,6 +62,8 @@ Each requirement keeps its `REQ-NNN` ID when it moves or is reworded. Retired ID
 
 - **REQ-037:** **Work with an assessment using AI.** Users can open a saved assessment in a coding assistant with the context and guidance needed to discuss findings and prepare remediation. Analyzer offers this next step after completion and defaults to the assistant used for the assessment when available. Starting a review does not repeat the analysis or authorize changes.
 
+- **REQ-055:** **Find your way in a result.** Each assessment result includes a short guide that lists its files, summarizes what was found and checked, and shows how findings, fixes, and abuse cases relate, so people and coding assistants can use the result without reading the whole YAML file.
+
 ## Run and maintain assessments
 
 - **REQ-016:** **Follow, stop, and resume a run.** Progress is visible while an assessment runs. A run can be stopped and later resumed in its result directory. Before a run starts, users can choose a phase after which it stops; the run then ends as paused at that phase, in a way automation can tell apart from a failure, a budget stop, or an interruption, and it can be resumed later. Time while a run is stopped does not count against its time limit. Resuming reuses accepted steps that are still valid and says what changed since the stop. If something fails, Analyzer explains the cause and how to recover. When a model provider or gateway rejects a call and the run stops, the stop message also shows the provider's short error message, marked as provider text. Interrupted or unfinished work is never reported as complete.
