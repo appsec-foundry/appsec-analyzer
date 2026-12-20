@@ -7,7 +7,9 @@
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![SARIF](https://img.shields.io/badge/SARIF-v2.1.0-blue.svg)](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html)
 
-AppSec Analyzer uses static analysis and language models to find security flaws in source code. You can review a single directory or several repositories as one application. The HTML report maps data flows, cites the affected code, and suggests fixes.
+AppSec Analyzer combines static scans with AI-assisted threat analysis and code review. It can assess a single directory or several repositories as one application.
+
+The result is a structured analysis model that links security findings and suggested fixes to the application's components, data flows, trust boundaries, and security controls.
 
 [OWASP Juice Shop report](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.html) · [Quick start](#quick-start) · [Cost limits](#cost-limits) · [Commands](#commands)
 
@@ -22,11 +24,38 @@ AppSec Analyzer uses static analysis and language models to find security flaws 
 
 ## How it works
 
-`assess` runs static scanners and uses a language model to review each component. An independent review checks findings against the source code.
+`assess` identifies the application's assets and entry points, then maps how data moves between components. Specialized AI agents can request more source code, for example to check whether a shared function enforces access rules for an API route.
 
-With `--standard` or `--thorough`, Analyzer also [checks access controls route by route](docs/security-assessment.md#survey-and-verification).
+| Method | What Analyzer does |
+| --- | --- |
+| Static analysis | Applies fixed rules to find insecure patterns in code and configuration. |
+| STRIDE threat analysis | Reviews each component against the six STRIDE threat categories, from identity spoofing to elevation of privilege. |
+| [Targeted verification](docs/security-assessment.md#verification) | Uses a catalog of checks to look for specific classes of vulnerabilities, including broken access control, injection, and session management flaws. |
+| [Abuse case analysis](#abuse-cases) | Examines how users could bypass business rules, including rules you define. |
 
-In one OWASP Juice Shop assessment, the initial review found that customers could change items in someone else's basket. The route checks showed they could also read and delete those items.
+By default, `--quick` runs the scanners and the STRIDE review. `--standard` and `--thorough` add targeted verification and abuse case analysis.
+
+### How findings are reviewed and combined
+
+An independent evidence review checks whether the source supports a reported weakness or shows that an existing control prevents it. The report flags unresolved findings for manual review.
+
+Analyzer [merges matching findings](docs/security-assessment.md#how-the-results-come-together) across methods. Each combined finding lists the methods that identified the weakness and preserves the code locations and supporting evidence. Reports, diagrams, and exports draw on the same analysis model.
+
+### Example from OWASP Juice Shop
+
+Targeted verification checks routes and code independently of the STRIDE review. In [one standard assessment](tests/fixtures/full-run/juice-shop-20261209/README.md), it reported 41 findings that neither the scanners nor the STRIDE review identified.
+
+| Identified by | Findings |
+| --- | ---: |
+| Static scanners only | 13 |
+| STRIDE analysis only | 38 |
+| Targeted verification only | 41 |
+| Multiple methods | 31 |
+| **Total** | **123** |
+
+These counts come from a single run of AppSec Analyzer `0.1.1.dev0` on December 9, 2026. Each finding counts once.
+
+### Limitations
 
 Source code alone can't establish which controls are active in production or prove that an attack works there. Use separate tools to check dependencies for known vulnerabilities and to run a full secret scan.
 
