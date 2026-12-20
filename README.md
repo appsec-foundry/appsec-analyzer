@@ -7,9 +7,9 @@
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![SARIF](https://img.shields.io/badge/SARIF-v2.1.0-blue.svg)](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html)
 
-AppSec Analyzer combines static scans with AI-assisted threat analysis and code review. It can assess a single directory or several repositories as one application.
+AppSec Analyzer uses static scanners and language models to find security flaws in source code. The HTML report traces data flows, points to the affected code, and suggests fixes.
 
-The result is a structured analysis model that links security findings and suggested fixes to the application's components, data flows, trust boundaries, and security controls.
+You can assess a single directory or several repositories as one application.
 
 [OWASP Juice Shop report](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.html) · [Quick start](#quick-start) · [Cost limits](#cost-limits) · [Commands](#commands)
 
@@ -24,40 +24,15 @@ The result is a structured analysis model that links security findings and sugge
 
 ## How it works
 
-`assess` identifies the application's assets and entry points, then maps how data moves between components. Specialized AI agents can request more source code, for example to check whether a shared function enforces access rules for an API route.
+`assess` maps the application's entry points and traces how data crosses trust boundaries. Static scanners look for insecure patterns in code and configuration. A language model reviews each component using the [six STRIDE threat categories](docs/security-assessment.md#the-survey).
 
-| Method | What Analyzer does |
-| --- | --- |
-| Static analysis | Applies fixed rules to find insecure patterns in code and configuration. |
-| STRIDE threat analysis | Reviews each component against the six STRIDE threat categories, from identity spoofing to elevation of privilege. |
-| [Targeted verification](docs/security-assessment.md#verification) | Uses a catalog of checks to look for specific classes of vulnerabilities, including broken access control, injection, and session management flaws. |
-| [Abuse case analysis](#abuse-cases) | Examines how users could bypass business rules, including rules you define. |
+In [one OWASP Juice Shop assessment](docs/security-assessment.md#an-example), the STRIDE review found a missing ownership check. Customers could edit items in someone else's basket.
 
-By default, `--quick` runs the scanners and the STRIDE review. `--standard` and `--thorough` add targeted verification and abuse case analysis.
+With `--standard` or `--thorough`, Analyzer [checks access controls route by route](docs/security-assessment.md#verification), including routes the STRIDE review didn't flag. That's how we found that customers could read and delete those items, too.
 
-### How findings are reviewed and combined
+An independent review checks whether the code supports each finding. Analyzer [combines matching findings](docs/security-assessment.md#how-the-results-come-together), keeps the evidence from each method, and flags unresolved cases for manual review.
 
-An independent evidence review checks whether the source supports a reported weakness or shows that an existing control prevents it. The report flags unresolved findings for manual review.
-
-Analyzer [merges matching findings](docs/security-assessment.md#how-the-results-come-together) across methods. Each combined finding lists the methods that identified the weakness and preserves the code locations and supporting evidence. Reports, diagrams, and exports draw on the same analysis model.
-
-### Example from OWASP Juice Shop
-
-Targeted verification checks routes and code independently of the STRIDE review. In [one standard assessment](tests/fixtures/full-run/juice-shop-20261209/README.md), it reported 41 findings that neither the scanners nor the STRIDE review identified.
-
-| Identified by | Findings |
-| --- | ---: |
-| Static scanners only | 13 |
-| STRIDE analysis only | 38 |
-| Targeted verification only | 41 |
-| Multiple methods | 31 |
-| **Total** | **123** |
-
-These counts come from a single run of AppSec Analyzer `0.1.1.dev0` on December 9, 2026. Each finding counts once.
-
-### Limitations
-
-Source code alone can't establish which controls are active in production or prove that an attack works there. Use separate tools to check dependencies for known vulnerabilities and to run a full secret scan.
+Source code alone can't show which controls are active in production or prove an attack works there. Use separate tools to check dependencies for known vulnerabilities and scan for secrets across the project.
 
 ## Quick start
 
@@ -65,13 +40,11 @@ You need Python 3.12 or later, Git, and [pipx](https://pipx.pypa.io/stable/).
 
 ### Install
 
-Install the latest release from GitHub.
-
 ```sh
 pipx install git+https://github.com/appsec-foundry/appsec-analyzer.git@main
 ```
 
-If pipx uses an older Python, add `--python python3.12`. To replace the installed version with your local changes, run `pipx install --force .` from the Analyzer checkout.
+If pipx picks an older Python, add `--python python3.12`. To install local changes over the release, run `pipx install --force .` from the Analyzer checkout.
 
 ### Try it without a model
 
@@ -81,18 +54,18 @@ Run either command from your project root.
 # List unverified scanner hits
 appsec-analyzer scan-sources --repo .
 
-# Get a security score and see what the rules covered
+# Show the security score and which checks applied
 appsec-analyzer score .
 ```
 
-The commands use different sets of fixed rules. Both can miss issues outside those rules. The [security score](docs/security-score.md) ranges from 0 to 100. If coverage is too low, `score` returns `undetermined`.
+The commands use different sets of fixed rules. [`score`](docs/security-score.md) returns a number from 0 to 100, or `undetermined` if too few checks apply.
 
 ### Run a full assessment
 
 This example uses [OWASP Juice Shop](https://github.com/juice-shop/juice-shop), an intentionally vulnerable application. Install the Claude CLI and sign in, or choose [another provider](#model-provider).
 
 > [!IMPORTANT]
-> `assess` sends source excerpts and project context to your model provider. Check [data use](#security-and-data-use) before analyzing private code. Our run took 41 minutes and cost about USD 15 with API billing.
+> `assess` sends source excerpts and project context to your model provider. Check [data use](#security-and-data-use) before analyzing private code. [Our run](#cost-limits) cost about USD 15 with API billing.
 
 ```sh
 appsec-analyzer assess --repo https://github.com/juice-shop/juice-shop.git \
@@ -101,13 +74,13 @@ appsec-analyzer assess --repo https://github.com/juice-shop/juice-shop.git \
 
 Open `~/assessments/juice-shop/appsec-assessment.html` in your browser.
 
-For your own application, replace the URL with a local path or Git URL. Repeat `--repo` for each repository. Choose a new output directory outside the source tree.
+For your own project, pass `--repo` once per local path or Git URL. Choose a new output directory outside the source tree.
 
 To [resume an interrupted run](docs/security-assessment.md#output-and-continuation), repeat the command with `--resume`.
 
 ### Review the findings with an assistant (optional)
 
-Install and sign in to Claude Code or Codex to discuss the saved report and plan fixes. The assistant uses its own account and usage limits.
+Install and sign in to Claude Code or Codex. The assistant uses its own account and usage limits.
 
 ```sh
 appsec-analyzer review ~/assessments/juice-shop
@@ -117,9 +90,9 @@ appsec-analyzer review ~/assessments/juice-shop
 
 ## Reports and exports
 
-For a list of Critical and High findings, open `README.md` in the output directory. The full HTML report works offline. By default, Analyzer also writes a Markdown report and a YAML file for tools.
+For Critical and High findings, open `README.md` in the output directory. The HTML report works offline. You'll also find a Markdown copy and the underlying YAML model linking findings to components, data flows, and controls.
 
-Compare the [Juice Shop source assessment](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.html) with the [report after runtime testing](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.annotated.html). [AppSec Verifier](https://github.com/appsec-foundry/appsec-verifier) tested selected findings against the running application and added the results to the second report.
+We used [AppSec Verifier](https://github.com/appsec-foundry/appsec-verifier) to test selected findings against a running Juice Shop instance. Compare the [original report](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.html) with the [runtime test results](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.annotated.html).
 
 <a href="docs/images/figure1b-example.svg">
 <picture>
@@ -130,37 +103,37 @@ Compare the [Juice Shop source assessment](https://appsec-foundry.github.io/apps
 
 *OWASP Juice Shop · [Full diagram of the build pipeline and supply chain](docs/images/figure1b-example.svg)*
 
-Add `--sarif` to `assess` to write a file for code scanning tools. For a saved assessment, [`export`](docs/security-assessment.md#exports-and-compatibility) writes HTML and YAML without model calls. Use `--pdf` for a PDF or `--svg` for [individual diagrams](docs/security-assessment.md#export-individual-svg-diagrams).
+Add `--sarif` to `assess` for code scanning tools. [`export`](docs/security-assessment.md#exports-and-compatibility) writes HTML, YAML, PDF, or [individual SVG diagrams](docs/security-assessment.md#export-individual-svg-diagrams) from saved results without model calls.
 
 ## Security and data use
 
-Check your organization's rules and your provider's data handling terms before sending code. Analyzer masks known credentials and common secret patterns before model calls. It skips the call if the check fails. Unusual secret formats can still get through.
+Before sharing code, check your organization's rules and your provider's terms. Analyzer masks known credentials and common secret patterns. It skips model calls if it can't check the input. Unusual secret formats can still get through.
 
-Keep credentials out of repository files and Git URLs. Treat reports, logs, and intermediate files as sensitive. See the [security policy](SECURITY.md).
+Keep credentials out of repositories and Git URLs. Treat [reports, logs, and intermediate files](SECURITY.md#local-storage-and-sharing) as sensitive.
 
-If you can't send code to a model, use `scan-sources` or `score` on a local checkout. A Git URL requires network access.
+If you can't send code to a model, use `scan-sources` or `score` on a local checkout. Git URLs require network access.
 
 ## Assessment options
 
-Start with `--standard`. Use `--quick` for a first look or `--thorough` for [wider coverage](docs/profiles.md#what-each-depth-does).
+We recommend [`--standard`](docs/profiles.md#what-each-depth-does) for a first assessment.
 
 ### Cost limits
 
-We measured [one run per depth](docs/model-selection.md#choosing-a-depth) on OWASP Juice Shop (about 820 source files) in October 2026 using the Claude profile and API billing. Costs and run times vary by project and model.
+In October 2026, we ran [one assessment per depth](docs/model-selection.md#choosing-a-depth) on Juice Shop (about 820 source files) with Claude API billing. Cost and duration vary by project and model.
 
 | Depth | What it checks | Default budget | Approx. cost | Time |
 | --- | --- | ---: | ---: | ---: |
-| `--quick` | Static scans and a review of selected files | USD 12 | USD 8 | 22 min |
-| `--standard` | Adds checks for access control, input validation, and [abuse cases](#abuse-cases) | USD 20 | USD 15 | 41 min |
+| `--quick` | Static scans and STRIDE review of selected files | USD 12 | USD 8 | 22 min |
+| `--standard` | Adds targeted checks for access control, input validation, and [abuse cases](#abuse-cases) | USD 20 | USD 15 | 41 min |
 | `--thorough` | Reviews more files and adds data protection checks | USD 40 | USD 40 | 96 min |
 
-The 96 minutes for `--thorough` include earlier attempts before we resumed the run.
+We resumed the `--thorough` run after an interruption. Its time includes earlier attempts.
 
 Use `--budget USD` to change the limit. In an interactive terminal, Analyzer may ask to raise it before skipping checks. With a Claude subscription, Analyzer counts usage at API prices.
 
 ### Model provider
 
-`assess` uses your `default` scan profile if you have one. Otherwise it uses `claude`. Choose a profile with `--profile`.
+`assess` uses your `default` scan profile if you have one. Otherwise it uses `claude`. Choose another with `--profile`.
 
 | Profile | What you need |
 | --- | --- |
@@ -170,7 +143,13 @@ Use `--budget USD` to change the limit. In an interactive terminal, Analyzer may
 | `copilot-cli` | [GitHub Copilot CLI](docs/profiles.md#use-github-copilot-cli) |
 | `lite` or `bedrock` | [LiteLLM gateway or Amazon Bedrock configuration](docs/providers.md) |
 
-Profiles other than `claude` are experimental. The `codex-cli` and `copilot-cli` profiles use a call limit (`--max-calls`, 1,000 by default) in place of a dollar budget. See [scan and model profiles](docs/profiles.md) for setup and limits.
+All [profiles](docs/profiles.md) except `claude` are experimental. The `codex-cli` and `copilot-cli` profiles use a call limit (`--max-calls`, 1,000 by default) in place of a dollar budget.
+
+### Abuse cases
+
+An abuse case describes how someone might break a business rule, such as redeeming a single-use coupon twice.
+
+List cases with `appsec-analyzer abuse-cases --repo .`. For a single repository, pass [your own cases](docs/security-assessment.md#custom-abuse-cases) to `assess` with `--abuse-case-file review/abuse-cases.yaml`. Paths are relative to the repository root.
 
 ## Commands
 
@@ -183,7 +162,7 @@ Run `appsec-analyzer --help` for the full list or `appsec-analyzer assess --help
 | Get a score or inspect raw hits | `score`, `scan-sources` | None |
 | Inspect project size, languages, and layout | `repo-profile` | None |
 | Check [repository access and provider setup](docs/security-assessment.md#preflight-checks) | `preflight` | Only with `--test-model` |
-| Check a [design, change, or security question](docs/threat-analyst.md) | `analyze-threats` | Claude CLI |
+| Ask a [security question about a design or change](docs/threat-analyst.md) | `analyze-threats` | Claude CLI |
 | Review [authentication and authorization](docs/authnz-review.md) | `authnz-review` | Claude CLI |
 | Check code against a [requirements catalog](docs/security-requirements-audit-skill.md) | `audit-requirements` | Claude CLI |
 | Inspect [GitHub or GitLab settings](docs/platform-security-settings.md) | `platform-settings` | None |
@@ -194,27 +173,17 @@ Run `appsec-analyzer --help` for the full list or `appsec-analyzer assess --help
 
 ### Check a deployment with `check-https`
 
-Replace the URL with your own to check the certificate, negotiated TLS version, security headers, and cookie attributes.
+Use your deployment URL to check TLS, the certificate, security headers, and cookie attributes.
 
 ```sh
 appsec-analyzer check-https --base-url https://app.example.com/login
 ```
 
-`check-https` sends one anonymous GET without a model call. It follows no redirects and reads no response body. Check the HTTP status first. Exit code 0 means the server responded, even with a 404 or 5xx.
-
-To include the [HTTPS check](docs/security-assessment.md#check-the-deployments-https-settings) in a report, add `--base-url URL` to `assess`. If the check fails, the assessment warns you and continues.
+The check sends one anonymous GET without a model call. It follows no redirects and reads no response body. Even a 404 or 5xx response gives exit code 0. Add `--base-url URL` to `assess` to [include the result in your report](docs/security-assessment.md#check-the-deployments-https-settings).
 
 ### Version
 
-`appsec-analyzer --version` shows the installed release or development commit. Run `appsec-analyzer update` to update a pipx installation from its original source.
-
-## Abuse cases
-
-An abuse case describes something a user must never be able to do, such as redeeming a single-use coupon twice.
-
-At standard and thorough depth, Analyzer checks the cases that apply to your code. The report marks a case as open if the code leaves the question unanswered.
-
-Run `appsec-analyzer abuse-cases --repo .` to list available cases. Pass [your own cases](docs/security-assessment.md#custom-abuse-cases) to `assess` with `--abuse-case-file review/abuse-cases.yaml`. Use a path relative to the repository root.
+`appsec-analyzer --version` shows the release or development commit. Run `appsec-analyzer update` to update a pipx installation from its original source.
 
 ## Documentation
 
