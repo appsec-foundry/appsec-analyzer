@@ -16901,12 +16901,23 @@ def _reliability_card(t: dict) -> str:
     return f"**Reliability:** {level.capitalize()} · {reason}" + (f" · found by {found}" if found else "")
 
 
-def _exploitation_card(t: dict) -> str:
-    """REQ-008: whether the finding's exploitation is confirmed or only the insecure practice is shown."""
+def _exploitation(t: dict) -> str:
+    """REQ-008: ``contradicted``, ``confirmed`` or ``practice``, the one decision behind card and overview."""
     if _finding_state.is_review_contradicted(t):
+        return "contradicted"
+    return "confirmed" if _finding_state.is_confirmed(t) else "practice"
+
+
+def _exploitation_card(t: dict) -> str:
+    """REQ-008: whether the finding's exploitation is confirmed or only the insecure practice is shown.
+
+    The analysis reads code and runs nothing, so a confirmation names its static origin.
+    """
+    state = _exploitation(t)
+    if state == "contradicted":
         return "**Exploitation:** not confirmed · the evidence review contradicts this finding"
-    if _finding_state.is_confirmed(t):
-        return "**Exploitation:** confirmed by the evidence"
+    if state == "confirmed":
+        return "**Exploitation:** confirmed by static analysis"
     return "**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited"
 
 
@@ -17818,7 +17829,8 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
         severity = (t.get("risk") or t.get("severity") or "").strip().lower()
         if severity == "informational":
             severity = "info"
-        status = "Exploitation confirmed" if _finding_state.is_confirmed(t) else "Exploitation not confirmed"
+        confirmed = _exploitation(t) == "confirmed"
+        status = "Exploitation confirmed by static analysis" if confirmed else "Exploitation not confirmed"
         if (t.get("input_source") or {}).get("kind") == "unknown" or any(
             (m.get("kind") or "").strip().lower() in {"review", "investigate"} for m in plan.by_finding.get(key, [])
         ):
@@ -17841,7 +17853,8 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
         "",
         "**Findings overview.** One row per finding card below. *Threat* is the finding's row in the Top Threats "
         "table, *Fix* the priority of its fix or the decision its card asks for first, and *Reliability* how sure "
-        "the report is that the finding is real.",
+        "the report is that the finding is real. The analysis reads the code and runs no runtime tests, so "
+        "*confirmed* means the code shows that the weakness can be exploited, not that an attack was carried out.",
         "",
     ]
     for severity, mark, label in _OVERVIEW_GROUPS:

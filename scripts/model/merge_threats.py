@@ -63,6 +63,7 @@ from shared._finding_state import POST_CHECK_BASIS, is_refuted, is_review_contra
 from shared._injection import FIXED_KINDS, finding_cwes, is_injection, supports_exploitation
 from shared._severity_policy import normalize_risks
 from shared._shared_sources import CODE_LEVEL_SOURCES, DESIGN_LEVEL_SOURCES
+from shared.assessment_sources import MISSING_CONTEXT_NOTE
 
 from model.finding_intake import apply_intake
 from model.reclassify_components import resolve_owner
@@ -2414,13 +2415,18 @@ def combined_verification_context(contexts) -> dict | None:
     """One version-1 context with the distinct variants and unknowns of `contexts`, or None (REQ-049).
 
     Combined findings keep each concrete variant; beyond twelve the omission is stated as an unknown.
+    A part whose analysis supplied no context adds nothing beside another part's context; only gaps stay a gap.
     """
-    variants, unknowns, seen, present = [], [], set(), False
+    variants, unknowns, seen, present, missing = [], [], set(), False, False
     for context in contexts:
         if not context:
             continue
+        own = [gap for gap in context.get("unknowns", []) if gap != MISSING_CONTEXT_NOTE]
+        if not own and not context.get("variants") and MISSING_CONTEXT_NOTE in context.get("unknowns", []):
+            missing = True
+            continue
         present = True
-        for gap in context.get("unknowns", []):
+        for gap in own:
             if gap not in unknowns:
                 unknowns.append(gap)
         for variant in context.get("variants", []):
@@ -2430,7 +2436,7 @@ def combined_verification_context(contexts) -> dict | None:
                 seen.add(key)
                 variants.append({**payload, "id": f"variant-{len(variants) + 1:03d}"})
     if not present:
-        return None
+        return {"version": 1, "variants": [], "unknowns": [MISSING_CONTEXT_NOTE]} if missing else None
     if len(variants) > 12:
         unknowns.insert(0, f"{len(variants) - 12} further runtime variants omitted by the context limit.")
     return {"version": 1, "variants": variants[:12], "unknowns": unknowns[:12]}

@@ -170,6 +170,13 @@ def claim_cited_files(document: dict) -> list[str]:
     return added
 
 
+# The analysis returned no runtime context for a finding (REQ-049). The note marks a gap, not a finding without a
+# request path; older assessments carry the same text.
+MISSING_CONTEXT_NOTE = (
+    "The analysis supplied no runtime context; request mapping and runtime-test applicability remain unresolved."
+)
+
+
 def validate_verification_variants(document: dict) -> None:
     """Variant IDs identify one concrete experiment within a finding (REQ-049)."""
     for finding in document.get("threats", []):

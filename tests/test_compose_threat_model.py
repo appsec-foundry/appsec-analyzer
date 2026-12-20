@@ -12,6 +12,7 @@ These tests pin the invariants that make LLM structural drift impossible:
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 import json
 import re
@@ -7571,8 +7572,55 @@ def test_a_finding_card_shows_its_traced_data_flow_as_plain_text(tmp_path: Path)
     assert "- Affected code at `routes/search.ts:23`:" in rendered
     assert "- Safeguard: ineffective at `routes/search.ts:22`: Only truncates the term to 200 characters" in rendered
     assert "[query](http://evil)" not in rendered and "<b>raw</b>" not in rendered
-    assert rendered.count("**Exploitation:** confirmed by the evidence") == 1
+    assert rendered.count("**Exploitation:** confirmed by static analysis") == 1
     assert "**Exploitation:** not confirmed" in rendered
+
+
+def test_confirmed_exploitation_names_its_static_origin_on_card_and_overview(tmp_path: Path) -> None:
+    """REQ-008: a confirmed finding without runtime test details (like T-030) stays confirmed and says how."""
+    out = _prepare_output_dir(tmp_path)
+    data = yaml.safe_load((out / "threat-model.yaml").read_text())
+    data["threats"][0].update(
+        evidence_basis="llm-verified",
+        evidence_tier="confirmed-exploitable",
+        verification_context={
+            "version": 1,
+            "variants": [],
+            "unknowns": [
+                "The analysis supplied no runtime context; request mapping and runtime-test applicability "
+                "remain unresolved."
+            ],
+        },
+    )
+    for other in data["threats"][1:]:
+        other["evidence_tier"] = "insecure-practice"
+    _with_model(out, threats=data["threats"])
+    before = copy.deepcopy(data["threats"][0])
+    rendered, _ = compose.render(CONTRACT, out)
+    overview = rendered.split('id="findings-overview"', 1)[1].split("### ", 1)[0]
+    assert rendered.count("**Exploitation:** confirmed by static analysis") == 1
+    assert overview.count("Exploitation confirmed by static analysis") == 1
+    assert "confirmed by the evidence" not in rendered
+    # The analysis runs nothing: said once for every finding, not on each card.
+    assert rendered.count("runs no runtime tests") == 1
+    assert "runtime-test applicability" not in rendered
+    assert yaml.safe_load((out / "threat-model.yaml").read_text())["threats"][0] == before
+
+
+def test_card_and_overview_agree_on_a_contradicted_finding(tmp_path: Path) -> None:
+    out = _prepare_output_dir(tmp_path)
+    data = yaml.safe_load((out / "threat-model.yaml").read_text())
+    data["threats"][0].update(
+        evidence_basis="llm-verified",
+        evidence_tier="confirmed-exploitable",
+        confirmed=True,
+        evidence_review_contradicted=True,
+    )
+    _with_model(out, threats=data["threats"])
+    rendered, _ = compose.render(CONTRACT, out)
+    overview = rendered.split('id="findings-overview"', 1)[1].split("### ", 1)[0]
+    assert "**Exploitation:** not confirmed · the evidence review contradicts this finding" in rendered
+    assert "Exploitation confirmed" not in overview
 
 
 _LOGIN_TRACE = {

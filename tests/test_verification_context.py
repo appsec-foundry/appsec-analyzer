@@ -10,10 +10,10 @@ import pytest
 from contexts import multi_repo_analysis as stage
 from jsonschema import Draft202012Validator
 from model.build_threat_model_yaml import build_assessment_model
-from model.merge_threats import _merge_member_metadata
+from model.merge_threats import _merge_member_metadata, combined_verification_context
 from renderers.render_pentest_tasks import build_document
 from runtime.assessment_host import ExchangeError
-from shared.assessment_sources import validate_portable_model
+from shared.assessment_sources import MISSING_CONTEXT_NOTE, validate_portable_model
 from validators.validate_intermediate import validate_pentest_tasks, validate_threat_model_output
 
 from tests.test_multi_repo_analysis import FP, sources, stride
@@ -203,15 +203,54 @@ def test_combined_findings_keep_distinct_variants():
     assert first["verification_context"]["variants"][0]["id"] == "search"
 
 
+def test_a_missing_context_note_gives_way_to_the_context_of_another_part():
+    placeholder = copy.deepcopy(_missing())
+    stage.note_missing_verification_context(placeholder)
+    gap = placeholder["verification_context"]
+    real = context({"file": "routes.py", "line": 1})
+    without_variant = {"version": 1, "variants": [], "unknowns": ["The route that renders this value is unresolved."]}
+
+    combined = combined_verification_context([gap, real, gap])
+    assert [v["request"]["path"] for v in combined["variants"]] == ["/search"]
+    assert MISSING_CONTEXT_NOTE not in combined["unknowns"]
+
+    combined = combined_verification_context([gap, without_variant])
+    assert combined == without_variant
+
+    # Only gaps: the result is still the documented gap, not an empty context without a reason.
+    assert combined_verification_context([gap, None, gap]) == gap
+
+
+def test_an_older_combined_note_is_dropped_beside_real_variants():
+    older = {"version": 1, "variants": [], "unknowns": [MISSING_CONTEXT_NOTE, "The write route is unresolved."]}
+    combined = combined_verification_context([older, context({"file": "routes.py", "line": 1})])
+    assert combined["unknowns"] == ["The write route is unresolved."]
+    assert len(combined["variants"]) == 1
+
+
+def _missing():
+    return {"local_id": "s1"}
+
+
+@pytest.mark.parametrize("role", ["stride_analyzer", "test_case_investigator", "open_reviewer"])
+def test_every_finding_carries_a_context_or_its_reason(role):
+    from orchestrator.orchestration_controller import _assessment_role_instructions
+
+    prompt = _assessment_role_instructions(role, "Inspect this component.")
+    # REQ-049: an omitted field reads as "no context"; a finding without a request path says why instead.
+    assert "omit it only" not in prompt
+    assert "Add `verification_context` version 1 in this same response to every finding." in prompt
+    assert "never omit the field" in prompt
+
+
 @pytest.mark.parametrize("role", ["stride_analyzer", "test_case_investigator", "open_reviewer"])
 def test_every_finding_role_receives_runtime_context_guidance(role):
     from orchestrator.orchestration_controller import _assessment_role_instructions
 
     prompt = _assessment_role_instructions(role, "Inspect this component.")
-    # REQ-049: expected for every finding an input path reaches, and named where each finding's fields are listed.
-    assert "Add `verification_context` version 1 in this same response to every finding that an evidenced" in prompt
+    # REQ-049: expected for every finding, and named where each finding's fields are listed.
     assert "optional `verification_context`" not in prompt
-    assert "and `verification_context` when an input path reaches it" in prompt
+    assert "and `verification_context` (see Runtime verification context)" in prompt
     assert "processing` in execution order" in prompt
     assert "negative controls" in prompt and "only served evidence" in prompt
     assert "Do not contact a running application" in prompt

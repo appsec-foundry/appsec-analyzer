@@ -18,7 +18,13 @@ import yaml
 from jsonschema import Draft202012Validator
 from runtime.assessment_host import ExchangeError, Rejection, read_slice
 from runtime.multi_repo_scope import ScopeError
-from shared.assessment_sources import set_admitted_hashes, source_key, source_rows, validate_verification_variants
+from shared.assessment_sources import (
+    MISSING_CONTEXT_NOTE,
+    set_admitted_hashes,
+    source_key,
+    source_rows,
+    validate_verification_variants,
+)
 from validators.validate_assessment_architecture import AssessmentArchitectureError, validate_source
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1279,9 +1285,7 @@ def note_missing_verification_context(finding):
         finding["verification_context"] = {
             "version": 1,
             "variants": [],
-            "unknowns": [
-                "The analysis supplied no runtime context; request mapping and runtime-test applicability remain unresolved."
-            ],
+            "unknowns": [MISSING_CONTEXT_NOTE],
         }
 
 

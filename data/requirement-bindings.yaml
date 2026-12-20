@@ -1093,6 +1093,8 @@ requirements:
     coverage: partial
     guards:
       - tests/test_compose_threat_model.py::test_check_visible_before_opening
+      - tests/test_compose_threat_model.py::test_confirmed_exploitation_names_its_static_origin_on_card_and_overview
+      - tests/test_compose_threat_model.py::test_card_and_overview_agree_on_a_contradicted_finding
       - tests/test_export_sarif.py::test_sarif_result_carries_the_evidence_tier
       - tests/test_compose_threat_model.py::test_verdict_bullet_names_a_cited_finding_the_evidence_review_left_open
       - tests/test_compose_threat_model.py::test_verdict_names_findings_and_risks_when_folding_changes_the_tally
@@ -3493,3 +3495,6 @@ requirements:
       - tests/test_verification_context.py::test_every_finding_role_receives_runtime_context_guidance
       - tests/test_verification_context.py::test_a_context_that_alone_keeps_a_survey_result_rejected_goes_and_the_findings_stay
       - tests/test_case_analysis.py::test_a_folded_finding_keeps_the_runtime_variants_of_both
+      - tests/test_verification_context.py::test_a_missing_context_note_gives_way_to_the_context_of_another_part
+      - tests/test_verification_context.py::test_an_older_combined_note_is_dropped_beside_real_variants
+      - tests/test_verification_context.py::test_every_finding_carries_a_context_or_its_reason
