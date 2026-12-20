@@ -252,6 +252,76 @@ def test_injection_review_identity(other):
     assert retained["verification"]["finding_ids"] == ["TCF-002"]
 
 
+def _traced(wording, *, input_line=40, **fields):
+    """An injection finding at the default location whose trace is worded freely."""
+    at = {"file": "src/auth/login.py"}
+    trace = {"connection": wording, "input": {**at, "line": input_line}, "sink": {**at, "line": 42}}
+    return _threat(component_id="api", scenario=wording, mechanism_trace=trace, **fields)
+
+
+def _traced_verification(wording, **fields):
+    block = {"finding_ids": ["TCF-001"], "test_case_ids": ["TC-INPUT-01"]}
+    return _traced(wording, found_by=["verification"], verification=block, route_ids=["R-1"], **fields)
+
+
+def _confirm(ids):
+    return {key: dict(verdict="verified") for key in ids}
+
+
+@pytest.mark.parametrize("survey_check", ["verified", "ambiguous"])
+def test_reworded_injection_at_one_operation_is_one_finding_with_its_own_review(survey_check):
+    survey = _traced("The email is concatenated.", found_by=["survey"], evidence_check=survey_check, risk="Critical")
+    asked = []
+
+    def review(ids):
+        asked.extend(ids)
+        return _confirm(ids)
+
+    (merged,) = _join_verification([survey], [_traced_verification("Email reaches the SQL text.")], review)
+    assert asked == ["TCF-001"]
+    assert merged["found_by"] == ["survey", "verification"]
+    assert merged["verification"]["finding_ids"] == ["TCF-001"] and merged["route_ids"] == ["R-1"]
+    assert merged["evidence_check"] == "verified"
+    # Equal verdicts keep the riskier finding; otherwise the one whose review established the evidence.
+    assert merged["risk"] == ("Critical" if survey_check == "verified" else "High")
+
+
+@pytest.mark.parametrize(
+    "survey",
+    [
+        dict(mechanism_trace=_traced("", input_line=7)["mechanism_trace"]),
+        dict(route_ids=["R-2"]),
+        dict(affected_parameter="sort"),
+        dict(cwe="CWE-78"),
+        dict(component_id="worker"),
+        dict(mechanism_trace=None),
+        dict(evidence_check="refuted", evidence_basis="refuted"),
+    ],
+)
+def test_reworded_injection_stays_apart_without_the_same_operation(survey):
+    survey = {**_traced("The email is concatenated.", found_by=["survey"], evidence_check="verified"), **survey}
+    assert len(_join_verification([survey], [_traced_verification("Email reaches the SQL text.")], _confirm)) == 2
+
+
+def test_reworded_injection_keeps_a_second_route_on_the_line_apart():
+    survey = _traced("The email is concatenated.", found_by=["survey"], evidence_check="verified")
+    second = _traced_verification("Another route reaches it.")
+    second.update(route_ids=["R-2"], verification={"finding_ids": ["TCF-002"], "test_case_ids": ["TC-INPUT-01"]})
+    merged = _join_verification([survey], [_traced_verification("Email reaches the SQL text."), second], _confirm)
+    assert [t["verification"]["finding_ids"] for t in merged] == [["TCF-001"], ["TCF-002"]]
+
+
+def test_reworded_injection_review_that_rejects_it_leaves_the_survey_finding_alone():
+    survey = _traced("The email is concatenated.", found_by=["survey"], evidence_check="verified")
+
+    def review(ids):
+        return {ids[0]: dict(verdict="refuted", reason="The value is bound.")}
+
+    (merged,) = _join_verification([survey], [_traced_verification("Email reaches the SQL text.")], review)
+    assert merged["evidence_check"] == "verified" and "evidence_review_contradicted" not in merged
+    assert merged["found_by"] == ["survey", "verification"]
+
+
 def _shared_routes():
     surface, _ = build_attack_surface(
         routes=dict(
