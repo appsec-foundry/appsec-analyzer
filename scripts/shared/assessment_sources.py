@@ -170,6 +170,46 @@ def claim_cited_files(document: dict) -> list[str]:
     return added
 
 
+# The analysis returned no runtime context for a finding (REQ-049). The note marks a gap, not a finding without a
+# request path; older assessments carry the same text.
+MISSING_CONTEXT_NOTE = (
+    "The analysis supplied no runtime context; request mapping and runtime-test applicability remain unresolved."
+)
+# A context the controller removed because it alone kept a result rejected; also a gap.
+SALVAGED_CONTEXT_NOTE = (
+    "Runtime context was removed after validation failed; source-grounded test details remain unresolved."
+)
+GAP_NOTES = (MISSING_CONTEXT_NOTE, SALVAGED_CONTEXT_NOTE)
+
+
+def open_questions(context) -> list[str]:
+    """The context's own top-level unknowns, without the controller's gap notes (REQ-049)."""
+    if not isinstance(context, dict):
+        return []
+    return [gap for gap in context.get("unknowns") or [] if isinstance(gap, str) and gap not in GAP_NOTES]
+
+
+def is_gap_context(context) -> bool:
+    """The context only records that the analysis left it out: no variant and no question of its own."""
+    return (
+        isinstance(context, dict)
+        and not context.get("variants")
+        and not open_questions(context)
+        and any(gap in GAP_NOTES for gap in context.get("unknowns") or [])
+    )
+
+
+def runtime_details(finding) -> str:
+    """``variants``, ``no-variant`` or ``none``: what a finding records for a runtime test (REQ-049).
+
+    Reads the validated model only. A missing context or a gap note is ``none``, never "no variant".
+    """
+    context = finding.get("verification_context") if isinstance(finding, dict) else None
+    if not isinstance(context, dict) or is_gap_context(context):
+        return "none"
+    return "variants" if context.get("variants") else "no-variant"
+
+
 def validate_verification_variants(document: dict) -> None:
     """Variant IDs identify one concrete experiment within a finding (REQ-049)."""
     for finding in document.get("threats", []):

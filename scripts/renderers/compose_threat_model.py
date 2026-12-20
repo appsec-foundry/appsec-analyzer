@@ -146,6 +146,7 @@ from shared._manifest_readers import (
 )
 from shared._register_titles import clamp_heading_title as _clamp_heading_title
 from shared.artifact_names import MODEL, REPORT, published_name
+from shared.assessment_sources import open_questions, runtime_details
 
 import renderers._business_relevance as _business_relevance
 import renderers._severity_rollup as _severity_rollup
@@ -15423,6 +15424,8 @@ def _build_threat_card(
         )
     fields.append(_reliability_card(t))
     fields.append(_exploitation_card(t))
+    if runtime_card := _runtime_details_card(t):
+        fields.append(runtime_card)
     if source_card := _unknown_source_card(t):
         fields.append(source_card)
     fields.extend(check_first_fields)
@@ -16901,13 +16904,39 @@ def _reliability_card(t: dict) -> str:
     return f"**Reliability:** {level.capitalize()} · {reason}" + (f" · found by {found}" if found else "")
 
 
-def _exploitation_card(t: dict) -> str:
-    """REQ-008: whether the finding's exploitation is confirmed or only the insecure practice is shown."""
+def _exploitation(t: dict) -> str:
+    """REQ-008: ``contradicted``, ``confirmed`` or ``practice``, the one decision behind card and overview."""
     if _finding_state.is_review_contradicted(t):
+        return "contradicted"
+    return "confirmed" if _finding_state.is_confirmed(t) else "practice"
+
+
+def _exploitation_card(t: dict) -> str:
+    """REQ-008: whether the finding's exploitation is confirmed or only the insecure practice is shown.
+
+    The analysis reads code and runs nothing, so a confirmation names its static origin.
+    """
+    state = _exploitation(t)
+    if state == "contradicted":
         return "**Exploitation:** not confirmed · the evidence review contradicts this finding"
-    if _finding_state.is_confirmed(t):
-        return "**Exploitation:** confirmed by the evidence"
+    if state == "confirmed":
+        return "**Exploitation:** confirmed by static analysis"
     return "**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited"
+
+
+def _runtime_details_card(t: dict) -> str:
+    """REQ-049: the recorded runtime-test plan in one line, or nothing when none was recorded.
+
+    Open questions are model text: they stay text. The controller's gap note is no question.
+    """
+    if runtime_details(t) == "none":
+        return ""
+    context = t["verification_context"]
+    count = len(context.get("variants") or [])
+    head = f"{count} request variant{'' if count == 1 else 's'} recorded" if count else "no request variant recorded"
+    questions = open_questions(context)
+    tail = f" · open questions: {'; '.join(_safe_boundary_text(q).rstrip('.') for q in questions)}" if questions else ""
+    return f"**Runtime-test details:** {head}{tail}"
 
 
 def _injection_card(t: dict) -> str:
@@ -17791,6 +17820,19 @@ def _injection_summary(cards: list[dict], sites: list[dict]) -> list[str]:
     return ["**Injection review** · " + " · ".join(parts), ""]
 
 
+def _runtime_details_line(cards: list[dict]) -> str:
+    """REQ-049: how many visible cards record runtime-test details; each card counts once."""
+    counts = {"variants": 0, "no-variant": 0, "none": 0}
+    for t in cards:
+        counts[runtime_details(t)] += 1
+    total = len(cards)
+    return (
+        f"**Runtime-test details:** {total} finding{'' if total == 1 else 's'} · {counts['variants']} with variants · "
+        f"{counts['no-variant']} without a variant · {counts['none']} without details. These counts describe the "
+        "test plans the analysis recorded for a later runtime check, not test results."
+    )
+
+
 def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
     """§8's findings overview: one row per card, in card order, grouped by severity.
 
@@ -17818,7 +17860,8 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
         severity = (t.get("risk") or t.get("severity") or "").strip().lower()
         if severity == "informational":
             severity = "info"
-        status = "Exploitation confirmed" if _finding_state.is_confirmed(t) else "Exploitation not confirmed"
+        confirmed = _exploitation(t) == "confirmed"
+        status = "Exploitation confirmed by static analysis" if confirmed else "Exploitation not confirmed"
         if (t.get("input_source") or {}).get("kind") == "unknown" or any(
             (m.get("kind") or "").strip().lower() in {"review", "investigate"} for m in plan.by_finding.get(key, [])
         ):
@@ -17841,7 +17884,10 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
         "",
         "**Findings overview.** One row per finding card below. *Threat* is the finding's row in the Top Threats "
         "table, *Fix* the priority of its fix or the decision its card asks for first, and *Reliability* how sure "
-        "the report is that the finding is real.",
+        "the report is that the finding is real. The analysis reads the code and runs no runtime tests, so "
+        "*confirmed* means the code shows that the weakness can be exploited, not that an attack was carried out.",
+        "",
+        _runtime_details_line(cards),
         "",
     ]
     for severity, mark, label in _OVERVIEW_GROUPS:

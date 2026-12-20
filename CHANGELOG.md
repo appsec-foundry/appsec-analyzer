@@ -12,18 +12,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Every assessment result now includes a [`README.md`](docs/security-assessment.md#output-and-continuation) that lists its files, gives the main counts and shows how findings, mitigations and abuse cases relate. A `README.md` of your own in the output directory stays as it is.
 - Export traced finding data flows and recorded abuse cases as [individual SVG diagrams](docs/security-assessment.md#export-individual-svg-diagrams) that can be read without the report, kept in their own `diagrams` folder of the export. Data flows show the route, functions, code lines and fix; abuse cases show each attacker step as an arrow between the parts of the system involved.
+- The findings overview counts the findings with [runtime-test details](docs/security-assessment.md#run-an-assessment) and those without, and finding cards list their open test questions. The counts describe test plans, not test results.
 
 ### Changed
 
 - [Exporting a saved assessment](docs/security-assessment.md#exports-and-compatibility) now writes HTML and YAML by default. Add SVG diagrams or a PDF with a switch, or use `--formats markdown yaml` to keep the previous output.
 - [Injection reviews](docs/security-assessment.md#how-injection-findings-are-rated) now follow assignments, callers and stored values across more languages and check safeguards on each path, including findings from automatic checks and abuse cases. Additional SQL patterns and deeper checks can increase model costs.
-- The findings overview flags unconfirmed exploitation and manual checks, including injection findings with unknown sources at Medium or below. The report counts locations with fixed inputs separately and SARIF shows the cited steps for each reviewed input path.
+- The findings overview flags unconfirmed exploitation and manual checks, including injection findings with unknown sources at Medium or below. Confirmed exploitation now reads "confirmed by static analysis", because the analysis runs no attacks. The report counts locations with fixed inputs separately and SARIF shows the cited steps for each reviewed input path.
 - The [data flow](docs/security-assessment.md#how-injection-findings-are-rated) on a finding card now names the HTTP entry point, login requirement and request parameters and says whether the review checked the flow in the code. Routes sharing a URL and method keep their own login details.
 - Verification now also checks Java code that evaluates expressions or templates, such as SpEL, OGNL, Groovy or FreeMarker, and Java code that deserializes data with Jackson default typing, XStream, SnakeYAML, Kryo, Hessian or Fastjson. Results for Java projects can contain more findings, and assessments can make more model calls.
 - The [deployment HTTPS check](docs/security-assessment.md#check-the-deployments-https-settings) explains certificate renewal, browser policies, cookie attributes and JSON cache settings with masked header evidence. Only representative responses add notes to related findings, strengths, controls and the summary.
 
 ### Fixed
 
+- Many findings in the YAML result had no runtime-test details, and combined findings listed "no runtime context" beside real test variants. The analysis now asks for test details or the reason they are missing on every finding, and combined findings keep only the real details.
 - Deployment reports now hide unnamed cookie values and query values that could appear in header evidence or server descriptions.
 - A failed deployment check now warns you even with `--quiet`. The assessment continues and records the cause.
 - A protected value could appear exploitable, or a fixed value could hide another input at the same location. Injection reviews now check that the evidence covers the affected operation and each identified input.

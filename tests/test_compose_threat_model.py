@@ -12,6 +12,7 @@ These tests pin the invariants that make LLM structural drift impossible:
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 import json
 import re
@@ -7571,8 +7572,114 @@ def test_a_finding_card_shows_its_traced_data_flow_as_plain_text(tmp_path: Path)
     assert "- Affected code at `routes/search.ts:23`:" in rendered
     assert "- Safeguard: ineffective at `routes/search.ts:22`: Only truncates the term to 200 characters" in rendered
     assert "[query](http://evil)" not in rendered and "<b>raw</b>" not in rendered
-    assert rendered.count("**Exploitation:** confirmed by the evidence") == 1
+    assert rendered.count("**Exploitation:** confirmed by static analysis") == 1
     assert "**Exploitation:** not confirmed" in rendered
+
+
+def test_confirmed_exploitation_names_its_static_origin_on_card_and_overview(tmp_path: Path) -> None:
+    """REQ-008: a confirmed finding without runtime test details (like T-030) stays confirmed and says how."""
+    out = _prepare_output_dir(tmp_path)
+    data = yaml.safe_load((out / "threat-model.yaml").read_text())
+    data["threats"][0].update(
+        evidence_basis="llm-verified",
+        evidence_tier="confirmed-exploitable",
+        verification_context={
+            "version": 1,
+            "variants": [],
+            "unknowns": [
+                "The analysis supplied no runtime context; request mapping and runtime-test applicability "
+                "remain unresolved."
+            ],
+        },
+    )
+    for other in data["threats"][1:]:
+        other["evidence_tier"] = "insecure-practice"
+    _with_model(out, threats=data["threats"])
+    before = copy.deepcopy(data["threats"][0])
+    rendered, _ = compose.render(CONTRACT, out)
+    overview = rendered.split('id="findings-overview"', 1)[1].split("### ", 1)[0]
+    assert rendered.count("**Exploitation:** confirmed by static analysis") == 1
+    assert overview.count("Exploitation confirmed by static analysis") == 1
+    assert "confirmed by the evidence" not in rendered
+    # The analysis runs nothing: said once for every finding, not on each card.
+    assert rendered.count("runs no runtime tests") == 1
+    assert "runtime-test applicability" not in rendered
+    assert yaml.safe_load((out / "threat-model.yaml").read_text())["threats"][0] == before
+
+
+_GAP_NOTE = (
+    "The analysis supplied no runtime context; request mapping and runtime-test applicability remain unresolved."
+)
+
+
+def _four_runtime_contexts(out: Path) -> dict:
+    """The four context states of REQ-049 on the four fixture findings: missing, gap note, empty, variants."""
+    data = yaml.safe_load((out / "threat-model.yaml").read_text())
+    data["threats"][0].pop("verification_context", None)
+    data["threats"][1]["verification_context"] = {"version": 1, "variants": [], "unknowns": [_GAP_NOTE]}
+    data["threats"][2]["verification_context"] = {
+        "version": 1,
+        "variants": [],
+        "unknowns": ["The route that renders [this](http://evil) <b>value</b> is unresolved."],
+    }
+    request = {"method": "GET", "path": "/search", "inputs": [{"location": "query", "name": "q"}]}
+    data["threats"][3]["verification_context"] = {
+        "version": 1,
+        "variants": [
+            {"id": "a", "request": request, "hypothesis": "q reaches the query"},
+            {"id": "b", "request": {**request, "path": "/other"}, "hypothesis": "q reaches the query"},
+        ],
+        "unknowns": [_GAP_NOTE, "Deployed database driver is unknown."],
+    }
+    _with_model(out, threats=data["threats"])
+    return data
+
+
+def test_the_register_counts_runtime_test_details_once_per_card(tmp_path: Path) -> None:
+    """REQ-049: with variants / without a variant / without details, summing to the visible cards."""
+    out = _prepare_output_dir(tmp_path)
+    data = _four_runtime_contexts(out)
+    before = (out / "threat-model.yaml").read_text()
+    rendered, _ = compose.render(CONTRACT, out)
+    again, _ = compose.render(CONTRACT, out)
+    overview = rendered.split('id="findings-overview"', 1)[1].split("### ", 1)[0]
+    line = "**Runtime-test details:** 4 findings · 1 with variants · 1 without a variant · 2 without details"
+    assert overview.count(line) == 1
+    assert overview.count('<a href="#f-') == len(data["threats"]) == 4
+    assert "not test results" in overview
+    # Cards list the context's own open questions as text, never the gap note.
+    assert _GAP_NOTE not in rendered
+    assert (
+        "**Runtime-test details:** 2 request variants recorded · open questions: Deployed database driver" in rendered
+    )
+    assert "**Runtime-test details:** no request variant recorded · open questions: The route that renders" in rendered
+    assert rendered.count("**Runtime-test details:**") == 3
+    assert "[this](http://evil)" not in rendered and "<b>value</b>" not in rendered
+    assert again == rendered
+    assert (out / "threat-model.yaml").read_text() == before
+
+
+def test_an_empty_register_shows_no_runtime_test_count(tmp_path: Path) -> None:
+    out = _prepare_output_dir(tmp_path)
+    _with_model(out, threats=[])
+    rendered, _ = compose.render(CONTRACT, out)
+    assert "Runtime-test details:**" not in rendered
+
+
+def test_card_and_overview_agree_on_a_contradicted_finding(tmp_path: Path) -> None:
+    out = _prepare_output_dir(tmp_path)
+    data = yaml.safe_load((out / "threat-model.yaml").read_text())
+    data["threats"][0].update(
+        evidence_basis="llm-verified",
+        evidence_tier="confirmed-exploitable",
+        confirmed=True,
+        evidence_review_contradicted=True,
+    )
+    _with_model(out, threats=data["threats"])
+    rendered, _ = compose.render(CONTRACT, out)
+    overview = rendered.split('id="findings-overview"', 1)[1].split("### ", 1)[0]
+    assert "**Exploitation:** not confirmed · the evidence review contradicts this finding" in rendered
+    assert "Exploitation confirmed" not in overview
 
 
 _LOGIN_TRACE = {

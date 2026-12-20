@@ -280,6 +280,8 @@ Preserve source-cited SQL or other sink construction and the order of decoding, 
 
 The optional version-1 `verification_context` is analysis data, never execution authority or runtime proof. Older assessments without it remain readable. Record it during existing analysis calls; do not add calls or send requests to a running target. Source admission, secret filtering, model budgets and publication checks remain in force. Do not fabricate deployment facts, account credentials, resource ownership or filter bypasses that the source cannot establish.
 
+The findings register counts each visible finding card once as having variants, having no variant, or having no details, and the three counts add up to the visible cards. A finding has no details when it lacks the context or carries only the controller's gap note for a missing or removed context; a context with real unknowns but no variant has no variant. A combined finding counts by its combined context, so a gap note never displaces another part's context. The register states that these counts describe recorded planning data, not test results. A finding card lists the context's own open questions as plain text, never the gap note. Markdown, HTML and PDF show the same counts, and an empty register keeps its empty state. Rendering reads the model and changes no saved field.
+
 ## REQ-014: Use results in other tools
 
 For a saved assessment, `export` selects HTML and YAML by default. An explicit `--formats` list replaces the defaults. The switches `--svg`, `--html` and `--pdf` add those formats to the selection in any order. Requesting the same format through a switch more than once writes it once. Keep the existing document prerequisites and leave `assess` unchanged.
