@@ -26,6 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - Many findings in the YAML result had no runtime-test details, and combined findings listed "no runtime context" beside real test variants. The analysis now asks for test details or the reason they are missing on every finding, and combined findings keep only the real details.
+- An injection weakness that the survey or a scanner and verification both found could appear as two findings. It is now one finding that names each method when both trace the same input and code line.
 - Deployment reports now hide unnamed cookie values and query values that could appear in header evidence or server descriptions.
 - A failed deployment check now warns you even with `--quiet`. The assessment continues and records the cause.
 - A protected value could appear exploitable, or a fixed value could hide another input at the same location. Injection reviews now check that the evidence covers the affected operation and each identified input.

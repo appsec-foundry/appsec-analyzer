@@ -3704,6 +3704,38 @@ def _review_identity(finding: dict, evidence: dict, *, legacy_grouping: bool = F
     )
 
 
+def _operation_identity(finding: dict, evidence: dict) -> tuple | None:
+    """Two injection findings with this key describe one operation, however each worded it.
+
+    The key holds the location, the CWEs, the component, the parameter, the
+    control scope and where the trace places the input and the sink. A finding
+    without both trace locations has no key, because one line can hold several
+    calls. The key says that two findings are one; it never lets one of them
+    take the other's source decision (``_review_identity``).
+    """
+    if not is_injection(finding):
+        return None
+    cwes = frozenset(finding_cwes(finding))
+    identity = _evidence_identity_key({"evidence": evidence, "cwe": min(cwes)})
+    trace = finding.get("mechanism_trace")
+    if identity is None or not isinstance(trace, dict):
+        return None
+    ends = []
+    for name in ("input", "sink"):
+        end = trace.get(name)
+        if not isinstance(end, dict) or not end.get("file") or type(end.get("line")) is not int:
+            return None
+        ends.append((end["file"], end["line"]))
+    return (
+        *identity[:2],
+        cwes,
+        _component_of(finding),
+        finding.get("affected_parameter"),
+        finding.get("control_scope"),
+        *ends,
+    )
+
+
 def _unique_verification(findings: list[dict]) -> list[dict]:
     """Fold identical verification scopes before paying for their evidence review.
 
@@ -3765,8 +3797,12 @@ def _join_verification(
     source windows; any other or no decision leaves it ambiguous, with the
     reason in ``evidence_review_unproven`` when the review gave one. Such
     findings are never offered to the merge review: a wrong merge would hide
-    a finding only verification reported. Returns the threats followed by the
-    remaining verification findings.
+    a finding only verification reported. An injection finding whose wording
+    differs from the finding it repeats, but whose trace names the same input
+    and sink (``_operation_identity``), is reviewed like a finding of its own
+    and then becomes part of that finding; the reviewed one of the two stays,
+    and neither takes the other's source decision. Returns the threats
+    followed by the remaining verification findings.
     """
     threats = list(threats)
     verification_order = {
@@ -3775,6 +3811,7 @@ def _join_verification(
         for finding_id in finding.get("verification", {}).get("finding_ids", [])
     }
     index: dict[tuple, list[tuple[int, frozenset]]] = {}
+    operations: dict[tuple, list[tuple[int, frozenset]]] = {}
     for position, threat in enumerate(threats):
         if is_refuted(threat):
             continue
@@ -3791,13 +3828,24 @@ def _join_verification(
             entry = (position, routes)
             if key is not None and entry not in index.setdefault(key, []):
                 index[key].append(entry)
+        operation = _operation_identity(threat, _primary_evidence(threat))
+        if operation is not None:
+            operations.setdefault(operation, []).append((position, frozenset(threat.get("route_ids") or [])))
 
     def apart(first: frozenset, other: dict) -> bool:
         second = set(other.get("route_ids") or [])
         return bool(first and second and not first & second)
 
     joined_routes: dict[tuple, frozenset] = {}
-    alone, unreviewed = [], []
+
+    def reviewed_first(candidates: list[int]) -> int:
+        """A reviewed partner with established evidence first, then the riskiest."""
+        return min(
+            candidates,
+            key=lambda p: (threats[p].get("evidence_check") != "verified", _risk_rank(threats[p].get("risk"))),
+        )
+
+    alone, unreviewed, repeated = [], [], []
     for finding in _unique_verification(verification):
         incoming_routes = frozenset(finding.get("route_ids") or [])
         confirmed = finding.pop("post_check_confirmed", False)
@@ -3810,17 +3858,29 @@ def _join_verification(
             )
         )
         if not partners:
+            operation = _operation_identity(finding, _primary_evidence(finding))
+            same = list(
+                dict.fromkeys(
+                    p
+                    for p, routes in operations.get(operation, [])
+                    if not apart(joined_routes.get((p, operation), routes), finding)
+                )
+            )
+            if same:
+                # The same operation in other words: it gets its own review, then joins.
+                position = reviewed_first(same)
+                repeated.append((finding, position))
+                unreviewed.append(finding)
+                if incoming_routes:
+                    joined_routes[(position, operation)] = incoming_routes
+                continue
             if confirmed and not is_injection(finding):
                 record_evidence(finding, "verified", POST_CHECK_BASIS)
             else:
                 unreviewed.append(finding)
             alone.append(finding)
             continue
-        # A reviewed partner with established evidence first, then the riskiest.
-        position = min(
-            partners,
-            key=lambda p: (threats[p].get("evidence_check") != "verified", _risk_rank(threats[p].get("risk"))),
-        )
+        position = reviewed_first(partners)
         partner = threats[position]
         record_evidence(finding, partner.get("evidence_check") or "unchecked", partner.get("evidence_basis"))
         if is_injection(finding) and not partner.get("input_source"):
@@ -3876,6 +3936,25 @@ def _join_verification(
             finding["evidence_review_contradicted"] = {"reason": reason or "The source contradicts the finding."}
         elif reason:
             finding["evidence_review_unproven"] = {"reason": reason}
+    for finding, position in repeated:
+        if _verification_id(finding) in excluded:
+            continue
+        partner = threats[position]
+        agree = finding["evidence_check"] == partner.get("evidence_check")
+        riskier = _risk_rank(finding.get("risk")) < _risk_rank(partner.get("risk"))
+        if partner.get("systemic"):
+            survivor = partner
+        elif agree:
+            survivor = finding if riskier else partner
+        else:
+            # Each keeps its own review, so the one whose review established the evidence stays.
+            survivor = finding if finding["evidence_check"] == "verified" else partner
+        _merge_member_metadata(survivor, [partner, finding], systemic=False)
+        if agree and riskier and survivor is partner:
+            for field in ("risk", "likelihood", "impact"):
+                if finding.get(field):
+                    partner[field] = finding[field]
+        threats[position] = survivor
     result = threats + [f for f in alone if _verification_id(f) not in excluded]
     for finding in result:
         block = finding.get("verification")
