@@ -109,20 +109,20 @@ The highest-priority recorded measures. Details in the [§10 Mitigation Register
 
 ### Security Posture & Top Threats
 
-**0 threats**, worst first. Each row groups the findings of one kind of attack. *Findings* names the Critical and High findings and counts the lighter ones; the [findings overview](#findings-overview) shows each finding's threat number. *Primary measures* are the most important fixes, one per root cause, each linked to the finding card that holds it.
+**0 threats**, worst first, one row per kind of attack.
 
 | # | Threat | Risk and impact | Findings | Primary measures |
 |---|----------------|---------------|----------------|----------------|
 
 **Figure 2 - Attack Routes and Impact**
 
-Each numbered route names one example finding from the corresponding Top Threats group with its access prerequisite, the register weakness it is linked to, and the group's potential business harm, which depends on deployment and affected assets. W-IDs in parentheses link the example to an existing weakness. The attack step, affected component and technical consequence are listed in the findings register. Red arrows indicate attacks; dashed red arrows involve a victim; grey arrows lead to potential harm.
+Each route: one example finding, the access it needs, its weakness (W-ID) and the potential harm. Red = attack · dashed red = victim involved · grey = potential harm.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="figure2-dark.svg"><img src="figure2.svg" alt="Figure 2 - Actors, attack routes, weaknesses and impact"></picture>
 
 ### Operational Strengths
 
-Operational controls rated Adequate or Partial - grouped into broad clusters (full per-control breakdown in [§6](#6-security-architecture)). Clusters demoted to Weak by open Critical/High findings appear in [§6](#6-security-architecture) instead, not here.
+Controls rated Adequate or Partial, by cluster. Per-control detail in [§6](#6-security-architecture).
 
 | Strength | What's in Place | Effectiveness |
 |----------------------|----------------------|----------------------|
@@ -645,14 +645,16 @@ Layered defense would improve most by fixing raw SQL construction, moving signin
 
 ## 8. Findings Register
 
-Findings are grouped by severity (Critical → High → Medium → Low); within a tier they are ordered by attack vektor (Repo-Read → Internet-Anon → Internet-User → Victim-Required). Every finding card shows **Severity · Component · Location**, **Reliability**, **Issue**, **Fix**, and **Classification** (with external CWE / OWASP links). The fix carries its priority, effort, steps, and a **Check**; a fix for several findings stands on the first of their cards. **Check first**, **Evidence**, **Root cause**, violated requirements, the weakness, and the trust boundary gap appear when they apply.
+Grouped by severity, then by attack vector (Repo-Read → Internet-Anon → Internet-User → Victim-Required). A fix shared by several findings stands on the first of their cards.
 
 **Risk Distribution:** 🔴 Critical: 3 · 🟠 High: 1 · 🟡 Medium: 0 · 🟢 Low: n/a · **Total findings: 4**
 **STRIDE Coverage:** Spoofing: 1 · Tampering: 3 · Repudiation: 0 · Information Disclosure: 0 · Denial of Service: 0 · Elevation of Privilege: 0
 
 <a id="findings-overview"></a>
 
-**Findings overview.** One row per finding card below. *Threat* is the finding's row in the Top Threats table, *Fix* the priority of its fix or the decision its card asks for first, and *Reliability* how sure the report is that the finding is real.
+**Findings overview.** One row per finding card below. *Threat* is the finding's row in the Top Threats table, *Fix* the priority of its fix or the decision its card asks for first, and *Reliability* how sure the report is that the finding is real. The analysis reads the code and runs no runtime tests, so *confirmed* means the code shows that the weakness can be exploited, not that an attack was carried out.
+
+**Runtime-test details:** 4 findings · 0 with variants · 0 without a variant · 4 without details. These counts describe the test plans the analysis recorded for a later runtime check, not test results.
 
 **🔴 Critical**
 
@@ -660,9 +662,9 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 <colgroup><col width="8%" style="width:8%"><col width="36%" style="width:36%"><col width="26%" style="width:26%"><col width="9%" style="width:9%"><col width="10%" style="width:10%"><col width="11%" style="width:11%"></colgroup>
 <thead><tr><th>ID</th><th>Finding</th><th>Location</th><th>Threat</th><th>Fix</th><th>Reliability</th></tr></thead>
 <tbody>
-<tr><td style="overflow-wrap:break-word"><a href="#f-003">F-003</a></td><td style="overflow-wrap:break-word">Hardcoded RSA private key</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
-<tr><td style="overflow-wrap:break-word"><a href="#f-001">F-001</a></td><td style="overflow-wrap:break-word">SQL injection in product search</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
-<tr><td style="overflow-wrap:break-word"><a href="#f-002">F-002</a></td><td style="overflow-wrap:break-word">SQL injection in login</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-003">F-003</a></td><td style="overflow-wrap:break-word">Hardcoded RSA private key<br>Exploitation not confirmed</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-001">F-001</a></td><td style="overflow-wrap:break-word">SQL injection in product search<br>Exploitation not confirmed</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-002">F-002</a></td><td style="overflow-wrap:break-word">SQL injection in login<br>Exploitation not confirmed</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
 </tbody>
 </table>
 
@@ -672,7 +674,7 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 <colgroup><col width="8%" style="width:8%"><col width="36%" style="width:36%"><col width="26%" style="width:26%"><col width="9%" style="width:9%"><col width="10%" style="width:10%"><col width="11%" style="width:11%"></colgroup>
 <thead><tr><th>ID</th><th>Finding</th><th>Location</th><th>Threat</th><th>Fix</th><th>Reliability</th></tr></thead>
 <tbody>
-<tr><td style="overflow-wrap:break-word"><a href="#f-010">F-010</a></td><td style="overflow-wrap:break-word">Persistent XSS via <code>bypassSecurityTrustHtml</code></td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">◕ P2</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-010">F-010</a></td><td style="overflow-wrap:break-word">Persistent XSS via <code>bypassSecurityTrustHtml</code><br>Exploitation not confirmed</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">◕ P2</td><td style="overflow-wrap:break-word">Low</td></tr>
 </tbody>
 </table>
 
@@ -686,6 +688,8 @@ Findings are grouped by severity (Critical → High → Medium → Low); within 
 **Severity:** 🔴 Critical  ·  **Component:** [C-02](#c-02) - Auth Service  ·  **Location:** -
 
 **Reliability:** Low · not confirmed, this may be a false positive
+
+**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
 
 **Issue:** RSA private key committed to public repo allows offline admin JWT forgery.
 
@@ -706,6 +710,8 @@ Load from env var at startup.
 
 **Reliability:** Low · not confirmed, this may be a false positive
 
+**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
+
 **Issue:** Product search builds raw SQL via template literal, enabling UNION dump.
 
 **Fix:** <a id="m-001"></a>Parameterize SQL queries (P1 Immediate · effort Medium · M-001)
@@ -725,6 +731,8 @@ Use Sequelize replacements.
 
 **Reliability:** Low · not confirmed, this may be a false positive
 
+**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
+
 **Issue:** Login concatenates email/password into SQL; `--` comments bypass the password check.
 
 **Fix:** same fix as 🔴 [F-001](#f-001): Parameterize SQL queries (M-001)
@@ -739,6 +747,8 @@ Use Sequelize replacements.
 **Severity:** 🟠 High  ·  **Component:** [C-01](#c-01) - REST API  ·  **Location:** -
 
 **Reliability:** Low · not confirmed, this may be a false positive
+
+**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
 
 **Issue:** Angular component bypasses DomSanitizer, enabling stored XSS in reviews.
 

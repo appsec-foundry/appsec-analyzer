@@ -526,15 +526,20 @@ def test_path_selection_rejects_conflicting_modes(fake_pytest_env, args):
 
 
 def test_make_test_for_passes_each_file_and_requires_files():
+    # Under `make test-for` the parent's FILES reaches this make through MAKEFLAGS and would run the selection again.
+    env = {key: value for key, value in os.environ.items() if key not in {"MAKEFLAGS", "MFLAGS", "MAKELEVEL", "FILES"}}
     result = subprocess.run(
         ["make", "--dry-run", "test-for", "FILES=scripts/a.py tests/test_a.py"],
         cwd=runner.ROOT,
+        env=env,
         capture_output=True,
         text=True,
         check=True,
     )
     assert 'scripts/run_tests.py --path "scripts/a.py" --path "tests/test_a.py" all -q' in result.stdout
-    missing = subprocess.run(["make", "test-for"], cwd=runner.ROOT, capture_output=True, text=True, check=False)
+    missing = subprocess.run(
+        ["make", "test-for"], cwd=runner.ROOT, env=env, capture_output=True, text=True, check=False
+    )
     assert missing.returncode != 0
     assert "FILES" in missing.stdout + missing.stderr
 

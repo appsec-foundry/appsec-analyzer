@@ -312,8 +312,11 @@ def test_single_repository_controller_publishes_a_complete_report(tmp_path, monk
     assert json.loads((out / ".assessment-state.json").read_text())["status"] == "complete"
 
 
-def _publication_without_markdown(tmp_path, monkeypatch, *, html):
-    """Publish a small report with --no-markdown and --slug while the HTML converter succeeds or fails."""
+def _publication_without_markdown(tmp_path, monkeypatch, *, html, readme=None):
+    """Publish a small report with --no-markdown and --slug while the HTML converter succeeds or fails.
+
+    ``readme`` is the content of a README.md already in the output directory.
+    """
     from model.finalize_component_inventory import component_inventory_fingerprint
     from orchestrator import assessment_workspace as ws
 
@@ -346,6 +349,8 @@ def _publication_without_markdown(tmp_path, monkeypatch, *, html):
         component_inventory_fingerprint=component_inventory_fingerprint(original["components"]),
     )
     scope.output.mkdir()
+    if readme is not None:
+        (scope.output / "README.md").write_text(readme)
     workspace = tmp_path / "render"
     workspace.mkdir()
     (workspace / "threat-model.yaml").write_text(yaml.safe_dump(ws.legacy_model(original, names)))
@@ -370,9 +375,32 @@ def test_publication_without_markdown_leaves_html_and_yaml(tmp_path, monkeypatch
     """REQ-014: --no-markdown publishes the HTML report and model without the Markdown report, figures or copies."""
     output, delivered, warnings = _publication_without_markdown(tmp_path, monkeypatch, html=True)
     published = {"appsec-assessment.yaml", "appsec-assessment.html"}
-    assert set(delivered) == published | {name.replace("assessment.", "assessment-copy.") for name in published}
+    copies = {name.replace("assessment.", "assessment-copy.") for name in published}
+    assert set(delivered) == published | copies | {"README.md"}
     assert {path.name for path in output.iterdir()} == set(delivered)
     assert not any("Markdown" in warning for warning in warnings)
+    # REQ-055: the guide lists what was written, and its recorded hash is its own.
+    guide = (output / "README.md").read_text(encoding="utf-8")
+    listed = set(re.findall(r"^- `([^`]+)`:", guide.split("## Files", 1)[1].split("\n## ", 1)[0], re.M))
+    assert listed == set(delivered) | {".assessment-state.json"}
+    assert delivered["README.md"] == hashlib.sha256((output / "README.md").read_bytes()).hexdigest()
+
+
+def test_publication_keeps_a_readme_it_did_not_write(tmp_path, monkeypatch):
+    """REQ-055: a project's own README.md beside the results (MR-6) stays; an earlier guide is replaced."""
+    own = "# Security documents\n\nWritten by the team.\n"
+    output, delivered, warnings = _publication_without_markdown(tmp_path, monkeypatch, html=True, readme=own)
+    assert (output / "README.md").read_text() == own
+    assert "README.md" not in delivered
+    assert "README.md was not written because the output directory holds a README.md of its own." in warnings
+
+    earlier = "---\nguide_version: 1\n---\n\n# Reading guide\n"
+    (tmp_path / "again").mkdir()
+    output, delivered, warnings = _publication_without_markdown(
+        tmp_path / "again", monkeypatch, html=True, readme=earlier
+    )
+    assert "README.md" in delivered and (output / "README.md").read_text() != earlier
+    assert not any("README.md" in warning for warning in warnings)
 
 
 def test_publication_keeps_markdown_when_the_html_report_is_missing(tmp_path, monkeypatch):
@@ -540,9 +568,9 @@ EXPLAINED = {
     method: controller._AssessmentConsole.EXPLAINED + text
     for method, text in controller._AssessmentConsole.EXPLANATIONS.items()
 }
-# Where a threat analysis row's continuation lines start: under its method's text, after the time stamp,
-# the grid's columns and the method column.
-UNDER_METHOD = " " * 76
+# The detail column, after the method column: where a threat analysis row's continuation lines and a method's
+# explanation start.
+DETAIL_COLUMN = " " * 76
 
 
 def _rows(lines):
@@ -839,11 +867,11 @@ def test_default_console_writes_every_line_in_one_column_grid():
             "~28%",
             "2m",
             "~13m",
-            f"Survey    start · 2 components\n{UNDER_METHOD}{EXPLAINED['Survey']}",
+            f"Survey    start · 2 components\n{DETAIL_COLUMN}{EXPLAINED['Survey']}",
         ),
         # Every STRIDE component gets its own line, so a model status within
         # the heartbeat interval adds none.
-        ("5/8 Threat analysis", "·", "~28%", "2m", "~13m", "Survey    component 1/2 · API"),
+        ("5/8 Threat analysis", "·", "~28%", "2m", "~13m", "Survey    started · API"),
         (
             "5/8 Threat analysis",
             "⚠",
@@ -855,9 +883,16 @@ def test_default_console_writes_every_line_in_one_column_grid():
         # A finished component gets its own event, so `done` marks only a
         # phase's end; the share follows completions, not starts.
         ("5/8 Threat analysis", "✓", "~35%", "4m", "~8m", "Survey    1/2 API · 2m00s"),
-        ("5/8 Threat analysis", "·", "~35%", "4m", "~8m", "Survey    component 2/2 · Store"),
+        ("5/8 Threat analysis", "·", "~35%", "4m", "~8m", "Survey    started · Store"),
         # MR-17: a successful correction is counted on the done line, its reason only under --verbose.
-        ("5/8 Threat analysis", "done", "~42%", "7m", "~10m", "4m30s · 2 components · 1 answer corrected (survey 1)"),
+        (
+            "5/8 Threat analysis",
+            "done",
+            "~42%",
+            "7m",
+            "~10m",
+            "4m30s · 2 components · 1 model answer repaired (survey)",
+        ),
         ("8/8 Finalization", "start", "~62%", "7m", "~4m", FINAL),
         ("8/8 Finalization", "✓", "~62%", "7m", "~4m", "Report Management Summary · 30s"),
         ("8/8 Finalization", "done", "100%", "7m", "", "30s"),
@@ -1198,10 +1233,10 @@ def test_the_finalization_names_each_step_when_it_ends():
     assert [(row[1], row[5]) for row in _rows(lines)] == [
         ("start", FINAL),
         ("✓", "Root causes · 6s"),
-        ("✓", "Report 1/2 Security Architecture · 2m50s · 1 answer corrected"),
+        ("✓", "Report 1/2 Security Architecture · 2m50s · 1 model answer repaired"),
         ("✓", "Report 2/2 Management Summary · 16s"),
         ("✓", "Quality checks · 8s"),
-        ("done", "3m23s · 2 report sections · report published · 1 answer corrected (security architecture 1)"),
+        ("done", "3m23s · 2 report sections · report published · 1 model answer repaired (security architecture)"),
     ]
 
 
@@ -1226,7 +1261,7 @@ def test_the_evidence_review_gets_its_own_line_after_the_survey():
     console.step("Evidence · 5 checked · 3 confirmed · 1 unclear · 1 refuted (1 scanner hit)")
     assert [_unwrapped(row[5]) for row in _rows(lines)][-2:] == [
         "Survey    done · 1 component · 3 findings · 5s",
-        f"Evidence  {EXPLAINED['Evidence']}\n5 checked · 3 confirmed · 1 unclear · 1 refuted (1 scanner hit)",
+        f"Evidence  5 checked · 3 confirmed · 1 unclear · 1 refuted (1 scanner hit)\n{EXPLAINED['Evidence']}",
     ]
     assert console.method == "Survey"
 
@@ -1246,7 +1281,7 @@ def test_each_threat_analysis_method_says_in_plain_words_what_it_does():
     console.step("Survey done · 3 findings")
     console.step("Evidence · 3 checked · 3 confirmed · 0 unclear · 0 refuted")
     console.step(
-        "Verify start · 2 components · AuthZ · ≈ USD 1.20, USD 3.00 available after the completion reserve · 2 jobs"
+        "Verify start · 2 components · AuthZ · ≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run · 2 jobs"
     )
     console.step("Finished verifying component 1/2, part 1/1, AuthZ: API")
     console.step("Finished verifying component 2/2, part 1/1, AuthZ: Web")
@@ -1254,13 +1289,13 @@ def test_each_threat_analysis_method_says_in_plain_words_what_it_does():
     console.close()
     details = [_unwrapped(row[5]) for row in _rows(lines)]
     # The scanners get a start line of their own, right after the phase's; the others explain under their start
-    # line, and the evidence review above its counts.
+    # line, Verify after the cost estimate that belongs to its start, and the evidence review below its counts.
     assert details[1] == f"Scanners  start\n{EXPLAINED['Scanners']}"
     assert f"Survey    start · 2 components\n{EXPLAINED['Survey']}" in details
-    assert f"Evidence  {EXPLAINED['Evidence']}\n3 checked · 3 confirmed · 0 unclear · 0 refuted" in details
+    assert f"Evidence  3 checked · 3 confirmed · 0 unclear · 0 refuted\n{EXPLAINED['Evidence']}" in details
     assert (
-        f"Verify    start · 2 components\n{EXPLAINED['Verify']}\n"
-        "≈ USD 1.20, USD 3.00 available after the completion reserve"
+        "Verify    start · 2 components\n"
+        f"≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run\n{EXPLAINED['Verify']}"
     ) in details
     # Each says it once, in the wording agreed with users.
     said = [line.removeprefix("Evidence  ") for detail in details for line in detail.split("\n") if "› " in line]
@@ -1285,24 +1320,66 @@ def test_a_terminal_colours_a_method_explanation_and_wraps_it_under_its_text(mon
     console.plan_components(1)
     console.step("Running deterministic source scanners")
     console.step(
-        "Verify start · 1 component · AuthZ · ≈ USD 1.20, USD 3.00 available after the completion reserve · 1 job"
+        "Verify start · 1 component · AuthZ · ≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run · 1 job"
     )
     row = next(line for line in lines if "Verify" in _ANSI.sub("", line))
     _, *rest = row.split("\n")
     colour = console.st("x", "agent").partition("x")[0]
     explanation = [line for line in rest if colour in line]
-    # Every line of the explanation carries the models' colour, right under the start; the cost estimate after it
-    # does not.
-    assert len(explanation) > 1 and rest[: len(explanation)] == explanation
+    # Every line of the explanation carries the models' colour, after the cost estimate that belongs to the start;
+    # the estimate does not. Nothing else on the row does, not even the model the start line names.
+    assert len(explanation) > 1 and rest[-len(explanation) :] == explanation
     assert all(line.lstrip(" ").startswith(colour) for line in explanation)
-    cost = " ".join(_ANSI.sub("", line).strip() for line in rest[len(explanation) :])
-    assert cost == "≈ USD 1.20, USD 3.00 available after the completion reserve"
+    assert colour not in row.split("\n")[0]
+    cost = " ".join(_ANSI.sub("", line).strip() for line in rest[: -len(explanation)])
+    assert cost == "≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run"
     plain = [_ANSI.sub("", line) for line in explanation]
-    # It wraps within the window and continues under its text, after the marker.
-    assert all(len(line) < 120 for line in plain)
+    # It starts in the detail column, keeps its fixed width and continues under its text, after the marker.
     marker = plain[0].index("›")
+    assert marker == _ANSI.sub("", row).index("start")
+    assert all(len(line) - marker <= controller._AssessmentConsole.EXPLANATION_WIDTH for line in plain)
     assert all(line.index(line.strip()[0]) == marker + 2 for line in plain[1:])
     assert " ".join(line.strip() for line in plain) == EXPLAINED["Verify"]
+    # The cost estimate stays under the detail text.
+    assert _ANSI.sub("", rest[0]).index("≈") == marker
+
+
+def test_a_component_row_leaves_the_budget_to_the_method_and_phase_lines():
+    """Each finished component repeated the run's total; it reads once, where a method or phase ends."""
+    lines = []
+    console = controller._AssessmentConsole(False, lines.append, clock=_Clock(), live=False)
+    console.show_costs = True
+    console.usage_mark = lambda: {"total_usd": 6.43, "max_usd": 30.0, "api_prices": True}
+    console.plan_components(2)
+    console.step("Running deterministic source scanners")
+    console.step("Surveying component: API (1/2)")
+    console.step("Analyzed component: API · 3 findings (1/2)")
+    [done] = [row[5] for row in _rows(lines) if row[1] == "✓"]
+    assert done.startswith("Survey    1/2 API · 3 findings") and "USD" not in done
+    # A start names only the component, so the done line's count is the only one.
+    assert ("·", "Survey    started · API") in [(row[1], row[5]) for row in _rows(lines)]
+
+
+def test_a_stop_leads_with_its_reason_and_what_to_do_and_keeps_a_path_whole(monkeypatch):
+    monkeypatch.setattr(controller._AssessmentConsole, "max_columns", 60)
+    path = "/runs/juice-shop/standard/20261218-211105/assessment/.assessment-debug.json"
+    text = controller.stop_message(
+        "⏸ Assessment paused",
+        ("Reason", "Claude usage limit reached"),
+        ("Status", "finished steps are kept"),
+        ("Continue", "after 23:00 UTC, run the same command again with --resume"),
+        ("Debug file", f"failed analysis jobs; private\n{path}"),
+    )
+    lines = text.split("\n")
+    assert lines[1] == "⏸ Assessment paused: Claude usage limit reached"
+    assert lines[2].split()[0] == "Continue" and "Reason" not in text
+    # The path is longer than the width and still stands whole on its own line, so it can be copied.
+    assert f"    {path}" in lines and len(path) > 60
+    from renderers.term_style import Style
+
+    # A terminal shows the headline in the stop's colour and the way on in bold.
+    coloured = controller.stop_message("✗ Assessment stopped", ("Reason", "x"), ("Continue", "y"), st=Style(True))
+    assert coloured.split("\n")[1] == Style(True)("✗ Assessment stopped: x", "critical", "bold")
 
 
 def test_the_evidence_line_counts_each_verdict_and_says_where_the_refuted_came_from():
@@ -1374,6 +1451,52 @@ def test_the_consolidation_counts_refuted_findings_and_the_hits_they_hold(tmp_pa
         "All findings · 1 by several methods · 1 only by the survey · 0 only by the scanners",
         controller._AssessmentConsole.RESULT + "Consolidation: 2 of 4 findings in the report · 2 refuted (15 hits)",
     ]
+
+
+def test_injection_progress_counts_findings_and_distinct_excluded_sites(tmp_path):
+    (tmp_path / ".threats-merged.json").write_text(json.dumps({"threats": [{}] * 5}))
+    source = {"kind": "outside", "reason": "private text", "values": [{}, {}]}
+    findings = [
+        {"cwe": "CWE-89", "input_source": source, "found_by": ["survey", "verification"]},
+        {"cwe": "CWE-79", "input_source": {"kind": "unknown"}},
+        {"cwe": "CWE-78", "evidence_review_contradicted": {"reason": "private text"}},
+        {"cwe": "CWE-90"},
+        {"cwe": "CWE-862"},
+    ]
+    sites = [{"evidence": {"repository_id": repo, "file": "private.py", "line": 8}} for repo in ["a", "a", "b"]]
+    said = []
+    controller._consolidation_result(
+        said.append, tmp_path, {"threats": findings, "untainted_injection_sites": sites}, {}
+    )
+    assert said[-2] == (
+        "Injection · 4 findings · 1 with external input · 1 with unknown source (check first) · "
+        "1 without source details · 1 contradicted by review · 2 sites excluded · only constants or fixed configuration"
+    )
+    assert controller._injection_line({"threats": findings[-1:]}) == ""
+    assert controller._injection_line({"untainted_injection_sites": sites[:1]}) == (
+        "Injection · 0 findings · 1 site excluded · only constants or fixed configuration"
+    )
+
+
+@pytest.mark.parametrize("width", [80, 140])
+def test_injection_progress_wraps_under_its_label(monkeypatch, width):
+    monkeypatch.setattr(controller._AssessmentConsole, "max_columns", width)
+    lines = []
+    console = controller._AssessmentConsole(False, lines.append, live=False, clock=_Clock())
+    console.phase = "Consolidation"
+    console.step(
+        controller._injection_line(
+            {
+                "threats": [{"input_source": {"kind": "unknown"}}],
+                "untainted_injection_sites": [{"evidence": {"file": "a.py", "line": 2}}],
+            }
+        )
+    )
+    physical = [part for line in lines for part in line.splitlines()]
+    assert all(len(line) < width for line in physical)
+    assert "Injection" in physical[0] and "1 finding" in " ".join(physical)
+    assert "check first" in " ".join(" ".join(physical).split())
+    assert "1 site excluded" in " ".join(physical)
 
 
 def test_count_noun_inflects_regular_and_y_plurals():
@@ -1473,7 +1596,7 @@ def test_the_threat_analysis_start_line_names_the_methods_of_the_run_header():
         console.plan_components(1)
         console.step("Running deterministic source scanners")
         console.step(
-            "Verify start · 1 component · AuthZ · ≈ USD 1.20, USD 3.00 available after the completion reserve · 1 job"
+            "Verify start · 1 component · AuthZ · ≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run · 1 job"
         )
         console.close()
         details = [row[5] for row in _rows(rows) if row[0].endswith("Threat analysis")]
@@ -1482,7 +1605,7 @@ def test_the_threat_analysis_start_line_names_the_methods_of_the_run_header():
         # Its explanation follows the start; the cost estimate comes after it.
         assert (
             f"Verify    start · 1 component (Sonnet 5.5)\n{EXPLAINED['Verify']}\n"
-            "≈ USD 1.20, USD 3.00 available after the completion reserve"
+            "≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run"
         ) in [_unwrapped(detail) for detail in details]
         assert not any("Haiku" in detail for detail in details if detail.startswith("Verify"))
 
@@ -1499,7 +1622,8 @@ def test_the_phase_models_leave_out_roles_without_a_model():
     assert short("claude-sonnet-4-6-v1:0") == "sonnet-4-6-v1:0"
 
 
-def test_the_models_of_a_phase_start_line_are_coloured():
+def test_the_models_of_a_phase_start_line_leave_the_explanation_colour_to_the_explanation():
+    """The models' colour marks a method's explanation; a model named on its start line would read as part of it."""
     rows = []
     console = controller._AssessmentConsole(False, rows.append, clock=_Clock(), live=False)
     from renderers.term_style import Style
@@ -1512,8 +1636,9 @@ def test_the_models_of_a_phase_start_line_are_coloured():
     console.step("Surveying component: API (1/2)")
     console.close()
     start = next(row for row in rows if "start · 2 components" in _ANSI.sub("", row))
+    head = start.split("\n")[0]
     for name in ("Opus 5.5", "Sonnet 5.5", "Haiku"):
-        assert console.st(name, "agent") in start
+        assert name in head and console.st(name, "agent") not in head
 
 
 def test_verbose_console_keeps_the_grid_and_adds_every_step_and_call():
@@ -1525,7 +1650,7 @@ def test_verbose_console_keeps_the_grid_and_adds_every_step_and_call():
     console.call("result: 3 threats (134 s)", "stride_analyzer", "sonnet")
     console.close()
     details = [(row[1], row[5]) for row in _rows(verbose)]
-    survey = ("Survey    component 1/2 · API", "Survey    survey [sonnet] answered — 2m14s")
+    survey = ("Survey    started · API", "Survey    survey [sonnet] answered — 2m14s")
     for shown in ("reads app/server.ts:1-200 (3 s)", *survey):
         assert ("·", shown) in details
     assert details[-1] == ("done", "0s · 2 components")
@@ -2107,6 +2232,82 @@ def test_a_host_failure_ends_with_a_message_not_a_traceback(tmp_path, monkeypatc
     assert "Assessment stopped" in err and "host returned no parseable result" in err and "unpublished" not in err
 
 
+@pytest.mark.parametrize(
+    ("reason", "headline"),
+    [
+        ("billing_error", "Assessment stopped"),
+        ("rate_limit", "Assessment paused"),
+        ("server_error", "Assessment paused"),
+    ],
+)
+def test_a_refused_call_shows_the_providers_message_in_its_own_row(monkeypatch, capsys, reason, headline):
+    from runtime.analyst_host import TransportError
+
+    def fail(*args, **kwargs):
+        raise TransportError("host call failed", reason=reason, http_status=422, provider_message="Budget exceeded")
+
+    monkeypatch.setattr(controller, "assess_repositories", fail)
+    controller.assess_main(["--repo", "a", "--repo", "b"])
+    err = capsys.readouterr().err
+    assert headline in err
+    assert [line.split() for line in err.splitlines() if "Budget exceeded" in line] == [
+        ["Provider", "Budget", "exceeded", "(provider", "text)"]
+    ]
+
+
+def test_a_stop_without_a_provider_message_has_no_provider_row(monkeypatch, capsys):
+    from runtime.analyst_host import TransportError
+
+    def fail(*args, **kwargs):
+        raise TransportError("host call failed", reason="error", http_status=500)
+
+    monkeypatch.setattr(controller, "assess_repositories", fail)
+    assert controller.assess_main(["--repo", "a", "--repo", "b"]) == 1
+    assert "provider text" not in capsys.readouterr().err
+
+
+def test_a_stop_names_the_failures_the_run_absorbed_before_it(monkeypatch, capsys):
+    from runtime.analyst_host import TransportError
+
+    class Jobs:
+        gaps = [
+            {"role": "stride_analyzer", "selector": "stride:c1", "failure_code": "timeout"},
+            {"role": "stride_analyzer", "selector": "stride:c2", "failure_code": "timeout"},
+            {"role": "stride_analyzer", "selector": "stride:c3", "budget": True},
+        ]
+
+    class Budget:
+        retries = [{"reason": "server_error", "usd": 0.0, "paid": False}]
+        refusal_fallbacks = []
+
+    def fail(*args, **kwargs):
+        controller._RunDebug.jobs, controller._RunDebug.budget = Jobs(), Budget()
+        raise TransportError("host call failed", reason="billing_error", http_status=422)
+
+    monkeypatch.setattr(controller, "assess_repositories", fail)
+    assert controller.assess_main(["--repo", "a", "--repo", "b"]) == 1
+    earlier = [" ".join(line.split()) for line in capsys.readouterr().err.splitlines() if "Earlier" in line]
+    assert len(earlier) == 2
+    assert "2 jobs without an accepted result (timeout)" in earlier[0]
+    assert "1 model call repeated (server_error ×1)" in earlier[1]
+
+
+def test_a_new_run_forgets_the_last_runs_failures(monkeypatch, capsys):
+    from runtime.analyst_host import TransportError
+
+    class Jobs:
+        gaps = [{"role": "stride_analyzer", "selector": "stride:c1", "failure_code": "timeout"}]
+
+    controller._RunDebug.jobs = Jobs()
+
+    def fail(*args, **kwargs):
+        raise TransportError("host call failed", reason="error")
+
+    monkeypatch.setattr(controller, "assess_repositories", fail)
+    controller.assess_main(["--repo", "a", "--repo", "b"])
+    assert "Earlier" not in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("dependency", ["jsonschema", "yaml"])
 @pytest.mark.parametrize("failure", ["interrupt", "error"])
 def test_controller_startup_interrupt_is_quiet_without_hiding_import_failures(tmp_path, dependency, failure):
@@ -2422,6 +2623,8 @@ def test_evidence_review_supplies_controls_and_trace_without_changing_verdict(tm
     class Host:
         def invoke(self, system, prompt, schema, timeout_s, should_stop):
             packet = json.loads(prompt.split(f"<<<{MARKER}\n")[1].split(f"\n{MARKER}>>>")[0])
+            assert '"component":' in prompt.blocks[1] and '"findings":' not in prompt.blocks[1]
+            assert '"findings":' in prompt.blocks[2]
             calls.append(packet)
             answer = copy.deepcopy(decision)
             # First try only the anchor, even though all trace locations are
@@ -2463,6 +2666,7 @@ def test_evidence_review_supplies_controls_and_trace_without_changing_verdict(tm
                 artifact_schema=kwargs["schema"],
                 allowed_sources=kwargs["allowed_sources"],
                 preload=kwargs["preload"],
+                shared_context_keys=kwargs["shared_context_keys"],
                 normalize=kwargs["normalize"],
                 review=kwargs["validate"],
                 timeout_s=30,
@@ -3326,9 +3530,9 @@ def test_every_stride_component_gets_its_own_line_and_the_abuse_cases_one_list(c
     # A control subject stays a status or heartbeat; terminal escapes from a name never print.
     # Components run concurrently (MR-16): a log lists each start, every console each finish
     # in completion order; a terminal shows the running ones as bars instead of start lines.
-    started = ["Survey    component 1/2 · Gateway", "Survey    component 2/2 · Ledger ?[2J?"]
+    started = ["Survey    started · Gateway", "Survey    started · Ledger ?[2J?"]
     assert listed == [
-        f"Survey    start · 2 components\n{UNDER_METHOD}{EXPLAINED['Survey']}",
+        f"Survey    start · 2 components\n{DETAIL_COLUMN}{EXPLAINED['Survey']}",
         *([] if live else started),
         # The concurrent cases are named once, listed under their group's name; a start prints no line.
         "Technical  2 cases to verify\n" + " " * 66 + "AC-901  Replay a signed callback\n" + " " * 66 + "AC-902?[2J",
@@ -3872,7 +4076,7 @@ def test_a_terminal_shows_the_subject_in_work_as_one_rewritten_status_line(capsy
     # MR-17: a correction is counted on the phase's done line, not listed.
     rows = _rows(lines)
     assert not any(row[1] == "↻" for row in rows)
-    assert rows[-1][1] == "done" and rows[-1][5].endswith("1 answer corrected (controls 1)")
+    assert rows[-1][1] == "done" and rows[-1][5].endswith("1 model answer repaired (controls)")
     assert not any("CI/CD Pipeline" in line for line in lines)
 
 
@@ -4402,7 +4606,8 @@ def test_root_causes_are_synthesized_after_abuse_verification(tmp_path, monkeypa
 
 # ── Terminal colour ──────────────────────────────────────────────────────────
 
-_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# Colour codes and the column moves that keep a terminal row in its grid.
+_ANSI = re.compile(r"\x1b\[[0-9;]*[mG]")
 
 
 def test_a_compact_lineup_counts_the_roles_of_each_model_and_a_verbose_one_names_them():
@@ -4492,6 +4697,23 @@ def test_gap_messages_never_echo_host_errors_or_untrusted_selectors():
     assert "secret-host-error" not in message and "FAKE" not in message and "\x1b" not in message
 
 
+@pytest.mark.parametrize(
+    ("code", "shown"),
+    [
+        ("billing_error", "(billing_error)"),
+        ("timeout", "(timeout)"),
+        ("PRIVATE host text", "(unclassified)"),
+        (None, "(unclassified)"),
+    ],
+)
+def test_a_gap_message_names_the_classified_cause(code, shown):
+    message = controller._assessment_gap_message(
+        {"role": "stride_analyzer", "selector": "stride:c", "reason": "secret-host-error", "failure_code": code}
+    )
+    assert f"job incomplete: no accepted model result {shown}; deterministic replacement used" in message
+    assert "PRIVATE" not in message and "secret-host-error" not in message
+
+
 def test_review_gaps_and_counts_are_written_to_the_progress_feed(tmp_path):
     path = tmp_path / "progress.jsonl"
     controller._AssessmentProgress.open(str(path))
@@ -4556,6 +4778,27 @@ def test_colour_changes_no_column_of_the_console(monkeypatch, capsys):
     facts = lambda lines: [line for line in lines if " : " in line]  # noqa: E731
     assert facts(stripped) == facts(plain_lines)
     assert _rows(stripped) == _rows(plain_lines)
+
+
+def test_a_terminal_row_moves_to_the_progress_column_after_its_event_mark():
+    """A terminal may draw ✓ or ⚠ two cells wide; the row then still continues in its grid column."""
+    lines = []
+    console = controller._AssessmentConsole(False, lines.append, clock=_Clock(), live=False)
+    from renderers.term_style import ANSI_RE, Style
+
+    console.st = Style(True)
+    console.plan_components(1)
+    console.step("Running deterministic source scanners")
+    console.step("Surveying component: API (1/1)")
+    console.step("Analyzed component: API · 2 findings (1/1)")
+    for event in ("·", "✓"):
+        row = next(line for line in lines if f"  {event}  " in _ANSI.sub("", line))
+        # The move counts from the line's start, time stamp included, and lands after the event column.
+        plain = _ANSI.sub("", row)
+        jump = re.search(r"\x1b\[(\d+)G", row)
+        assert jump and int(jump[1]) - 1 == plain.index(f"  {event}  ") + 2 + console._EVENT_WIDTH + 2
+        # Neither a plain log nor a width check counts the move as text.
+        assert "\x1b" not in ANSI_RE.sub("", row)
 
 
 def test_an_injected_writer_stays_plain_under_forced_colour(monkeypatch):
@@ -4682,7 +4925,10 @@ def test_without_width_a_terminal_wraps_every_line_at_140_columns(monkeypatch, c
 
 
 def test_forced_colour_off_a_terminal_keeps_every_line_in_the_detail_column(monkeypatch, capsys):
-    """Piped output in forced colour wraps as on a terminal: at 140 columns where no width is known, not at 80."""
+    """Piped output in forced colour wraps as on a terminal: at 120 columns where no width is known, not at 80.
+
+    A viewer of piped output breaks a longer line at its own width, back at column 0; 120 columns fit a usual one.
+    """
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.delenv("COLUMNS", raising=False)
     monkeypatch.setenv("FORCE_COLOR", "1")
@@ -4694,7 +4940,7 @@ def test_forced_colour_off_a_terminal_keeps_every_line_in_the_detail_column(monk
 
     monkeypatch.setattr("os.get_terminal_size", no_terminal)
     assert controller._AssessmentConsole.wraps()
-    assert controller._AssessmentConsole.columns() == 140
+    assert controller._AssessmentConsole.columns() == 120
     console = controller._AssessmentConsole(False, clock=_Clock(), live=False)
     console.phase, console.method = "Threat analysis", "Scanners"
     console.record("·", "start\n" + console._explained("Scanners"))
@@ -4702,11 +4948,14 @@ def test_forced_colour_off_a_terminal_keeps_every_line_in_the_detail_column(monk
     console.record("✓", "1/9 SQLite Embedded Store · 0 findings · 14s · USD 1.59 of 20.00 used at API prices")
     lines = [_ANSI.sub("", line) for line in capsys.readouterr().err.splitlines() if line.strip()]
     column = lines[0].index("start")
-    # The explanation and the budget figure continue under the detail text, not after the time stamp or at column 0.
-    assert lines[1][:column].strip() == "" and lines[1][column:].startswith("› fixed rules")
+    # The explanation and the budget figure stand under the detail text, not after the time stamp or at column 0.
+    assert lines[1].startswith(" " * column + "› fixed rules")
+    # The explanation continues under its text after the marker.
+    assert lines[2].startswith(" " * (column + 2)) and lines[2][column + 2] != " "
     survey = next(index for index, line in enumerate(lines) if "1/9 SQLite" in line)
-    assert lines[survey + 1] == " " * column + "USD 1.59 of 20.00 used at API prices"
-    assert all(len(line) <= 139 for line in lines)
+    assert lines[survey + 1].startswith(" " * column) and lines[survey + 1][column] != " "
+    assert lines[survey + 1].endswith("USD 1.59 of 20.00 used at API prices")
+    assert all(len(line) <= 119 for line in lines)
 
 
 @pytest.mark.parametrize("value", ["59", "0", "wide"])
@@ -5301,7 +5550,7 @@ def test_verification_is_a_second_threat_analysis_step_whose_share_never_falls()
     # The survey says what it found; the console adds its duration and component count.
     console.step("Survey done · 3 findings")
     console.step(
-        "Verify start · 2 components · AuthZ · ≈ USD 1.20, USD 3.00 available after the completion reserve · 3 jobs"
+        "Verify start · 2 components · AuthZ · ≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run · 3 jobs"
     )
     assert console.done == survey and console.current == "0/2 components done"
     console.step("Verifying component 1/2, part 1/2, AuthZ: API")
@@ -5330,21 +5579,22 @@ def test_verification_is_a_second_threat_analysis_step_whose_share_never_falls()
     # so the start line names what the phase does and the scope.
     assert [(event, detail) for _, event, _, _, _, detail in rows] == [
         ("start", THREATS),
-        ("·", f"Scanners  start\n{UNDER_METHOD}{EXPLAINED['Scanners']}"),
+        ("·", f"Scanners  start\n{DETAIL_COLUMN}{EXPLAINED['Scanners']}"),
         ("·", "Scanners  4 hits · 0s"),
-        ("·", f"Survey    start · 2 components\n{UNDER_METHOD}{EXPLAINED['Survey']}"),
-        ("·", "Survey    component 1/2 · API"),
-        ("·", "Survey    component 2/2 · Web"),
+        ("·", f"Survey    start · 2 components\n{DETAIL_COLUMN}{EXPLAINED['Survey']}"),
+        ("·", "Survey    started · API"),
+        ("·", "Survey    started · Web"),
         ("✓", "Survey    1/2 API · 2 findings · 1m00s"),
         ("✓", "Survey    2/2 Web · 1 finding · 1m00s"),
         ("·", "Survey    done · 2 components · 3 findings · 1m05s"),
         (
             "·",
-            f"Verify    start · 2 components\n{UNDER_METHOD}{EXPLAINED['Verify']}\n"
-            f"{UNDER_METHOD}≈ USD 1.20, USD 3.00 available after the completion reserve",
+            f"Verify    start · 2 components\n"
+            f"{DETAIL_COLUMN}≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run\n"
+            f"{DETAIL_COLUMN}{EXPLAINED['Verify']}",
         ),
-        ("·", "Verify    component 1 started · API"),
-        ("·", "Verify    component 2 started · Web"),
+        ("·", "Verify    started · API"),
+        ("·", "Verify    started · Web"),
         ("⚠", "Verify    1/2 API · AuthZ · 1 of 2 parts without result (budget) · 1m00s"),
         ("✓", "Verify    2/2 Web · AuthZ · 40s"),
         # The end, then what each aspect found and what its items showed.
@@ -5535,7 +5785,7 @@ def test_a_new_run_that_takes_over_an_earlier_one_shows_its_total_time_and_cost(
     (done,) = [line for line in lines if "  done  " in line]
     assert _column(header, done, "ELAPSED") == "1m (1h11m)"
     # What this attempt paid, then what every result of the run cost, those taken over included.
-    assert done.endswith("≈ USD 0.80 · USD 15.52 of 30.00 spent")
+    assert done.endswith("≈ USD 0.80 · total USD 15.52 of 30.00 spent")
     # A new run takes over another run's results, not an earlier attempt of its own.
     assert any(line.endswith("  taken over from the earlier run") for line in lines)
 
@@ -5565,7 +5815,7 @@ def test_without_verification_the_threat_analysis_has_no_steps():
     # The survey still names its method and opens with a start line when it is the only approach.
     assert [_unwrapped(detail) for detail in details[1:3]] == [
         f"Survey    start · 1 component\n{EXPLAINED['Survey']}",
-        "Survey    component 1/1 · API",
+        "Survey    started · API",
     ]
     assert not any(detail.startswith(("Survey    done", "Verify")) for detail in details)
 
@@ -5605,6 +5855,55 @@ def test_the_merge_opens_the_consolidation_and_each_says_what_it_kept():
         ("·", "AuthZ · 2 found by both · 1 only by Verify · 0 only by the survey"),
     ]
     assert consolidation[-1][0] == "done" and consolidation[-1][1].endswith(f" · {result}")
+
+
+def test_fix_batches_share_only_the_matching_component_context(tmp_path):
+    from orchestrator.assessment_workspace import Namespaces
+    from runtime.assessment_host import _prompt
+    from runtime.assessment_jobs import AssessmentBudget, AssessmentJobs
+
+    scope = _scope(tmp_path, ("api",), {"helper.py": "return_value = 1\n"})
+    component = _component(scope, "app.py")
+    threats = [
+        dict(id=f"T-{i:03}", component=component["id"], evidence=[dict(file=path, line=1)])
+        for i, path in enumerate(["app.py"] * 12 + ["helper.py"], 1)
+    ]
+    (tmp_path / "threat-model.yaml").write_text(yaml.safe_dump({"threats": threats}))
+    (tmp_path / ".threats-merged.json").write_text('{"threats":[]}')
+    prefixes = []
+
+    class Transport:
+        def invoke(self, system, prompt, schema, timeout_s, should_stop):
+            packet = json.loads(prompt.split(MARKER)[1])
+            assert prompt == _prompt(packet)
+            assert len(prompt.blocks) == 4
+            shared = prompt.blocks[1]
+            assert '"readable_sources":' in shared and '"existing_controls":' in shared
+            assert '"findings":' not in shared and '"findings":' in prompt.blocks[2]
+            prefixes.append(shared)
+            return HostReply(dict(action="complete", reads=[], artifact={"fixes": []}), 0.01)
+
+    jobs = AssessmentJobs(
+        scope,
+        tmp_path / "jobs",
+        AssessmentBudget(2, 0.05, 10, 60, max_parallel=1),
+        lambda role, ceiling: Transport(),
+        lambda: False,
+        lambda: None,
+    )
+    controller._assessment_fix_proposals(
+        scope,
+        jobs,
+        Namespaces(scope),
+        tmp_path,
+        architecture={"components": {"components": [component]}, "data_flows": {"data_flows": []}},
+        controls=[],
+        captured=None,
+        progress=lambda _: None,
+    )
+    first, second, third = prefixes
+    assert first == second and "helper.py" not in first
+    assert "helper.py" in third
 
 
 def test_fix_proposals_send_each_located_finding_once_and_attach_the_checked_changes(tmp_path):
@@ -6013,3 +6312,102 @@ def test_pipeline_wraps_between_phases_and_merge_details_align_with_their_conten
     continuation = next(line for line in physical if "128 combined" in line)
     assert "Merge     132 survey" in merge
     assert continuation.index("128 combined") == merge.index("132 survey")
+
+
+@pytest.mark.parametrize("width", [80, 140])
+@pytest.mark.parametrize("with_bar", [True, False])
+def test_live_taint_counts_follow_parallel_batches_and_clear_on_failure(capsys, monkeypatch, with_bar, width):
+    from appsec_analyzer.assessment.events import Progress
+
+    monkeypatch.setenv("COLUMNS", str(width))
+    console = controller._AssessmentConsole(False, [].append, live=True)
+    if with_bar:
+        console.step("Surveying component: API (1/1)")
+        console.step("Independently verifying evidence: API")
+    else:
+        console.phase = "Consolidation"
+    send = Progress(console.step)
+
+    def frame():
+        console.tick()
+        # The last row is the global activity line. Check the per-component rows above it.
+        return " ".join(_status_frames(capsys.readouterr().err)[-1][:-1])
+
+    batch = [{"cwe": "CWE-89"}, {"cwe": "CWE-862"}]
+    with controller._taint_progress(send, "API", batch):
+        with pytest.raises(RuntimeError):
+            with controller._taint_progress(send, "API", [{"cwe": ["CWE-79"]}]):
+                shown = frame()
+                assert "Dataflow review · 2 candidates" in shown and shown.count("API") == 1
+                raise RuntimeError("interrupted")
+        assert "Dataflow review · 1 candidate" in frame()
+    assert "Dataflow review" not in frame()
+    controller._AssessmentConsole.clear_status()
+
+
+def test_taint_progress_log_only_reports_injection_batches():
+    from appsec_analyzer.assessment.events import Progress
+
+    lines = []
+    console = controller._AssessmentConsole(False, lines.append, live=False, clock=_Clock())
+    console.phase = "Consolidation"
+    send = Progress(console.step)
+    with controller._taint_progress(send, "API", [{"cwe": "CWE-862"}]):
+        assert lines == []
+    with controller._taint_progress(send, "API\n", [{"cwe": "CWE-89", "title": "private"}]):
+        assert "Dataflow  start" in lines[0] and "traces where each inserted value comes from" in lines[0]
+        assert "Dataflow  API? · checking 1 injection candidate" in lines[1]
+    # A batch that ends without a review result names no outcome.
+    assert len(lines) == 3 and "review ended for 1 injection candidate without a result" in lines[-1]
+    assert "private" not in str(lines)
+
+
+def test_taint_review_is_a_visible_step_of_the_threat_analysis():
+    """The taint review starts once, names each component's outcome when its batches end, and sums up at the end."""
+    from appsec_analyzer.assessment.events import Progress
+
+    lines = []
+    console = controller._AssessmentConsole(False, lines.append, live=False, clock=_Clock())
+    console.phase = "Threat analysis"
+    send = Progress(console.step)
+    first = [
+        {"local_id": "S-1", "cwe": "CWE-89"},
+        {"local_id": "S-2", "cwe": ["CWE-78"]},
+        {"local_id": "S-3", "cwe": "CWE-862"},
+    ]
+    second = [{"local_id": "S-4", "cwe": "CWE-22"}, {"local_id": "S-5", "cwe": "CWE-79"}]
+    with controller._taint_progress(send, "API", first) as reviewed:
+        with controller._taint_progress(send, "API", second) as also:
+            also(
+                {
+                    "decisions": [
+                        {"local_id": "S-4", "verdict": "ambiguous", "input_source": {"kind": "configuration"}},
+                        {"local_id": "S-5", "verdict": "refuted"},
+                    ]
+                }
+            )
+        # The component's line waits for its last batch.
+        assert not any("✓" in line for line in lines)
+        reviewed(
+            {
+                "decisions": [
+                    {"local_id": "S-1", "verdict": "verified", "input_source": {"kind": "outside"}},
+                    {"local_id": "S-2", "verdict": "ambiguous", "input_source": {"kind": "unknown"}},
+                    {"local_id": "S-3", "verdict": "verified"},
+                ]
+            }
+        )
+    with controller._taint_progress(send, "Worker", [{"local_id": "W-1", "cwe": "CWE-918"}]) as reviewed:
+        # A failed review stands for itself with decisions that name no source.
+        reviewed(controller._unreviewed_evidence({}, [{"local_id": "W-1", "evidence": {"file": "w.py"}}]))
+    starts = [line for line in lines if "Dataflow  start" in line]
+    assert len(starts) == 1
+    [api] = [line for line in lines if "✓" in line and "API" in line]
+    assert "Dataflow  API · 4 injection candidates · 1 from outside input · 1 of unknown origin" in api
+    assert "1 only constants or fixed configuration · 1 refuted" in api
+    [worker] = [line for line in lines if "✓" in line and "Worker" in line]
+    assert "Dataflow  Worker · 1 injection candidate · 1 not reviewed" in worker
+    console.close()
+    [done] = [line for line in lines if "Dataflow  done" in line]
+    assert "done · 2 components · 5 injection candidates · 1 from outside input · 1 of unknown origin" in done
+    assert "1 refuted · 1 not reviewed" in done

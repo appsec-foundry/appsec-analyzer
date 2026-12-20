@@ -188,6 +188,12 @@ _SIGNAL_CODE: dict[str, re.Pattern] = {
         r"|\bvm\s*\.\s*run\w*\s*\(|\bnew\s+Function\s*\(|\bsafeEval\s*\(|\bnotevil\b"
         r"|\b(?:pug|jade|ejs|handlebars|Handlebars|nunjucks|doT|_)\s*\.\s*(?:compile|template)\s*\("
         r"|\brender_template_string\s*\(|\.from_string\s*\("
+        r"|\bRuntime\s+\w+\s*=\s*Runtime\s*\.\s*getRuntime\s*\(|\bDefaultExecutor\b|\bCommandLine\s*\.\s*parse\s*\("
+        r"|\bScriptEngineManager\b|\bGroovy(?:Shell|ClassLoader)\b|\bSpelExpressionParser\b"
+        r"|\bOgnl\s*\.\s*(?:getValue|setValue|parseExpression)\s*\(|\bMVEL\s*\.\s*(?:eval|compile|execute)\w*\s*\("
+        r"|\bJexl(?:Builder|Engine)\b|\bELProcessor\b|\bcreateValueExpression\s*\("
+        r"|\bbuildConstraintViolationWithTemplate\s*\(|\b[Vv]elocity\w*\s*\.\s*evaluate\s*\("
+        r"|\bnew\s+Template\s*\([^)\n]{0,200}\bStringReader\b|\bStringTemplateLoader\b"
     ),
     "outbound_requests": re.compile(
         r"(?<![\w$.])fetch\s*\(|\baxios\s*(?:\.\s*\w+\s*)?\("
@@ -220,6 +226,12 @@ _SIGNAL_CODE: dict[str, re.Pattern] = {
         r"|\b(?:yaml|YAML|jsyaml|jsYaml)\s*\.\s*(?:load|loadAll|unsafe_load|full_load|safeLoad|safe_load)\s*\("
         r"|\bunserialize\s*\(|\bObjectInputStream\b|\bXMLDecoder\b|\bBinaryFormatter\b|\bnode-serialize\b"
         r"|\bserialize-javascript\b|\bMarshal\s*\.\s*load\s*\("
+        r"|\bXStream\b|\b(?:enableDefaultTyping|activateDefaultTyping\w*)\s*\("
+        r"|@JsonTypeInfo\s*\([^)\n]{0,200}\bId\s*\.\s*(?:CLASS|MINIMAL_CLASS)\b|\bnew\s+Yaml\s*\("
+        r"|\bnew\s+Kryo\s*\(|\breadClassAndObject\s*\(|\b(?:Hessian2?|Burlap)Input\b"
+        r"|\bSerializationUtils\s*\.\s*deserialize\s*\(|\bcom\.alibaba\.fastjson2?\b|\bsetAutoTypeSupport\s*\("
+        r"|\bSupportAutoType\b|\bObjectMessage\b"
+        r"|\bSAXReader\b|\bSAXBuilder\b|\bXMLReader(?:Factory)?\b|\bTransformerFactory\b|\bcreateUnmarshaller\s*\("
     ),
     "uploads_or_archives": re.compile(
         r"\bmulter\b|\bbusboy\b|\bformidable\b|\bexpress-fileupload\b|\bconnect-multiparty\b"
@@ -785,6 +797,8 @@ def _code_facts(root: Path, files: list[str]) -> tuple[dict[str, list[str]], dic
                     before = line[: match.start()].replace("://", "") if match else ""
                     if match and len(sites[kind]) < _MAX_SITES and (hash_comments or "//" not in before):
                         sites[kind].append([rel, number])
+                        if kind == "raw_query":
+                            hits.add("database_access")
         for signal in sorted(hits):
             found[signal].append(rel)
     # Only a destination the request chooses makes an outbound call a starting point.

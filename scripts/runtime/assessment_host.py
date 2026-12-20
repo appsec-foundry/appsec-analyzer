@@ -23,11 +23,25 @@ from runtime.multi_repo_scope import AssessmentScope, ScopeError, _relative
 MAX_EXCHANGES = 6
 MAX_READS = 12
 # Slices a caller may preload into one exchange. A job's receipt records its
-# preloaded and read ranges, so the receipt contract allows MAX_READS plus this.
+# preloaded and read ranges, so the receipt contract adds these to the job read limit.
 MAX_PRELOAD_WINDOWS = 36
 # A complete result the controller rejects may be corrected this often within
 # the exchange limit; each correction is a further, budgeted call.
 MAX_CORRECTIONS = 2
+# REQ-018: additional read rounds and total requested slices. MAX_READS still bounds a single request.
+INJECTION_LIMITS = {"quick": (1, 12), "standard": (3, 24), "thorough": (6, 48)}
+MAX_JOB_EXCHANGES = max(MAX_EXCHANGES, max(rounds for rounds, _ in INJECTION_LIMITS.values()) + 1 + MAX_CORRECTIONS)
+
+
+def exchange_limits(injection_depth, preload):
+    if injection_depth is None:
+        return (1 if preload else MAX_EXCHANGES), MAX_READS, MAX_EXCHANGES
+    if not isinstance(injection_depth, str) or injection_depth not in INJECTION_LIMITS:
+        raise ExchangeError("Invalid injection review depth")
+    rounds, reads = INJECTION_LIMITS[injection_depth]
+    return rounds, reads, max(MAX_EXCHANGES, rounds + 1 + MAX_CORRECTIONS)
+
+
 # AssessmentScope.read serves at most this many lines per slice.
 MAX_SLICE_LINES = 400
 _CORRECTABLE_RANGE_ERRORS = frozenset({"Source line range does not exist", "Source slice exceeds its byte limit"})
@@ -335,6 +349,55 @@ def _encode(value) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False).replace(MARKER, "UNTRUSTED_ASSESSMENT_\\u0044ATA")
 
 
+def _prompt_slices(slices: list[dict], preloaded: int = 0) -> tuple[list[dict], int]:
+    """Show each authorized line once. Keep the original reads for limits, validation and receipts.
+
+    Earlier windows take priority so a follow-up normally leaves the cached preload intact.
+    If splitting a later window around earlier ones costs more than it saves, process the
+    windows in line order instead. Then only a leading overlap can remain in each window.
+    """
+    from itertools import groupby
+
+    if len(slices) < 2:
+        return slices, preloaded
+
+    def project(order):
+        covered = {}
+        visible = [[] for _ in slices]
+        split = False
+        for index in order:
+            row = slices[index]
+            key = row["repository_id"], row["path"], row["sha256"]
+            seen = covered.setdefault(key, set())
+            start = row["start_line"]
+            lines = range(start, row["end_line"] + 1)
+            if seen.isdisjoint(lines):
+                visible[index].append(row)
+            else:
+                for duplicate, numbers in groupby(lines, seen.__contains__):
+                    if duplicate:
+                        continue
+                    span = list(numbers)
+                    first, last = span[0], span[-1]
+                    visible[index].append(
+                        {
+                            **row,
+                            "start_line": first,
+                            "end_line": last,
+                            "lines": row["lines"][first - start : last - start + 1],
+                        }
+                    )
+                split |= len(visible[index]) > 1
+            seen.update(lines)
+        return [part for parts in visible for part in parts], sum(map(len, visible[:preloaded])), split
+
+    order = range(len(slices))
+    rows, count, split = project(order)
+    if split and (count > MAX_PRELOAD_WINDOWS or len(_encode(rows).encode()) > len(_encode(slices).encode())):
+        rows, count, _ = project(sorted(order, key=lambda i: slices[i]["start_line"]))
+    return rows, count
+
+
 def _packet_pieces(data: dict, shared: int, preloaded: int) -> list[str]:
     """`data` as one JSON text, cut after `shared` context keys and after the context and `preloaded` slices.
 
@@ -547,7 +610,7 @@ def _correct_anchors(
         windows[anchor_id], slots[anchor_id] = window, (row, found)
     packet = {
         "context": {"anchor_corrections": entries},
-        "source_slices": list(windows.values()),
+        "source_slices": _prompt_slices(list(windows.values()))[0],
         "source_reads_remaining": 0,
     }
     remaining = math.floor(deadline - time.monotonic())
@@ -657,7 +720,7 @@ def _correct_quotations(
     }
     packet = {
         "context": {"quotation_corrections": entries},
-        "source_slices": list(windows.values()),
+        "source_slices": _prompt_slices(list(windows.values()))[0],
         "source_reads_remaining": 0,
     }
     remaining = math.floor(deadline - time.monotonic())
@@ -794,13 +857,14 @@ def run_exchange(
     shared_context_keys=0,
     constrain_response=None,
     prompt_capacity=None,
+    injection_depth=None,
 ) -> ExchangeResult:
     """Resolve model read proposals only against caller-admitted source bytes.
 
     ``preload`` lists ``(repository_id, path, start_line, end_line)`` slices the
     caller already knows the model must read; they arrive with the first packet
-    and do not count against ``MAX_READS``; the job then gets one round of
-    further reads before it must complete. Each must lie inside
+    and do not count against the requested slices. Preloaded jobs get one
+    further read round unless the controller selects an injection review depth. Each must lie inside
     ``allowed_sources`` and the packet limit, or the exchange fails before any
     call.
 
@@ -886,10 +950,10 @@ def run_exchange(
         preloaded.add(tuple(key))
     if slices and not _slices_fit(context, slices, max_context_bytes=context_limit_bytes):
         raise ExchangeError("Preloaded sources exceed the context limit")
-    # Every call sends the context and the preloaded slices first, unchanged; served reads follow them.
+    # Keep logical reads intact. Only the prompt projection removes repeated lines.
     secrets = scope.model_secrets
     aliases = _SourceAliases(admitted, allowed_sources, secrets)
-    blocks = {"shared": shared_context_keys, "preloaded": len(slices), "secrets": secrets, "source_aliases": aliases}
+    blocks = {"shared": shared_context_keys, "secrets": secrets, "source_aliases": aliases}
     cost: float | None = 0.0
     feedback: dict | None = None
 
@@ -901,16 +965,14 @@ def run_exchange(
         return notice
 
     corrections = 0
-    # Each call re-sends and re-analyzes the whole packet. A job whose sources
-    # were preloaded may follow its leads in one further read round, so a
-    # model that reads one slice per call cannot multiply its calls.
+    round_limit, read_limit, exchange_limit = exchange_limits(injection_depth, preload)
     read_rounds = 0
     reasons: list[str] = []
     trail: list[dict] = []
     # Anchor-only correction calls (MR-2), counted with the job's calls.
     extra = 0
-    for number in range(1, MAX_EXCHANGES + 1):
-        if number + extra > MAX_EXCHANGES:
+    for number in range(1, exchange_limit + 1):
+        if number + extra > exchange_limit:
             break
         if should_stop():
             raise HostCancelled("Assessment cancelled")
@@ -918,19 +980,26 @@ def run_exchange(
         if remaining < 1:
             # The job's own limit, not a cancellation: an optional job is replaced (OR-39).
             raise HostTimeout("Assessment job exceeded its time limit")
-        calls_left = MAX_EXCHANGES - number - extra + 1
+        calls_left = exchange_limit - number - extra + 1
         # Reading must not consume the slots needed to validate and correct a
         # first draft. The same total cap covers reads, drafts and repairs.
         correction_reserve = max(0, MAX_CORRECTIONS - corrections)
         completion_required = calls_left <= correction_reserve + 1
-        reads_left = 0 if completion_required or (preload and read_rounds) else MAX_READS - len(seen)
+        rounds_left = min(round_limit - read_rounds, max(0, calls_left - correction_reserve - 1))
+        reads_left = read_limit - len(seen) if rounds_left else 0
+        if injection_depth and not reads_left:
+            completion_required = True
+        visible, preload_count = _prompt_slices(slices, len(preload))
+        blocks["preloaded"] = preload_count
         packet = {
             "context": context,
-            "source_slices": slices,
+            "source_slices": visible,
             "source_reads_remaining": reads_left,
             "exchange_calls_remaining": calls_left,
             "completion_required": completion_required,
         }
+        if injection_depth:
+            packet["source_read_rounds_remaining"] = rounds_left if reads_left else 0
         if feedback is not None:
             packet["rejected_result"] = feedback
         try:
@@ -1053,7 +1122,7 @@ def run_exchange(
                     corrections += 1
                     reasons.append(str(exc))
                     trail.append(rejection_entry(exc))
-                    if corrections > MAX_CORRECTIONS or number + extra >= MAX_EXCHANGES:
+                    if corrections > MAX_CORRECTIONS or number + extra >= exchange_limit:
                         kept = _salvaged(exc)
                         if kept is not None:
                             return kept
@@ -1203,7 +1272,7 @@ def run_exchange(
             # Even a host that ignores the final-call schema cannot spend the
             # completion slot retrieving more sources or extend the call cap.
             break
-        if preload and read_rounds:
+        if read_rounds >= round_limit:
             feedback = read_feedback(
                 {
                     "reason": "This job's one round of further reads is used; the requested slices were not served.",
@@ -1217,10 +1286,10 @@ def run_exchange(
         for request in reply.payload["reads"]:
             key = tuple(request[k] for k in ("repository_id", "path", "start_line", "end_line"))
             # Refused proposals consume the same finite allowance as reads;
-            # repeated proposals cannot expand it or extend MAX_EXCHANGES.
-            if key not in seen and key not in preloaded and len(seen) >= MAX_READS:
+            # repeated proposals cannot expand it or extend exchange_limit.
+            if key not in seen and key not in preloaded and len(seen) >= read_limit:
                 range_feedback = {
-                    "reason": f"The limit of {MAX_READS} source reads is reached; later slices were not served.",
+                    "reason": f"The limit of {read_limit} source reads is reached; later slices were not served.",
                     "instruction": "Return a complete result from the supplied source_slices.",
                 }
                 break
@@ -1278,6 +1347,11 @@ def run_exchange(
                     "instruction": "Use the supplied source_slices: return a complete result, or read other lines.",
                 }
             )
+        elif injection_depth:
+            if feedback and "result" in feedback:
+                feedback.pop("source_read_feedback", None)
+            else:
+                feedback = None
         elif preload:
             feedback = read_feedback(
                 {
@@ -1293,13 +1367,13 @@ def run_exchange(
     )
     raise ModelAnswerFailure(
         (
-            f"The job's {MAX_EXCHANGES} model calls ran out after {corrections} rejected result(s), "
+            f"The job's {exchange_limit} model calls ran out after {corrections} rejected result(s), "
             f"with {used}; the attempts name each rejection"
             if corrections
-            else f"The job's {MAX_EXCHANGES} model calls ran out before a complete draft, with {used}"
+            else f"The job's {exchange_limit} model calls ran out before a complete draft, with {used}"
         ),
         attempts=corrections or None,
-        calls_used=min(number + extra, MAX_EXCHANGES),
+        calls_used=min(number + extra, exchange_limit),
         read_rounds=read_rounds,
         trail=trail,
     )

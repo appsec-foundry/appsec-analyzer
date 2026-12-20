@@ -154,9 +154,9 @@ The analysis writes this block. The quality checks of every run hold it to the c
 
 Covers the root causes behind the findings: the weaknesses that several findings share, where they show in the code, and the lasting fix that closes them.
 
-- `## 7. Weakness Register` — only when at least one weakness was derived. One table of root causes, worst first, then by their number of findings.
+- `## 7. Weakness Register` — only when at least one weakness was derived or an injection pattern inserts only constants or configuration. One table of root causes, worst first, then by their number of findings.
   - Table, only when a weakness has a finding card and does not fold into it: `| Root cause | Findings | Lasting fix |` *Root cause* names the severity, the weakness, one sentence about it, and its components. *Findings* counts the finding cards, names the Critical and High ones, folds lighter ones when there are more than six, and folds the places in the code that no card shows.
-  - `### Insecure practices without a finding` — only when a weakness has no finding card. One line per weakness with its places in the code and its lasting fix.
+  - `### Insecure practices without a finding` — only when a weakness has no finding card or an injection pattern inserts only constants or configuration. One line per weakness with its places in the code and its lasting fix, then one line per such injection pattern with its location, the cited constants or configuration, and the reason.
 
 A weakness folds into its finding's card when it is an implementation weakness with exactly one finding, no architectural anti-pattern, no architecture evidence, and no place without a finding. The card's `**Root cause:**` field then carries the weakness anchor, its title, and its lasting fix.
 
@@ -187,14 +187,19 @@ Each finding is a card `#### F-NNN · <title>`. The title names the weakness, no
 | `**Severity:**` | Severity, component, and source location on one line. An unproven finding is marked as unproven. | always |
 | `**Development only:**` | The file serves only local development, so the finding does not raise the verdict. | only when no build or deployment definition refers to the file |
 | `**Reliability:**` | High, Medium, or Low, and the reason; the analysis methods that found it when verification found it or more than one method did. | always |
-| `**Check first:**` | A review or investigation to do before changing code, with its steps; for an undecided evidence review, the code to read and the choice to keep, downgrade, or remove the finding. | only when the analysis recorded one for the finding |
+| `**Exploitation:**` | Whether the evidence confirms that the weakness can be exploited, or shows only the insecure practice. | always |
+| `**Check first:**` | A review or investigation to do before changing code, with its steps; for an undecided evidence review, the code to read and the choice to keep, downgrade, or remove the finding; for an injection whose values have an unknown source, that it is rated at most Medium and what to check. | only when the analysis recorded one for the finding or the source of an injection's values is unknown |
 | `**Risk decision:**` | A risk the team is asked to accept or fix, with its reasoning. | only when the analysis recorded one for the finding |
+| `**Input sources and safeguards:**` | For each inserted value: its name, whether it is externally influenced, constant, fixed configuration, or unknown, the safeguard outcome at its use, how it flows, and its locations. Without reviewed values: the source, a missing safeguard, and a reachability gap, each when the evidence leaves it open. | only when the finding is an injection or has a recorded input source, and the evidence review did not contradict a finding without one |
 | `**Contradicted by verification:**` | A control that verification evidenced at the finding's location. | only when verification evidenced one |
 | `**Contradicted by the evidence review:**` | Why the evidence review contradicts the finding. | only when the review contradicted it |
 | `**Violates:**` | The violated catalog requirements. | only when a checked requirement is violated |
 | `**Trust boundary gap:**` | The trust boundary whose assumption fails. | only when one applies |
+| `**Deployment check:**` | The open results of the deployment HTTPS check on the finding's topic, with a link to the check; the rating stays unchanged. | only when an assessment with `--base-url` found an open result on the topic of the finding's CWE |
 | `**Instances (n):**` | Further locations, grouped by file. | only when there is more than one location |
 | `**Issue:**` | What the attacker does and achieves. | always |
+| `**Data flow:**` | Whether the evidence review checked the flow in the code, then the entry point with its login requirement, the request parameters, where the input is read and where it reaches the affected code and how, and which safeguard fails there, each with its location. A location shared by these steps is named once. | only when the finding has a traced data flow |
+| `**How it could be exploited:**` | Access, effect, and controls as the evidence review established them, each with its locations or the gap. The entry points and request parameters follow the access part. | only when the review recorded an exploitation path |
 | `**Evidence review:**` | What the evidence review found in the code, or that the finding was carried over unverified. | only when the review wrote a reason or the finding was carried over |
 | `**Evidence:**` | What the code shows. | only when evidence was recorded and no code excerpt or proposed change shows it |
 | **code excerpt** | The source lines with line numbers, the flagged line marked, secrets redacted; up to three locations. | only when the finding has a source location whose lines are available and no proposed change shows them |

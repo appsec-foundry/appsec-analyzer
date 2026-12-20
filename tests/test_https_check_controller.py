@@ -1,5 +1,9 @@
 """REQ-053: the deployment observation reaches the report but no model role (`make test-controller` family)."""
 
+import json
+import socket
+
+import pytest
 import yaml
 
 from tests.test_controller_fixture import WebApplicationHost as _Host
@@ -24,7 +28,9 @@ DOCUMENT = {
     },
     "http": {"status": 200, "content_type": "text/html", "redirect": None, "ignored_header_lines": 0},
     "headers": [
-        {"id": "hsts", "header": "Strict-Transport-Security", "state": "missing", "summary": "MARKSUMMARY missing"}
+        {"id": "hsts", "header": "Strict-Transport-Security", "state": "missing", "summary": "MARKSUMMARY missing"},
+        {"id": "base-uri", "header": "CSP base-uri", "state": "restricted", "summary": "blocks all destinations"},
+        {"id": "coop", "header": "Cross-Origin-Opener-Policy", "state": "not set", "summary": "no explicit policy"},
     ],
     "limits": "limits",
 }
@@ -59,5 +65,78 @@ def test_the_observation_reaches_the_report_but_no_model_role(tmp_path, monkeypa
     block = model["meta"]["deployment"]
     assert (block["base_url"], block["expected_exposure"]) == ("https://app.test/login", "internal")
     assert block["https_check"]["headers"][0]["summary"] == "MARKSUMMARY missing"
+    assert block["https_check"]["headers"][1:] == DOCUMENT["headers"][1:]
+    assert block["https_check"]["tls"]["renewal"]["state"] == "notice"
+    advice = block["https_check"]["headers"][0]["recommendation"]
+    assert "positive max-age" in advice
+    assert all(advice not in prompt for prompts in host.prompts.values() for prompt in prompts)
     report = (out / "appsec-assessment.md").read_text()
     assert "### HTTPS Check of the Deployment" in report and "MARKISSUER CA" in report
+    assert advice in report and "| Renewal | notice |" in report
+    assert "CSP base-uri" in report and "restricted" in report
+
+    from exporters.export_html import export_html
+
+    from appsec_analyzer import resource_root
+
+    html = tmp_path / "report.html"
+    css = resource_root() / "scripts/assets/print.css"
+    assert export_html(out / "appsec-assessment.md", html, use_mermaid=False, css_path=css) == 0
+    # The report wraps long table cells at word boundaries.
+    page = html.read_text().replace("<br/>", " ")
+    assert advice in page and block["https_check"]["tls"]["renewal"]["summary"] in page
+    assert "Cross-Origin-Opener-Policy" in page and "not set" in page
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("quiet", [False, True])
+def test_failed_check_warns_and_publishes(tmp_path, monkeypatch, capsys, quiet):
+    from orchestrator import orchestration_controller as controller
+
+    from appsec_analyzer.https_check import transport
+
+    monkeypatch.setenv("APPSEC_SINGLE_REPO_CONTROLLER", "1")
+    for key in ("HTTPS_PROXY", "https_proxy", "APPSEC_URL_ALLOWLIST"):
+        monkeypatch.delenv(key, raising=False)
+    calls = []
+
+    def resolve(host, port, **kwargs):
+        calls.append(host)
+        if quiet:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("203.0.113.10", port))]
+        raise socket.gaierror(socket.EAI_NONAME, "MARKDNS")
+
+    def refuse(*args, **kwargs):
+        raise ConnectionRefusedError("MARKCONNECT")
+
+    monkeypatch.setattr(transport, "_resolve", resolve)
+    monkeypatch.setattr(transport, "_connect", refuse)
+    options = ["--no-pdf", "--html", "--base-url", "https://missing.test/api?q=MARKQUERY"]
+    if quiet:
+        options.append("--quiet")
+    try:
+        outcome, host, out = _assess(
+            tmp_path, monkeypatch, ("shop",), options, seed=_seed, host=Recording(), progress=None
+        )
+    finally:
+        controller._AssessmentConsole.stop()
+        controller._AssessmentProgress.end(0)
+    err = capsys.readouterr().err
+    cause = "refused the connection" if quiet else "could not be resolved"
+    assert "⚠" in err and cause in err
+    assert calls == ["missing.test"] and outcome["status"] == "complete"
+    assert not outcome["gate_violations"] and host.prompts
+    assert all("missing.test" not in p and cause not in p for ps in host.prompts.values() for p in ps)
+    warnings = [w for w in outcome["warnings"] if cause in w]
+    assert len(warnings) == 1
+    issues = (out / ".run-issues.json").read_text()
+    assert any(i["severity"] == "warning" and i["title"] == warnings[0] for i in json.loads(issues)["issues"])
+    model = (out / "appsec-assessment.yaml").read_text()
+    check = yaml.safe_load(model)["meta"]["deployment"]["https_check"]
+    assert check["outcome"] == "failed" and check["headers"] == []
+    assert check["failure"]["stage"] == ("connect" if quiet else "dns")
+    reports = [(out / f"appsec-assessment.{suffix}").read_text() for suffix in ("md", "html")]
+    for report in reports:
+        assert "Check failed" in report and "Deployment check." not in report
+    for marker in ("MARKQUERY", "MARKCONNECT", "MARKDNS"):
+        assert marker not in err + issues + model + "".join(reports) + str(host.prompts)

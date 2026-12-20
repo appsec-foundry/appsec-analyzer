@@ -618,9 +618,9 @@ checks:
 
   # INJ-001 — SQL injection via string-interpolated query
   - id: INJ-001
-    name: "SQL injection — request data interpolated into a SQL string"
+    name: "SQL injection — dynamic SQL string"
     description: >
-      A SQL statement is built as a template literal that interpolates a
+      A SQL statement uses concatenation or a template literal to insert a
       value (typically req.body / req.query / req.params) directly into the
       query text instead of using a parameterized / bound placeholder.
     file_patterns:
@@ -629,6 +629,7 @@ checks:
       - "**/*.js"
       - "**/*.jsx"
       - "**/*.mjs"
+      - "**/*.cjs"
     exclude_file_patterns:
       - "**/*.test.*"
       - "**/*.spec.*"
@@ -652,7 +653,7 @@ checks:
     # logs around inserts/updates/deletes. Parameterized queries (placeholders
     # outside the SQL string) do not interpolate inside the backtick, so they
     # do not match.
-    pattern: '(?is)`[^`]*(?:\bSELECT\b[^`]*\bFROM\b|\bINSERT\b[^`]*\bINTO\b|\bUPDATE\b[^`]*\bSET\b|\bDELETE\b[^`]*\bFROM\b)[^`]*\$\{[^}]*\}'
+    pattern: '(?is)`[^`]*(?:\bSELECT\b[^`]*\bFROM\b|\bINSERT\b[^`]*\bINTO\b|\bUPDATE\b[^`]*\bSET\b|\bDELETE\b[^`]*\bFROM\b)[^`]*\$\{[^}]*\}|\.(?:query|execute|raw|\$queryRawUnsafe|\$executeRawUnsafe)\s*\(\s*(?P<quote>["''])\s*(?:SELECT|INSERT|UPDATE|DELETE)\b(?:(?!(?P=quote))[^\n]){0,1000}(?P=quote)\s*\+'
     counter_scope: line
     counter_window: 0
     counter_patterns: []
@@ -678,6 +679,7 @@ checks:
       - "**/*.js"
       - "**/*.jsx"
       - "**/*.mjs"
+      - "**/*.cjs"
     exclude_file_patterns:
       - "**/*.test.*"
       - "**/*.spec.*"
@@ -720,6 +722,7 @@ checks:
       - "**/*.js"
       - "**/*.jsx"
       - "**/*.mjs"
+      - "**/*.cjs"
     exclude_file_patterns:
       - "**/*.test.*"
       - "**/*.spec.*"
@@ -760,6 +763,7 @@ checks:
       - "**/*.js"
       - "**/*.jsx"
       - "**/*.mjs"
+      - "**/*.cjs"
     exclude_file_patterns:
       - "**/*.test.*"
       - "**/*.spec.*"
@@ -839,11 +843,11 @@ checks:
     file_patterns: ["**/*.java"]
     exclude_file_patterns:
       ["**/test/**", "**/tests/**", "**/*Test.java", "**/*Tests.java", "**/target/**", "**/build/**"]
-    pattern: '(?is)\.(createQuery|createNativeQuery|prepareStatement|executeQuery|executeUpdate|execute)\s*\(\s*"[^"]*\b(?:SELECT|INSERT|UPDATE|DELETE|FROM|WHERE)\b[^"]*"\s*\+'
-    counter_scope: window
-    counter_window: 2
-    counter_patterns:
-      - '\.setParameter\(|\bPreparedStatement\b[^\n]*\?'
+    pattern: '(?is)\.(query|queryForList|queryForObject|createQuery|createNativeQuery|prepareStatement|executeQuery|executeUpdate|execute)\s*\(\s*"[^"]*\b(?:SELECT|INSERT|UPDATE|DELETE|FROM|WHERE)\b[^"]*"\s*\+'
+    # Binding one argument says nothing about another concatenated expression.
+    counter_scope: line
+    counter_window: 0
+    counter_patterns: []
     severity_if_violated: High
     cwe: CWE-89
     finding_type: FT-001
@@ -882,7 +886,7 @@ checks:
     exclude_file_patterns:
       ["**/test/**", "**/tests/**", "**/*_test.py", "**/test_*.py", "**/migrations/**",
        "**/.venv/**", "**/venv/**"]
-    pattern: '(?is)\.(execute|executemany|raw|extra)\s*\(\s*(?:f["'']|["''][^"'']*["'']\s*(?:%|\+|\.format\s*\())'
+    pattern: '(?is)\.(execute|executemany|raw|extra)\s*\(\s*(?:(?:\w+\.)?text\s*\(\s*)?(?:f["'']|["''][^"'']*["'']\s*(?:%|\+|\.format\s*\())'
     counter_scope: line
     counter_patterns: []
     severity_if_violated: High

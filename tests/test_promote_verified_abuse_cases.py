@@ -736,3 +736,51 @@ def test_access_control_business_cases_rate_like_their_technical_counterpart() -
     for case_id in ("AC-B-001", "AC-B-002", "AC-B-007"):
         assert mod._descriptive_metadata(by_id[case_id])["severity"] == "High", case_id
     assert technical_severity["CWE-639"] == mod._descriptive_metadata(by_id["AC-B-001"])["severity"]
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_case_confirmation_does_not_resolve_unknown_injection_source(tmp_path, explicit):
+    _repo_with_approval(tmp_path)
+    _business(tmp_path, _step("confirmed", matched_finding_id="T-001"), chain_verdict="fully_viable")
+    _with_existing_finding(
+        tmp_path,
+        cwe="CWE-89",
+        evidence={"file": "app/approvals/approve.py", "line": 12},
+        evidence_check="ambiguous",
+        evidence_tier="insecure-practice",
+        claimed_tier="confirmed-exploitable",
+        input_source={"kind": "unknown", "reason": "The caller was not served."},
+    )
+    if explicit:
+        verdicts = json.loads((tmp_path / ".abuse-case-verdicts.json").read_text())
+        original = json.loads((tmp_path / ".threats-merged.json").read_text())["threats"][0]
+        verdicts["verdicts"][0]["step_verdicts"][0]["finding_review"] = {
+            "finding_id": "T-001",
+            "verdict": "verified",
+            "reviewed_claim": mod.claim_for_review(original),
+            "evidence": [{"file": "app/approvals/approve.py", "line": 12, "excerpt": "request.approve(user)"}],
+        }
+        _write(tmp_path / ".abuse-case-verdicts.json", verdicts)
+    mod.promote(tmp_path)
+    finding = json.loads((tmp_path / ".threats-merged.json").read_text())["threats"][0]
+    assert finding["evidence_tier"] == "insecure-practice"
+    assert finding["input_source"]["kind"] == "unknown"
+
+
+def test_case_confirmation_respects_safeguards_on_the_same_path():
+    finding = dict(
+        claimed_tier="confirmed-exploitable",
+        evidence_tier="insecure-practice",
+        input_source=dict(
+            kind="outside",
+            values=[
+                dict(kind="outside", safeguard="effective"),
+                dict(kind="constant", safeguard="absent"),
+            ],
+        ),
+    )
+    mod._confirm_reviewed_finding(finding)
+    assert finding["evidence_tier"] == "insecure-practice"
+    finding["input_source"]["values"][0]["safeguard"] = "ineffective"
+    mod._confirm_reviewed_finding(finding)
+    assert finding["evidence_tier"] == "confirmed-exploitable"

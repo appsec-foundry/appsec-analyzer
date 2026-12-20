@@ -2080,3 +2080,19 @@ def test_stride_evidence_is_not_checked_without_a_repository_root():
     _ok, errors = vi.validate_stride(data)
 
     assert not any(error.startswith("threats[0].evidence") for error in errors)
+
+
+@pytest.mark.parametrize("cwe", ["CWE-943", "CWE-22", "CWE-917", "CWE-77", "CWE-90", "CWE-643"])
+def test_every_confirmed_injection_kind_requires_trace(cwe):
+    data = _confirmed_input_to_sink_threat()
+    data["threats"][0]["cwe"] = cwe
+    ok, errors = vi.validate_stride(data)
+    assert not ok
+    assert any("mechanism_trace" in error for error in errors)
+
+
+def test_a_non_injection_finding_needs_no_trace():
+    data = _confirmed_input_to_sink_threat()
+    data["threats"][0]["cwe"] = "CWE-862"
+    ok, errors = vi.validate_stride(data)
+    assert not any("mechanism_trace" in error for error in errors), errors

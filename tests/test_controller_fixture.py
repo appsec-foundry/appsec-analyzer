@@ -145,6 +145,9 @@ class WebApplicationHost(FullHost):
                 reason="The fixture host does not judge abuse cases.",
                 evidence=None,
                 controls_found=[],
+                action="Try the step",
+                to="Application",
+                **{"from": "Attacker"},
             )
             for row in body.get("chain") or body.get("steps") or []
         ]
@@ -698,9 +701,15 @@ def test_each_aspect_gets_its_own_jobs_and_an_aspect_without_candidates_gets_non
         for case in share
         if case["test_case_id"].startswith(("TC-INPUT", "TC-DATA"))
     }
-    (reports,) = listed["TC-INPUT-01"]
+    # The scanner reports the query itself, and the route inventory links its entry point to that query.
+    query, reports = listed["TC-INPUT-01"]
     assert reports["route"] == {"method": "GET", "path": "/rest/reports"}
     assert reports["sinks"] == [{"file": "lib/reports.js", "line": 2}]
+    assert query["rule_ids"] == ["INJ-001"]
+    assert query["anchor"] == {"repository_id": reports["anchor"]["repository_id"], **reports["sinks"][0]}
+    (entry,) = query["reached_by"]
+    assert entry["route_id"] == reports["route_id"]
+    assert entry["registered_at"] == [reports["anchor"]]
     # The goal test cases ride along in the first job without candidates of their own.
     assert listed["TC-INPUT-07"] == [] and listed["TC-DATA-05"] == []
     # The browser client has data protection test cases but no candidate, so no job ran for them.
@@ -787,7 +796,7 @@ def test_shared_candidates_are_answered_once_and_combined_into_one_row_per_test_
     # Before the first job the run says whether the remaining budget covers them all.
     (start,) = [text for text in said if text.startswith("Verify start · ")]
     assert start.startswith("Verify start · 1 component · AuthZ · ≈ USD ")
-    assert " available after the completion reserve" in start
+    assert re.search(r" needed, USD \d+\.\d{2} left after the share kept to finish the run · ", start)
     assert start.endswith(f" · {count} jobs")
     assert said.index(start) < min(said.index(text) for text in said if text.startswith("Verifying component "))
     jobs = [f"component 1/1, part {number}/{count}, AuthZ: {name}" for number in range(1, count + 1)]

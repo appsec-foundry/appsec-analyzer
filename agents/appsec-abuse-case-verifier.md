@@ -160,7 +160,10 @@ Write `$OUTPUT_DIR/.abuse-case-verdict-<ABUSE_CASE_ID>.json`:
       "matched_finding_id": "F-048",
       "reason": "user input reaches bypassSecurityTrustHtml with no sanitiser in between",
       "evidence": { "file": "src/app/about/about.component.ts", "line": 119, "excerpt": "this.sanitizer.bypassSecurityTrustHtml(userInput)" },
-      "controls_found": []
+      "controls_found": [],
+      "action": "Run script in the victim's browser",
+      "from": "Attacker",
+      "to": "Victim browser"
     },
     {
       "step": 2,
@@ -169,11 +172,16 @@ Write `$OUTPUT_DIR/.abuse-case-verdict-<ABUSE_CASE_ID>.json`:
       "matched_finding_id": "F-046",
       "reason": "token is read from localStorage, so any injected script can read it",
       "evidence": { "file": "src/app/Services/request.interceptor.ts", "line": 13, "excerpt": "localStorage.getItem('token')" },
-      "controls_found": []
+      "controls_found": [],
+      "action": "Steal the session token",
+      "from": "Victim browser",
+      "to": "Attacker"
     }
   ]
 }
 ```
+
+`action` is a short imperative phrase of what the attacker does in the step, at most 80 characters. `from` and `to` name the two parties the step passes between, at most 60 characters each: `Attacker` for the attacker, otherwise a short name of the part of the system or person involved. Use the same name for the same party in every step, because the exported diagram draws one column per party.
 
 Every step carries `state`. While you are still working a step it reads:
 

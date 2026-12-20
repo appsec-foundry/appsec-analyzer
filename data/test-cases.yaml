@@ -643,9 +643,10 @@ test_cases:
   cwe:
   - CWE-78
   - CWE-94
+  - CWE-917
   - CWE-1336
   mode: seeded
-  objective: Determine whether request-derived values can reach a shell, a code evaluator, or a template compiler.
+  objective: Determine whether request-derived values can reach a shell, a code or expression evaluator, or a template compiler.
   applies_when:
   - signal: command_execution
   starting_points:
@@ -664,7 +665,7 @@ test_cases:
     - AC-T-006
     facts:
     - code_sites.command
-  guidance: Trace persisted input to its sink. Give input, sink, and connection. A sandbox counts only where the repository enforces it and the payload cannot leave it. The candidates are code sites that fixed patterns found; examine other sites of the component too.
+  guidance: Trace persisted input to its sink. Expression languages such as SpEL, OGNL, MVEL, or Jakarta EL are code evaluators. Give input, sink, and connection. A sandbox counts only where the repository enforces it and the payload cannot leave it. The candidates are code sites that fixed patterns found; examine other sites of the component too.
   scope: component
   controls:
   - Input Schema Validation

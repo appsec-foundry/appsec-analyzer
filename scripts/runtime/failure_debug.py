@@ -125,6 +125,8 @@ class CallLog:
             "code": failure_fields(error).get("reason"),
             "message": message(error),
         }
+        if isinstance(provider := getattr(error, "provider_message", None), str):
+            entry["failure"]["provider_message"] = message(provider)
         usd = getattr(error, "usd", None)
         if type(usd) in (int, float):
             entry["usd"] = usd

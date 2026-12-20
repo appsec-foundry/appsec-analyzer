@@ -269,6 +269,7 @@ def run_pilot(
     for (entry, number), answer in zip(work, dispatched, strict=True):
         answered.setdefault(id(entry), []).append((entry["jobs"][number - 1], answer))
     results, findings, candidates = [], [], {}
+    outcome_inputs = {}
     usd = {}
     for entry in entries:
         component = entry["component"]
@@ -301,6 +302,10 @@ def run_pilot(
                     row = _finding(finding, local[finding["local_id"]], component["id"], entry["aspect"], cases)
                     # The merge keeps findings on different routes apart and scores only checked ones (REQ-040).
                     findings.append({**row, **outcome["findings"][finding["local_id"]]})
+            for case_id, records in outcome["outcome_inputs"].items():
+                for record in records:
+                    record["finding_ids"] = [local[key] for key in record["finding_ids"] if key in local]
+                outcome_inputs.setdefault(component["id"], {})[case_id] = records
             for row in outcome["results"]:
                 row["finding_ids"] = [local[value] for value in row["finding_ids"]]
                 derived[row["test_case_id"]] = row
@@ -349,6 +354,7 @@ def run_pilot(
         "incomplete_aspects": incomplete,
         "results": results,
         "findings": findings,
+        "outcome_inputs": outcome_inputs,
         "candidates": candidates,
         "route_inventories": planned["route_inventories"],
     }
@@ -432,14 +438,15 @@ def _budget_statement(
         jobs.notes.append(note)
         return f"{subject} · {note} · {_count_jobs(count)}"
     if needed <= available:
-        covered = f"≈ USD {needed:.2f}, USD {available:.2f} available after the completion reserve"
+        covered = f"≈ USD {needed:.2f} needed, USD {available:.2f} left after the share kept to finish the run"
         return f"{subject} · {covered} · {_count_jobs(count)}"
     jobs.notes.append(
         f"verification needs about USD {needed:.2f} for {count - reused} jobs, but USD {available:.2f} remained; "
         "aspects whose jobs the budget stops are marked incomplete"
     )
     return (
-        f"{subject} · ≈ USD {needed:.2f}, but only USD {available:.2f} available after the completion reserve; "
+        f"{subject} · ≈ USD {needed:.2f} needed, but only USD {available:.2f} left after the share kept to finish "
+        "the run; "
         f"an aspect that cannot finish is marked incomplete · {_count_jobs(count)}"
     )
 

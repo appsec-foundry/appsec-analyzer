@@ -221,6 +221,35 @@ def test_claude_stderr_network_errors_keep_fixed_causes_and_unknown_text_stays_u
     assert host._stderr_failure(b"EPIPE: local host output pipe closed")[0] == "no_result"
 
 
+@pytest.mark.parametrize(
+    ("exit_code", "expected"),
+    [(-9, "SIGKILL"), (137, "SIGKILL"), (-15, "SIGTERM"), (143, "SIGTERM"), (1, None), (0, None), (None, None)],
+)
+def test_a_missing_result_names_the_signal_that_ended_the_host(exit_code, expected):
+    hint = host.no_result_hint(exit_code)
+    if expected is None:
+        assert hint == host.NO_RESULT_HINT and "no known cause" in hint
+    else:
+        assert expected in hint and "check the host installation and login" not in hint
+    assert ("--max-parallel" in hint) == (expected == "SIGKILL")
+
+
+def test_a_host_killed_without_a_result_is_reported_as_killed_not_as_a_login_problem(tmp_path):
+    t = transport(tmp_path, "sys.stderr.write('PRIVATE_DIAGNOSTIC partial')\nos.kill(os.getpid(), 9)\n")
+    with pytest.raises(host.TransportError) as caught:
+        t.invoke("s", "p", {}, 30, lambda: False)
+    assert caught.value.reason == "no_result" and caught.value.exit_code == -9
+    message = str(caught.value)
+    assert "SIGKILL" in message and "login" not in message and "PRIVATE" not in message
+
+
+def test_a_host_that_exits_without_a_result_keeps_the_unknown_cause(tmp_path):
+    t = transport(tmp_path, "sys.exit(1)\n")
+    with pytest.raises(host.TransportError) as caught:
+        t.invoke("s", "p", {}, 30, lambda: False)
+    assert caught.value.reason == "no_result" and host.NO_RESULT_HINT in str(caught.value)
+
+
 @pytest.mark.parametrize("status", [503, True, "PRIVATE_DIAGNOSTIC", {"private": "diagnostic"}, 999])
 def test_only_valid_http_status_is_exposed_in_transport_metadata(tmp_path, status):
     outcome = {"is_error": True, "api_error_status": status, "total_cost_usd": 0}
@@ -256,6 +285,19 @@ def test_an_exited_hosts_inherited_stderr_cannot_delay_diagnostics(tmp_path):
             os.kill(int(pid_file.read_text()), signal.SIGKILL)
 
 
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # A killed orphan stays a zombie where PID 1 does not reap; it is gone for our purpose.
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return True
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
+
+
 def test_timeouts_and_cancellation_stop_the_whole_process_group(tmp_path, monkeypatch):
     monkeypatch.setattr(host, "TERMINATE_GRACE_SECONDS", 1)
     pid_file = tmp_path / "child.pid"
@@ -270,8 +312,7 @@ def test_timeouts_and_cancellation_stop_the_whole_process_group(tmp_path, monkey
     assert time.monotonic() - started < 15
     child = int(pid_file.read_text())
     time.sleep(0.2)
-    with pytest.raises(ProcessLookupError):
-        os.kill(child, 0)
+    assert not _alive(child)
     stop_at = time.monotonic() + 1
     with pytest.raises(host.HostCancelled, match="cancelled"):
         transport(tmp_path, "time.sleep(60)\n").invoke("s", "p", {}, 30, lambda: time.monotonic() > stop_at)
@@ -524,6 +565,105 @@ def test_a_refused_call_names_the_api_error_not_the_success_subtype(tmp_path, er
     assert caught.value.reason == error and caught.value.usd == 0.0
     assert error in message and "success" not in message and "HOST-TEXT" not in message
     assert (hint in message) if hint else "(" not in message
+
+
+GATEWAY_BUDGET = "API Error: 422 Budget has been exceeded! TeamMember=PRIVATE-ID Current cost: 150.0, Max budget: 150.0"
+
+
+def _gateway_envelope(**changes) -> dict:
+    """The result envelope Claude CLI writes when a LiteLLM gateway refuses a call for a spent budget."""
+    return {
+        "type": "result",
+        "subtype": "success",
+        "is_error": True,
+        "terminal_reason": "api_error",
+        "api_error_status": 422,
+        "result": GATEWAY_BUDGET,
+        **changes,
+    }
+
+
+@pytest.mark.parametrize("status", [422, 400, 429, None])
+def test_a_spent_gateway_budget_is_a_billing_error_not_an_unnamed_error(status):
+    assert host._failure_reason(_gateway_envelope(api_error_status=status), "unknown") == "billing_error"
+    assert host._failure_reason(_gateway_envelope(api_error_status=status), None) == "billing_error"
+
+
+@pytest.mark.parametrize("text", ["litellm.BudgetExceededError: ExceededBudget: over budget", "budget_exceeded"])
+def test_other_litellm_budget_wordings_are_recognized(text):
+    assert host._failure_reason(_gateway_envelope(result=text), "unknown") == "billing_error"
+
+
+@pytest.mark.parametrize(
+    ("envelope", "api_error", "expected"),
+    [
+        # A model answer that mentions a budget is never a diagnostic.
+        ({"is_error": False, "terminal_reason": None, "api_error_status": None}, None, "no_structured_output"),
+        # Analyzer's own per-call limit keeps its name.
+        (
+            {"subtype": "error_max_budget_usd", "terminal_reason": None, "api_error_status": None},
+            None,
+            "error_max_budget_usd",
+        ),
+        # A rejected credential is never reported as a spent budget.
+        ({"api_error_status": 401}, "unknown", "error"),
+        ({"api_error_status": 403}, None, "authentication_failed"),
+        # An explicit provider code is not overridden by gateway text.
+        ({}, "rate_limit", "rate_limit"),
+        # Without the gateway's wording the cause stays unnamed.
+        ({"result": "API Error: 422 something else"}, "unknown", "error"),
+    ],
+)
+def test_budget_wording_names_only_a_refused_api_call(envelope, api_error, expected):
+    assert host._failure_reason(_gateway_envelope(**envelope), api_error) == expected
+
+
+def test_a_gateway_budget_refusal_is_reported_without_the_gateway_text(tmp_path):
+    assistant = {"type": "assistant", "error": "unknown", "is_api_error_message": True, "message": {"content": []}}
+    body = (
+        f"print(json.dumps({assistant!r}), flush=True)\n"
+        f"print(json.dumps({{**{_gateway_envelope()!r}, 'total_cost_usd': 0}}), flush=True)\n"
+    )
+    with pytest.raises(host.TransportError) as caught:
+        _streaming(tmp_path, body, tmp_path / "events.jsonl").invoke("s", "p", {}, 30, lambda: False)
+    message = str(caught.value)
+    assert caught.value.reason == "billing_error" and caught.value.http_status == 422
+    assert "gateway" in message and "PRIVATE" not in message and "150.0" not in message
+    # Only the stop message shows the gateway's own words, from their own attribute.
+    assert caught.value.provider_message == GATEWAY_BUDGET
+
+
+def test_a_refused_call_keeps_the_providers_cleaned_message():
+    token = "ghp_" + "a1B2" * 9
+    text = f"API Error: 422\x1b[2J Budget\u202e has\nbeen exceeded! key {token} " + "x" * 400
+    message = host.provider_message(_gateway_envelope(result=text), "unknown")
+    assert message.startswith("API Error: 422 [2J Budget has been exceeded! key ghp_")
+    assert token not in message and not any(c in message for c in "\x1b\u202e\n")
+    assert len(message) == host.MAX_PROVIDER_MESSAGE_CHARS and message.endswith("…")
+
+
+@pytest.mark.parametrize(
+    "envelope",
+    [
+        # A model answer.
+        {"is_error": False, "terminal_reason": None, "api_error_status": None},
+        # Analyzer's own per-call limit.
+        {"subtype": "error_max_budget_usd", "terminal_reason": None, "api_error_status": None},
+        # A failed call the API did not refuse.
+        {"terminal_reason": None, "api_error_status": None},
+        # No text.
+        {"result": None},
+        {"result": " \x1b \n"},
+    ],
+)
+def test_no_provider_message_comes_from_a_model_answer_a_host_limit_or_an_empty_text(envelope):
+    assert host.provider_message(_gateway_envelope(**envelope)) is None
+
+
+def test_a_declined_turn_has_no_provider_message(tmp_path):
+    with pytest.raises(host.TransportError) as caught:
+        _streaming(tmp_path, _declined("cyber"), tmp_path / "e.jsonl").invoke("s", "p", {}, 30, lambda: False)
+    assert caught.value.reason == "model_refusal" and caught.value.provider_message is None
 
 
 def _declined(category: object, *, notice: bool = True) -> str:

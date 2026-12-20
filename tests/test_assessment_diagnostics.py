@@ -32,8 +32,70 @@ def test_a_host_limit_is_reported_by_its_own_name_not_as_a_transport_failure(rea
     error = TransportError("PRIVATE_PROVIDER_TEXT", reason=reason, usd=2.08, exit_code=1)
     assert diagnostics.failure_fields(error) == {"reason": reason, "exit_code": 1}
     message = diagnostics.transport_summary(error)
-    assert message.startswith(reason + "; ") and "check the selected host" not in message
+    assert message.startswith(reason + " (exit 1); ") and "check the selected host" not in message
     assert message.endswith("--resume") and "PRIVATE" not in message
+
+
+@pytest.mark.parametrize(("exit_code", "named"), [(-9, "SIGKILL"), (137, "SIGKILL"), (-15, "SIGTERM"), (1, None)])
+def test_a_missing_result_summary_names_a_signal_only_when_the_exit_code_shows_one(exit_code, named):
+    error = TransportError("PRIVATE_PROVIDER_TEXT", reason="no_result", exit_code=exit_code)
+    message = diagnostics.transport_summary(error)
+    assert message.startswith("no_result") and message.endswith("then continue compatible work with --resume")
+    assert "PRIVATE" not in message
+    if named:
+        assert named in message and "login" not in message
+    else:
+        assert diagnostics.FAILURE_HINTS["no_result"] in message
+
+
+@pytest.mark.parametrize(
+    ("fields", "label"),
+    [
+        ({"http_status": 422, "exit_code": 1}, "billing_error (HTTP 422, exit 1); "),
+        ({"http_status": 422}, "billing_error (HTTP 422); "),
+        ({"exit_code": 0}, "billing_error; "),
+        ({}, "billing_error; "),
+    ],
+)
+def test_the_summary_names_the_http_status_and_a_non_zero_exit_code(fields, label):
+    error = TransportError("PRIVATE_PROVIDER_TEXT Budget has been exceeded", reason="billing_error", **fields)
+    message = diagnostics.transport_summary(error)
+    assert message.startswith(label) and "gateway" in message
+    assert "PRIVATE" not in message and "exceeded" not in message
+
+
+def test_an_invalid_http_status_is_not_shown():
+    error = TransportError("PRIVATE_PROVIDER_TEXT", reason="error", http_status=999)
+    assert diagnostics.transport_summary(error).startswith("error; ")
+
+
+@pytest.mark.parametrize(
+    ("message", "hint"),
+    [
+        ("host executable not found", "the host program was not found"),
+        ("Model call cost is unavailable; the run can continue", "no valid cost for a finished call"),
+        ("Host returned invalid cost accounting", "invalid cost accounting"),
+        ("PRIVATE host text: host executable not found", "check the selected host"),
+    ],
+)
+def test_a_transport_failure_names_analyzers_own_cause_but_never_host_text(message, hint):
+    summary = diagnostics.transport_summary(TransportError(message))
+    assert summary.startswith("transport; ") and hint in summary and "PRIVATE" not in summary
+
+
+def test_a_timeout_names_its_code_once_and_the_selector_not_twice():
+    from runtime.analyst_host import HostTimeout
+
+    error = HostTimeout("stride:component-a: host call exceeded its time limit")
+    summary = diagnostics.job_failure_summary(error, "stride:component-a")
+    assert summary == "timeout; host call exceeded its time limit; then continue compatible work with --resume"
+
+
+def test_an_invalid_reply_names_its_code():
+    from runtime.assessment_host import InvalidHostReply
+
+    summary = diagnostics.job_failure_summary(InvalidHostReply("host reply is not one JSON object"), "s")
+    assert summary == "invalid_response; host reply is not one JSON object"
 
 
 def test_a_failure_code_nobody_declared_is_reported_as_unclassified():

@@ -18,7 +18,14 @@ import yaml
 from jsonschema import Draft202012Validator
 from runtime.assessment_host import ExchangeError, Rejection, read_slice
 from runtime.multi_repo_scope import ScopeError
-from shared.assessment_sources import set_admitted_hashes, source_key, source_rows, validate_verification_variants
+from shared.assessment_sources import (
+    MISSING_CONTEXT_NOTE,
+    SALVAGED_CONTEXT_NOTE,
+    set_admitted_hashes,
+    source_key,
+    source_rows,
+    validate_verification_variants,
+)
 from validators.validate_assessment_architecture import AssessmentArchitectureError, validate_source
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -697,6 +704,93 @@ def review_targets(findings: list[dict], targets: list[dict]) -> list[dict]:
     return selected
 
 
+def injection_leads(scope, findings, allowed_sources, depth):
+    """Look backwards from injection anchors in the admitted snapshot, bounded per review.
+
+    Return only positions for the ordinary preload checks. No file contents, inferred
+    verdicts or cross-repository name matches become part of the task.
+    """
+    from bisect import bisect_left
+    from collections import defaultdict, deque
+
+    from analyzers import injection_flow as flow
+    from shared._injection import is_injection
+
+    anchors = [f["evidence"] for f in findings if is_injection(f)]
+    if not anchors:
+        return []
+    starts = {(a["repository_id"], a["file"]) for a in anchors} & allowed_sources
+    repos = {r.repository_id: r.files for r in scope.repositories}
+    owners, definitions, calls, writes = {}, defaultdict(list), defaultdict(list), defaultdict(list)
+    assignments = defaultdict(list)
+    remaining = 2_000_000
+    repositories = {rid for rid, _ in starts}
+    eligible = (
+        key
+        for key in allowed_sources
+        if key[0] in repositories
+        and not _TEST_SOURCE_RE.search(key[1])
+        and PurePosixPath(key[1]).suffix.lower() in _PROGRAM_SUFFIXES
+    )
+    for rid, path in sorted(eligible, key=lambda key: (key not in starts, key))[:1024]:
+        if remaining <= 0 or len(owners) >= 50000:
+            break
+        data = repos[rid].get(path, b"")[:remaining]
+        remaining -= len(data)
+        owner = None
+        suffix = PurePosixPath(path).suffix.lower()
+        for line, (raw, code) in enumerate(
+            flow.source_lines(data.decode("utf-8", "ignore"), suffix, 50000 - len(owners)), 1
+        ):
+            spot = rid, path, line
+            name = flow.routine(code, suffix)
+            if name:
+                owner = name
+                definitions[rid, name].append(spot)
+            owners[spot] = owner, raw
+            for symbol in flow.symbols(code, name):
+                calls[rid, symbol].append(spot)
+            if binding := flow.assignment(code):
+                assignments[rid, path, owner, binding].append(spot)
+            if depth != "quick":
+                for field in flow.writes(code):
+                    writes[rid, field].append(spot)
+
+    queue = deque(((a["repository_id"], a["file"], a["line"]), 0) for a in anchors)
+    seen = {spot for spot, _ in queue}
+    leads = []
+    hops = {"quick": 1, "standard": 3, "thorough": 6}[depth]
+    while queue and len(leads) < MAX_SUPPORT_WINDOWS:
+        spot, distance = queue.popleft()
+        if distance >= hops or spot not in owners:
+            continue
+        rid, path, line = spot
+        owner, text = owners[spot]
+        nearby = " ".join(owners.get((rid, path, n), (None, ""))[1] for n in range(max(1, line - 5), line + 1))
+        related = calls[rid, owner][: 4 if depth == "thorough" else 1]
+        # Trace the latest preceding assignment in this routine. Earlier alternatives
+        # are useful only at thorough depth. Never infer a value from a matching name.
+        for symbol in sorted(flow.references(text)):
+            rows = assignments.get((rid, path, owner, symbol), ())
+            end = bisect_left(rows, spot)
+            width = 3 if depth == "thorough" else 1
+            related.extend(reversed(rows[max(0, end - width) : end]))
+        if depth != "quick":
+            for key in flow.fields(nearby):
+                related.extend(writes[rid, key][: 3 if depth == "thorough" else 1])
+        if depth == "thorough":
+            for helper in flow.symbols(nearby, None):
+                related.extend(definitions[rid, helper][:2])
+        for candidate in related:
+            if candidate not in seen:
+                seen.add(candidate)
+                leads.append(candidate)
+                queue.append((candidate, distance + 1))
+                if len(leads) == MAX_SUPPORT_WINDOWS:
+                    break
+    return leads
+
+
 def supporting_preload(
     scope, targets, preload, allowed_sources, *, context, component_sources=frozenset(), max_context_bytes=None
 ):
@@ -733,6 +827,11 @@ def supporting_preload(
                     candidates.append((rid, path, max(1, line - 4), line + 12))
             if path.endswith((".html", ".htm")):
                 helpers.add((rid, path))
+    if context.get("findings") and context.get("assessment_depth"):
+        for rid, path, line in injection_leads(
+            scope, context["findings"], allowed_sources, context["assessment_depth"]
+        ):
+            candidates.append((rid, path, max(1, line - 8), line + 12))
     for target in targets:
         anchor = target["evidence"]
         rid, path, line = anchor["repository_id"], anchor["file"], anchor["line"]
@@ -1187,9 +1286,7 @@ def note_missing_verification_context(finding):
         finding["verification_context"] = {
             "version": 1,
             "variants": [],
-            "unknowns": [
-                "The analysis supplied no runtime context; request mapping and runtime-test applicability remain unresolved."
-            ],
+            "unknowns": [MISSING_CONTEXT_NOTE],
         }
 
 
@@ -1214,9 +1311,7 @@ def stride_salvage(artifact, exc):
         threat["verification_context"] = {
             "version": 1,
             "variants": [],
-            "unknowns": [
-                "Runtime context was removed after validation failed; source-grounded test details remain unresolved."
-            ],
+            "unknowns": [SALVAGED_CONTEXT_NOTE],
         }
     return artifact
 
@@ -2730,12 +2825,131 @@ def validate_evidence_review(
                 "outcome; use ambiguous if they cannot be established, or refuted if source contradicts the claim.",
             ],
         )
+    source_errors = input_source_errors(findings, artifact, scope=scope, ranges=ranges)
+    if source_errors:
+        raise Rejection(
+            "Injection finding lacks the source of its inserted values",
+            [
+                *source_errors,
+                "For every injection finding that is not refuted, return input_source: outside, unknown, constant "
+                "or configuration with a reason and values for each path. Cite each established step "
+                "in the decision's evidence and explain any unknown source or safeguard.",
+            ],
+        )
     validate_executable_evidence(
         scope,
         artifact,
         "Review evidence does not cite an executable implementation",
         absence_findings={f["local_id"] for f in findings if set(_cwes(f.get("cwe"))) & _MISSING_CONTROL_CWES},
     )
+
+
+def _value_path_error(source, decision, exploit):
+    """The aggregate must cover every path, including unresolved callers."""
+    from shared._injection import supports_exploitation
+
+    values = source.get("values")
+    if not values:
+        return "supply input_source.values for every value and caller path"
+    kinds = {row["kind"] for row in values}
+    aggregate = next(k for k in ("unknown", "outside", "configuration", "constant") if k in kinds)
+    if source["kind"] != aggregate:
+        return f"input_source.kind must be {aggregate} across the supplied paths"
+    for row in values:
+        indices = row["evidence_indices"]
+        if any(type(i) is not int or not 0 <= i < len(decision["evidence"]) for i in indices):
+            return "a value path cites evidence absent from this decision"
+        if not indices and (row["kind"] != "unknown" or row["safeguard"] != "unknown"):
+            return "cite the evidence for each established value source and safeguard"
+        if row["kind"] != "unknown" and indices[0] not in source["evidence_indices"]:
+            return "cite the source of each value in the aggregate evidence"
+    if exploit and not supports_exploitation(source):
+        return "verified exploitation needs an outside path with absent or ineffective protection"
+    return None
+
+
+def _fixed_input_error(scope, ranges, anchor, source, decision):
+    """Only use admitted, served lines to check for omitted inputs. Never echo source into feedback."""
+    from analyzers.injection_flow import assignment, inserted_names, references, source_lines
+
+    rid, path, line = anchor["repository_id"], anchor["file"], anchor["line"]
+    at_use = {
+        i
+        for i, row in enumerate(decision["evidence"])
+        if (row["repository_id"], row["file"], row["line"]) == (rid, path, line)
+    }
+    if any(not at_use.intersection(row["evidence_indices"]) for row in source["values"]):
+        return "cite the affected operation in every fixed input path, or use unknown"
+    windows = [
+        r for r in ranges if (r["repository_id"], r["path"]) == (rid, path) and r["start_line"] <= line <= r["end_line"]
+    ]
+    if not windows:
+        return "cite the affected operation in served source, or use unknown"
+    start = max(line - 16, min(r["start_line"] for r in windows))
+    end = min(line + 8, max(r["end_line"] for r in windows))
+    try:
+        lines = scope.read(rid, path, start, end)["lines"]
+    except ScopeError:
+        return "the affected operation exceeds the available source window, use unknown"
+    suffix = PurePosixPath(path).suffix.lower()
+    names = inserted_names(lines, suffix, line - start)
+    if names is None:
+        return "the affected operation could not be read completely, use unknown"
+    reviewed = set()
+    # A citation of the use alone cannot account for a separate, visible assignment.
+    preceding = "\n".join(lines[: line - start])
+    assigned = {assignment(code) for _, code in source_lines(preceding, suffix, 16)}
+    for row in source["values"]:
+        identifiers = references(row["name"]) & names
+        if len(identifiers) == 1:
+            reviewed.update(identifiers)
+            if identifiers & assigned and at_use.issuperset(row["evidence_indices"]):
+                return "cite the separate source of the inserted value as well as the operation, or use unknown"
+    if names - reviewed:
+        return "name each inserted identifier in a separate path at the affected operation, or use unknown"
+    return None
+
+
+def input_source_errors(findings, artifact, *, scope=None, ranges=()) -> list[str]:
+    """REQ-009: every injection finding the review does not refute names the source of its inserted values."""
+    from shared._injection import FIXED_KINDS, is_injection
+
+    errors = []
+    originals = {finding["local_id"]: finding for finding in findings}
+    for decision in artifact["decisions"]:
+        original = originals.get(decision["local_id"])
+        if original is None or not is_injection(original) or decision["verdict"] == "refuted":
+            continue
+        source = decision.get("input_source")
+        if not source:
+            errors.append(f"{decision['local_id']}: name the source of the inserted values in input_source")
+            continue
+        if (
+            decision["verdict"] == "verified"
+            and original.get("evidence_tier") == "confirmed-exploitable"
+            and source["kind"] != "outside"
+        ):
+            errors.append(
+                f"{decision['local_id']}: only outside input supports verified exploitation; "
+                "use ambiguous for an unknown source"
+            )
+        indices = source["evidence_indices"]
+        if any(type(index) is not int or not 0 <= index < len(decision["evidence"]) for index in indices):
+            errors.append(f"{decision['local_id']}: input_source references evidence absent from this decision")
+            continue
+        if source["kind"] in FIXED_KINDS and not indices:
+            errors.append(
+                f"{decision['local_id']}: input_source {source['kind']} must cite each declaration or read; "
+                "use unknown when the source cannot be shown"
+            )
+            continue
+        exploit = decision["verdict"] == "verified" and original.get("evidence_tier") == "confirmed-exploitable"
+        error = _value_path_error(source, decision, exploit)
+        if not error and scope is not None and source["kind"] in FIXED_KINDS:
+            error = _fixed_input_error(scope, ranges, original["evidence"], source, decision)
+        if error:
+            errors.append(f"{decision['local_id']}: {error}")
+    return errors
 
 
 def validate_boundary_candidates(scope, assessment, artifact, ranges, allowed_sources):

@@ -464,3 +464,42 @@ def test_portable_schema_declares_every_nested_field_of_the_base_model(base, por
     portable_schema = yaml.safe_load((REPO_ROOT / "schemas" / portable).read_text())
     assert set(base_schema.get("properties") or {}) <= set(portable_schema.get("properties") or {})
     assert _undeclared_fields(base_schema, portable_schema) == []
+
+
+def test_every_source_citation_of_the_portable_model_admits_its_repository_and_hash():
+    """Publication qualifies every object with a ``file`` with ``repository_id`` and ``sha256``.
+
+    `assessment_workspace.canonical_model` adds both to each such object, so a
+    citation shape reached through a ``$ref`` to the v1 schema, which forbids
+    them, stops every multi-repository run that records it.
+    """
+    import yaml
+
+    base_schema = yaml.safe_load((REPO_ROOT / "schemas" / "threat-model.output.schema.yaml").read_text())
+    portable_schema = yaml.safe_load((REPO_ROOT / "schemas" / "threat-model.output-v2.schema.yaml").read_text())
+    documents = {base_schema["$id"]: base_schema}
+
+    def resolve(ref: str):
+        uri, _, pointer = ref.partition("#")
+        node = documents.get(uri)
+        for part in [p for p in pointer.split("/") if p] if node is not None else []:
+            node = node[int(part)] if isinstance(node, list) else node[part]
+        return node  # None for a schema outside the two model files.
+
+    gaps, stack, seen = [], [(portable_schema, "")], set()
+    while stack:
+        node, path = stack.pop()
+        if isinstance(node, list):
+            stack.extend((child, f"{path}[{i}]") for i, child in enumerate(node))
+            continue
+        if not isinstance(node, dict):
+            continue
+        if isinstance(node.get("$ref"), str) and node["$ref"] not in seen:
+            seen.add(node["$ref"])
+            stack.append((resolve(node["$ref"]), f"{path}->{node['$ref'].partition('#')[2]}"))
+        fields = node.get("properties")
+        if isinstance(fields, dict) and "file" in fields and node.get("additionalProperties") is False:
+            if not {"repository_id", "sha256"} <= fields.keys():
+                gaps.append(path)
+        stack.extend((child, f"{path}/{key}") for key, child in node.items() if key != "$ref")
+    assert gaps == []

@@ -20,10 +20,12 @@ from typing import Any
 
 from appsec_analyzer.assessment.events import (
     COMPONENT_PREFIXES,
+    TAINT_OUTCOMES,
     AbuseCoverage,
     ArchitectCoverage,
     AssessmentEvent,
     ComponentProgress,
+    TaintProgress,
 )
 from appsec_analyzer.assessment.events import (
     REUSED as REUSED_SUFFIX,
@@ -208,7 +210,8 @@ def usage_text(before: dict, after: dict, *, show_costs: bool | None = None) -> 
     if tokens > 0 and after["itemised"] - before["itemised"] == calls:
         parts.append(f"{_tokens(tokens)} tokens")
     if show_costs and (spent := spent_text(after)):
-        parts.append(spent)
+        # Two amounts on one line: the step's own cost first, then the run's total, named as such.
+        parts.append("total " + spent)
     return " · ".join(parts)
 
 
@@ -219,15 +222,28 @@ KEPT = ("Status", "finished steps are kept")
 RESUME = "run the same command again with --resume"
 
 
-def stop_message(headline: str, *rows: tuple[str, str]) -> str:
-    """A run's stop as one block: a blank line, the headline, then labelled rows.
+def stop_message(headline: str, *rows: tuple[str, str], st: Style | None = None) -> str:
+    """A run's stop as one block: a blank line, the headline with its reason, what to do next, then labelled rows.
 
     ``⏸`` marks a stop that ``--resume`` continues and ``✗`` one to look into first.
-    A long row wraps under its own text column, as under ``--width``.
+    The reason ends the headline and ``Continue`` follows it, so a reader who skims sees both first; on a
+    terminal they carry colour. A long row wraps under its own text column, as under ``--width``; a row's
+    text after a line break, such as a file path, stands whole on its own line so it can be copied.
     """
+    st = st or Style(False)
+    rows = list(rows)
+    reason = next((row for row in rows if row[0] == "Reason"), None)
+    if reason:
+        rows.remove(reason)
+        headline = f"{headline}: {reason[1]}"
+    rows.sort(key=lambda row: row[0] != "Continue")
     indent = " " * (2 + STOP_LABEL_WIDTH + 2)
-    lines = ["", headline]
-    lines += [_AssessmentConsole.fit(f"  {label:<{STOP_LABEL_WIDTH}}  {text}", indent) for label, text in rows]
+    lines = ["", st(_AssessmentConsole.fit(headline), "critical" if headline.startswith("✗") else "warn", "bold")]
+    for label, text in rows:
+        first, *whole = text.split("\n")
+        row = _AssessmentConsole.fit(f"  {label:<{STOP_LABEL_WIDTH}}  {first}", indent)
+        lines.append(st(row, "bold") if label == "Continue" else row)
+        lines += [f"    {line}" for line in whole]
     return "\n".join(lines)
 
 
@@ -708,6 +724,7 @@ class _AssessmentConsole:
         ("Reviewing the evidence of verification findings", "Consolidation"),
         ("Combining the texts of", "Consolidation"),
         ("Merge · ", "Consolidation"),
+        ("Injection · ", "Consolidation"),
         ("Building the deterministic route inventory", "Consolidation"),
         ("Evaluating posture producers", "Consolidation"),
         ("Reviewing findings as architect", "Consolidation"),
@@ -751,7 +768,7 @@ class _AssessmentConsole:
     # cases run concurrently and are named once, in the list of "Abuse cases to verify".
     LISTED = ("Discovering repository", "Surveying component")
     # Steps that state a result and start their phase if it has not started; each gets a permanent line as written.
-    STATED = ("Merge · ", "Scanners · ", "Remaining files · ")
+    STATED = ("Merge · ", "Injection · ", "Scanners · ", "Remaining files · ")
     # Listed names come from repository files and model output.
     _NAME_MAX = 100
     # What a phase's subjects are, for progress lines and the done line's count.
@@ -827,15 +844,19 @@ class _AssessmentConsole:
         "Verify": "fixed verification catalog",
     }
     # What each threat analysis method and the evidence review do, in plain words for readers who skipped the header:
-    # a line under the method's start, above the evidence review's counts. The marker sets it apart in a plain log;
-    # a terminal shows it in the models' colour.
+    # a line under the method's start, below the evidence review's counts, in the text column. The marker sets it
+    # apart in a plain log; a terminal shows it in the models' colour, which no other part of a row uses.
     EXPLAINED = "› "
+    # Most columns an explanation line takes, its marker included.
+    EXPLANATION_WIDTH = 64
     EXPLANATIONS = {
         "Scanners": "fixed rules search code and configuration for known weak spots, such as routes without a login"
         " check (no AI)",
         "Survey": "an AI model reads each component's code like a security reviewer, guided by the six STRIDE threat"
         " categories, and reports every weakness it finds",
         "Evidence": "an AI model rechecks the findings against the code they cite",
+        "Dataflow": "while rechecking injection findings, an AI model traces where each inserted value comes from and"
+        " whether a safeguard protects it",
         "Verify": 'an AI model works through a fixed checklist, such as "is access to a record limited to its owner?",'
         " at every place in the code it applies to",
     }
@@ -897,6 +918,13 @@ class _AssessmentConsole:
         # Components in analysis, in start order: name -> finished and planned
         # survey jobs and the current stage; and the components finished.
         self.units: dict[str, dict] = {}
+        # Injection candidates in review per component, and the taint review of the current phase: when it
+        # started, the components it finished, and each component's candidates and outcome until its batches end.
+        self.taint_active: dict[str, int] = {}
+        self.taint_started: float | None = None
+        self.taint_done = 0
+        self.taint_units: dict[str, dict] = {}
+        self.taint_totals: Counter = Counter()
         self.units_done = 0
         # Each component's planned survey jobs, once known, and the components whose survey has finished.
         self.survey_jobs: dict[str, int] = {}
@@ -1092,16 +1120,26 @@ class _AssessmentConsole:
         if self.columns() - 1 - start < self._LIST_MIN_WIDTH:
             start = stamp
         # The spinner, a space, two spaces after the name and the bar leave the rest to the name and label.
-        width = max(8, min(self.UNIT_NAME, self.columns() - 1 - start - 2 - 2 - self.BAR_WIDTH - 2 - 15))
+        labels = {
+            key: f"Dataflow review · {_count_noun(count, 'candidate')}" for key, count in self.taint_active.items()
+        }
+        label_width = max(map(len, labels.values()), default=15)
+        if labels and self.columns() - 1 - start < label_width + self.BAR_WIDTH + 14:
+            start = stamp
+        width = max(8, min(self.UNIT_NAME, self.columns() - 1 - start - 2 - 2 - self.BAR_WIDTH - 2 - label_width))
 
         def name(text: str) -> str:
             return (text if len(text) <= width else text[: width - 1] + "…").ljust(width)
 
         rows = [
             f"{'':{start}}{spin} {name(label)}  {self.st.bar(self._unit_progress(unit), 100, self.BAR_WIDTH)}  "
-            f"{self._unit_label(unit)}"
+            + labels.get(label, self._unit_label(unit))
             for label, unit in self.units.items()
         ]
+        # Verification and deferred reviews run after the survey bars have closed.
+        rows.extend(
+            f"{'':{start}}{spin} {name(label)}  {detail}" for label, detail in labels.items() if label not in self.units
+        )
         # A component being verified shows its aspects at work and the share of its verification finished.
         rows += [
             f"{'':{start}}{spin} {name(unit['name'])}  "
@@ -1233,6 +1271,9 @@ class _AssessmentConsole:
 
     # The widest a terminal line gets without --width; longer lines are hard to read on a wide window.
     DEFAULT_COLUMNS = 140
+    # The width of a line where no width is known, such as in a viewer of piped output: narrower than the most a
+    # terminal gets, since such a viewer breaks a longer line at its own width, back at column 0.
+    UNKNOWN_COLUMNS = 120
 
     # The narrowest column a list stays in, and the ``ID  `` that starts one of its entries.
     _LIST_MIN_WIDTH = 40
@@ -1248,7 +1289,7 @@ class _AssessmentConsole:
         """Columns a line may use: the terminal's, at most --width or 140; --width alone off a terminal.
 
         Forced colour off a terminal, such as through `| tee`, takes the width COLUMNS or a terminal on standard
-        output names, at most 140, and 140 where none does: Python's guess of 80 columns would move the detail
+        output names, at most 140, and 120 where none does: Python's guess of 80 columns would move the detail
         column's continuation lines after the time stamp.
         """
         columns = shutil.get_terminal_size().columns
@@ -1257,7 +1298,7 @@ class _AssessmentConsole:
             if sys.stderr.isatty():
                 return min(columns, _AssessmentConsole.DEFAULT_COLUMNS)
             if color_enabled(sys.stderr):
-                known = shutil.get_terminal_size((_AssessmentConsole.DEFAULT_COLUMNS, 24)).columns
+                known = shutil.get_terminal_size((_AssessmentConsole.UNKNOWN_COLUMNS, 24)).columns
                 return min(known, _AssessmentConsole.DEFAULT_COLUMNS)
             return columns
         return min(columns, limit) if sys.stderr.isatty() else limit
@@ -1414,9 +1455,9 @@ class _AssessmentConsole:
                     self.current = f"0/{components} components done"
                     shown = self._VERIFY_SHOWN.match(text)
                     agents = f" {models}" if (models := self.phase_agents("Verify")) else ""
-                    # The explanation follows the start; the cost estimate after it takes its own line.
+                    # The cost estimate belongs to the start and takes its own line; the explanation follows both.
                     head, rest = (f"start · {shown[1]}{agents}", shown[2].removeprefix(" · ")) if shown else (text, "")
-                    self.record("·", "\n".join(part for part in (head, self._explained("Verify"), rest) if part), now)
+                    self.record("·", "\n".join(part for part in (head, rest, self._explained("Verify")) if part), now)
                 self.shown = (self.current, round(100 * self.done))
                 return True
             if text.startswith(self._VERIFY_DONE):
@@ -1483,7 +1524,8 @@ class _AssessmentConsole:
             if started:
                 # The terminal shows running components on its status line; a log gets a row for each.
                 if not self.live and unit["running"] + unit["done"] == 1:
-                    self.record("·", f"component {number} started · {name}", now)
+                    # Only the component's done line counts, so a start names no number of its own.
+                    self.record("·", f"started · {name}", now)
                 return True
             if not finished:
                 return True
@@ -1497,7 +1539,8 @@ class _AssessmentConsole:
             if unit["reused"] >= total:
                 self.method_reused["Verify"] += 1
             else:
-                parts.append(_duration(now - unit["started"]) + self._spent())
+                # The budget used so far comes on the method's done line and the status line, not on each component.
+                parts.append(_duration(now - unit["started"]))
             self.record("⚠" if gaps else "✓", " · ".join(parts), now)
             self.shown = (self.current, round(100 * self.done))
             return True
@@ -1534,11 +1577,6 @@ class _AssessmentConsole:
         before = self.step_usage.pop(step, None)
         cost = usage_text(before, self.usage_mark(), show_costs=self.show_costs) if before and self.usage_mark else ""
         return f" · {cost}" if cost else ""
-
-    def _spent(self) -> str:
-        """`` · USD 7.90 of 20.00 spent`` for a finished component; "" when the run shows no USD amounts."""
-        text = spent_text(self.usage_mark()) if self.show_costs and self.usage_mark else ""
-        return f" · {text}" if text else ""
 
     def _advance(self, fraction: float) -> None:
         """Record ``fraction`` of the current phase as finished."""
@@ -1648,8 +1686,8 @@ class _AssessmentConsole:
         # the text after it.
         method = self.method if event not in ("start", "done") else ""
         width = self._CASE_GROUP_WIDTH if self.phase == "Abuse cases" else self._METHOD_WIDTH
-        if self.phase == "Consolidation" and detail.startswith("Merge · "):
-            method, detail = "Merge", detail.removeprefix("Merge · ")
+        if self.phase == "Consolidation" and detail.startswith(("Merge · ", "Injection · ", "Dataflow · ")):
+            method, _, detail = detail.partition(" · ")
         lead = f"{method:<{width}}  " if method else ""
         # A list of abuse cases starts under its group's name, so the name takes no width from the titles.
         label = len(lead) if self.phase == "Abuse cases" else 0
@@ -1676,7 +1714,10 @@ class _AssessmentConsole:
             phase_cell = st(f"{phase:<{self._PHASE_WIDTH}}", "accent")
         event_cell = st(f"{event:<{self._EVENT_WIDTH}}", role or "muted")
         run_cell = st(run if detail or bar else run.rstrip(), "muted")
-        head = f"{phase_cell}  {event_cell}  {run_cell}  {st(lead, 'bold') if lead else ''}{bar}"
+        # Some terminals draw an event mark such as ✓ or ⚠ two cells wide; the cursor then moves to the
+        # progress column, so the rest of the row stays in the grid.
+        column = len(self._stamp(now)) + 2 + self._PHASE_WIDTH + 2 + self._EVENT_WIDTH + 2
+        head = f"{phase_cell}  {event_cell}  \033[{column + 1}G{run_cell}  {st(lead, 'bold') if lead else ''}{bar}"
         # A long detail wraps under its own column instead of at the screen edge.
         # The budget figure stays whole across a wrap, which splits only at plain spaces.
         kept = self._SPENT.sub(lambda found: found[0].replace(" ", "\xa0"), detail)
@@ -1688,17 +1729,14 @@ class _AssessmentConsole:
             for p in pieces
         ]
         cells = [st(piece, "warn") if event == "⚠" and piece else piece for piece in cells]
-        # A method's explanation and the lines it wraps to stand out in the models' colour.
-        explaining = False
+        # A method's explanation and the lines it wraps to stand out in the models' colour, which no other part
+        # of a row takes, so a model named on a start line does not read as part of the explanation.
+        # Its continuation lines hang by the marker's width.
+        explaining, hang = False, " " * len(self.EXPLAINED)
         for index, piece in enumerate(cells):
-            explaining = piece.startswith(self.EXPLAINED) or (explaining and piece.startswith("  "))
+            explaining = piece.startswith(self.EXPLAINED) or (explaining and piece.startswith(hang))
             if explaining:
                 cells[index] = st(piece, "agent")
-        if event == "start" or (method and detail.startswith("start")):
-            # The models of the phase's or the method's roles carry the colour the header gives its models.
-            key = method or self.phase or ""
-            for name in dict.fromkeys(model for _, model in self.phase_models.get(key, [])):
-                cells = [piece.replace(name, st(name, "agent")) for piece in cells]
         return self._join(head, indent, cells)
 
     def _wrap_detail(
@@ -1709,7 +1747,8 @@ class _AssessmentConsole:
         A long detail continues under its own column. The entries of a list and the
         rest of the status line, which `live` breaks between its parts, start `label`
         columns before the detail; where the window leaves that column narrower than
-        `_LIST_MIN_WIDTH`, they start after the time stamp. Where --width leaves the
+        `_LIST_MIN_WIDTH`, they start after the time stamp. A method's explanation is
+        such an entry, so it starts in the text column too. Where --width leaves the
         column narrower than `_LIST_MIN_WIDTH`, the detail starts on the next line after the time stamp.
         """
         indent = len(self._stamp(now)) + 2 + head
@@ -1737,7 +1776,14 @@ class _AssessmentConsole:
             first, *entries = detail.split("\n")
             pieces = wrap(first, fit)
             pieces[1:] = [" " * (indent - start) + piece for piece in pieces[1:]]
-            return start, [*pieces, *(piece for entry in entries for piece in wrap(entry, self.columns() - 1 - start))]
+            for entry in entries:
+                # A method's explanation keeps a fixed width: it reads as one block, and a window a little
+                # narrower than the line width does not push its last word away.
+                width = self.columns() - 1 - start
+                if entry.startswith(self.EXPLAINED):
+                    width = min(self.EXPLANATION_WIDTH, width)
+                pieces += wrap(entry, width)
+            return start, pieces
         if len(detail) <= fit:
             return indent, [detail]
         if fit >= 20 and live:
@@ -1950,6 +1996,9 @@ class _AssessmentConsole:
             self.record("·", detail)
 
     def step(self, text: str | AssessmentEvent) -> None:
+        if isinstance(text, TaintProgress):
+            self._taint_step(text, self.clock())
+            return
         if isinstance(text, (AbuseCoverage, ArchitectCoverage)):
             self._review_step(text.label, text.detail())
             return
@@ -2006,6 +2055,7 @@ class _AssessmentConsole:
                 self.survey_jobs, self.surveyed = {}, []
                 self.verify_done, self.verify_running, self.steps, self.step_times = 0, {}, {}, {}
                 self.verify_components_done = 0
+                self.taint_started, self.taint_done, self.taint_totals = None, 0, Counter()
                 # The threat analysis opens with the scanners; its start line belongs to the phase.
                 self.method, self.method_reused = "", Counter()
                 self.corrections, self.budget_skips = Counter(), Counter()
@@ -2046,7 +2096,8 @@ class _AssessmentConsole:
         if prefix == "Evidence · ":
             # It reviews survey findings and scanner hits, so it is a line of neither method.
             method, self.method = self.method, "Evidence"
-            self.record("·", self._explained("Evidence") + "\n" + text[len(prefix) :], now)
+            # Like the other methods' explanations, it stands under the method's line.
+            self.record("·", text[len(prefix) :] + "\n" + self._explained("Evidence"), now)
             self.method = method
             return
         if prefix in self.FINAL_STEPS:
@@ -2117,7 +2168,7 @@ class _AssessmentConsole:
             corrected = sum(self.corrections.values())
             if self.final_step:
                 step, started, before = self.final_step
-                note = f" · {_count_noun(corrected - before, 'answer')} corrected" if corrected > before else ""
+                note = f" · {_count_noun(corrected - before, 'model answer')} repaired" if corrected > before else ""
                 self.record("✓", f"{step} · {_duration(now - started)}{note}", now)
             self.final_step = (name, now, corrected) if name else None
             self.current = name
@@ -2136,6 +2187,78 @@ class _AssessmentConsole:
             int(found[1].split()[0]) if found else None,
             reused,
         )
+
+    def _taint_line(self, detail: str, now: float, event: str = "·") -> None:
+        """A taint review line: in the threat analysis in its own method column, elsewhere after ``Dataflow · ``."""
+        if self.phase == "Threat analysis":
+            method, self.method = self.method, "Dataflow"
+            self.record(event, detail, now)
+            self.method = method
+        else:
+            self.record(event, "Dataflow · " + detail, now)
+
+    def _taint_step(self, event: TaintProgress, now: float) -> None:
+        """The taint review of injection candidates as a visible step (REQ-009).
+
+        It runs inside the evidence review of each component while other components are still surveyed,
+        so it has no phase of its own: its first batch starts it, a component's line follows when its
+        last running batch ends, and the phase's end sums it up.
+        """
+        name = event.name
+        with _AssessmentConsole._lock:
+            running = self.taint_active.get(name, 0)
+            count = running + (event.candidates if event.active else -event.candidates)
+            if count > 0:
+                self.taint_active[name] = count
+            else:
+                self.taint_active.pop(name, None)
+            if event.active:
+                if self.taint_started is None:
+                    self.taint_started = now
+                    self._taint_line("start\n" + self._explained("Dataflow"), now)
+                if not running:
+                    self.taint_units[name] = {"started": now, "candidates": 0, "outcome": Counter()}
+                    if not self.live:
+                        self._taint_line(
+                            f"{name} · checking {_count_noun(event.candidates, 'injection candidate')}", now
+                        )
+                return
+            unit = self.taint_units.get(name)
+            if unit is None:
+                return
+            unit["candidates"] += event.candidates
+            unit["outcome"].update(dict(event.outcome))
+            if count > 0:
+                return
+            del self.taint_units[name]
+            self.taint_done += 1
+            self.taint_totals["candidates"] += unit["candidates"]
+            self.taint_totals.update(unit["outcome"])
+            outcome = self._taint_outcome(unit["outcome"])
+            took = f" · {_duration(now - unit['started'])}"
+            found = _count_noun(unit["candidates"], "injection candidate")
+            if outcome:
+                # No count: which components have injection candidates is known only as they come.
+                self._taint_line(f"{name} · {found}{outcome}{took}", now, "✓")
+            else:
+                self._taint_line(f"{name} · review ended for {found} without a result{took}", now)
+
+    @staticmethod
+    def _taint_outcome(counts: Counter) -> str:
+        """`` · 2 outside input · 1 refuted`` in the order of `TAINT_OUTCOMES`."""
+        return TaintProgress("", 0, False, tuple((key, counts[key]) for key in TAINT_OUTCOMES)).outcome_text()
+
+    def _taint_done(self, now: float) -> None:
+        """The taint review's done line at the end of the phase it ran in; nothing when it did not run."""
+        if self.taint_started is None or not self.taint_done:
+            return
+        totals = self.taint_totals
+        outcome = self._taint_outcome(totals)
+        counts = (
+            f"{_count_noun(self.taint_done, 'component')} · {_count_noun(totals['candidates'], 'injection candidate')}"
+        )
+        self._taint_line(f"done · {counts}{outcome} · {_duration(now - self.taint_started)}", now)
+        self.taint_started = None
 
     def _unit_step(self, event: ComponentProgress, now: float) -> None:
         """Track one concurrently analyzed component by completed work."""
@@ -2157,9 +2280,9 @@ class _AssessmentConsole:
                 if position:
                     self.count = (max(position[1], self.count[0] if self.count else 0), "component")
                 self.units[name] = {"done": 0, "total": None, "stage": "STRIDE", "started": now}
-                line = f"component {position[0]}/{position[1]} · {name}" if position else name
+                # Only the done line counts components; a start's slot number read as a second count.
                 if not self.live:
-                    self.record("·", line, now)
+                    self.record("·", f"started · {name}", now)
             elif event.stage == "job":
                 unit = self.units.get(name)
                 if position:
@@ -2179,14 +2302,14 @@ class _AssessmentConsole:
                 if event.reused:
                     self.method_reused["Survey"] += 1
                 elif unit:
-                    finished += f" · {_duration(now - unit['started'])}{self._spent()}"
+                    finished += f" · {_duration(now - unit['started'])}"
             total = self.count[0] if self.count else 0
             if total:
                 self._advance(self._survey_share() * self._surveyed(total))
                 # Under concurrency no single component is current; the bars name the running ones.
                 self.current = f"{self.units_done}/{total} components done"
             if finished is not None:
-                # Counts completions, so it names no start slot such as a start line's "component 4/9".
+                # Counts completions in the order they end.
                 # Its own event, so `done` marks only a phase's end.
                 self.record("✓", f"{self.units_done}/{total or '?'} {finished}", now)
             # A permanent line names the component; the heartbeat need not repeat the count.
@@ -2281,6 +2404,7 @@ class _AssessmentConsole:
         if self.phase:
             now = self.clock() if now is None else now
             self._final_step("", now)
+            self._taint_done(now)
             produced = [_duration(now - self.started)]
             produced.extend(f"{step} {_duration(seconds)}" for step, seconds in self.step_times.items())
             coverage = self.review_coverage.get(self.phase, {})
@@ -2291,8 +2415,12 @@ class _AssessmentConsole:
             produced.extend(coverage.values())
             if self.corrections:
                 total = sum(self.corrections.values())
-                roles = ", ".join(f"{role} {count}" for role, count in sorted(self.corrections.items()))
-                produced.append(f"{_count_noun(total, 'answer')} corrected ({roles})")
+                # A rejected model answer that a correction repaired; with one role its count is the total.
+                single = len(self.corrections) == 1
+                roles = ", ".join(
+                    role if single else f"{role} {count}" for role, count in sorted(self.corrections.items())
+                )
+                produced.append(f"{_count_noun(total, 'model answer')} repaired ({roles})")
             produced.extend(
                 f"{_count_noun(count - 1, f'more {role} job')} skipped for {limit}"
                 for (role, limit), count in self.budget_skips.items()

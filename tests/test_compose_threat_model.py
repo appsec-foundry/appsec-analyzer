@@ -12,6 +12,7 @@ These tests pin the invariants that make LLM structural drift impossible:
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 import json
 import re
@@ -1942,7 +1943,7 @@ def test_actor_inventory_discloses_findings_missing_from_displayed_counts(tmp_pa
     result = compose._render_actor_inventory(ctx, people)
     assert "🟠 1" in result
     assert "2 findings (1 Critical, 1 High) have no assigned actor" in result
-    assert "does not mean they are out of reach" in result
+    assert "does not mean they are out of reach" not in result
     model["threats"] = model["threats"][:1]
     assert "not represented" not in compose._render_actor_inventory(ctx, people)
 
@@ -3330,10 +3331,9 @@ def test_remediation_priorities_empty_register_retains_table_contract(tmp_path):
     assert not _remediation_rows(rendered)
 
 
-def test_figure1_intro_does_not_link_an_absent_boundary_catalog():
+def test_figure1_intro_does_not_point_to_the_boundary_catalog():
     facts = {"components": 1, "layers": 1, "external_services": 0, "scenarios": 0}
-    assert "#trust-boundaries" not in compose._figure1_intro("Records", facts, has_boundaries=False)
-    assert "#trust-boundaries" in compose._figure1_intro("Records", facts, has_boundaries=True)
+    assert "#trust-boundaries" not in compose._figure1_intro("Records", facts)
 
 
 def test_top_mitigations_put_declared_business_context_first_within_a_priority(tmp_path: Path) -> None:
@@ -3919,7 +3919,7 @@ class TestSecurityPostureV2:
         assert data["routes"][0]["weakness_ids"] == ["W-031"]
         assert all(not r["weakness_ids"] for r in data["routes"][1:])
         assert "(W-031)" in " ".join(t.text or "" for t in root.findall(".//{*}text"))
-        assert "Each numbered route names one example finding" in out
+        assert "Each route: one example finding" in out
 
     def test_v2_invalid_figure_data_stops_publication(self, tmp_path):
         ctx, _ = self._build_ctx(tmp_path, self._yaml_seven_classes())
@@ -6269,7 +6269,7 @@ def test_render_figure1_svg_skill_config_false_is_file_reference(tmp_path: Path)
 )
 def test_figure1_intro_states_what_the_figure_shows_for_this_system(project, facts, expected):
     intro = compose._figure1_intro(project, facts)
-    assert intro == expected + " The complete boundary catalogue remains in [§1 Trust Boundaries](#trust-boundaries)."
+    assert intro == expected
 
 
 def test_render_figure1_svg_prefers_the_data_flow_diagram(tmp_path: Path) -> None:
@@ -6808,7 +6808,7 @@ def test_ms_open_questions_follow_remediation_priorities(monkeypatch) -> None:
     report_questions = compose._render_ms_open_questions(_Ctx())
 
     assert report_questions.startswith("### Open Questions for the Team\n\n")
-    assert compose._team_questions.REPORT_INTRO in report_questions
+    assert "The code cannot answer" not in report_questions
     # The ambiguous T-002 needs triage, not a team decision: no verification bullet.
     assert "F-002" not in report_questions
     for value in (
@@ -7544,3 +7544,299 @@ def test_a_development_only_finding_card_names_its_assumption(tmp_path: Path) ->
     rendered, _ = compose.render(CONTRACT, out)
     assert rendered.count("**Development only:**") == 1
     assert "does not raise the verdict" in rendered
+
+
+def test_a_finding_card_shows_its_traced_data_flow_as_plain_text(tmp_path: Path) -> None:
+    """REQ-054/REQ-008: input, path and failed control appear on the card; model text cannot add markup."""
+    out = _prepare_output_dir(tmp_path)
+    data = yaml.safe_load((out / "threat-model.yaml").read_text())
+    data["threats"][0]["evidence_basis"] = "llm-verified"
+    data["threats"][0]["evidence_tier"] = "confirmed-exploitable"
+    data["threats"][0]["mechanism_trace"] = {
+        "input": {"file": "routes/search.ts", "line": 21},
+        "sink": {"file": "routes/search.ts", "line": 23},
+        "connection": "req.query.q becomes criteria and reaches the [query](http://evil) string <b>raw</b>.",
+        "control": {
+            "status": "ineffective",
+            "location": {"file": "routes/search.ts", "line": 22},
+            "explanation": "Only truncates the term to 200 characters.",
+        },
+    }
+    for other in data["threats"][1:]:
+        other["evidence_tier"] = "insecure-practice"
+    _with_model(out, threats=data["threats"])
+    rendered, _ = compose.render(CONTRACT, out)
+    assert "**Data flow:** checked in the code by the evidence review; not tested against a running system" in rendered
+    assert "- Entry: not identified in the route inventory" in rendered
+    assert "- Input read at `routes/search.ts:21`" in rendered
+    assert "- Affected code at `routes/search.ts:23`:" in rendered
+    assert "- Safeguard: ineffective at `routes/search.ts:22`: Only truncates the term to 200 characters" in rendered
+    assert "[query](http://evil)" not in rendered and "<b>raw</b>" not in rendered
+    assert rendered.count("**Exploitation:** confirmed by static analysis") == 1
+    assert "**Exploitation:** not confirmed" in rendered
+
+
+def test_confirmed_exploitation_names_its_static_origin_on_card_and_overview(tmp_path: Path) -> None:
+    """REQ-008: a confirmed finding without runtime test details (like T-030) stays confirmed and says how."""
+    out = _prepare_output_dir(tmp_path)
+    data = yaml.safe_load((out / "threat-model.yaml").read_text())
+    data["threats"][0].update(
+        evidence_basis="llm-verified",
+        evidence_tier="confirmed-exploitable",
+        verification_context={
+            "version": 1,
+            "variants": [],
+            "unknowns": [
+                "The analysis supplied no runtime context; request mapping and runtime-test applicability "
+                "remain unresolved."
+            ],
+        },
+    )
+    for other in data["threats"][1:]:
+        other["evidence_tier"] = "insecure-practice"
+    _with_model(out, threats=data["threats"])
+    before = copy.deepcopy(data["threats"][0])
+    rendered, _ = compose.render(CONTRACT, out)
+    overview = rendered.split('id="findings-overview"', 1)[1].split("### ", 1)[0]
+    assert rendered.count("**Exploitation:** confirmed by static analysis") == 1
+    assert overview.count("Exploitation confirmed by static analysis") == 1
+    assert "confirmed by the evidence" not in rendered
+    # The analysis runs nothing: said once for every finding, not on each card.
+    assert rendered.count("runs no runtime tests") == 1
+    assert "runtime-test applicability" not in rendered
+    assert yaml.safe_load((out / "threat-model.yaml").read_text())["threats"][0] == before
+
+
+_GAP_NOTE = (
+    "The analysis supplied no runtime context; request mapping and runtime-test applicability remain unresolved."
+)
+
+
+def _four_runtime_contexts(out: Path) -> dict:
+    """The four context states of REQ-049 on the four fixture findings: missing, gap note, empty, variants."""
+    data = yaml.safe_load((out / "threat-model.yaml").read_text())
+    data["threats"][0].pop("verification_context", None)
+    data["threats"][1]["verification_context"] = {"version": 1, "variants": [], "unknowns": [_GAP_NOTE]}
+    data["threats"][2]["verification_context"] = {
+        "version": 1,
+        "variants": [],
+        "unknowns": ["The route that renders [this](http://evil) <b>value</b> is unresolved."],
+    }
+    request = {"method": "GET", "path": "/search", "inputs": [{"location": "query", "name": "q"}]}
+    data["threats"][3]["verification_context"] = {
+        "version": 1,
+        "variants": [
+            {"id": "a", "request": request, "hypothesis": "q reaches the query"},
+            {"id": "b", "request": {**request, "path": "/other"}, "hypothesis": "q reaches the query"},
+        ],
+        "unknowns": [_GAP_NOTE, "Deployed database driver is unknown."],
+    }
+    _with_model(out, threats=data["threats"])
+    return data
+
+
+def test_the_register_counts_runtime_test_details_once_per_card(tmp_path: Path) -> None:
+    """REQ-049: with variants / without a variant / without details, summing to the visible cards."""
+    out = _prepare_output_dir(tmp_path)
+    data = _four_runtime_contexts(out)
+    before = (out / "threat-model.yaml").read_text()
+    rendered, _ = compose.render(CONTRACT, out)
+    again, _ = compose.render(CONTRACT, out)
+    overview = rendered.split('id="findings-overview"', 1)[1].split("### ", 1)[0]
+    line = "**Runtime-test details:** 4 findings · 1 with variants · 1 without a variant · 2 without details"
+    assert overview.count(line) == 1
+    assert overview.count('<a href="#f-') == len(data["threats"]) == 4
+    assert "not test results" in overview
+    # Cards list the context's own open questions as text, never the gap note.
+    assert _GAP_NOTE not in rendered
+    assert (
+        "**Runtime-test details:** 2 request variants recorded · open questions: Deployed database driver" in rendered
+    )
+    assert "**Runtime-test details:** no request variant recorded · open questions: The route that renders" in rendered
+    assert rendered.count("**Runtime-test details:**") == 3
+    assert "[this](http://evil)" not in rendered and "<b>value</b>" not in rendered
+    assert again == rendered
+    assert (out / "threat-model.yaml").read_text() == before
+
+
+def test_an_empty_register_shows_no_runtime_test_count(tmp_path: Path) -> None:
+    out = _prepare_output_dir(tmp_path)
+    _with_model(out, threats=[])
+    rendered, _ = compose.render(CONTRACT, out)
+    assert "Runtime-test details:**" not in rendered
+
+
+def test_card_and_overview_agree_on_a_contradicted_finding(tmp_path: Path) -> None:
+    out = _prepare_output_dir(tmp_path)
+    data = yaml.safe_load((out / "threat-model.yaml").read_text())
+    data["threats"][0].update(
+        evidence_basis="llm-verified",
+        evidence_tier="confirmed-exploitable",
+        confirmed=True,
+        evidence_review_contradicted=True,
+    )
+    _with_model(out, threats=data["threats"])
+    rendered, _ = compose.render(CONTRACT, out)
+    overview = rendered.split('id="findings-overview"', 1)[1].split("### ", 1)[0]
+    assert "**Exploitation:** not confirmed · the evidence review contradicts this finding" in rendered
+    assert "Exploitation confirmed" not in overview
+
+
+_LOGIN_TRACE = {
+    "input": {"file": "routes/login.ts", "line": 34},
+    "sink": {"file": "routes/login.ts", "line": 34},
+    "connection": "req.body.email is interpolated into the SELECT.",
+    "control": {
+        "status": "absent-at-sink",
+        "location": {"file": "routes/login.ts", "line": 34},
+        "explanation": "No bind parameters are used.",
+    },
+}
+_LOGIN_ROUTE = {
+    "entry_point": "POST /rest/user/login",
+    "protocol": "HTTP",
+    "auth_required": None,
+    "notes": "public-by-design; registered: server.ts:633; handler: routes/login.ts:18",
+    "route_ids": ["R-066"],
+}
+
+
+def test_a_data_flow_names_its_entry_point_parameter_and_shared_location_once():
+    """REQ-054: the route inventory names the entry point; a location shared by input, affected code and
+    safeguard appears once; reachability from the internet stays a condition."""
+    threat = {
+        "evidence_basis": "llm-verified",
+        "route_ids": ["R-066"],
+        "affected_parameter": "email",
+        "verification_context": {
+            "variants": [
+                {
+                    "request": {
+                        "method": "POST",
+                        "path": "/rest/user/login",
+                        "inputs": [{"location": "json", "name": "email"}],
+                    }
+                },
+                {
+                    "request": {
+                        "inputs": [{"location": "json", "name": "email"}, {"location": "header", "name": "X-Id"}]
+                    }
+                },
+            ]
+        },
+        "mechanism_trace": _LOGIN_TRACE,
+    }
+    card = compose._data_flow_card(threat, [{"entry_point": "GET /other", "route_ids": ["R-001"]}, _LOGIN_ROUTE])
+    assert card.splitlines() == [
+        "**Data flow:** checked in the code by the evidence review; not tested against a running system",
+        "",
+        "- Entry: `POST /rest/user/login` · public by design, no login check found; reachable from the internet "
+        "if the application is exposed there (route at `server.ts:633`)",
+        "- Parameter: JSON field `email`, header `X-Id`",
+        "- Input read and used at `routes/login.ts:34`: req.body.email is interpolated into the SELECT",
+        "- Safeguard: none at the affected code: No bind parameters are used",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("auth", "notes", "expected"),
+    [
+        (True, "handler: routes/a.ts:3", "· login required (route at `routes/a.ts:3`)"),
+        (False, None, "· no login required; reachable from the internet if the application is exposed there"),
+        (None, None, "· whether a login is required was not determined"),
+    ],
+)
+def test_the_entry_point_states_the_login_requirement_the_route_inventory_found(auth, notes, expected):
+    threat = {"route_ids": ["R-001"], "mechanism_trace": _LOGIN_TRACE}
+    route = {"entry_point": "GET /a", "auth_required": auth, "notes": notes, "route_ids": ["R-001"]}
+    entry = compose._data_flow_card(threat, [route]).splitlines()[2]
+    assert entry == f"- Entry: `GET /a` {expected}"
+
+
+def test_a_data_flow_lists_at_most_three_entry_points_and_the_parameter_named_by_the_finding():
+    routes = [{"entry_point": f"GET /r{n}", "auth_required": True, "route_ids": [f"R-00{n}"]} for n in range(1, 6)]
+    threat = {
+        "route_ids": [f"R-00{n}" for n in range(1, 6)],
+        "affected_parameter": "q",
+        "mechanism_trace": _LOGIN_TRACE,
+    }
+    lines = compose._data_flow_card(threat, routes).splitlines()
+    assert [line for line in lines if line.startswith("- Entry:")][-1] == "- Entry: and 2 further entry points"
+    assert sum(line.startswith("- Entry: `") for line in lines) == 3
+    assert "- Parameter: parameter `q`" in lines
+
+
+def test_the_data_flow_status_follows_the_evidence_review():
+    """REQ-054/REQ-047: the card says how far the flow was checked and never claims a runtime test."""
+    trace = {"mechanism_trace": _LOGIN_TRACE}
+    assert "not checked by the evidence review; not tested" in compose._data_flow_card(trace)
+    assert "did not confirm it" in compose._data_flow_card({**trace, "evidence_basis": "ambiguous"})
+    assert "earlier assessment" in compose._data_flow_card({**trace, "evidence_basis": "verified-prior"})
+
+
+def test_entry_points_and_parameters_stay_text_on_the_data_flow_card():
+    """Route paths are repository text and parameter names model text: neither can create links or markup."""
+    threat = {
+        "route_ids": ["R-001"],
+        "affected_parameter": "a`](http://evil) <b>x</b>",
+        "mechanism_trace": _LOGIN_TRACE,
+    }
+    route = {"entry_point": "GET /[x](http://evil)`<img>", "auth_required": True, "route_ids": ["R-001"]}
+    card = compose._data_flow_card(threat, [route])
+    assert "- Entry: ``GET /[x](http://evil)`<img>`` · login required" in card
+    assert "- Parameter: parameter ``a`](http://evil) <b>x</b>``" in card
+
+
+def test_an_injection_of_unknown_source_is_marked_for_checking(tmp_path: Path) -> None:
+    out = _prepare_output_dir(tmp_path)
+    data = yaml.safe_load((out / "threat-model.yaml").read_text())
+    data["threats"][0]["input_source"] = {"kind": "unknown", "reason": "The callers of the helper were not served."}
+    _with_model(out, threats=data["threats"])
+    rendered, _ = compose.render(CONTRACT, out)
+    assert rendered.count("where the inserted values come from is unknown") == 1
+    assert "rated at most Medium" in rendered
+
+
+def test_untainted_injection_patterns_are_listed_without_a_finding(tmp_path: Path) -> None:
+    """REQ-009: a pattern that inserts only constants or configuration is no finding, but its place stays visible."""
+    out = _prepare_output_dir(tmp_path)
+    site = {
+        "title": "SQL injection via string-concatenated query — Java — src/Repo.java:6",
+        "cwe": "CWE-89",
+        "evidence": {"file": "src/Repo.java", "line": 6},
+        "input_source": {
+            "kind": "configuration",
+            "reason": "The schema name is read from an @Value property.",
+            "basis": "review",
+            "evidence": [{"file": "src/Repo.java", "line": 4}],
+        },
+    }
+    _with_model(out, untainted_injection_sites=[site])
+    rendered, _ = compose.render(CONTRACT, out)
+    assert "### Insecure practices without a finding" in rendered
+    assert "at `src/Repo.java:6`: only configuration (`src/Repo.java:4`)" in rendered
+    assert "The schema name is read from an @Value property." in rendered
+
+
+def test_check_visible_before_opening(tmp_path):
+    from exporters.export_html import export_html
+
+    out = _prepare_output_dir(tmp_path)
+    threats = yaml.safe_load((out / "threat-model.yaml").read_text())["threats"]
+    threats[0].update(
+        risk="Medium",
+        severity="Medium",
+        evidence_tier="insecure-practice",
+        input_source=dict(kind="unknown", reason="No caller available."),
+    )
+    _with_model(out, threats=threats)
+    report, _ = compose.render(CONTRACT, out)
+    overview = report.split('id="findings-overview"', 1)[1].split("</details>", 1)[0]
+    assert "Exploitation not confirmed" in overview
+    assert "Check first:** 🟡 [F-001](#f-001)" in overview.split("<details>", 1)[0]
+    md = out / "card.md"
+    md.write_text(report[report.index("#### F-001 ") :].split("_**Reliability** says")[0])
+    page = out / "card.html"
+    assert export_html(md, page, use_mermaid=False, css_path=REPO_ROOT / "scripts/assets/print.css") == 0
+    summary = page.read_text().split('<details class="card medium">')[1].split("</summary>")[0]
+    assert "Check first" in summary

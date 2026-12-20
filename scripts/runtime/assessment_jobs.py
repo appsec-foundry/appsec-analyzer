@@ -32,6 +32,7 @@ from runtime.assessment_host import (
     ExchangeResult,
     InvalidHostReply,
     ModelAnswerFailure,
+    exchange_limits,
     run_exchange,
 )
 from runtime.multi_repo_discovery import (
@@ -637,7 +638,7 @@ class AssessmentJobs:
         if self.on_gap is not None:
             self.on_gap(dict(gap))
 
-    def _remember(self, role, selector, artifact):
+    def _remember(self, role, selector, group, artifact):
         findings = []
         threats = artifact.get("threats", []) if role == "stride_analyzer" else []
         for threat in threats[:200]:
@@ -654,12 +655,13 @@ class AssessmentJobs:
             self.accepted_results[selector] = {
                 "role": role,
                 "selector": selector,
+                "budget_group": group,
                 "finding_count": len(threats),
                 "findings": findings,
             }
 
     def exchange(self, **kwargs):
-        from runtime.assessment_diagnostics import failure_fields, safe_reason, transport_summary
+        from runtime.assessment_diagnostics import failure_fields, job_failure_summary, safe_reason
 
         trace = self.diagnostics.job(kwargs["role"], kwargs["selector"]) if self.diagnostics else None
         if trace:
@@ -683,9 +685,13 @@ class AssessmentJobs:
                     error.diagnostic_path = self.diagnostics.path
             if trace:
                 trace.emit("job_failed", **failure_fields(error))
-                if isinstance(error, (ExchangeError, TransportError, HostCancelled)):
-                    # Keep exception type, accounting and retry metadata intact.
-                    detail = transport_summary(error) if isinstance(error, TransportError) else safe_reason(str(error))
+                # A spent budget names the limit, not the job that reached it.
+                if isinstance(error, (ExchangeError, TransportError, HostCancelled)) and not isinstance(
+                    error, BudgetExhausted
+                ):
+                    # Keep exception type, accounting and retry metadata intact. The job id finds the job
+                    # in the diagnostics and the debug file.
+                    detail = job_failure_summary(error, trace.fields["selector"])
                     error.args = (
                         f"{trace.fields['job_id']} {trace.fields['role']} {trace.fields['selector']}: {detail}",
                     )
@@ -759,6 +765,14 @@ class AssessmentJobs:
             "context": context,
             "allowed_sources": sorted(allowed_sources),
         }
+        from shared._injection import is_injection
+
+        injection_depth = None
+        if role == "evidence_verifier" and any(is_injection(row) for row in context.get("findings", [])):
+            injection_depth = context.get("assessment_depth", "standard")
+        limits = exchange_limits(injection_depth, preload)
+        if injection_depth:
+            request["injection_limits"] = list(limits)
         if normalize is not None:
             request["normalizer"] = getattr(normalize, "version", None) or normalize.__qualname__
         if salvage is not None:
@@ -801,7 +815,12 @@ class AssessmentJobs:
             )
         if found_path.exists() or found_path.is_symlink():
             receipt = _read_json(found_path)
-            valid = validator.is_valid(receipt)
+            _, reads, calls = limits
+            valid = (
+                validator.is_valid(receipt)
+                and receipt["calls"] <= calls
+                and len(receipt["source_ranges"]) <= len(preload) + reads
+            )
             matches = (
                 valid
                 and receipt["schema_version"] == (2 if self.budget.subscription else 1)
@@ -864,7 +883,7 @@ class AssessmentJobs:
                 )
                 self._record(role)
                 self.budget.accepted(group, role, receipt["usd"])
-                self._remember(role, selector, artifact)
+                self._remember(role, selector, group, artifact)
                 if trace:
                     trace.emit("job_reused", **({"revalidated": True} if revalidate else {}))
                 if self.on_reused is not None:
@@ -908,6 +927,7 @@ class AssessmentJobs:
                     shared_context_keys=shared_context_keys,
                     constrain_response=constrain_response,
                     prompt_capacity=self.prompt_capacity,
+                    injection_depth=injection_depth,
                 )
                 model_seconds = self.budget.job_model_seconds()
         except BudgetExhausted as exc:
@@ -920,6 +940,7 @@ class AssessmentJobs:
                 {
                     "role": role,
                     "selector": selector,
+                    "budget_group": group,
                     "reason": reason,
                     "budget": True,
                     **({"limit": "time"} if timed else {}),
@@ -953,6 +974,7 @@ class AssessmentJobs:
                 {
                     "role": role,
                     "selector": selector,
+                    "budget_group": group,
                     "reason": reason,
                     "failure_code": failure["reason"],
                     **({"refusal_category": failure["refusal_category"]} if "refusal_category" in failure else {}),
@@ -986,7 +1008,7 @@ class AssessmentJobs:
         elapsed = time.monotonic() - started
         self._record(role, seconds=elapsed, calls=result.calls)
         self.budget.accepted(group, role, result.usd, elapsed, model_seconds=model_seconds)
-        self._remember(role, selector, artifact)
+        self._remember(role, selector, group, artifact)
         if trace:
             trace.emit("job_accepted", calls=result.calls)
         return ExchangeResult(artifact, result.source_slices, result.calls, result.usd)

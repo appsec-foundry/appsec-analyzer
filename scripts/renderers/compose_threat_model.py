@@ -119,6 +119,7 @@ from shared._finding_locator import PARENS_LOCATOR as _PARENS_LOCATOR
 from shared._finding_locator import is_code_locator as _is_code_locator
 from shared._finding_locator import strip_trailing_locator as _strip_trailing_locator
 from shared._finding_locator import title_without_locator as _title_without_locator
+from shared._injection import injection_counts, is_injection
 from shared._manifest_readers import (
     derive_homepage as _derive_homepage,
 )
@@ -145,11 +146,14 @@ from shared._manifest_readers import (
 )
 from shared._register_titles import clamp_heading_title as _clamp_heading_title
 from shared.artifact_names import MODEL, REPORT, published_name
+from shared.assessment_sources import open_questions, runtime_details
 
 import renderers._business_relevance as _business_relevance
 import renderers._severity_rollup as _severity_rollup
 import renderers.inline_code_formatter as _inline_code_formatter
 import renderers.team_questions as _team_questions
+from renderers import deployment_check_links as _deployment_links
+from renderers import finding_flow
 from renderers.actor_presentation import attacker_display, inventory_actors
 from renderers.compact_tables import (
     MAX_TABLE_WIDTH,
@@ -5360,7 +5364,7 @@ def _figure_basename_for_md(md_name: str) -> str:
     return published_name(f"{Path(md_name).stem}.figure1.svg")
 
 
-def _figure1_intro(project: str, facts: dict, *, runtime: bool = False, has_boundaries: bool = True) -> str:
+def _figure1_intro(project: str, facts: dict, *, runtime: bool = False) -> str:
     """Introduce Figure 1 with this system's facts; the in-figure legend explains the notation."""
     system = f"{project} has {pluralize(facts['components'], 'component')} in {pluralize(facts['layers'], 'layer')}"
     if runtime:
@@ -5372,10 +5376,7 @@ def _figure1_intro(project: str, facts: dict, *, runtime: bool = False, has_boun
         shown += " and where the attack scenario below begins"
     elif facts["scenarios"]:
         shown += f" and where each of the {facts['scenarios']} attack scenarios below begins"
-    intro = f"{system}. {shown}."
-    if has_boundaries:
-        intro += " The complete boundary catalogue remains in [§1 Trust Boundaries](#trust-boundaries)."
-    return intro
+    return f"{system}. {shown}."
 
 
 def _figure1_display_data(ctx: RenderContext) -> dict:
@@ -5574,7 +5575,6 @@ def _render_figure1_svg(ctx: RenderContext, attack_paths_data: dict, attack_taxo
         (figure_data.get("project") or {}).get("name") or "The system",
         overview_facts(figure_data, attack_paths_data, attack_taxonomy, actor_labels=actor_labels, scenarios=scenarios),
         runtime=split,
-        has_boundaries=bool(_ordered_trust_boundaries(ctx)),
     )
     if paged:
         try:
@@ -6788,12 +6788,7 @@ def _build_ms_abuse_chain_line(ctx: RenderContext) -> str:
         segs.append(f"{len(viable)} fully viable ({_links(viable)})")
     if partial:
         segs.append(f"{len(partial)} partially blocked ({_links(partial)})")
-    return (
-        "**Verified attack chains.** " + "; ".join(segs) + ". These chains combine individual findings into end-to-end "
-        "exploitation paths verified step-by-step against the code — see "
-        "[§9 Abuse Cases](#9-abuse-cases) for the per-step breakdown and "
-        "blocking mitigations."
-    )
+    return "**Verified attack chains.** " + "; ".join(segs) + ". Steps in [§9 Abuse Cases](#9-abuse-cases)."
 
 
 def _verified_chain_map(ctx: RenderContext) -> dict[str, list[str]]:
@@ -7075,11 +7070,8 @@ def _render_security_posture_at_a_glance(ctx: RenderContext, env: jinja2.Environ
     # re-prepended so the caption text is preserved.
     figure2_svg_md = _render_figure2_svg(ctx, figure1_paths, attack_taxonomy, impact_taxonomy)
     figure2_intro = (
-        "Each numbered route names one example finding from the corresponding Top Threats group with its access "
-        "prerequisite, the register weakness it is linked to, and the group's potential business harm, which depends "
-        "on deployment and affected assets. W-IDs in parentheses link the example to an existing weakness. The attack "
-        "step, affected component and technical consequence are listed in the findings register. "
-        "Red arrows indicate attacks; dashed red arrows involve a victim; grey arrows lead to potential harm."
+        "Each route: one example finding, the access it needs, its weakness (W-ID) and the potential harm. "
+        "Red = attack · dashed red = victim involved · grey = potential harm."
     )
     figure2_block = f"{figure2_intro}\n\n{figure2_svg_md}" if figure2_svg_md else diagram_md
 
@@ -7790,9 +7782,7 @@ def _render_mitigations(ctx: RenderContext, env: jinja2.Environment, section: di
         out.append("No mitigation is recorded. See [§10 Mitigation Register](#10-mitigation-register).")
     elif ranked:
         out.append(
-            "The root causes behind the findings, ranked by severity, each with the measures to do first. "
-            "The lasting fix under a root cause removes it and every finding it causes. "
-            "Every mitigation that fixes a Critical finding is listed. "
+            "Root causes by severity, with the measures to do first. "
             "Details in the [§7 Weakness Register](#7-weakness-register) and the "
             "[§10 Mitigation Register](#10-mitigation-register)."
         )
@@ -8030,6 +8020,7 @@ def _render_operational_strengths(ctx: RenderContext, env: jinja2.Environment, s
             mit_list = list(cl.get("mitigates") or [])
             rendered_rows.append(
                 {
+                    "id": cl.get("id"),
                     "label": cl["label"],
                     "architectural_control": cl["label"],  # back-compat key
                     "what_in_place": what_in_place,
@@ -8102,6 +8093,8 @@ def _render_operational_strengths(ctx: RenderContext, env: jinja2.Environment, s
     for r in rendered_rows:
         gap = (r.get("gap") or "").strip()
         r["effectiveness_note"] = gap if gap and gap not in _GENERIC_GAPS else ""
+        # REQ-053: name an open deployment check result on the cluster's topic; the rating stays.
+        r["deployment_note"] = _deployment_links.cluster_note(str(r.get("id") or ""), ctx.yaml_data)
     # Mitigates is structurally prone to being empty — a control's
     # successfully-held threats are rarely catalogued as findings, so
     # "addressed-and-not-bypassed" yields nothing for most genuine strengths.
@@ -8113,9 +8106,7 @@ def _render_operational_strengths(ctx: RenderContext, env: jinja2.Environment, s
     overrides_path = ctx.fragments_dir / "operational-strengths-overrides.json"
     overrides: dict[str, Any] = {
         "intentionally_vulnerable_or_deficient": "structurally deficient",
-        "bottom_line": (
-            "These controls narrow specific attack surfaces but none eliminates a Critical finding on its own."
-        ),
+        "bottom_line": "",
     }
     if overrides_path.is_file():
         try:
@@ -9207,7 +9198,7 @@ def _ai_exposure_parts(ctx: RenderContext, data: dict) -> tuple[str, str]:
         where = f"[{cid}](#{cid.lower()}) {plain_text(name)}".rstrip() if cid else "this system"
     intro = (
         f"The findings below concern the language-model integration in {where}, grouped by the OWASP Top 10 for "
-        "LLM Applications. Rows run from the most severe finding down."
+        "LLM Applications."
     )
     # The generator writes a summary only when the table cannot hold every category.
     if summary := (data.get("summary") or "").strip():
@@ -9618,8 +9609,14 @@ def _other_threats_line(ctx: RenderContext) -> str:
     for path in others:
         meta = class_meta.get(path.get("class"), {})
         name = meta.get("threat_label") or meta.get("label") or path.get("class")
-        count = Counter(badge(_member_severity(ctx, t)) for t in _path_members(threats, path).values())
+        members = _path_members(threats, path)
+        count = Counter(badge(_member_severity(ctx, t)) for t in members.values())
         tally = " · ".join(f"{mark} {count[mark]}" for mark in sorted(count, key=_SEVERITY_BADGE_ORDER.get) if mark)
+        # REQ-053: the open deployment check topics that concern this group's findings.
+        if topics := _deployment_links.group_topics(list(members), ctx.yaml_data):
+            tally += (
+                "; " if tally else ""
+            ) + f"[deployment check]({_deployment_links.ANCHOR}): {', '.join(topics)} open"
         parts.append(f"{name} ({tally})" if tally else name)
     if not parts:
         return ""
@@ -9715,6 +9712,9 @@ def _compute_top_threats_rows(ctx: RenderContext) -> list[dict[str, Any]]:
             if controls := _control_section_link(ctx, class_meta.get(ap.get("class")) or {}):
                 link += f" · controls: {controls}"
             threat_cell += f"<br/>{link}"
+        # REQ-053: the open deployment check topics that concern this group's findings.
+        if topics := _deployment_links.group_topics(sorted(seen_fids), ctx.yaml_data):
+            threat_cell += f"<br/>[Deployment check]({_deployment_links.ANCHOR}): {', '.join(topics)} open"
 
         rows.append(
             {
@@ -9852,7 +9852,7 @@ def _render_ms_open_questions(ctx: RenderContext) -> str:
     # order (RA-13). A reader scans the decisions first; the ids are the jump-off
     # into §7/§8. `_team_questions.is_report_question_line` keys on that trailing
     # parenthetical to keep the enrichment passes off these bullets.
-    out = [_team_questions.REPORT_HEADING, "", _team_questions.REPORT_INTRO, ""]
+    out = [_team_questions.REPORT_HEADING, ""]
     # The impact rides on its own indented continuation line, never appended to
     # the bullet: `is_report_question_line` anchors on the reference tail ending
     # the bullet, and a trailing clause would silently re-enable title enrichment
@@ -9963,6 +9963,9 @@ def _render_management_summary(ctx: RenderContext, env: jinja2.Environment, sect
         # AC-T-NNN) in the Security Posture section below.
         if body.strip():
             parts.append(body.rstrip())
+        # REQ-053: one line on the open deployment check results closes the posture section.
+        if sid == "security_posture_at_a_glance" and (line := _deployment_links.summary_line(ctx.yaml_data)):
+            parts.append(line)
     return "\n\n".join(parts) + "\n"
 
 
@@ -10812,6 +10815,15 @@ def _inject_security_architecture_links(ctx: RenderContext, md: str) -> str:
 
     # Linkify bare CWE-NNN references outside fenced code blocks.
     md = _linkify_bare_cwes(md)
+
+    # REQ-053: a category whose topic the deployment check found open names that observation.
+    # Inserted first, so the systemic weaknesses line below stays directly under the heading.
+    headings = _section6_headings(ctx)
+    for title, note in _deployment_links.section_notes(ctx.yaml_data).items():
+        heading = headings.get(title)
+        if heading:
+            pattern = r"(^###\s+" + re.escape(heading) + r"\s*$)"
+            md = re.sub(pattern, lambda m, note=note: f"{m.group(1)}\n\n{note}", md, count=1, flags=re.MULTILINE)
 
     # Surface the applicable systemic conclusions at the control boundary where
     # an architect will look for them.  The links point outward to W-entries;
@@ -15411,18 +15423,30 @@ def _build_threat_card(
             "file is used beyond development."
         )
     fields.append(_reliability_card(t))
+    fields.append(_exploitation_card(t))
+    if runtime_card := _runtime_details_card(t):
+        fields.append(runtime_card)
+    if source_card := _unknown_source_card(t):
+        fields.append(source_card)
     fields.extend(check_first_fields)
+    if inputs := _injection_card(t):
+        fields.append(inputs)
     if contradiction_card := _contradiction_cards(t):
         fields.append(contradiction_card)
     if violated_card:
         fields.append(violated_card)
     if boundary_card:
         fields.append(boundary_card)
+    if deployment_card := _deployment_links.finding_note(t, ctx.yaml_data):
+        fields.append(deployment_card)
     if instances_card:
         fields.append(instances_card)
     if issue_card:
         fields.append(issue_card)
-    if exploit_path_card := _exploit_path_card(t):
+    surface = ctx.yaml_data.get("attack_surface")
+    if data_flow_card := _data_flow_card(t, surface):
+        fields.append(data_flow_card)
+    if exploit_path_card := _exploit_path_card(t, surface):
         fields.append(exploit_path_card)
     if evidence_card:
         fields.append(evidence_card)
@@ -15615,8 +15639,7 @@ def _render_actor_inventory(ctx: RenderContext, people: list[dict]) -> str:
         lines.extend(
             [
                 "",
-                f"{len(unassigned)} findings ({summary}) have no assigned actor. "
-                "That does not mean they are out of reach.",
+                f"{len(unassigned)} findings ({summary}) have no assigned actor.",
             ]
         )
     return "\n".join(lines) + "\n"
@@ -16388,9 +16411,8 @@ def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, 
     lines = [
         "### HTTPS Check of the Deployment",
         "",
-        f"One anonymous request to `{check.get('target')}` at {check.get('checked_at')} from the machine that ran "
-        f"the assessment, {way}. It describes the deployment at that time, not a commit or one of the assessed "
-        "repositories, and it changes no finding, severity, or score.",
+        f"`{check.get('target')}` at {check.get('checked_at')}, {way}. "
+        "It does not change any finding, severity, or score.",
         "",
         f"Expected exposure according to the operator: {block.get('expected_exposure')}. {check.get('answer') or ''}".rstrip(),
         "",
@@ -16400,6 +16422,19 @@ def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, 
     failure = check.get("failure")
     if isinstance(failure, dict):
         lines.append(f"| Check failed | {_cell(failure.get('stage'))} | {_cell(failure.get('detail'))} |")
+    http = check.get("http")
+    if isinstance(http, dict):
+        lines.append(
+            f"| Response | HTTP {http.get('status')} | {_cell(http.get('content_type') or 'no content type')} |"
+        )
+        if kind := http.get("response_kind"):
+            label = kind.upper() if kind in ("html", "json") else kind.replace("_", " ")
+            detail = http.get("limitation") or "Representative of this request only."
+            if not http.get("representative"):
+                detail = f"Limited. {detail} Observations stay in this section."
+            lines.append(f"| Response context | {_cell(label)} | {_cell(detail)} |")
+        elif http.get("notice"):
+            lines.append(f"| Response context | Notice | {_cell(http['notice'])} |")
     tls = check.get("tls")
     if isinstance(tls, dict):
         lines.append(f"| TLS | {_cell(tls.get('version'))} | {_cell(tls.get('cipher'))} |")
@@ -16407,20 +16442,71 @@ def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, 
         if tls.get("issuer"):
             certificate += f", issued by {tls['issuer']}"
         if tls.get("not_after"):
-            certificate += f", expires {tls['not_after']} ({tls.get('days_remaining')} days)"
+            certificate += f", expires {tls['not_after']}"
+            days = tls.get("days_remaining")
+            if days is not None:
+                certificate += " (less than one day)" if days == 0 else f" ({days} {'day' if days == 1 else 'days'})"
         lines.append(f"| Certificate | valid | {_cell(certificate)} |")
+        renewal = tls.get("renewal")
+        if isinstance(renewal, dict):
+            lines.append(f"| Renewal | {_cell(renewal.get('state'))} | {_cell(renewal.get('summary'))} |")
     elif str(check.get("target") or "").startswith("http://"):
         lines.append("| TLS | not used | this address uses unencrypted HTTP |")
-    http = check.get("http")
-    if isinstance(http, dict):
-        lines.append(
-            f"| Response | HTTP {http.get('status')} | {_cell(http.get('content_type') or 'no content type')} |"
-        )
+    advice = []
+    related = _deployment_links.related_findings(ctx.yaml_data)
     for row in check.get("headers") or []:
         if isinstance(row, dict):
             lines.append(f"| {_cell(row.get('header'))} | {_cell(row.get('state'))} | {_cell(row.get('summary'))} |")
+            if row.get("recommendation"):
+                text = f"- **{_cell(row.get('header'))}** — {_cell(row['recommendation'])}"
+                links = _deployment_check_related(ctx, row, related)
+                advice.append(f"{text} {links}" if links else text)
+    if advice:
+        lines += ["", "**Recommendations**", "", *advice]
+    evidence = check.get("evidence")
+    if isinstance(evidence, dict) and evidence.get("status_line"):
+        response = [str(evidence["status_line"])]
+        response += [
+            f"{line.get('name')}: {line.get('value')}"
+            for line in evidence.get("headers") or []
+            if isinstance(line, dict)
+        ]
+        lines += [
+            "",
+            "**Evidence** — the status and the evaluated headers of the response. Other headers, cookies, and the "
+            "body are not shown; CSP nonces and hashes and URL query values are masked with …",
+            "",
+            "```text",
+            *(value.replace("`", "'") for value in response),
+            "```",
+        ]
     lines += ["", _cell(check.get("limits"))]
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _section6_headings(ctx: RenderContext) -> dict[str, str]:
+    """The numbered §6 category headings by their title, for example `6.8 Browser and Cross-Origin Controls`."""
+    security_arch = (ctx.contract.get("sections") or {}).get("security_architecture") or {}
+    routing = (security_arch.get("schema_v2") or {}).get("finding_routing") or {}
+    return {re.sub(r"^6\.\d+\s+", "", heading): heading for heading in routing}
+
+
+def _deployment_check_related(ctx: RenderContext, row: dict, related: dict[str, list[str]]) -> str:
+    """REQ-053: the findings and §6 control categories on the topic of an open check row."""
+    parts = []
+    ids = related.get(str(row.get("id") or "")) or []
+    if ids:
+        shown = [ctx.linkify_with_label(i, compact=True) for i in ids[:8]]
+        more = f" and {len(ids) - 8} more" if len(ids) > 8 else ""
+        parts.append("findings on this topic: " + ", ".join(shown) + more)
+    if row.get("id") in related and ctx.eval_context.get("render_security_architecture", True):
+        headings = _section6_headings(ctx)
+        sections = [
+            headings.get(title, title) for title in _deployment_links.related_sections(str(row.get("id") or ""))
+        ]
+        if sections:
+            parts.append("controls: " + ", ".join(f"§{heading}" for heading in sections))
+    return f"_Related: {'; '.join(parts)}._" if parts else ""
 
 
 # Only `control` may read like a control; partial and no-finding labels say they are none.
@@ -16765,7 +16851,11 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
                 and (outcome != "disabled" or row["reason"] == reason)
                 and row.get("scope") == "component"
             ]
-            if where and len(where) == len(scoped_components):
+            # Not applicable is the outcome of every component the item names under no other label,
+            # so its component list would only repeat the rest of the system.
+            if outcome == "not_applicable":
+                pass
+            elif where and len(where) == len(scoped_components):
                 label += " for all components"
             elif where:
                 entry += f" ({', '.join(where)})"
@@ -16776,7 +16866,7 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
         lines += [
             "### Other items",
             "",
-            "Other outcomes by component, plus items this run did not examine. No finding does not prove a control.",
+            "An examined item is not applicable in every component this appendix does not name for it.",
             "",
         ]
         for aspect, groups in rest.items():
@@ -16814,23 +16904,212 @@ def _reliability_card(t: dict) -> str:
     return f"**Reliability:** {level.capitalize()} · {reason}" + (f" · found by {found}" if found else "")
 
 
+def _exploitation(t: dict) -> str:
+    """REQ-008: ``contradicted``, ``confirmed`` or ``practice``, the one decision behind card and overview."""
+    if _finding_state.is_review_contradicted(t):
+        return "contradicted"
+    return "confirmed" if _finding_state.is_confirmed(t) else "practice"
+
+
+def _exploitation_card(t: dict) -> str:
+    """REQ-008: whether the finding's exploitation is confirmed or only the insecure practice is shown.
+
+    The analysis reads code and runs nothing, so a confirmation names its static origin.
+    """
+    state = _exploitation(t)
+    if state == "contradicted":
+        return "**Exploitation:** not confirmed · the evidence review contradicts this finding"
+    if state == "confirmed":
+        return "**Exploitation:** confirmed by static analysis"
+    return "**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited"
+
+
+def _runtime_details_card(t: dict) -> str:
+    """REQ-049: the recorded runtime-test plan in one line, or nothing when none was recorded.
+
+    Open questions are model text: they stay text. The controller's gap note is no question.
+    """
+    if runtime_details(t) == "none":
+        return ""
+    context = t["verification_context"]
+    count = len(context.get("variants") or [])
+    head = f"{count} request variant{'' if count == 1 else 's'} recorded" if count else "no request variant recorded"
+    questions = open_questions(context)
+    tail = f" · open questions: {'; '.join(_safe_boundary_text(q).rstrip('.') for q in questions)}" if questions else ""
+    return f"**Runtime-test details:** {head}{tail}"
+
+
+def _injection_card(t: dict) -> str:
+    """Keep control effectiveness local to each value and caller, including grouped findings."""
+    source = t.get("input_source") or {}
+    if not source and _finding_state.is_review_contradicted(t):
+        return ""
+    if not isinstance(source, dict) or not (source or is_injection(t)):
+        return ""
+    labels = {"outside": "externally influenced", "constant": "constant", "configuration": "fixed configuration"}
+    lines = ["**Input sources and safeguards:**", ""]
+    paths = source.get("values") or []
+    rows = []
+    for path in paths:
+        spots = [row for row in path.get("evidence") or [] if isinstance(row, dict) and row.get("file")]
+        kind = labels.get(path.get("kind"), "unknown") if spots else "unknown"
+        safeguard = plain_text(path["safeguard"]) if spots else "unknown"
+        detail = plain_text(path["flow"])
+        name = plain_text(path["name"])
+        if len(paths) == 1:
+            locations = " → ".join(map(_trace_place, spots))
+            lines.append(
+                f"- {name} · {kind} · safeguard {safeguard}. {detail}" + (f" ({locations})" if locations else "")
+            )
+        else:
+            locations = " → ".join(
+                f"<code>{plain_text(row['file'])}"
+                + (f":{plain_text(row['line'])}" if row.get("line") else "")
+                + "</code>"
+                for row in spots
+            )
+            rows.append([name, kind, safeguard, detail + ("<br>" + locations if locations else "")])
+    if rows:
+        lines.extend(
+            [fixed_table(("Value and caller", "Source", "Safeguard", "Path and evidence"), rows, (20, 19, 16, 45)), ""]
+        )
+    if not source:
+        lines.append("- This assessment did not record a separate review of the input sources.")
+    elif not paths:
+        spots = ", ".join(filter(None, map(_trace_place, source.get("evidence") or [])))
+        kind = labels.get(source.get("kind"), "unknown") if spots else "unknown"
+        lines.append(f"- Source: {kind}" + (f" ({spots})" if spots else ""))
+        if not (t.get("mechanism_trace") or {}).get("control") and not (t.get("exploit_path") or {}).get("controls"):
+            lines.append("- Safeguard: no evidence recorded for this use.")
+    if not (t.get("exploit_path") or {}).get("access"):
+        lines.append("- Reachability: no separate access review recorded.")
+    return "\n".join(lines)
+
+
+def _unknown_source_card(t: dict) -> str:
+    """REQ-009: an injection whose inserted values have an unknown source is rated at most Medium."""
+    source = t.get("input_source")
+    if not isinstance(source, dict) or source.get("kind") != "unknown":
+        return ""
+    reason = _safe_boundary_text(source.get("reason")).rstrip(".")
+    return (
+        "**Check first:** where the inserted values come from is unknown, so this finding is rated at most "
+        "Medium. Check whether a value from outside the system reaches it" + (f" ({reason})." if reason else ".")
+    )
+
+
+_CONTROL_STATUS = {
+    "absent-at-sink": "none",
+    "ineffective": "ineffective",
+    "bypassed": "bypassed",
+}
+
+_MAX_ENTRY_ROUTES = 3
+_MAX_PARAMETERS = 4
+
+
+def _trace_place(location: Any) -> str:
+    if not isinstance(location, dict) or not location.get("file"):
+        return ""
+    line = location.get("line")
+    return _code_span(f"{location['file']}:{line}" if line else str(location["file"]))
+
+
+def _same_place(first: Any, second: Any) -> bool:
+    return bool(_trace_place(first)) and _trace_place(first) == _trace_place(second)
+
+
+def _plain(value: Any) -> str:
+    """Model or repository text as plain text without a final period; empty stays empty."""
+    return _safe_boundary_text(value).rstrip(".") if str(value or "").strip() else ""
+
+
+def _entry_lines(t: dict, surface: Any) -> list[str]:
+    entries = finding_flow.entries_for(t, surface)
+    lines = []
+    for entry in entries[:_MAX_ENTRY_ROUTES]:
+        route = f" ({_code_span(entry.route_id)})" if entry.shared else ""
+        where = (
+            f" (route at {_code_span(entry.site)})" if entry.site else " (registration not recorded)" if route else ""
+        )
+        lines.append(f"- Entry: {_code_span(entry.point)}{route} · {entry.access}{where}")
+    if len(entries) > _MAX_ENTRY_ROUTES:
+        lines.append(f"- Entry: and {len(entries) - _MAX_ENTRY_ROUTES} further entry points")
+    return lines
+
+
+def _parameter_line(t: dict) -> str:
+    named = finding_flow.parameters(t)
+    if not named:
+        return ""
+    shown = [f"{kind} {_code_span(name)}" for kind, name in named[:_MAX_PARAMETERS]]
+    more = len(named) - _MAX_PARAMETERS
+    return "- Parameter: " + ", ".join(shown) + (f" and {more} more" if more > 0 else "")
+
+
+def _data_flow_card(t: dict, surface: Any = None) -> str:
+    """REQ-054: the traced data flow of a finding, from the entry point to the failed safeguard.
+
+    The status says how far the flow was checked. The entry point comes from the route inventory, which names
+    the gap when no route matches; the parameters come from the analysis. One location shared by input,
+    affected code and safeguard is named once. The connection, explanation and parameter names are model
+    text and the locations repository text; all stay plain text.
+    """
+    trace = t.get("mechanism_trace")
+    if not isinstance(trace, dict):
+        return ""
+    lines = _entry_lines(t, surface) or ["- Entry: not identified in the route inventory"]
+    if parameter := _parameter_line(t):
+        lines.append(parameter)
+    connection = _plain(trace.get("connection"))
+    source, sink = trace.get("input"), trace.get("sink")
+    sink_place = _trace_place(sink)
+    if _same_place(source, sink):
+        lines.append(f"- Input read and used at {sink_place}" + (f": {connection}" if connection else ""))
+    else:
+        if place := _trace_place(source):
+            lines.append(f"- Input read at {place}")
+        if connection or sink_place:
+            line = f"- Affected code at {sink_place}" if sink_place else "- Affected code"
+            lines.append(line + (f": {connection}" if connection else ""))
+    control = trace.get("control") if isinstance(trace.get("control"), dict) else {}
+    if control:
+        status = _CONTROL_STATUS.get(str(control.get("status")), "fails")
+        location = control.get("location")
+        if _same_place(location, sink):
+            where = " at the affected code"
+        else:
+            where = f" at {place}" if (place := _trace_place(location)) else ""
+        explanation = _plain(control.get("explanation"))
+        lines.append(f"- Safeguard: {status}{where}" + (f": {explanation}" if explanation else ""))
+    return f"**Data flow:** {finding_flow.review_status(t)}\n\n" + "\n".join(lines)
+
+
 _EXPLOIT_PATH_PARTS = (("access", "Access"), ("effect", "Effect"), ("controls", "Controls"))
 
 
-def _exploit_path_card(t: dict) -> str:
+def _exploit_path_card(t: dict, surface: Any = None) -> str:
     """REQ-054: the exploitation path the evidence review established, part by part.
 
-    A shown part names its cited locations; a part not shown names the gap the review left open. The reasons
+    A shown part names its cited locations; a part not shown names the gap the review left open. The entry
+    points and parameters follow the access part, from the same sources as on the data flow card. The reasons
     and paths are model and repository text, so they stay plain text. The path never changes the verdict.
     """
     path = t.get("exploit_path")
     if not isinstance(path, dict):
         return ""
     lines = []
+    entry = []
+    if not isinstance(t.get("mechanism_trace"), dict):
+        entry = _entry_lines(t, surface)
+        if parameter := _parameter_line(t):
+            entry.append(parameter)
     for role, label in _EXPLOIT_PATH_PARTS:
         part = path.get(role)
         if not isinstance(part, dict):
             continue
+        if role == "access" and (t.get("input_source") or is_injection(t)):
+            label = "Reachability"
         reason = _safe_boundary_text(part.get("reason")).rstrip(".")
         rows = [row for row in part.get("evidence") or [] if isinstance(row, dict) and row.get("file")]
         if part.get("shown") is True and rows:
@@ -16838,8 +17117,12 @@ def _exploit_path_card(t: dict) -> str:
             lines.append(f"- {label}: {reason} ({spots})")
         else:
             lines.append(f"- {label}: not shown in the reviewed source: {reason}")
+        if role == "access":
+            lines.extend(entry)
+            entry = []
     if not lines:
         return ""
+    lines = entry + lines
     return "**How it could be exploited:**\n\n" + "\n".join(lines)
 
 
@@ -16958,8 +17241,6 @@ def _render_trust_boundary_catalog(ctx: RenderContext, env: jinja2.Environment, 
     names = component_names(ctx.yaml_data)
     lines = [
         "### Trust Boundaries",
-        "",
-        "Each row names a crossing and the condition it relies on. A modelled crossing does not prove that its control works.",
         "",
         "| Crossing | Required condition | Control | Status and findings |",
         "|---|---|---|---|",
@@ -17349,7 +17630,8 @@ def _render_systemic_weaknesses(ctx: RenderContext) -> str:
     stays text.
     """
     weaknesses = [w for w in ctx.yaml_data.get("weaknesses") or [] if isinstance(w, dict) and w.get("id")]
-    if not weaknesses:
+    untainted = _untainted_injection_lines(ctx)
+    if not weaknesses and not untainted:
         return ""
     sev_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
     folded = _folded_weaknesses(ctx)
@@ -17424,7 +17706,54 @@ def _render_systemic_weaknesses(ctx: RenderContext) -> str:
             fix = lasting(w)
             out.append(line + (f". Lasting fix: {plain_text(fix)}" if fix else ""))
         out.append("")
+    if untainted:
+        if not without:
+            out.extend(["### Insecure practices without a finding", ""])
+        out.extend(
+            [
+                "These injection patterns insert only constants or configuration that users of the system cannot "
+                "change, so no value from outside reaches them. They are not weaknesses; use parameters "
+                "anyway so a later change cannot make them exploitable.",
+                "",
+                *untainted,
+                "",
+            ]
+        )
     return "\n".join(out).rstrip() + "\n"
+
+
+_INPUT_SOURCE_LABELS = {"constant": "constants", "configuration": "configuration"}
+
+
+def _untainted_injection_lines(ctx: RenderContext) -> list[str]:
+    """REQ-009: one line per injection pattern whose values are all constants or configuration.
+
+    Titles and reasons are model or scanner text and stay plain text; locations are code spans.
+    """
+    lines = []
+    for site in ctx.yaml_data.get("untainted_injection_sites") or []:
+        if not isinstance(site, dict):
+            continue
+        source = site.get("input_source") if isinstance(site.get("input_source"), dict) else {}
+        anchor = site.get("evidence") if isinstance(site.get("evidence"), dict) else {}
+        where = f"{anchor.get('file')}:{anchor.get('line')}" if anchor.get("line") else str(anchor.get("file") or "")
+        title = _strip_trailing_locator(str(site.get("title") or "Injection pattern").strip())
+        sources = ", ".join(
+            _code_span(f"{row.get('file')}:{row.get('line')}")
+            for row in source.get("evidence") or []
+            if isinstance(row, dict) and row.get("file")
+        )
+        line = f"- {plain_text(title)}"
+        if site.get("cwe"):
+            line += f" ({plain_text(site['cwe'])})"
+        line += f" at {_code_span(where)}" if where else ""
+        line += f": only {_INPUT_SOURCE_LABELS.get(str(source.get('kind')), 'untainted values')}"
+        line += f" ({sources})" if sources else ""
+        basis = {"review": "independent review", "scanner": "scanner only"}.get(source.get("basis"), "basis unknown")
+        line += f" · {basis}"
+        reason = _safe_boundary_text(source.get("reason")).rstrip(".")
+        lines.append(line + (f". {reason}." if reason else "."))
+    return lines
 
 
 def _register_threats(ctx: RenderContext) -> list[dict]:
@@ -17473,6 +17802,37 @@ def _overview_fix(plan: _FixPlan, key: str) -> str:
     return "—"
 
 
+def _injection_summary(cards: list[dict], sites: list[dict]) -> list[str]:
+    counts, excluded = injection_counts(cards, sites)
+    if not counts and not excluded:
+        return []
+    parts = [f"{sum(counts.values())} finding" + ("" if sum(counts.values()) == 1 else "s")]
+    for kind, label in (
+        ("outside", "with external input"),
+        ("unknown", "with unknown source (check first)"),
+        ("unrecorded", "without recorded source details"),
+        ("contradicted", "contradicted by review"),
+    ):
+        if counts[kind]:
+            parts.append(f"{counts[kind]} {label}")
+    if excluded:
+        parts.append(f"{excluded} excluded " + ("site" if excluded == 1 else "sites") + " with fixed inputs")
+    return ["**Injection review** · " + " · ".join(parts), ""]
+
+
+def _runtime_details_line(cards: list[dict]) -> str:
+    """REQ-049: how many visible cards record runtime-test details; each card counts once."""
+    counts = {"variants": 0, "no-variant": 0, "none": 0}
+    for t in cards:
+        counts[runtime_details(t)] += 1
+    total = len(cards)
+    return (
+        f"**Runtime-test details:** {total} finding{'' if total == 1 else 's'} · {counts['variants']} with variants · "
+        f"{counts['no-variant']} without a variant · {counts['none']} without details. These counts describe the "
+        "test plans the analysis recorded for a later runtime check, not test results."
+    )
+
+
 def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
     """§8's findings overview: one row per card, in card order, grouped by severity.
 
@@ -17482,6 +17842,7 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
     plan = _fix_plan(ctx)
     numbers = _top_threat_numbers(ctx)
     groups: dict[str, list[list[str]]] = {}
+    pending: dict[str, list[str]] = {}
     for t in cards:
         key = _threat_key(t.get("t_id") or t.get("id"))
         visible = re.sub(r"^T-(?=\d+$)", "F-", key)
@@ -17497,10 +17858,19 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
             where = "—"
         threat = " ".join(f"[{glyph}](#{anchor})" if anchor else glyph for glyph, anchor in numbers.get(visible, []))
         severity = (t.get("risk") or t.get("severity") or "").strip().lower()
-        groups.setdefault("info" if severity == "informational" else severity, []).append(
+        if severity == "informational":
+            severity = "info"
+        confirmed = _exploitation(t) == "confirmed"
+        status = "Exploitation confirmed by static analysis" if confirmed else "Exploitation not confirmed"
+        if (t.get("input_source") or {}).get("kind") == "unknown" or any(
+            (m.get("kind") or "").strip().lower() in {"review", "investigate"} for m in plan.by_finding.get(key, [])
+        ):
+            status += " · Check first"
+            pending.setdefault(severity, []).append(plain_text(visible))
+        groups.setdefault(severity, []).append(
             [
                 f"[{visible}](#{visible.lower()})" if re.fullmatch(r"[\w-]+", visible) else plain_text(visible),
-                plain_text(title),
+                f"{plain_text(title)}<br>{status}",
                 where,
                 threat or "—",
                 _overview_fix(plan, key),
@@ -17514,7 +17884,10 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
         "",
         "**Findings overview.** One row per finding card below. *Threat* is the finding's row in the Top Threats "
         "table, *Fix* the priority of its fix or the decision its card asks for first, and *Reliability* how sure "
-        "the report is that the finding is real.",
+        "the report is that the finding is real. The analysis reads the code and runs no runtime tests, so "
+        "*confirmed* means the code shows that the weakness can be exploited, not that an attack was carried out.",
+        "",
+        _runtime_details_line(cards),
         "",
     ]
     for severity, mark, label in _OVERVIEW_GROUPS:
@@ -17526,6 +17899,9 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
             lines += [f"**{mark} {label}**", "", table, ""]
         else:
             summary = f"{mark} {len(rows)} {label} finding{'' if len(rows) == 1 else 's'}"
+            if pending.get(severity):
+                lines.append(f"**Check first:** {', '.join(pending[severity])}")
+                lines.append("")
             lines += ["<details>", f"<summary>{summary}</summary>", "", table, "", "</details>", ""]
     return lines
 
@@ -17650,15 +18026,9 @@ def _render_threat_register(ctx: RenderContext, env: jinja2.Environment, section
     lines.append(section["heading"])
     lines.append("")
     lines.append(
-        "Findings are grouped by severity (Critical → High → Medium → Low); "
-        "within a tier they are ordered by attack vektor (Repo-Read → "
-        "Internet-Anon → Internet-User → Victim-Required). Every finding card "
-        "shows **Severity · Component · Location**, **Reliability**, **Issue**, "
-        "**Fix**, and **Classification** (with external CWE / OWASP links). The "
-        "fix carries its priority, effort, steps, and a **Check**; a fix for "
-        "several findings stands on the first of their cards. **Check first**, "
-        "**Evidence**, **Root cause**, violated requirements, the weakness, and "
-        "the trust boundary gap appear when they apply."
+        "Grouped by severity, then by attack vector (Repo-Read → Internet-Anon → "
+        "Internet-User → Victim-Required). A fix shared by several findings stands "
+        "on the first of their cards."
     )
     lines.append("")
     # Risk Distribution: always show Critical/High/Medium/Low; show Info
@@ -17708,7 +18078,9 @@ def _render_threat_register(ctx: RenderContext, env: jinja2.Environment, section
     # ---- Findings overview ------------------------------------------------
     # One row per card, in card order, so a reader finds each finding's threat, fix priority, and
     # reliability without opening its card. It replaced the "Findings index" jump list.
-    lines += _findings_overview(ctx, _register_card_order(threats))
+    cards = _register_card_order(threats)
+    lines += _injection_summary(cards, ctx.yaml_data.get("untainted_injection_sites") or [])
+    lines += _findings_overview(ctx, cards)
 
     # ---- Category anchors (invisible) ------------------------------------
     # Each TH-NN gets an `<a id="th-NN"></a>` anchor declared exactly once
@@ -19359,7 +19731,7 @@ def render(
             # the weakness register is populated (weaknesses[] non-empty). Gates
             # the hoisted P4 verdict table so pre-register runs / clean repos with
             # no register render nothing (goldens unchanged).
-            "has_weakness_register": bool(yaml_data.get("weaknesses")),
+            "has_weakness_register": bool(yaml_data.get("weaknesses") or yaml_data.get("untainted_injection_sites")),
             "has_open_questions": bool(_open_questions["questions"]),
             # Optional MS "Architectural Anti-Patterns" callout — true when the
             # threat-renderer authored ms-anti-patterns.json (gated on presence;

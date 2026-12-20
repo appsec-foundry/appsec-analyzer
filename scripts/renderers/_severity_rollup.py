@@ -404,8 +404,15 @@ def register_floor(yaml_data: dict) -> str:
 
 
 def low_suppressed(yaml_data: dict) -> bool:
-    """True when the floor excludes Low, so no Low finding could reach the tally."""
-    return _FLOOR_RANK[register_floor(yaml_data)] > _FLOOR_RANK["low"]
+    """True when the floor excludes Low and no Low finding reached the register anyway.
+
+    A Low finding in ``threats[]`` is counted in the total, so its tier is shown
+    as a count even under a higher floor; otherwise the tiers would not add up.
+    """
+    if _FLOOR_RANK[register_floor(yaml_data)] <= _FLOOR_RANK["low"]:
+        return False
+    threats = yaml_data.get("threats") if isinstance(yaml_data, dict) else None
+    return not any(isinstance(t, dict) and register_severity(t) == "Low" for t in threats or [])
 
 
 def tiers_below_floor(yaml_data: dict) -> list[str]:

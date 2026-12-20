@@ -441,14 +441,16 @@ jobs:
 SIGNAL = "signal-build-and-deployment-"
 
 
-def _build_signals(tmp_path: Path, files: dict[str, str], pipeline: dict) -> dict[str, list[dict]]:
+def _build_signals(
+    tmp_path: Path, files: dict[str, str], pipeline: dict, others: list[dict] | None = None
+) -> dict[str, list[dict]]:
     """Build-and-deployment signals, with their evidence, of a repository holding ``files``."""
     repo, output, _ = _setup(tmp_path)
     for rel, text in files.items():
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         (repo / rel).write_text(text, encoding="utf-8")
     components = json.loads((output / ".components.json").read_text(encoding="utf-8"))["components"]
-    components.append(pipeline)
+    components.extend([*(others or []), pipeline])
     (output / ".components.json").write_text(json.dumps({"schema_version": 1, "components": components}))
     _, receipt = finalizer.finalize(repo, output)
     _write_flows(output, receipt)
@@ -503,7 +505,9 @@ def test_a_build_without_an_install_command_raises_no_registry_signal(tmp_path: 
 
 def test_facts_outside_the_build_component_keep_only_its_placement_signal(tmp_path: Path):
     files = {".github/workflows/release.yml": NPM_RELEASE, "deploy/run.sh": "echo deploy\n"}
-    signals = _build_signals(tmp_path, files, _pipeline(["deploy/**"]))
+    # Another component owns the workflow, so reconciliation leaves it outside the build component.
+    tooling = {**_component("tooling", "application", ["dmz"]), "paths": [".github/**"]}
+    signals = _build_signals(tmp_path, files, _pipeline(["deploy/**"]), [tooling])
     assert signals == {SIGNAL + "external-to-pipeline": []}
 
 

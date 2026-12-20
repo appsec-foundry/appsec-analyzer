@@ -37,11 +37,22 @@ from pathlib import Path
 import yaml
 from shared._atomic_io import atomic_write_text
 from shared._finding_state import is_refuted, record_evidence
+from shared._injection import is_injection, supports_exploitation
 from shared._register_titles import HEADING_SOFT_MAX, clamp_mitigation_title, clamp_title
+from shared._severity_policy import normalize_risks
 
 from model.finding_intake import apply_intake
-from model.match_abuse_cases import _configured_repo_root, _evidence_problem, _finding_file
-from model.merge_threats import _evidence_identity_key, _locations
+from model.match_abuse_cases import _configured_repo_root, _evidence_problem, _finding_file, finalize_verdict
+from model.merge_threats import (
+    _evidence_identity_key,
+    _exploit_path,
+    _locations,
+    _primary_evidence,
+    _review_identity,
+    _review_reason,
+    _settle_input_source,
+    _unscored,
+)
 from model.reclassify_components import resolve_owner  # canonical registry resolver
 
 _VALID_SEVERITIES = {"Critical", "High", "Medium", "Low"}
@@ -182,6 +193,23 @@ def claim_for_review(finding: dict) -> dict:
     }
 
 
+def _confirm_reviewed_finding(finding: dict) -> None:
+    """A case step can verify a practice without resolving its unknown input source."""
+    record_evidence(finding, "verified", "llm-verified")
+    finding.pop("evidence_review_unproven", None)
+    if is_injection(finding) and not finding.get("input_source"):
+        _settle_input_source(finding, {}, dict)
+        normalize_risks([finding])
+    source = finding.get("input_source") or {}
+    if source.get("kind") == "unknown" or (
+        (is_injection(finding) or source.get("values")) and not supports_exploitation(source)
+    ):
+        finding["evidence_tier"] = _UNPROVEN_TIER
+        finding.pop("cvss_v4", None)
+    elif finding.get("claimed_tier") == _CONFIRMED_TIER:
+        finding["evidence_tier"] = _CONFIRMED_TIER
+
+
 def _apply_case_reviews(matches, verdict_by_case, threats, repo_root):
     by_id = {t.get("t_id"): t for t in threats}
     changed = []
@@ -213,18 +241,15 @@ def _apply_case_reviews(matches, verdict_by_case, threats, repo_root):
                     for row in evidence
                 ):
                     continue
-                record_evidence(finding, "verified", "llm-verified")
-                finding.pop("evidence_review_unproven", None)
+                _confirm_reviewed_finding(finding)
                 finding.pop("evidence_review_contradicted", None)
-                if finding.get("claimed_tier") == _CONFIRMED_TIER:
-                    finding["evidence_tier"] = _CONFIRMED_TIER
             elif result in {"refuted", "ambiguous"}:
                 # Retain the finding and the disagreement for review; the case
                 # cannot silently remove another operation of a shared claim.
                 record_evidence(finding, "ambiguous")
                 field = "evidence_review_contradicted" if result == "refuted" else "evidence_review_unproven"
                 finding[field] = {"reason": decision["reason"][:300]}
-                finding["evidence_tier"] = _UNPROVEN_TIER
+                _unscored(finding)
             else:
                 continue
             changed.append(finding["t_id"])
@@ -273,10 +298,7 @@ def _verify_bound_findings(matches: list, verdict_by_case: dict, threats: list, 
                 or _evidence_problem(evidence, repo_root)
             ):
                 continue
-            record_evidence(finding, "verified", "llm-verified")
-            finding.pop("evidence_review_unproven", None)
-            if finding.get("claimed_tier") == _CONFIRMED_TIER:
-                finding["evidence_tier"] = _CONFIRMED_TIER
+            _confirm_reviewed_finding(finding)
             verified.append(str(finding.get("t_id") or finding.get("id")))
     return verified
 
@@ -323,18 +345,24 @@ def _registered_components(output_dir: Path) -> list:
     return components if isinstance(components, list) else []
 
 
-def _same_object_finding(threats: list[dict], candidate: dict) -> str | None:
+def _same_object_finding(threats: list[dict], candidate: dict, *, source_review=False) -> str | None:
     """T-ID of a live finding with the candidate's evidence identity, if any.
 
-    Uses the merge pass's identity (file, positive line, CWE family) so
-    promotion and merging agree on what "the same finding" is. A refuted
+    An independent injection review applies only to the same operation.
+    Legacy bindings use the merge pass's location and CWE family. A refuted
     finding never absorbs a confirmed step.
     """
-    key = _evidence_identity_key(candidate)
+
+    def identity(finding):
+        if source_review and is_injection(candidate):
+            return _review_identity(finding, _primary_evidence(finding))
+        return _evidence_identity_key(finding)
+
+    key = identity(candidate)
     if key is None:
         return None
     for threat in threats:
-        if isinstance(threat, dict) and not is_refuted(threat) and _evidence_identity_key(threat) == key:
+        if isinstance(threat, dict) and not is_refuted(threat) and identity(threat) == key:
             return threat.get("t_id")
     return None
 
@@ -349,7 +377,29 @@ def _find_step(case_match: dict, step_number: object) -> dict | None:
     return None
 
 
-def promote(output_dir: Path) -> tuple[int, list[str]]:
+def _review_injection(threat, decision, merged, step, case_match, verdict):
+    """Apply the independent source decision before assigning a binding to the new finding."""
+    site = _settle_input_source(threat, decision, dict)
+    if path := _exploit_path(decision, dict):
+        threat["exploit_path"] = path
+    if site:
+        merged.setdefault("untainted_injection_sites", []).append({**site, "component_id": threat["component_id"]})
+    reason = _review_reason(decision) or "The independent review could not establish the input source."
+    refuted = decision.get("verdict") == "refuted"
+    source = threat.get("input_source") or {}
+    if decision.get("verdict") != "verified" or not supports_exploitation(source):
+        _unscored(threat)
+        if decision:
+            record_evidence(threat, "ambiguous")
+            threat["evidence_review_unproven"] = {"reason": reason}
+    normalize_risks([threat])
+    if decision and (site or refuted or threat["evidence_tier"] != _CONFIRMED_TIER):
+        step.update(verdict="refuted" if site or refuted else "inconclusive", reason=reason)
+        verdict["chain_verdict"] = finalize_verdict(case_match, verdict["step_verdicts"])
+    return not (site or refuted)
+
+
+def promote(output_dir: Path, *, review_injection=None) -> tuple[int, list[str]]:
     merged_path = output_dir / ".threats-merged.json"
     matches_path = output_dir / ".abuse-case-matches.json"
     verdicts_path = output_dir / ".abuse-case-verdicts.json"
@@ -458,20 +508,26 @@ def promote(output_dir: Path) -> tuple[int, list[str]]:
             key = (case_id, step_no, str(evidence.get("file")), evidence.get("line"))
             t_id = existing.get(key)
             basis = "promoted_source_probe" if step_match.get("match_basis") == "source_probe" else "promoted"
+            component_id, component_name = _component_for(str(evidence["file"]), components)
             if not t_id:
                 # A finding already at the same code location and weakness family
                 # is the same finding: bind the step to it instead of promoting a
                 # duplicate the merge pass, which already ran, can no longer fold.
                 t_id = _same_object_finding(
                     threats,
-                    {"evidence": {"file": str(evidence["file"]), "line": evidence.get("line")}, "cwe": meta["cwe"]},
+                    {
+                        "evidence": {"file": str(evidence["file"]), "line": evidence.get("line")},
+                        "cwe": meta["cwe"],
+                        "scenario": scenario,
+                        "component_id": component_id,
+                    },
+                    source_review=review_injection is not None,
                 )
                 if t_id:
                     basis = "finding"
                     existing[key] = t_id
             if not t_id:
                 t_id = _next_t_id(threats)
-                component_id, component_name = _component_for(str(evidence["file"]), components)
                 threat = {
                     "t_id": t_id,
                     "title": meta["title"],
@@ -500,6 +556,11 @@ def promote(output_dir: Path) -> tuple[int, list[str]]:
                     component_name=component_name,
                     claimed_tier=tier,
                 )
+                if is_injection(threat):
+                    decision = review_injection(threat) if review_injection else {}
+                    if not _review_injection(threat, decision, merged, step_verdict, case_match, verdict):
+                        bindings_changed = True
+                        continue
                 if meta["remediation"]:
                     threat["remediation"] = {"how": meta["remediation"], "effort": "Medium"}
                 threats.append(threat)

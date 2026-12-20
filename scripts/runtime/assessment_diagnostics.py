@@ -201,7 +201,7 @@ def failure_fields(error: BaseException) -> dict:
         return {"reason": "cancelled"}
     # Review and schema failures are controller-authored; arbitrary exceptions
     # (including provider-library failures) must not bring their text into logs.
-    from runtime.assessment_host import MAX_EXCHANGES, ExchangeError, ModelAnswerFailure
+    from runtime.assessment_host import MAX_JOB_EXCHANGES, ExchangeError, ModelAnswerFailure
 
     if isinstance(error, ExchangeError):
         fields = {"reason": "validation", "detail": safe_reason(str(error))}
@@ -211,7 +211,7 @@ def failure_fields(error: BaseException) -> dict:
                 ("source_read_rounds", error.read_rounds),
                 ("rejected_results", error.attempts),
             ):
-                if type(value) is int and 0 <= value <= MAX_EXCHANGES:
+                if type(value) is int and 0 <= value <= MAX_JOB_EXCHANGES:
                     fields[field] = value
             trail = attempt_trail(error)
             if trail:
@@ -263,11 +263,16 @@ FAILURE_HINTS = {
         "the API rejected the credential; renew an external token such as ANTHROPIC_AUTH_TOKEN "
         "or sign in again (Claude, Codex CLI, or Copilot CLI)"
     ),
-    "billing_error": "the account has no usage left; check provider billing",
+    "billing_error": (
+        "the account or its gateway budget has no usage left; check provider billing "
+        "or ask the gateway administrator to raise or reset the budget"
+    ),
     "quota_exhausted": "wait for the subscription allowance to reset",
     "host_arguments": "check that the installed host CLI supports Analyzer's required options",
     "host_configuration": "check the operator-owned host configuration",
-    "no_result": "check the host installation and login; no structured result was returned",
+    "no_result": (
+        "the host ended without a structured result and named no known cause; check the host installation and login"
+    ),
     "rate_limit": "wait for provider capacity",
     "invalid_response": "the host returned an invalid structured answer; check the private diagnostic feed",
     "invalid_response_stream": "the selected CLI returned malformed structured output; check its supported version",
@@ -291,25 +296,67 @@ FAILURE_HINTS = {
 }
 
 
+def status_suffix(fields: dict) -> str:
+    """The HTTP status and a non-zero host exit code of a classified failure, as `` (HTTP 422, exit 1)``."""
+    parts = []
+    if type(fields.get("http_status")) is int:
+        parts.append(f"HTTP {fields['http_status']}")
+    if type(fields.get("exit_code")) is int and fields["exit_code"] != 0:
+        parts.append(f"exit {fields['exit_code']}")
+    return f" ({', '.join(parts)})" if parts else ""
+
+
+# Analyzer's own fixed messages for a host failure without a code; host or provider text never matches.
+TRANSPORT_DETAILS = {
+    "host executable not found": "the host program was not found; check its installation and PATH",
+    "host could not be started": "the host program could not be started; check its installation",
+    "explore copy is missing": "the private source copy for exploring calls is missing; run again without --resume",
+    "Model call cost is unavailable": "the host reported no valid cost for a finished call; check the host version",
+    "Host returned invalid cost accounting": "the host reported invalid cost accounting; check the host version",
+    "Subscription host returned unexpected monetary accounting": (
+        "a subscription host reported a monetary cost; check the selected profile"
+    ),
+}
+
+
+def job_failure_summary(error: BaseException, selector: str = "") -> str:
+    """The console's reason for a failed job: a fixed code with recovery advice, never host or provider text."""
+    from runtime.assessment_host import InvalidHostReply
+
+    if isinstance(error, TransportError):
+        return transport_summary(error)
+    text = str(error)
+    if selector and text.startswith(f"{selector}: "):
+        text = text[len(selector) + 2 :]
+    if isinstance(error, HostTimeout):
+        return f"timeout; {safe_reason(text)}; then continue compatible work with --resume"
+    if isinstance(error, InvalidHostReply):
+        return f"invalid_response; {safe_reason(text)}"
+    return safe_reason(text)
+
+
 def transport_summary(error: TransportError) -> str:
     """Operator recovery advice from fixed codes, never from provider prose."""
     fields = failure_fields(error)
     reason = fields["reason"]
+    label = reason + status_suffix(fields)
     if reason in ("request_too_large", "invalid_request"):
-        return f"{reason}; {FAILURE_HINTS[reason]}; --resume alone does not fix it"
+        return f"{label}; {FAILURE_HINTS[reason]}; --resume alone does not fix it"
     if reason == "model_refusal":
         from runtime.analyst_host import refusal_hint
 
-        return f"{reason}; {refusal_hint(fields.get('refusal_category'))}; --resume repeats the same request"
-    issue = failure_fields(error).get("response_issue")
+        return f"{label}; {refusal_hint(fields.get('refusal_category'))}; --resume repeats the same request"
+    if reason == "no_result":
+        from runtime.analyst_host import no_result_hint
+
+        return f"{label}; {no_result_hint(fields.get('exit_code'))}; then continue compatible work with --resume"
+    issue = fields.get("response_issue")
     detail = f"; {issue['kind']} ({issue.get('rule', 'decode')}) at {issue['path']}" if issue else ""
-    return (
-        reason
-        + "; "
-        + FAILURE_HINTS.get(reason, "check the selected host")
-        + detail
-        + "; then continue compatible work with --resume"
-    )
+    hint = FAILURE_HINTS.get(reason, "check the selected host")
+    if reason == "transport":
+        message = str(error)
+        hint = next((text for key, text in TRANSPORT_DETAILS.items() if message.startswith(key)), hint)
+    return label + "; " + hint + detail + "; then continue compatible work with --resume"
 
 
 class DiagnosticLog:

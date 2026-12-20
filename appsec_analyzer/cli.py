@@ -20,6 +20,7 @@ from appsec_analyzer import ENGINE_VERSION, INTERFACE_VERSION, resource_root
 from appsec_analyzer.artifacts import read_bounded as _bounded_file
 from appsec_analyzer.assessment.request import PAUSE_PHASES
 from appsec_analyzer.execution_limits import DEFAULT_MAX_PARALLEL, MAX_PARALLEL
+from appsec_analyzer.exports import FORMATS as EXPORT_FORMATS
 from appsec_analyzer.hosts import CLAUDE_TOKEN_VARIABLES
 from appsec_analyzer.targets import base_url as _base_url
 from appsec_analyzer.targets import pentest_target as _pentest_target
@@ -421,7 +422,11 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
             "Check one HTTPS address of a deployment: the negotiated TLS version and cipher suite,\n"
-            "the certificate validation against the local trust store, and selected security headers.\n"
+            "certificate validation against the local trust store, renewal timing, and security headers.\n"
+            "Identifies the response type and explains when the result is limited.\n"
+            "Checks Content-Type and Cache-Control for JSON and suggests fixes for weak protections.\n"
+            "Checks HSTS duration, CSP rules for HTML and CORS without sending an Origin header.\n"
+            "Also describes Permissions-Policy, COOP, COEP and CORP where applicable.\n"
             "Sends one anonymous GET to the given path; follows no redirect and reads no response body.\n"
             "An http:// address without query shows whether it leads to HTTPS.\n"
             "No repository, model account, or assessment budget is needed."
@@ -430,7 +435,7 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
             "The result describes this one request from this machine at check time. It does not show\n"
             "whether the address is reachable from other networks or which TLS versions the server\n"
             "also accepts. HTTPS_PROXY is used like for Git retrieval; only http:// proxies work.\n"
-            "Exit codes: 0 response received, 1 target not checkable, 2 input error.\n"
+            "Exit codes: 0 response received (even 404 or 5xx), 1 target not checkable, 2 input error.\n"
             "Examples:\n"
             "  appsec-analyzer check-https --base-url https://app.example.com/login\n"
             "  appsec-analyzer check-https --base-url https://intranet.example/ --expected-exposure internal --json"
@@ -488,9 +493,13 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
     export.add_argument(
         "--formats",
         nargs="+",
-        choices=("markdown", "yaml", "html", "pdf", "sarif", "threatdragon", "pentest-tasks"),
-        default=["markdown", "yaml"],
+        choices=EXPORT_FORMATS,
+        default=["html", "yaml"],
+        help="Replace the default selection (html yaml). For finding data flow and abuse case diagrams alone, use --formats svg.",
     )
+    export.add_argument("--svg", action="store_true", help="Add separate finding data flow and abuse case diagrams")
+    export.add_argument("--html", action="store_true", help="Add the HTML report (included by default)")
+    export.add_argument("--pdf", action="store_true", help="Add the PDF report (requires WeasyPrint)")
     review = commands.add_parser(
         "review",
         help="Work on a saved assessment with Claude Code or Codex",
@@ -713,8 +722,9 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
         type=_base_url,
         metavar="URL",
         help=(
-            "Address of the deployed application: one anonymous GET reports its TLS, certificate, and security "
-            "headers; no model use"
+            "Check one deployment URL with an anonymous GET. Report TLS, certificate renewal and header advice "
+            "for the response type. A failed check warns and the assessment continues. "
+            "The check makes no model calls and follows no redirects"
         ),
     )
     scope_group.add_argument(
@@ -2082,7 +2092,11 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
         if ns.command == "export":
             from appsec_analyzer.exports import export_assessment
 
-            print(json.dumps(export_assessment(ns.assessment, ns.output, tuple(ns.formats)), sort_keys=True))
+            formats = list(ns.formats)
+            for name in ("svg", "html", "pdf"):
+                if getattr(ns, name) and name not in formats:
+                    formats.append(name)
+            print(json.dumps(export_assessment(ns.assessment, ns.output, tuple(formats)), sort_keys=True))
             return 0
         if ns.command == "review":
             from appsec_analyzer.review import review_assessment

@@ -13,10 +13,10 @@
     "request_sha256": {"$ref": "#/$defs/hash"},
     "question_sha256": {"$ref": "#/$defs/hash"},
     "artifact_sha256": {"$ref": "#/$defs/hash"},
-    "calls": {"type": "integer", "minimum": 1, "maximum": 6},
+    "calls": {"type": "integer", "minimum": 1, "maximum": 9},
     "usd": {"type": ["number", "null"], "minimum": 0},
     "source_ranges": {
-      "type": "array", "maxItems": 48,
+      "type": "array", "maxItems": 84,
       "items": {
         "type": "object", "additionalProperties": false,
         "required": ["repository_id", "path", "sha256", "start_line", "end_line"],
@@ -31,6 +31,10 @@
     }
   },
   "allOf": [
+    {
+      "if": {"properties": {"role": {"const": "evidence_verifier"}}},
+      "else": {"properties": {"calls": {"maximum": 6}, "source_ranges": {"maxItems": 48}}}
+    },
     {
       "if": {
         "properties": {

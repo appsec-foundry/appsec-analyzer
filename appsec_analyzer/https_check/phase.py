@@ -6,13 +6,16 @@ never reaches a model role: the block is added to the model after all model work
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from appsec_analyzer.https_check.evaluate import HEADERS, STATES
+from appsec_analyzer.artifacts import read_bounded
+from appsec_analyzer.https_check.evaluate import HEADERS, STATES, response_context, with_guidance
+from appsec_analyzer.https_check.evidence import validated as validated_evidence
 from appsec_analyzer.https_check.service import (
     SCHEMA_VERSION,
     STAGES,
@@ -23,31 +26,36 @@ from appsec_analyzer.https_check.service import (
     scheme_of,
     start_check,
 )
-from appsec_analyzer.https_check.target import EXPOSURES, base_url_display, parse_target
+from appsec_analyzer.https_check.target import EXPOSURES, MAX_DISPLAY_URL, base_url_display, parse_target
 
 ARTIFACT = "https-check.json"
 # The start check of a run without --base-url; nothing is contacted.
 NOT_REQUESTED = "skipped; add --base-url URL to check TLS and security headers of the deployed app"
 _TEXT = re.compile(r"[^\x00-\x1f\x7f|`<>]{1,800}")
 _TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
-_URL = re.compile(r"https?://[^\s|`<>]{1,290}")
+_URL = re.compile(r"https?://[^\s|`<>?#]+")
 _HOST = re.compile(r"[a-z0-9.-]{1,253}|\[[0-9a-f:.]{2,45}\]")
 _ADDRESS = re.compile(r"[0-9a-f:.]{2,45}")
 _REASON = re.compile(r"[a-z_]{1,40}")
 _STATES = set(STATES)
 
 
-def _reusable(path: Path, target: str, exposure: str) -> dict | None:
+def _reusable(path: Path, target: str, exposure: str, fingerprint: str) -> dict | None:
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        document = json.loads(read_bounded(path, 64 * 1024))
+    except (OSError, ValueError, RecursionError):
         return None
-    if not isinstance(document, dict):
+    if not isinstance(document, dict) or document.get("request_sha256") != fingerprint:
         return None
     same = (document.get("schema_version"), document.get("target"), document.get("expected_exposure"))
     if same != (SCHEMA_VERSION, target, exposure) or document.get("outcome") != "completed":
         return None
-    return document
+    observed = _check(document)
+    if observed is None or not observed["headers"] or len(observed["headers"]) != len(document["headers"]):
+        return None
+    if target.startswith("https://") and not observed["tls"]:
+        return None
+    return {**observed, "schema_version": SCHEMA_VERSION, "expected_exposure": exposure}
 
 
 def run_phase(
@@ -65,7 +73,11 @@ def run_phase(
     # The command line validated the URL before the run started.
     target = parse_target(url)
     path = directory / ARTIFACT
-    if resume and (document := _reusable(path, target.display, exposure)) is not None:
+    # Only the private run record needs to distinguish queries and paths beyond the display limit.
+    request = f"{target.scheme}://{target.authority}{target.request_path}"
+    fingerprint = hashlib.sha256(request.encode("ascii")).hexdigest()
+    if resume and (document := _reusable(path, target.display, exposure, fingerprint)) is not None:
+        say(*start_check(document))
         say("·", "reusing the HTTPS check of the interrupted run")
         return document
     route = plan_route(target).public()
@@ -84,13 +96,14 @@ def run_phase(
             "tls": None,
             "http": None,
             "headers": [],
-            "limits": limits(route["kind"], target.scheme),
+            "evidence": None,
+            "limits": limits(route["kind"], target.scheme, failed=True),
         }
     say(*start_check(document))
     from shared._atomic_io import atomic_write_json
 
     directory.mkdir(mode=0o700, exist_ok=True)
-    atomic_write_json(path, document)
+    atomic_write_json(path, {**document, "request_sha256": fingerprint})
     return document
 
 
@@ -110,11 +123,11 @@ def _tls(tls) -> dict | None:
         "not_after": tls.get("not_after")
         if isinstance(tls.get("not_after"), str) and _TIME.fullmatch(tls["not_after"])
         else None,
-        "days_remaining": days if type(days) is int else None,
+        "days_remaining": days if type(days) is int and days >= 0 else None,
     }
 
 
-def _http(http) -> dict | None:
+def _http(http, *, proxy: bool) -> dict | None:
     if not isinstance(http, dict) or type(http.get("status")) is not int or not 100 <= http["status"] <= 599:
         return None
     redirect = http.get("redirect")
@@ -128,11 +141,13 @@ def _http(http) -> dict | None:
     else:
         redirect = None
     ignored = http.get("ignored_header_lines")
+    media = _text(http.get("content_type"), 130)
     return {
         "status": http["status"],
-        "content_type": _text(http.get("content_type"), 130),
+        "content_type": media,
         "redirect": redirect,
         "ignored_header_lines": ignored if type(ignored) is int and ignored >= 0 else 0,
+        **response_context(http["status"], media, empty=http.get("response_kind") == "no_content", proxy=proxy),
     }
 
 
@@ -141,7 +156,13 @@ def _check(document) -> dict | None:
     if not isinstance(document, dict) or document.get("outcome") not in ("completed", "failed"):
         return None
     target, at = document.get("target"), document.get("checked_at")
-    if not (isinstance(target, str) and _URL.fullmatch(target) and isinstance(at, str) and _TIME.fullmatch(at)):
+    if not (
+        isinstance(target, str)
+        and len(target) <= MAX_DISPLAY_URL
+        and _URL.fullmatch(target)
+        and isinstance(at, str)
+        and _TIME.fullmatch(at)
+    ):
         return None
     route = document.get("route") if isinstance(document.get("route"), dict) else {}
     if route.get("kind") == "proxy":
@@ -164,6 +185,11 @@ def _check(document) -> dict | None:
         }
     else:
         failure = None
+    http = _http(document.get("http"), proxy=route["kind"] == "proxy") if document["outcome"] == "completed" else None
+    if document["outcome"] == "completed" and http is None:
+        return None
+    if not isinstance(document.get("headers"), list) or len(document["headers"]) > len(HEADERS):
+        return None
     headers = [
         {
             "id": row["id"],
@@ -171,8 +197,12 @@ def _check(document) -> dict | None:
             "state": row["state"],
             "summary": _text(row.get("summary")) or "",
         }
-        for row in document.get("headers") or []
-        if isinstance(row, dict) and row.get("id") in HEADERS and row.get("state") in _STATES
+        for row in document["headers"]
+        if isinstance(row, dict)
+        and isinstance(row.get("id"), str)
+        and row["id"] in HEADERS
+        and isinstance(row.get("state"), str)
+        and row["state"] in _STATES
     ]
     observed = {
         "target": target,
@@ -181,13 +211,15 @@ def _check(document) -> dict | None:
         "outcome": document["outcome"],
         "failure": failure,
         "tls": _tls(document.get("tls")),
-        "http": _http(document.get("http")) if document["outcome"] == "completed" else None,
+        "http": http,
         "headers": headers,
-        "limits": limits(route["kind"], scheme_of(document)),
+        "limits": limits(route["kind"], scheme_of(document), failed=document["outcome"] == "failed"),
     }
-    # The same sentence as the command's output, built from the validated values only.
+    if document["outcome"] == "completed" and (evidence := validated_evidence(document.get("evidence"))):
+        observed["evidence"] = evidence
+    # Derive all explanations from the validated values, even on resume.
     observed["answer"] = answer(observed)
-    return observed
+    return with_guidance(observed)
 
 
 def deployment_block(base_url: str | None, exposure: str | None, document: dict | None) -> dict | None:

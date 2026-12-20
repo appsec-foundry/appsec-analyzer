@@ -95,11 +95,51 @@ def restore_review_coverage(detail: str) -> ReviewCoverage:
     return _SavedReview(detail)
 
 
-AssessmentEvent = ComponentProgress | AbuseCoverage | ArchitectCoverage
+# How the taint review decided an injection candidate's inserted values, in the order the console lists them.
+TAINT_OUTCOMES = {
+    "outside": "from outside input",
+    "unknown": "of unknown origin",
+    "internal": "only constants or fixed configuration",
+    "refuted": "refuted",
+    "unreviewed": "not reviewed",
+}
+
+
+@dataclass(frozen=True)
+class TaintProgress:
+    """A batch entering or leaving independent review, including retries.
+
+    A batch whose review returned carries its outcome: ``(key, count)`` pairs with keys of `TAINT_OUTCOMES`.
+    A batch that ended without a review result carries none.
+    """
+
+    name: str
+    candidates: int
+    active: bool
+    outcome: tuple[tuple[str, int], ...] = ()
+
+    def outcome_text(self) -> str:
+        """`` · 2 from outside input · 1 of unknown origin``; "" without an outcome."""
+        return "".join(f" · {count} {TAINT_OUTCOMES[key]}" for key, count in self.outcome if count)
+
+    def text(self) -> str:
+        noun = "candidate" if self.candidates == 1 else "candidates"
+        if self.active:
+            action = "checking"
+        elif self.outcome:
+            action = "reviewed"
+        else:
+            action = "review ended for"
+        return f"Dataflow review · {self.name} · {action} {self.candidates} injection {noun}{self.outcome_text()}"
+
+
+AssessmentEvent = ComponentProgress | TaintProgress | AbuseCoverage | ArchitectCoverage
 
 
 def event_text(event: AssessmentEvent) -> str:
-    return event.text() if isinstance(event, ComponentProgress) else "Review coverage: " + event.detail()
+    return (
+        event.text() if isinstance(event, (ComponentProgress, TaintProgress)) else "Review coverage: " + event.detail()
+    )
 
 
 @dataclass(frozen=True)

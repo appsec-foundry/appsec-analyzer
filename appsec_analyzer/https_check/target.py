@@ -20,6 +20,7 @@ _HOST = re.compile(
 # RFC 3986 path characters; everything else is percent-encoded, so the path is safe in a table or code span.
 _PATH_SAFE = "/-._~!$&'()*+,;=:@%"
 _DISPLAY_PATH = 200
+MAX_DISPLAY_URL = 300
 
 
 class TargetError(ValueError):
@@ -64,6 +65,8 @@ def _parts(url: str, schemes: tuple[str, ...]):
         port = parts.port
     except ValueError:
         raise TargetError("the URL is not valid") from None
+    if port == 0:
+        raise TargetError("the port must be between 1 and 65535")
     if parts.scheme.lower() not in schemes:
         raise TargetError(
             "the HTTPS check needs an https:// URL" if schemes == ("https",) else "the URL must use https:// or http://"
@@ -90,11 +93,13 @@ def _parts(url: str, schemes: tuple[str, ...]):
 
 def _display(scheme: str, host: str, port: int | None, path: str) -> str:
     shown = quote(path or "/", safe=_PATH_SAFE)
-    if len(shown) > _DISPLAY_PATH:
-        shown = shown[:_DISPLAY_PATH] + "..."
     authority = f"[{host}]" if ":" in host else host
     default = 443 if scheme == "https" else 80
-    return f"{scheme}://{authority}{'' if port in (None, default) else f':{port}'}{shown}"
+    prefix = f"{scheme}://{authority}{'' if port in (None, default) else f':{port}'}"
+    limit = min(_DISPLAY_PATH, MAX_DISPLAY_URL - len(prefix) - 3)
+    if len(shown) > limit:
+        shown = re.sub(r"%[0-9a-fA-F]?$", "", shown[:limit]) + "..."
+    return prefix + shown
 
 
 def base_url_display(url: str) -> str:

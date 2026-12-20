@@ -82,10 +82,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterator
 
+from shared._injection import INJECTION_CWES
 from shared._path_guard import is_safe_to_read
 from shared._source_lex import call_end, code_only, rejecting_check, without_comments
 
-from analyzers import php_flow
+from analyzers import injection_source, php_flow
 
 try:
     import yaml  # type: ignore[import-untyped]
@@ -196,6 +197,8 @@ class Finding:
     breach_vector: str
     evidence_tier: str | None = None
     object_ref: str | None = None
+    # REQ-009: the established source of every value an injection pattern inserts.
+    input_source: dict | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -598,18 +601,23 @@ def _evidence_snippet(lines: list[str], idx: int) -> str:
     return "\n".join(out)
 
 
+_SOURCE_TYPES = {
+    ".py": "python_source",
+    ".java": "java_source",
+    ".kt": "kotlin_source",
+    ".ts": "typescript_source",
+    ".tsx": "typescript_source",
+    ".php": "php_source",
+    ".go": "go_source",
+    ".cs": "csharp_source",
+    ".rb": "ruby_source",
+    ".dart": "dart_source",
+}
+
+
 def _source_type_for(file_rel: str) -> str:
-    """Derive the schema `source_type` from the file extension."""
-    lower = file_rel.lower()
-    if lower.endswith(".py"):
-        return "python_source"
-    if lower.endswith((".java", ".kt")):
-        return "java_source"
-    if lower.endswith((".ts", ".tsx")):
-        return "typescript_source"
-    if lower.endswith(".php"):
-        return "php_source"
-    return "nodejs_source"
+    """Derive the schema source type from the file extension."""
+    return _SOURCE_TYPES.get(Path(file_rel).suffix.lower(), "nodejs_source")
 
 
 # ---------------------------------------------------------------------------
@@ -1208,6 +1216,7 @@ def _llm_finding(
         scenario=scenario,
         severity=severity,
         cwe=[cwe],
+        evidence_tier="insecure-practice" if cwe in INJECTION_CWES else None,
         recommended_mitigation_title=remediation,
         breach_vector="Internet User",
     )
@@ -1867,6 +1876,36 @@ def _strong_password_rejection(lines: list[str], idx: int, matched: str) -> bool
     return False
 
 
+_SQL_ASSIGNMENT = re.compile(
+    r"""^\s*(?:(?:const|let|var)\s+)?(?P<name>\w+)\s*=\s*(?P<fmt>[fF]?)(?P<q>["'])"""
+    r"""\s*(?:SELECT|UPDATE|DELETE|INSERT)\b(?P<body>.{0,1000}?)(?P=q)(?P<tail>.*)$""",
+    re.I,
+)
+_SQL_VARIABLE_CALL = re.compile(
+    r"\.(?P<method>execute|executemany|query|\$queryRawUnsafe|\$executeRawUnsafe)\s*\(\s*"
+    r"(?:text\s*\(\s*)?(?P<name>\w+)\s*[,)]"
+)
+
+
+def _assigned_sql_calls(lines: list[str], *, python: bool) -> Iterator[int]:
+    """Match a dynamic SQL assignment immediately followed by a use of the same name."""
+    for index in range(1, len(lines)):
+        call = _SQL_VARIABLE_CALL.search(lines[index])
+        if (
+            not call
+            or (python and call["method"] not in {"execute", "executemany"})
+            or (not python and call["method"] == "executemany")
+        ):
+            continue
+        assignment = _SQL_ASSIGNMENT.match(lines[index - 1])
+        if not assignment or assignment["name"] != call["name"]:
+            continue
+        tail = assignment["tail"].lstrip()
+        formatted = tail.startswith(("%", ".format(")) or (assignment["fmt"] and "{" in assignment["body"])
+        if tail.startswith("+") or (python and formatted):
+            yield index
+
+
 def scan_file(
     file_abs: Path,
     file_rel: str,
@@ -1899,6 +1938,11 @@ def scan_file(
             findings.extend(_flow_finding(check, file_rel, evidence_lines, h) for h in flow_hits if h.sink == sink)
             continue
 
+        if check.id in {"INJ-PY-001", "INJ-001"}:
+            for index in _assigned_sql_calls(lines, python=check.id == "INJ-PY-001"):
+                if not _counter_match(lines, index, check) and _required_context_matches(lines, index, check):
+                    findings.append(_catalog_finding(check, file_rel, evidence_lines, index))
+
         for m in check.pattern.finditer(text):
             line_idx = text.count("\n", 0, m.start())
             if check.id in {"AUTHZ-001", "AUTHZ-002"}:
@@ -1914,6 +1958,8 @@ def scan_file(
             if not _required_context_matches(lines, line_idx, check):
                 continue
             finding = _catalog_finding(check, file_rel, evidence_lines, line_idx)
+            if check.cwe in INJECTION_CWES:
+                finding.input_source = injection_source.classify(text, m.start(), m.end(), file_rel, line_idx + 1)
             if check.id in _OBJECT_LOOKUP_CHECKS:
                 # The hit itself may name the query call (AUTHZ-002), so the look-back ends at the
                 # match end, clipped to the hit line.
@@ -1982,6 +2028,8 @@ def _catalog_finding(check: Check, file_rel: str, evidence_lines: list[str], lin
         evidence_snippet=_evidence_snippet(evidence_lines, line_idx),
         title=_title_with_location(check, file_rel, line_idx + 1),
         scenario=check.rationale,  # an attack scenario; requirements belong in remediation
+        # REQ-009 applies equally to catalog patterns, local assignments and PHP flows.
+        evidence_tier="insecure-practice" if check.cwe in INJECTION_CWES else None,
         severity=check.severity_if_violated,
         cwe=[check.cwe] if check.cwe else [],
         recommended_mitigation_title=check.remediation,
@@ -2301,7 +2349,10 @@ def emit_sidecar(
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "checks_run": checks_run,
         "violations": len(findings),
-        "findings": [{k: v for k, v in asdict(f).items() if k != "evidence_tier" or v is not None} for f in findings],
+        "findings": [
+            {k: v for k, v in asdict(f).items() if k not in {"evidence_tier", "input_source"} or v is not None}
+            for f in findings
+        ],
     }
     out_path = output_dir / ".source-auth-findings.json"
     tmp = out_path.with_suffix(".json.tmp")

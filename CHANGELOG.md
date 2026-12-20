@@ -1,6 +1,6 @@
 # Changelog
 
-Notable changes, including development history inherited from AppSec Advisor. Historical entries retain their original command names; see the [README](README.md#commands) for current Analyzer commands.
+Earlier releases use the original AppSec Advisor command names. See the [README](README.md#commands) for current Analyzer commands.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
@@ -8,185 +8,201 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+## 0.2.3 (2026-12-20)
+
+### Added
+
+- Each assessment includes a [`README.md`](docs/security-assessment.md#output-and-continuation) that lists files, summarizes results and explains how findings, mitigations and abuse cases relate. Analyzer keeps any README you wrote.
+- `export --svg` saves traced data flows and recorded abuse cases as [standalone SVG diagrams](docs/security-assessment.md#export-individual-svg-diagrams) in the `diagrams` folder.
+- The overview counts findings with and without [runtime test plans](docs/security-assessment.md#run-an-assessment), and cards list open questions. Each YAML finding includes test details or explains why they’re missing, even after merging.
+
+### Changed
+
+- [`export`](docs/security-assessment.md#exports-and-compatibility) now writes HTML and YAML by default. Add `--pdf` for a PDF or use `--formats markdown yaml` for the previous output.
+- [Injection reviews](docs/security-assessment.md#how-injection-findings-are-rated) trace assignments, callers and stored values in more languages and check safeguards on each path. Broader SQL coverage and deeper reviews can increase model costs.
+- Java verification adds checks for expression evaluation, template processing and unsafe deserialization. These checks can add findings and model calls.
+- The overview flags unconfirmed exploitation and manual checks, including injections with unknown sources rated Medium or below. “Confirmed by static analysis” means the code shows an exploitable weakness without a live test.
+- Finding cards show the HTTP route, its login requirements, request parameters and whether the [data flow](docs/security-assessment.md#how-injection-findings-are-rated) was checked in code. SARIF cites each reviewed input path.
+- The [deployment HTTPS check](docs/security-assessment.md#check-the-deployments-https-settings) shows masked headers and explains certificate renewal, browser policies, cookie attributes and JSON caching. Only representative responses add notes elsewhere in the report.
+
+### Fixed
+
+- Deployment reports hide unnamed cookie values and query values in headers and server descriptions.
+- Injection reviews no longer mistake protected inputs for exploitable ones or let constants hide other inputs. Reports count locations with only fixed inputs separately.
+- Duplicate injection findings now merge when verification and the survey or scanner identify the same input and line. The finding lists both methods.
+- `assess` stops immediately when a LiteLLM gateway budget runs out. Stop messages explain errors and timeouts, show available HTTP and exit codes and list retries, replaced checks and fallback responses.
+- Resumed deployment checks detect changes to query parameters and long paths, and timeouts cover DNS lookups. Failed checks warn even with `--quiet` while the assessment continues.
+- `scan-sources` correctly labels Go, C#, Ruby, Dart and Kotlin findings.
+- Reports no longer understate survey costs for components with multiple jobs. Total spending and budget limits were unaffected.
+- The severity summary shows the Low count instead of `n/a`.
+
 ## 0.2.2 (2026-12-14)
 
 ### Changed
 
 - [Codex CLI assessments](docs/model-selection.md#codex-cli-profile) now run four jobs in parallel by default. If you hit plan limits, use `--max-parallel 2`.
-- The HTML report no longer needs Pandoc. See [reports and exports](README.md#reports-and-exports).
-- `assess --pdf` now stops before any model call when WeasyPrint is missing.
+- [HTML reports](README.md#reports-and-exports) no longer need Pandoc. If WeasyPrint is missing, `assess --pdf` stops before any model call.
 
 ### Fixed
 
 - `assess` no longer stops in the Architecture phase with "Outbound call has ambiguous component ownership".
 - Findings based only on a matching code pattern or route registration no longer skip [evidence review](docs/security-assessment.md#survey-and-verification).
-- `score` no longer rates Authentication & Session and Access Control 100/100 when it found no routes. Scores can change.
-- Route checks find more routes in Express, Spring Boot and FastAPI projects.
+- Route checks find more Express, Spring Boot and FastAPI routes. With no routes, `score` no longer awards 100/100 for Authentication & Session and Access Control.
 - Permission, Docker and GitHub Actions checks give more accurate results.
 
 ## 0.2.1 (2026-12-10)
 
 ### Added
 
-- Findings without a traced data flow now show how they could be exploited: who can reach the weakness, what an attacker gains, and which control should stop it. Runs take somewhat longer. See [how a finding could be exploited](docs/security-assessment.md#how-a-finding-could-be-exploited).
-- Scans now cover Vue and Svelte files (`.vue`, `.svelte`) and recognize current AI model and provider names. Results for such code can contain more findings, and assessments can make more model calls.
-- `assess --pause-after controls` stops a run before the survey, so you can check at low cost whether a repository gets through the first phases; `--resume` finishes it later. See [stop after a phase](docs/security-assessment.md#stop-after-a-phase).
+- Findings without a traced data flow explain [how someone could exploit them](docs/security-assessment.md#how-a-finding-could-be-exploited) and which control should stop them. This makes runs slightly longer.
+- Scans cover Vue and Svelte files and recognize more AI models and providers. This can add findings and model calls.
+- Use [`assess --pause-after controls`](docs/security-assessment.md#stop-after-a-phase) to check the early phases at low cost, then `--resume` to continue with the survey.
 
 ### Changed
 
-- `assess` with a Git URL no longer needs `--output`; results go to the same directory as for a local clone of that repository. See [Git URLs](docs/security-assessment.md#git-urls).
-- `assess` also uses the token from `--git-token-env` for the platform settings check when all repositories are on one host, so `--platform-token-env` is no longer needed there. See [platform security settings](docs/platform-security-settings.md#in-a-scan).
-- `review` now starts Claude Code the same way as `assess` and shows the command first. All commands now look for `claude` only in absolute PATH directories; otherwise set `APPSEC_CLAUDE_EXECUTABLE`. See [provider access](docs/configuration.md#provider-access).
+- `assess` accepts [Git URLs](docs/security-assessment.md#git-urls) without `--output` and uses the same results directory as a local clone.
+- For repositories on one host, `assess` reuses `--git-token-env` for [platform settings](docs/platform-security-settings.md#in-a-scan). A separate `--platform-token-env` is optional.
+- `review` shows the command and launches Claude Code like `assess`. All commands search only absolute PATH directories for `claude` unless you set [`APPSEC_CLAUDE_EXECUTABLE`](docs/configuration.md#provider-access).
 
 ### Fixed
 
-- Model-backed commands work again with a Claude gateway such as LiteLLM and no longer stop with "Claude CLI authentication status is unavailable". Such runs now show API billing instead of "Subscription". See [provider access](docs/configuration.md#provider-access).
-- `assess` now completes on large repositories and monorepos such as Ghost or WordPress. Before, runs stopped with "Assessment packet exceeds its context limit" or "Selected sources exceed the aggregate admission limit", or ended after about 17 minutes with exit code 139.
-- `assess` no longer stops when ordinary text, code names or paths in a repository look like a secret, such as a token placeholder in documentation, a function called `authenticate`, or a password that is also part of a path. Such runs stopped with errors about secret values, uncaptured source, or rejected quotations.
-- `assess` no longer stops in the architecture phase on certain repository layouts: paths with brackets such as Next.js or Nuxt routes, client apps whose entry file is covered by a folder, identity configuration in stub folders, and calls between repositories in a multi-repository run.
-- `assess` corrects more rejected model results instead of stopping, for example citations outside a job's scope. If a job still runs out of model calls, the message says why its results were rejected.
-- `assess` no longer stops at the budget question when nobody answers for hours; waiting time no longer counts against the time limit.
-- `assess` no longer stops at the end with "unresolved TOC/link anchor" when the report mentions a finding without its own entry, such as a duplicate.
-- The repository check no longer refuses repositories with IDE configuration such as `.vscode/tasks.json`, or, in the container image, with a symbolic link to themselves. When it still refuses, it lists each path with its reason.
-- A new organization distribution no longer fails with "bundled organization profile is invalid". In an existing one, update `compatibility.core` in `org-profile.yaml`.
+- `assess` handles large repositories and monorepos without spurious context limits, source limits or crashes with exit code 139.
+- Model-backed commands work again with [Claude gateways](docs/configuration.md#provider-access) such as LiteLLM and show API billing.
+- `assess` no longer stops when placeholders, code names or paths resemble secrets.
+- The architecture phase handles bracketed routes, client entry files covered by a directory, identity settings in stub folders and calls across repositories.
+- `assess` corrects more rejected model results and explains the rejections if a job runs out of calls.
+- Waiting for a budget decision no longer counts against the time limit.
+- References to findings without their own entry no longer prevent report generation.
+- Repository checks accept IDE settings and, in containers, links to the repository itself. Rejections list each path and reason.
+- New organization distributions no longer fail with “bundled organization profile is invalid”. In existing distributions, update `compatibility.core` in `org-profile.yaml`.
 
 ## 0.2.0 (2026-12-06)
 
 ### Added
 
-- `check-https --base-url URL` checks a deployed HTTPS address with one anonymous request and without model calls: TLS version, certificate, security headers, CORS, and disclosed server versions. `assess --base-url URL` adds the result to the report without sending it to a model. See [`check-https`](README.md#check-https-https-settings-of-a-deployment).
-- `assess` and `audit-requirements` check up to eight requirement catalogs as one set when you repeat `--requirements`, for example guidelines, blueprints, and OSCAL catalogs. See [several catalogs](docs/security-requirements-audit-skill.md#several-catalogs).
-- `--claude-token-env NAME` reads the Claude API key or OAuth token from a variable you name. `APPSEC_CLAUDE_EXECUTABLE` can name a launcher with arguments, such as `my-launcher claude`, and now applies to every command that starts Claude, not only `assess`. See [provider access](docs/configuration.md#provider-access).
+- [`check-https --base-url URL`](README.md#check-https-https-settings-of-a-deployment) checks TLS, certificates, headers, CORS and exposed server versions with one anonymous request and no model calls. `assess --base-url URL` adds the result to the report without sharing it with a model.
+- Repeat `--requirements` to check [up to eight catalogs together](docs/security-requirements-audit-skill.md#several-catalogs) with `assess` or `audit-requirements`.
+- [`--claude-token-env NAME`](docs/configuration.md#provider-access) selects the variable holding a Claude API key or OAuth token. All commands that start Claude now accept a launcher with arguments in `APPSEC_CLAUDE_EXECUTABLE`.
 
 ### Changed
 
-- Each finding in the report shows its affected code and its fix on one card, with a proposed code change where it matches the examined source. Proposing changes adds model cost that has not been measured yet.
-- `assess` also writes an HTML report, `appsec-assessment.html`, that loads nothing from other hosts and draws its diagrams without the Mermaid CLI, also in the container image; `export --formats html` now draws them too. `--no-html` skips it and `--no-markdown` leaves out the Markdown report instead; without Pandoc, the run names the command that creates the HTML report later.
-- The report no longer shows the table of earlier runs. Labels under its title show when the assessment ran, at which depth, and that no finding was tested in the running application; the run history stays in `appsec-assessment.yaml`.
+- Finding cards show the affected code, the fix and, where possible, a proposed edit. The extra model cost is unmeasured.
+- `assess` adds a self-contained HTML report by default, with `--no-html` and `--no-markdown` to skip either format. HTML reports and exports draw diagrams without the Mermaid CLI.
+- Report headings show the run date, depth and absence of runtime tests. Run history remains in `appsec-assessment.yaml`.
 
 ### Fixed
 
-- An assessment no longer stalls after reconnaissance when the repository contains minified JavaScript, such as a bundled jQuery.
-- `assess`, `score`, and `scan-sources` no longer stop on secret masking, for example with "Model input could not be checked for secrets", when the repository contains a very short or blank password, such as in a test, or quotes Analyzer's own redaction markers. The model can now also read and cite files whose name is partly masked.
-- When a model declines a request under its usage policy, such as a cyber safeguard, the run names the refusal and its category and suggests another model or a narrower scope, instead of an unnamed error. Analyzer no longer repeats a declined call; refusals from Codex CLI and Copilot CLI are not yet recognized.
-- A run with the Claude CLI stops within seconds when the API rejects the credential (HTTP 401 or 403), instead of after about three minutes. The message names an expired `ANTHROPIC_AUTH_TOKEN` as a possible cause.
-- `stop`, Ctrl-C, and `docker stop` pause an assessment within seconds also during steps without model calls, such as a scanner, and no longer leave a partly written threat model behind.
-- `progress` no longer fails while a run writes an event.
+- Minified JavaScript no longer stalls assessments after reconnaissance.
+- Short or empty passwords and redaction markers no longer stop `assess`, `score` or `scan-sources`. Models can cite files with partly masked names.
+- Analyzer explains recognized model policy refusals and skips retries. Codex CLI and Copilot CLI refusals remain unrecognized.
+- Claude CLI runs stop within seconds on HTTP 401 or 403 and flag a possibly expired `ANTHROPIC_AUTH_TOKEN`.
+- `stop`, Ctrl-C and `docker stop` pause assessments promptly, even during scans, without leaving a partial threat model.
+- `progress` works while a run writes an event.
 
 ## 0.1.0 (2026-11-28)
 
-First release of AppSec Analyzer as a standalone command. The notes compare it with AppSec Advisor 0.6.0-beta.4, the last release in the history below.
+First standalone release of AppSec Analyzer. Changes are relative to AppSec Advisor 0.6.0-beta.4.
 
 ### Added
 
-- Standard and thorough assessments verify authentication, authorization, session management, input validation, and language model use alongside the survey; thorough also checks data protection. Verification adds model cost, shown in advance, and produces item-level results with linked findings and explicit contradictions. Profiles choose the aspects of each depth with `depths.<depth>.verify` and can record scanner-linked items without model calls; see [verification configuration](docs/security-assessment.md#configure-verification).
-- Verification items cover cross-site request forgery and session handling, repeated-attempt limits and second factors, webhook signatures and replays, certificate validation by clients, Kubernetes and Helm, tenant isolation, and management, debug, and metrics routes without a detected guard, such as `/actuator/heapdump`. Session checks add model cost.
-- Business abuse cases: `standard` and `thorough` check up to 16, so all seven built-in business rules run, and prefer cases that verification does not already cover; `thorough` adds application-specific cases, and `assess --abuse-cases` adds technical and business cases at `quick`. Organization and scan profiles configure depths and abuse cases, repository cases live in `docs/security/abuse-cases/` (`.appsec/abuse-cases/` still works), and `appsec-analyzer abuse-cases` lists definitions and saved results without model calls.
-- Experimental: `assess` accepts several `--repo` options to assess checkouts as one system, with cross-repository evidence and attribution; replacing a combined report requires `--rebuild`. Before the run, it checks without a model call that each repository links to the others, for example through a host, a route, a package dependency, or a queue name. An unlinked repository needs a `yes` in a terminal and otherwise causes a warning; `--skip-preflight`, `--resume`, and `--rebuild` skip the check.
-- `assess`, `scan-sources`, `score`, and `audit-requirements` accept a local directory without Git. A `.gitignore` applies as in a checkout, nothing is written into the directory, the report shows no commit, and a directory that contains another selected checkout is rejected. See [Directories without Git](docs/security-assessment.md#directories-without-git).
-- Assessments accept HTTPS and SSH Git URLs, including merge and pull request URLs, and remove the temporary checkout afterwards. Private HTTPS repositories can use a token from `GIT_TOKEN`, `GITLAB_TOKEN` (GitLab hosts only), or a variable named with `--git-token-env`. Access honors `HTTPS_PROXY` and `NO_PROXY`, retries a failed HTTPS URL once with `.git`, and names the cause of a failure, such as a rejected token or certificate.
-- `--requirements` of `assess`, `audit-requirements`, `authnz-review`, and `analyze-threats` also reads OSCAL catalogs in JSON or YAML, gives every control the priority MUST, leaves out withdrawn controls, and records the format and checksum of the file. Profiles, XML, catalogs above a command's limit, and catalogs that need more than 32 context rows per component are refused before any model call; see [catalog formats](docs/security-requirements-audit-skill.md#catalog-formats).
-- Source and configuration rules find code that turns off a framework's CSRF protection, management or profiling features that configuration or an import turns on (Spring Boot Actuator, the H2 console, Go's `net/http/pprof`), production debug modes with detailed error pages, clients that accept any TLS certificate, and Kubernetes Services or Helm values that expose a database, broker, or remote-administration port. Local development and test profiles are left out. A hit becomes a finding only after the evidence review, so hits add review calls.
-- Every finding card states how reliable the finding is, as high, medium, or low, with the reason. The level says how sure the report is that the weakness is real, not how severe it is.
-- Figure 1 shows OAuth 2.0 and OpenID Connect sign-ins step by step for any provider, including one that runs inside the system. Fetching public discovery documents or signing keys no longer appears as missing authentication.
-- A container image runs Analyzer with Docker or as an OpenShift Job, without root rights and with credentials supplied only at start. It contains Claude CLI and HTML export but no PDF export. See [Run Analyzer in a container](docs/container.md).
-- Commands without model calls: `platform-settings` checks GitHub and GitLab repository security settings through read-only API requests (a self-hosted GitLab through `GITLAB_HOST`); `repo-profile` shows repository size, languages, and build manifests; `distribution init` and `distribution update-engine` create an organization's own Analyzer command and align its engine pins.
-- `appsec-analyzer update` updates a pipx installation after an explicit yes and shows the version before and after. `appsec-analyzer --version` prints the release version, or the commit and its date for other builds. `python -m appsec_analyzer` starts the CLI when the command is not on `PATH`.
-- `assess --console-log` also saves the console output as `console.log`, readable only by you; `--console-log color` keeps the colours and `--console-log html` writes `console.html`. See [progress and diagnostics](docs/security-assessment.md#progress-and-diagnostics).
-- Threat Analyst supports code hypotheses, selected abuse cases, change-specific questions (`--question`), and read-only design exploration (`--explore`). It uses existing threat-model context unless `--isolated` is given, and honors organization Opus bans.
+- `standard` and `thorough` add [verification](docs/security-assessment.md#configure-verification) of authentication, authorization, sessions, input validation and model use. `thorough` also checks data protection.
+- `standard` and `thorough` check up to 16 abuse cases, including all seven built-in business rules. `thorough` adds application-specific cases and `assess --abuse-cases` enables checks at `quick`.
+- `appsec-analyzer abuse-cases` lists definitions and saved results without model calls. Analyzer finds [custom cases](docs/security-assessment.md#custom-abuse-cases) in `docs/security/abuse-cases/` and still reads `.appsec/abuse-cases/`.
+- Repeat `--repo` to assess several repositories as one system (experimental). Analyzer checks for connections before the run without model calls and requires `--rebuild` to replace a combined report.
+- `assess` accepts HTTPS and SSH Git URLs, including merge and pull request URLs. It supports [tokens for private repositories](docs/configuration.md#git-repository-access) and removes the temporary checkout after the run.
+- `assess`, `scan-sources`, `score` and `audit-requirements` accept [directories without Git](docs/security-assessment.md#directories-without-git), respect `.gitignore` and leave the source untouched.
+- `--requirements` reads [OSCAL catalogs](docs/security-requirements-audit-skill.md#catalog-formats) in JSON or YAML, skips withdrawn controls and treats the rest as mandatory. Unsupported or oversized catalogs fail before any model call.
+- New checks cover CSRF, webhook signatures and replay, tenant isolation, debug features, TLS validation and exposed service ports. Analyzer estimates verification costs up front, and reviewing scanner matches adds model calls.
+- Finding cards explain confidence separately from severity. Figure 1 traces OAuth 2.0 and OpenID Connect sign-ins step by step.
+- The [container image](docs/container.md) runs without root privileges in Docker or OpenShift and takes credentials at startup. It includes Claude CLI and HTML export but lacks PDF export.
+- `platform-settings` checks GitHub and GitLab settings with read-only requests, and `repo-profile` lists repository size, languages and build manifests. Both run without model calls.
+- `distribution init` creates an organization’s Analyzer command and `distribution update-engine` updates its engine version without model calls.
+- `appsec-analyzer update` asks before updating a pipx installation and shows both versions. Use `--version` to identify a build or `python -m appsec_analyzer` when the command is missing from PATH.
+- [`assess --console-log`](docs/security-assessment.md#progress-and-diagnostics) saves a private plain text, color or HTML log.
+- Threat Analyst accepts code hypotheses, selected abuse cases, questions about changes and read-only design reviews. It respects organization limits on Opus and uses existing threat models unless you pass `--isolated`.
 
 ### Changed
 
-- `appsec-analyzer scan` is now `assess`. `assess --non-interactive` requires `--repo` and an explicit `--profile` (or legacy `--host`). Starting without a command shows examples with exit code 2, and a mistyped command shows the grouped command overview.
-- Assessments are published as `appsec-assessment.*` instead of `security-assessment.*`, including the report, the YAML model, the figures, and the exports, and reports name AppSec Analyzer and the version that ran the assessment. Results saved under the old name are no longer read, and `review` refuses them. A new run in the same output directory replaces them but starts a new change history. Give the Verifier `appsec-assessment.yaml`.
-- Analyzer requires Python 3.12 or later instead of 3.10, which has received no security fixes since October 2026. `appsec-analyzer update` and `pipx install --force` cannot move a pipx installation to a newer Python; run `pipx uninstall appsec-analyzer`, then `pipx install --python python3.12 git+https://github.com/appsec-foundry/appsec-analyzer.git@main` or the source you installed from.
-- Releases are published on `main`, and development continues on `dev`, the new default branch on GitHub. Install with `git+https://github.com/appsec-foundry/appsec-analyzer.git@main`. An installation from the URL without `@main` follows `dev`, also through `appsec-analyzer update`, until you reinstall it with `@main`.
-- `assess` uses a spending limit by depth: USD 12 for `quick`, 20 for `standard`, and 40 for `thorough`; `--budget` and a profile `budget` take precedence. With a Claude subscription, limits and budget prompts count usage at API prices.
-- Every program file and server-side template belongs to a component, so the survey also covers code that discovery did not read: an API component comprises its whole package, monorepo workspace packages that a component imports belong to it, and databases that code connects to appear as data components. Before, most code of PHP, Go, Ruby, ASP.NET, and Java servlet applications went unanalysed. Assessments send more code to the survey model, so they cost more and take longer.
-- When discovery leaves out a client or an API, Analyzer asks once for a correction and otherwise models the component from the code. Vendored libraries such as `*.min.js` stay outside every component, and code that belongs to no component is counted in the final summary.
-- `thorough` examines every program file of each component in extra survey jobs that leave a share of the budget for later steps and name the files they do not reach. Client code gains its own security signals at every depth, such as raw HTML bindings, HTTP interceptors, route guards, and browser storage. Thorough runs send more source code to the model host and cost more; the run header says so.
-- Findings that a request or other input reaches carry their runtime verification context. This adds an estimated USD 0.35 to 0.50 per standard run.
-- A finding counts as confirmed exploitable only with source evidence of insecure code, attacker reachability, and no stopping control. Reports name unresolved checks and coverage gaps.
-- More work runs side by side: `max_parallel` defaults to 4 (3 when the components divide by three, 2 for Codex and Copilot subscriptions), and trust-boundary review, abuse-case checks, evidence-review batches, and a component's survey jobs run in parallel up to that cap. Near the spending limit a call holds 1.5 times the largest call of its kind instead of a flat USD 2, so runs stay parallel longer; the limit stays hard. A run that cannot finish required work keeps an incomplete result marked as such.
-- Trust-boundary classification groups the crossings of a large component into fewer model jobs, which lowers the cost of that phase.
-- The PHP SQL and command injection rules follow request input within one function or file, including Laravel and Symfony request objects, and recognize common safeguards. On DVWA they find 22 instead of 7 vulnerable calls; on WordPress they no longer report false positives. The score of a PHP repository can change.
-- The report is shorter and ordered by risk. The Management Summary's threat overview lists the most severe threats first, shows only threats with Critical or High findings when any exist, and lists two or three `Primary Measures` per threat; remediation is grouped by root cause, and Critical Findings by Root Cause replaces the Critical Attack Tree. Tables show finding IDs with one badge per severity and fold entries below High; Critical and High entries always stay visible. A threat can carry a different number than in an earlier report.
-- Legitimate roles have plain names everywhere: "<project> User", "<project> Admin", and "<project> Visitor" for anonymous-only access when self-registration is closed. Roles that would share a name are drawn as one card, and a role whose access the code does not show is drawn as a User. Owner-declared roles keep their names.
-- Run Statistics show model time, examined code, and calls and tokens per stage and per model. Costs appear with API billing or `--show-costs`, and an unknown amount stays unknown.
-- The `assess` console says more about the run: the header names the model host and, for Claude CLI, its gateway or cloud provider, and a resumed run shows the reason; phase start lines name their models and methods; `Evidence`, `Merge`, and `All findings` lines count what each method found; progress shows spending against the limit, such as `USD 9.18 of 20.00 spent`; and the closing summary names cache reads and writes. The live status line wraps instead of being cut off, the remaining time follows measured phase durations, and `--width` sets the wrap width.
-- `assess --resume` continues an unfinished run whose source, settings, or limits changed as a new run that reuses the accepted steps that still match, and keeps the saved depth when no depth is given. After an Analyzer update, stored answers are checked again without new model calls, and only steps whose instructions or contracts changed are redone. Unfinished runs from earlier builds redo most accepted analysis steps once.
-- The Claude profile uses Sonnet for reconnaissance at every depth; explicit model selections and spending limits still apply. Cost and quality effects against the earlier Haiku default have not been measured. The Opus roles run on `claude-opus-5-5` instead of the `opus` alias, so the console and the cost estimate name the version that ran.
-- `assess` no longer sends a test prompt to a low-cost model before the run; a rejected login, key, or quota shows at the first model call. API billing is also detected from `ANTHROPIC_AUTH_TOKEN` and the Claude CLI's own credential sources.
-- When `docs/security` in the repository still holds an assessment from an earlier release, `assess` starts without it and names it at the end of the run. Only `--migrate-legacy` imports it; `--ignore-legacy` is no longer needed.
+- Analyzer requires Python 3.12 or later. To switch Python versions, run `pipx uninstall appsec-analyzer` and [reinstall](README.md#install) with `--python python3.12`.
+- Releases now ship on `main`. Append `@main` to the Git URL or installs and updates will follow `dev`.
+- `assess` replaces `scan`. Non-interactive runs require `--repo` and an explicit `--profile` or legacy `--host`.
+- Analyzer no longer reads `security-assessment.*`, including in `review`. Reassessing in the same directory replaces those files with `appsec-assessment.*` and starts a new history.
+- `assess` imports older assessments from `docs/security` only with `--migrate-legacy`. You can omit `--ignore-legacy`.
+- Default limits are USD 12 for `quick`, 20 for `standard` and 40 for `thorough` unless overridden by `--budget` or a profile. Claude subscription usage counts at API prices.
+- The survey covers more application code, server templates and imported workspace packages. Sending more code to the model increases cost and runtime.
+- `thorough` adds survey jobs to cover every program file, reserves funds for later phases and lists missed files. All depths check client-side controls and exclude vendored libraries.
+- Confirming exploitability requires evidence that an attacker can reach a weakness without an effective safeguard. Plans for runtime checks add an estimated USD 0.35–0.50 per standard run.
+- More jobs run in parallel within the spending limit, and grouping trust-boundary checks reduces costs. Runs that cannot finish required checks are marked incomplete.
+- PHP SQL and command injection checks trace request inputs and recognize common safeguards, including in Laravel and Symfony. PHP scores can change.
+- Reports group fixes by root cause and keep Critical and High findings visible. Threat numbers may change, and diagrams group roles with the same name.
+- The console shows providers, phase models, findings by method and budget use. Run Statistics show model time, code examined, calls and tokens, with costs for API billing or `--show-costs`.
+- `assess --resume` keeps the saved depth by default and reuses matching work after source, configuration or limit changes. Updates recheck saved answers without model calls, but older runs may repeat steps.
+- Claude reconnaissance now defaults to Sonnet at every depth, and Opus roles use `claude-opus-5-5`. The cost and quality impact of switching to Sonnet is unmeasured.
+- `assess` skips the test prompt, so login and quota errors surface on the first model call. Billing detection includes `ANTHROPIC_AUTH_TOKEN` and Claude CLI credentials.
 
 ### Fixed
 
-- Credentials with camelCase names, such as `dbPassword` or `githubToken`, and `SECRET_KEY` assignments no longer reach a model in clear text; reports and the publication check recognize the same names. Hardcoded secrets, including keys passed as arguments, are masked in all report outputs, and the delivery check covers every published text file, including `pentest-tasks.yaml`.
-- Reports keep only a fixed set of formatting tags in the Markdown, HTML, and PDF outputs. Other HTML from a repository or a model appears as text, and a remote image becomes a link, so opening a report requests nothing from other hosts.
-- `assess` with OpenAI API, LiteLLM, Amazon Bedrock, or GitHub Copilot CLI no longer rejects every assessment prompt before sending it, and an API call may wait as long as the call may run instead of failing after 10 seconds.
-- `--fail-on` and the changelog compare a reassessment with the captured source of the earlier run. Before, a run on a source without a readable commit counted as unchanged, so the gate passed without reporting new findings.
-- Failed model calls use less of the budget: with API profiles a refused request, including a rate limit, costs nothing and is repeated; a subscription rate limit is retried as a free failure; a Claude call whose answers keep failing the output schema stops after three attempts; and a citation that leaves out its repository needs no paid correction when only one repository holds the file. When too little budget is left for a call, Analyzer sends nothing and asks for a higher limit or keeps the finished work as an incomplete result. A Claude CLI result without a cost for used tokens counts as unknown instead of free.
-- Assessments no longer stop on answer values that a later check rejects, such as likelihood `Critical`; on a comment or blank line cited as evidence for a flow's authentication, which is now corrected line by line; on an ignore-file pattern such as `*.env` cited as evidence; on flows to an identity provider's discovery document or signing keys; or when discovery leaves out a client's entry file.
-- Interruptions leave usable state: Ctrl+C no longer turns a running step into a failed run with a traceback; `SIGTERM` removes the temporary checkouts of `assess` before the analysis starts and the temporary files of `score` and `scan-sources`; `nohup` keeps a detached run alive; and `status` reports a killed run as interrupted. A run that cannot write its state, for example on a full disk, leaves the earlier run intact, and a stop request or half-written file from a killed run no longer blocks the next run.
-- Files that Analyzer cannot read are named as not analysed in the console and the report instead of stopping the capture or disappearing without a word: files without read permission, text in another encoding such as Latin-1 or UTF-16, and Kubernetes, Compose, or workflow files that cannot be parsed, also in `scan-sources` and `score`. The report also names post-processing steps that failed.
-- A reply that is not JSON, is too large, or breaks the exchange contract no longer ends the run when its job is optional; the job uses its fallback and the gap is recorded.
-- Stops and errors name their cause: the Analyzer check that raised a stop, with field and rule for a schema violation; the check that rejected each result and the correction that followed; the host's actual limit or error instead of `transport; check the selected host`; the failed report quality checks; and an exhausted Claude usage allowance with its reset time. An unexpected internal error ends with a short message and the code location instead of a traceback, and `--resume` continues once an update fixes it. `scan-sources` with a missing path no longer advises `--trust-mode trusted`.
-- Finding ratings follow the evidence: a finding settled by a confirmed abuse-case step counts as confirmed; a finding whose evidence the review left open or refuted is no longer raised to Critical by its weakness type; and a configuration rule hit counts as insecure practice, marked "Development only" without raising the verdict when its file serves only local development, such as `compose.dev.yaml`.
-- Applications that sign in through SSO or OIDC show their browser users as a legitimate role and no longer get missing User Registration or Password Reset controls: a `GET` login that redirects to an identity provider, SAML and OIDC callbacks, OAuth client registration such as `/connect/register`, and unrelated controls such as a registry credential helper no longer count as password sign-in or open self-registration. A route behind a detected guard is no longer listed as public by design because of its name, and a finding in a route file takes its attack vector from the route registered just before it.
-- Route and flow detection finds more: Express and Koa routers mounted with `use`, with the guard at the mount; route paths from constants or configuration, such as an OIDC callback; each method of a route chain; admin guards such as `requireAdmin()`; `req.session` as cookie authentication; TypeScript imports written with `.js`; REST calls across lines, URL constants, and HTTP-client instances; and outbound calls to URLs from settings, such as webhooks. `attack_surface` notes name the handler code, for example `registered: server.ts:311; handler: routes/profileImageUrlUpload.ts:16`.
-- Trust-boundary detection covers separate deployments, build channels, and outbound calls, including request-chosen URLs, and architecture diagrams distinguish network and build boundaries, unauthenticated requests, and client-to-route calls.
-- Scanners report fewer false positives and miss less: the configuration scan also runs for repositories with only Kubernetes, Helm, Terraform, or Compose files, and source analysis follows more JavaScript middleware and imported handlers.
-- Reports are more consistent: priorities, counts, finding titles, and mitigation names match the findings they describe, and reports handle empty registers and broken links.
-- Abuse cases no longer take documentation files as source evidence, bind the exposed-secret case to the key that signs the application's tokens, exclude unrelated findings, and reject invalid case files without dropping valid ones.
-- Progress figures: spending counts finished calls only, the remaining time no longer jumps or drops below a minute in resumed runs, and a warning printed during a run no longer leaves a frozen status line.
-- Pipeline helpers start with the interpreter of the running Analyzer instead of the first `python3` on `PATH`, and the start check names the `pip install` command when `jsonschema` is older than 4.20.
+- Analyzer masks camelCase credentials and `SECRET_KEY` before model calls and redacts hardcoded secrets in reports. Publication checks cover all text exports, including `pentest-tasks.yaml`.
+- Reports display unsupported HTML as text and replace remote images with links to avoid external requests when opened.
+- `--fail-on` and the reassessment changelog compare captured source even without a readable commit. Previously the gate could miss new findings.
+- Assessments work again with OpenAI API, LiteLLM, Amazon Bedrock and GitHub Copilot CLI. API calls no longer time out after ten seconds.
+- Rejected API requests and subscription rate limits no longer consume the budget. If a call would exceed the limit, Analyzer asks for a higher budget or saves an incomplete result.
+- Analyzer handles more invalid model replies and citations without stopping. Optional jobs record gaps and use a fallback, while Claude stops after three consecutive schema failures.
+- Interruptions and failed writes preserve earlier results. `status` identifies interrupted runs, and stale stop requests or partial files no longer block the next run.
+- `assess`, `scan-sources` and `score` name files they cannot read or parse. Errors identify failed checks, rejected fields, provider limits and Claude allowance reset times.
+- A verified abuse-case step can confirm a finding. Unresolved or refuted findings no longer rise to Critical automatically, and development-only settings no longer raise the verdict.
+- SSO and OIDC sign-ins no longer trigger false warnings about missing registration or password reset. Guarded routes no longer appear public based on their names.
+- Route detection follows mounted Express and Koa routers, middleware, imported handlers and configured paths. Architecture diagrams distinguish network and build boundaries and show more outbound calls.
+- Configuration checks also run in repositories containing only Kubernetes, Helm, Terraform or Compose files.
+- Abuse cases exclude unrelated findings and documentation as source evidence. Invalid case files no longer suppress valid ones.
+- Report totals, priorities and mitigation names match the findings, even with empty registers or broken links.
+- Progress counts completed calls and gives steadier time estimates on resume. Warnings no longer freeze the status line.
+- Helpers use Analyzer’s Python interpreter. Startup shows how to upgrade `jsonschema` if it is older than 4.20.
 
 ## 0.6.0-beta.4 (2026-10-06)
 
+This and earlier releases belong to AppSec Advisor.
+
 ### Added
 
-- Experimental [Threat Analyst](docs/threat-analyst.md) checks planned features and selected code changes through `/appsec-advisor:analyze-threats` and `scripts/appsec-analyst-cli`.
-- Figure 1b maps build inputs, release artifacts, evidenced attacks, and controls, with GitHub Actions and GitLab CI support.
-- `scripts/analyzers/repo_scan.py` lists findings, endpoints, and technologies without a threat model. It and Security Score accept HTTPS GitHub/GitLab URLs and YAML or JSON output.
-- `.appsec/actors.yaml` accepts `legitimate_roles` whose login is outside the repository.
-- Report figures support dark mode.
+- Experimental [Threat Analyst](docs/threat-analyst.md) reviews planned features and selected changes through `/appsec-advisor:analyze-threats` and `scripts/appsec-analyst-cli`.
+- Figure 1b maps build inputs, release artifacts, attacks and controls for GitHub Actions and GitLab CI. Report figures support dark mode.
+- `scripts/analyzers/repo_scan.py` lists findings, endpoints and technologies without a threat model. The script and Security Score accept GitHub and GitLab HTTPS URLs and produce YAML or JSON.
+- `.appsec/actors.yaml` accepts `legitimate_roles` with external login.
 - `export-threat-model` and `authnz-review` accept `--slug` for named exports.
 
 ### Changed
 
-- Malicious insiders and attackers holding a user's device require explicit opt-in and otherwise appear as not assessed.
-- Interactive runs confirm application purpose and worst plausible business impact, saving answers in `docs/security/business-context.md` with legacy-path fallback.
-- `--stride-cap` and quick assessments retain all Critical and High findings.
-- `create-threat-model` uses `auto` and `bypassPermissions` mode without a separate `Bash(*)` allow-list and reports unreadable settings.
-- Management summaries identify the system and use case, distinguish confirmed from unverified findings, and avoid claims of exploitability or release readiness.
-- Reports consolidate architecture and control coverage, link attack routes to prerequisites and impact, and simplify finding and remediation tables. Figure 1 adds technology and authentication labels, detail views, and a PDF appendix; older models need reassessment for authentication evidence.
-- Configuration scans cover secrets and exposed data ports in Kubernetes, Helm, Terraform, and Compose, with workload attribution and explicit coverage limits. Supply-chain controls rely on repository and CI evidence; tools that may run elsewhere appear as not evidenced.
-- LLM and agentic assessments report coverage for each applicable OWASP Top-10 item.
-- Thorough assessments include more source evidence within the same token budget.
-- Architect review checks ratings and mitigations, removes refuted and below-threshold findings, and retains accepted corrections across report rebuilds.
-- Completion summaries prioritize grouped fixes and unresolved team decisions. Run Issues flag duplicate findings, missing evidence, incomplete reviews, and sharp drops in severe findings.
-- `/appsec-advisor:report-error` prepares anonymised issue drafts for explicit publication approval; `--bundle-only` keeps diagnostics local.
-- Baseline installations load verified modules on demand; updates use compatible signed installers and preserve installation scope and mode. The bundled baseline advances to `aiscb-0.1.19`.
-- `/appsec-advisor:help` starts with a quick guide; `--all` shows the full reference.
+- Malicious insiders and attackers with a user’s device require explicit opt-in. Reports otherwise mark them as unassessed.
+- Interactive runs confirm purpose and worst plausible business impact and save both in `docs/security/business-context.md`.
+- Quick assessments and `--stride-cap` retain all Critical and High findings. Thorough assessments include more evidence within the same token budget.
+- `create-threat-model` uses `auto` and `bypassPermissions` without a separate `Bash(*)` allow-list and reports unreadable settings.
+- Management summaries distinguish confirmed from unverified findings and avoid claims of exploitability or release readiness. Completion summaries group fixes and highlight open decisions.
+- Reports link attack routes to prerequisites and impact, and Figure 1 adds technology and authentication labels. Older models need reassessment for authentication evidence.
+- Configuration scans cover secrets and exposed data ports in Kubernetes, Helm, Terraform and Compose. Supply-chain controls require repository or CI evidence.
+- LLM and agent assessments show coverage for each applicable OWASP Top-10 item.
+- Architect review checks ratings and mitigations, removes refuted and below-threshold findings and preserves corrections across rebuilds. Run Issues flag duplicates, missing evidence, incomplete reviews and sharp drops in severe findings.
+- `/appsec-advisor:report-error` prepares anonymized issue drafts for explicit publication approval. Use `--bundle-only` to keep diagnostics local.
+- The bundled `aiscb-0.1.19` baseline loads verified modules on demand. Signed updates preserve installation scope and mode.
+- `/appsec-advisor:help` opens a quick guide. Use `--all` for the full reference.
 
 ### Fixed
 
 - Private keys are fully redacted, and pentest exports are checked for leaked secrets.
-- Config/IaC findings reach reports with correct categories and components; checks respect Git ignores, tracked agent settings, and valid workflow permissions.
-- Authorization checks detect object-level gaps and mass assignment without stale results or read-only-field false positives. Route guards apply only to the handlers they protect.
-- HTTP handlers remain in scope even in internal components; large components retain source coverage and prioritize severe scanner evidence.
-- `authnz-review` retains scanner findings, checks unresolved permissions and disabled JWT validation, and fails its gate on incomplete analysis.
-- Finding merges preserve risk, evidence, and scenario references while keeping distinct JWT failures separate. Ratings respect policy limits and verified attack-chain impact.
-- Confirmed business impact reaches all runtime components; prior findings count as verified only when explicitly referenced.
-- LLM analysis retains component-specific RAG and agent evidence; AI / LLM Exposure includes only relevant OWASP-tagged findings.
-- Supply-chain findings account for repository-wide control coverage and identify searched files.
-- Architecture diagrams distinguish endpoint controls from host controls and in-process calls from separate services.
-- Reports retain assessed controls and handle free-text control domains without aborting.
+- Authorization checks detect object-level gaps and mass assignment without flagging read-only fields. Route guards apply only to the handlers they protect.
+- `authnz-review` retains scanner findings, checks unresolved permissions and disabled JWT validation and fails its gate on incomplete analysis.
 - Security Score withholds ratings when required scanners fail or return invalid output.
-- Large inventories, out-of-range evidence lines, and metadata no longer abort runs; omitted context and exhausted analysis budgets appear as coverage gaps.
-- Retries resume saved work without duplicate attempts; interrupted runs release their locks, and rerendering preserves other runs' locks.
-- Logs retain prior events, and cost totals avoid duplicate sub-agent usage while flagging missing measurements. Run plans warn when requested exports cannot complete.
-- Plugin update checks advertise released versions only; error-report prompts exclude known defects.
+- Configuration findings reach the right categories and components. Scans respect Git ignores, tracked agent settings and valid workflow permissions.
+- Internal HTTP handlers stay in scope. Large components retain source coverage and prioritize severe scanner findings.
+- Merged findings retain risk, evidence and scenario references while distinct JWT failures stay separate. Ratings reflect policy limits and verified attack chains.
+- Confirmed business impact reaches all runtime components. Earlier findings count as verified only with explicit references.
+- LLM reports retain component-specific evidence and limit AI / LLM Exposure to relevant OWASP findings.
+- Supply-chain findings list searched files and account for repository-wide controls.
+- Diagrams distinguish host controls from endpoint controls and local calls from separate services. Reports retain assessed controls and accept free-text domains.
+- Large inventories and invalid evidence lines no longer abort runs. Missing context and exhausted budgets appear as coverage gaps.
+- Retries reuse saved work without duplicate attempts. Interrupted runs release their locks, and rerendering preserves other runs’ locks.
+- Logs retain earlier events and run plans flag unavailable exports. Cost totals flag missing measurements and count each agent’s usage once.
+- Plugin updates list only released versions, and error prompts exclude known defects.
 
 ## 0.6.0-beta.3 (2026-09-14)
 
@@ -198,31 +214,29 @@ First release of AppSec Analyzer as a standalone command. The notes compare it w
 
 ### Changed
 
-- Figure 1 groups attack scenarios, data flows, actors, and severe findings; scenario tables show verification status.
-- Actor grouping recognizes self-registration and public access while preserving login and privilege requirements.
+- Figure 1 groups scenarios, data flows, actors and severe findings. Actor groups reflect public access, self-registration and privileges, and scenario tables show verification status.
 - `fix-run-issues` requires a diagnosis and gives manual remediation guidance.
 - Examples move to `appsec-advisor-examples`.
 - Baseline installations and updates verify release signatures and checksums.
 
 ### Fixed
 
-- Headless runs handle asynchronous agents, interruptions, and lock conflicts; progress and tracing settings reflect the active run.
+- Headless runs handle asynchronous agents, interruptions and lock conflicts. Progress and tracing follow the active run.
 - Cost reports use actual model rates, retain stopped-agent usage, and flag missing measurements.
 - Unattended runs no longer prompt for context. Discarding completed analysis with `--full` or `--rebuild` requires confirmation or `--force`.
-- Deeper scans reuse unchanged reconnaissance; rebuilds preserve model details.
+- Deeper scans reuse unchanged reconnaissance, and rebuilds preserve model details.
 - Injection checks cover more NoSQL, code, and template sinks and distinguish stored, reflected, and DOM-based XSS.
-- Reports retain controls and editorial work, merge duplicates, exclude refuted chains from open questions, and avoid formatting and masking corruption. Completion summaries list all requested exports.
+- Reports preserve controls, edits and masking, merge duplicates and drop refuted chains from open questions. Completion summaries list all requested exports.
 
 ## 0.6.0-beta.2 (2026-09-04)
 
 ### Added
 
-- Findings and mitigations link to requirements and blueprint guidance. Summaries list failed requirements; audits identify the catalog and its age.
-- Blueprint sources support separate catalogs through `catalog_file`. YAML and Threat Dragon exports retain requirements provenance and applicable assessment traces.
-- `/appsec-advisor:status` reports installed versions, skills, and active profiles; `--check-updates` checks baseline and core updates.
+- Findings and mitigations link to requirements and blueprints. Summaries list failed requirements, and audits identify the catalog and its age.
+- `catalog_file` selects a separate blueprint catalog. YAML and Threat Dragon exports retain requirement sources and assessment traces.
+- `/appsec-advisor:status` lists versions, skills and profiles and checks for updates with `--check-updates`. `/appsec-advisor:update-baseline` supports organization-defined sources.
 - `/appsec-advisor:security-score` rates repositories from scanner results without a threat model.
 - Scanners flag unchecked LLM output reaching rendering, interpreters, or privileged actions.
-- `/appsec-advisor:update-baseline` updates an installed baseline, including organization-defined sources.
 - Headless runs accept an environment-configured Claude Code wrapper.
 - `authnz-review` supports pentest-task exports and organization defaults.
 - Run Issues flag inconsistent agent counts, missing source context, and requirements results absent from YAML.
@@ -231,28 +245,28 @@ First release of AppSec Analyzer as a standalone command. The notes compare it w
 
 - Enforcing baseline checks distinguish outdated installations from foreign ones and reject both.
 - Final editing polishes prose while preserving findings, ratings, evidence, links, and numbers.
-- Missing lockfiles, image digests, workflow permissions, and action pins are rated Medium rather than High.
+- Missing lockfiles, image digests, workflow permissions and action pins drop from High to Medium.
 - `--context` records its source and stops on unreadable input.
 - Help and completion guidance remove unsupported options and clarify next steps.
 
 ### Fixed
 
-- Hooks use the run's output directory; stale locks and asynchronous agent completion no longer block later work.
+- Hooks use the run’s output directory. Stale locks and asynchronous agents no longer block later work.
 - Plain HTTP URLs in comments no longer cause transport findings for bundled third-party files.
 - Skipped abuse-case verification appears as a coverage gap. Release gates write the failed chains and ranking before stopping.
-- Disabled requirements checks ignore empty catalogs and stale counts; harvesting retains complete sections, unbracketed IDs, and declared formats without duplicates.
-- Stored business context containing credentials is withheld. `--skip-context` is honored, context cannot leak between runs, and unmatched context produces a run issue.
-- Reports preserve complete code references; `--slug` also names PDF and HTML exports. Run statistics, failure diagnostics, and temporary-file cleanup reflect the outcome.
+- Disabled requirements checks ignore empty catalogs and stale counts. Harvesting preserves complete sections, IDs and formats without duplicates.
+- Runs honor `--skip-context`, keep business context separate and withhold saved context containing credentials. Unmatched context raises a run issue.
+- Reports keep full code references, and `--slug` also names PDF and HTML exports. Run statistics and diagnostics reflect the outcome.
 
 ## 0.6.0-beta.1 (2026-08-23)
 
-From this release, `-beta.N` identifies a numbered prerelease of the upcoming version; in 0.4 and 0.5, `-beta` named the release line.
+`-beta.N` now marks a numbered prerelease. In 0.4 and 0.5, `-beta` named the release line.
 
 ### Added
 
 - Scans assess committed coding-agent permissions, approvals, hooks, and tool trust for Claude Code, Codex, Copilot, Gemini CLI, and Kiro.
 - Requirements harvesting exports selected functional requirements as OpenSpec and SpecDD files.
-- Optional business context, supplied interactively or with `--context`, guides scope and impact; `--skip-context` omits it.
+- Business context from prompts or `--context` guides scope and impact. Use `--skip-context` to omit it.
 - LLM analysis checks prompt-only restrictions, action auditability, data permissions, and approval gates, with organization policy through `llm_policy`.
 - Alpha OWASP Threat Dragon v2 export supports Threat Dragon and ThreatAtlas.
 - Stable trust-boundary IDs link declarations and findings across Markdown, YAML, query, and SARIF output.
@@ -263,25 +277,25 @@ From this release, `-beta.N` identifies a numbered prerelease of the upcoming ve
 ### Changed
 
 - Reference runs cost 39.8% less at quick depth and 26.8% less at thorough depth.
-- Progress identifies active steps and components; summaries explain code-derived assessment limits and reporting thresholds.
+- Progress shows active steps and components. Summaries explain assessment limits and reporting thresholds.
 - Attack walkthroughs cover more threat categories. Verified findings at confirmed internet entry points may rise one severity level, up to High.
 - Findings remain separate across trust boundaries and show STRIDE categories. `show-threat-model` includes the saved verdict, worst-case scenarios, severity counts, and stale-model warnings.
 
 ### Removed
 
-- Runs support only full, rebuild, and rerender. Incremental, resume, PR mode, assessment dry runs, baseline restore, `--max-wall-time`, `--max-cost`, and `APPSEC_LIVE_PHASE=1` are rejected; use `--full` to reassess while preserving report history.
-- The retired `--qa-scan-repo` option is rejected.
+- Only full, rebuild and rerender remain. Use `--full` to reassess without losing report history.
+- Removed incremental and PR modes, resume, dry runs, baseline restore, `--qa-scan-repo`, `--max-wall-time`, `--max-cost` and `APPSEC_LIVE_PHASE=1`.
 
 ### Fixed
 
-- Scope mismatches narrow analysis without losing cited evidence; large repositories retain required sections and report partial source coverage.
+- Narrowing scope preserves cited evidence. Large repositories retain required sections and flag partial coverage.
 - Diagrams honor component tiers and counts, include LLM endpoints, and avoid treating browser code as a trust zone.
 - Finding tables preserve references, categories, locations, and consistent severity without duplicate workflow findings.
-- Long, interrupted, and malformed runs retain completed work or terminate cleanly; lock conflicts offer recovery, and cost summaries flag incomplete accounting.
+- Interrupted runs preserve completed work and offer recovery for lock conflicts. Cost summaries flag incomplete accounting.
 - Abuse-case selection works at every depth, and verification cannot be silently skipped before rendering.
 - Prompt text alone no longer counts as an injection control. Other repositories and earlier reports cannot stand in for target-source evidence.
 - Supply-chain checks assess tools actually run and retain PHP dependencies. Reconnaissance detects predictable OAuth-derived and bundled client credentials.
-- Requested exports are written and listed; invalid YAML cannot replace the last valid artifact. Report gates and rendering accept the same valid output.
+- Requested exports are written and listed, and invalid YAML cannot replace the last valid file. Report checks and rendering accept the same output.
 
 ## 0.5.1-beta (2026-07-26)
 
@@ -289,20 +303,21 @@ From this release, `-beta.N` identifies a numbered prerelease of the upcoming ve
 
 - Authentication scans detect security-question resets and password policies allowing fewer than eight characters.
 - `ask-threat-model` filters by severity, component, and evidence state.
-- Headless runs report per-model token usage and cost from Claude Code accounting.
-- Smaller-budget screening for internal components is enabled at quick and standard depth, configurable with `--cheap-stride` and `--no-cheap-stride`.
+- Headless runs report Claude Code token usage and cost by model.
+- Quick and standard runs use lower-cost screening for internal components by default. Change it with `--cheap-stride` or `--no-cheap-stride`.
 - Agentic assessments check Claude Code permissions and hooks.
 
 ### Changed
 
-- Large assessments use resumable component batches. Evidence checks and report review take less time and cost; supply-chain scoring better recognizes Python and npm safeguards.
-- Attack walkthroughs clarify action order and technical details; preflight summarizes STRIDE depth and screening.
+- Large assessments use resumable batches, and evidence checks and report review cost less and finish sooner. Preflight shows STRIDE depth and screening.
+- Supply-chain scoring recognizes more Python and npm safeguards.
+- Attack walkthroughs clarify step order and technical details.
 
 ### Fixed
 
-- Long runs preserve evidence and completed work, resume after analysis, and isolate concurrent runs. Component analysis no longer runs serially by mistake.
-- Findings retain locations, sources, and consistent severity; stored XSS requires evidence of persistence and unsafe HTML output.
-- Attack chains count as fully viable only when every step is confirmed; control assessments use verifier evidence.
+- Long runs preserve evidence and completed work on resume. Concurrent runs stay separate and component analysis runs in parallel again.
+- Findings retain locations, sources and consistent severity. Stored XSS requires evidence of persistence and unsafe HTML output.
+- Control assessments use verifier evidence, and attack chains count as viable only when every step is confirmed.
 - Report diagrams and control sections handle large models without broken links. Secret masking preserves unsigned-token and SQL-injection reproduction payloads.
 - Packaged plugins support custom namespaces in headless mode.
 
@@ -310,8 +325,7 @@ From this release, `-beta.N` identifies a numbered prerelease of the upcoming ve
 
 ### Added
 
-- `/appsec-advisor:ask-threat-model` answers questions about saved models with finding references.
-- `/appsec-advisor:review-threat-model` supports bulk triage, saves a remediation plan, and retains decisions across reassessments.
+- `/appsec-advisor:ask-threat-model` answers questions with finding references. `/appsec-advisor:review-threat-model` supports bulk triage, saves a remediation plan and retains decisions across reassessments.
 - A Weakness Register groups systemic and design weaknesses by evidence and control implementation, including supply-chain risks and committed secrets.
 - Access-control, cryptography, and mass-assignment scanners extend beyond JavaScript/TypeScript to Java, Python, Go, PHP, C#/.NET, Ruby/Rails, and mobile.
 - Headless runs accept Claude subscription authentication through `CLAUDE_CODE_OAUTH_TOKEN`.
@@ -323,11 +337,11 @@ From this release, `-beta.N` identifies a numbered prerelease of the upcoming ve
 ### Changed
 
 - OWASP Top-10 mappings and coverage checks target the 2025 edition.
-- Management summaries use plain language; Security Architecture precedes the Weakness Register, with shorter tables.
+- Reports use plain-language summaries and shorter tables, with Security Architecture before the Weakness Register.
 
 ### Fixed
 
-- Refuted findings are removed; merging preserves locations and scenarios, and scanner findings receive remediation guidance.
+- Reports drop refuted findings, preserve locations and scenarios when merging, and include remediation guidance for scanner findings.
 - Abuse-case verification avoids weak matches and marks incomplete chains provisional.
 - npm install-script checks exclude non-JavaScript images.
 - Interrupted runs explain failures and retain context across retries and compaction.
@@ -335,17 +349,18 @@ From this release, `-beta.N` identifies a numbered prerelease of the upcoming ve
 
 ## 0.4.0-beta (2026-07-07)
 
-First public release, intended for guided use rather than unattended CI.
+First public release for guided use. Unattended CI was outside its scope.
 
 ### Added
 
-- `/appsec-advisor:create-threat-model` generates STRIDE models with architecture diagrams, trust boundaries, risk-ranked findings, and remediation guidance at quick, standard, or thorough depth.
-- Markdown, YAML, PDF, HTML, SARIF, and pentest-task exports; findings link to reachable threat actors, and abuse cases combine findings into attack scenarios.
-- Incremental scans reuse unchanged analysis. Business context, related repositories, and organization profiles guide assessments.
-- Standalone security-requirements audits and publication of reviewed reports; generated reports are git-ignored by default.
+- `/appsec-advisor:create-threat-model` generates STRIDE models with architecture diagrams, trust boundaries, ranked findings and fixes at quick, standard or thorough depth.
+- Findings link to reachable threat actors, and abuse cases combine findings into attack scenarios.
+- Incremental scans reuse unchanged analysis. Business context, related repositories and organization profiles guide assessments.
+- Exports include Markdown, YAML, PDF, HTML, SARIF and pentest tasks. Git ignores generated reports by default.
+- Teams can audit security requirements separately and publish reviewed reports.
 
 ### Known limitations
 
 - Run `/appsec-advisor:check-permissions --update` after installation.
 - Large repositories (roughly 8–10 or more components) are slower and not yet parallelized.
-- Supply-chain assessment covers posture, not known CVEs; use a dedicated dependency scanner.
+- Use a dedicated dependency scanner for known CVEs. The supply-chain assessment covers safeguards only.

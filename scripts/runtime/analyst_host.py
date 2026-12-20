@@ -244,7 +244,29 @@ def _stderr_failure(data: bytes) -> tuple[str, str]:
         return "rate_limit", "the host reported a rate limit without a structured result"
     if reason := _connection_failure(text):
         return reason, "check the connection to the configured provider"
-    return "no_result", "check the host installation and login; no structured result was returned"
+    return "no_result", no_result_hint(None)
+
+
+NO_RESULT_HINT = (
+    "the host ended without a structured result and named no known cause; check the host installation and login"
+)
+# Exit codes of a host a signal ended: negative from the host process itself, 128 + N from a launcher shell.
+_SIGNAL_HINTS = {
+    signal.SIGKILL: (
+        "the host process was killed (SIGKILL) before it returned a result, "
+        "often because the system ran out of memory; lower --max-parallel or free memory"
+    ),
+    signal.SIGTERM: "the host process was stopped from outside (SIGTERM) before it returned a result",
+}
+
+
+def no_result_hint(exit_code: object) -> str:
+    """Fixed advice for a host call without a result: a signal that ended the host when the exit code names one."""
+    if type(exit_code) is int:
+        for number, hint in _SIGNAL_HINTS.items():
+            if exit_code in (-number, 128 + number):
+                return hint
+    return NO_RESULT_HINT
 
 
 class TransportError(Exception):
@@ -257,6 +279,8 @@ class TransportError(Exception):
     allowance, which more parallelism or a shorter wait does not change.
     `refusal_category` names the provider's category for a declined request
     (reason ``model_refusal``), reduced by `refusal_category`.
+    `provider_message` is the provider's own short error message of a call the
+    API refused (`provider_message`); only the console's stop message shows it.
     """
 
     def __init__(
@@ -271,9 +295,11 @@ class TransportError(Exception):
         usage_window: bool = False,
         response_issue: dict | None = None,
         refusal_category: str | None = None,
+        provider_message: str | None = None,
     ):
         super().__init__(message)
         self.reason = reason
+        self.provider_message = provider_message
         self.refusal_category = refusal_category if reason == "model_refusal" else None
         self.response_issue = response_issue
         self.usage_window = usage_window
@@ -370,9 +396,70 @@ _FAILURE_HINTS = {
         "the API rejected the credential (HTTP 401 or 403); renew the gateway token in ANTHROPIC_AUTH_TOKEN "
         "or sign in again with /login"
     ),
-    "billing_error": "the Claude account has no usage left",
+    "billing_error": (
+        "the account or its gateway budget has no usage left; check provider billing "
+        "or ask the gateway administrator to raise or reset the budget"
+    ),
     "invalid_request": "the API rejected the request",
 }
+
+
+# How a LiteLLM gateway words a spent key, user, team or team-member budget. Claude CLI names this
+# API error `unknown`, and the gateway may answer with HTTP 400, 422 or 429.
+_GATEWAY_BUDGET_MARKERS = ("budget has been exceeded", "exceededbudget", "budget_exceeded")
+
+
+def _gateway_budget_exceeded(outcome: object) -> bool:
+    """Whether a failed API call's result envelope says a gateway budget is spent.
+
+    Only the envelope of a call the API refused counts, never a model answer or a host limit such as
+    `error_max_budget_usd`, and never a rejected credential.
+    """
+    if not isinstance(outcome, dict) or not outcome.get("is_error"):
+        return False
+    status = outcome.get("api_error_status")
+    if not (outcome.get("terminal_reason") == "api_error" or type(status) is int) or status in _AUTH_STATUSES:
+        return False
+    if outcome.get("subtype") in HOST_RESULT_ERRORS:
+        return False
+    diagnostic = outcome.get("result")
+    if not isinstance(diagnostic, str):
+        return False
+    text = diagnostic[-16384:].lower()
+    return any(marker in text for marker in _GATEWAY_BUDGET_MARKERS)
+
+
+# How many characters of a provider's error message the console shows (REQ-016).
+MAX_PROVIDER_MESSAGE_CHARS = 300
+
+
+def provider_message(outcome: object, api_error: str | None = None) -> str | None:
+    """The provider's own error message of a call the API refused, cleaned for the console, or None.
+
+    Only the failed result envelope of a refused API call counts, never a model answer, a host limit or
+    stderr. Control and formatting characters become spaces, recognizable secrets are masked, and the
+    text is bounded. It is shown in the stop message and kept in the private debug file, never in the
+    shared diagnostic feed, the progress file, reports or saved results.
+    """
+    if not isinstance(outcome, dict) or not outcome.get("is_error") or outcome.get("subtype") in HOST_RESULT_ERRORS:
+        return None
+    status = outcome.get("api_error_status")
+    refused_by_api = (
+        outcome.get("terminal_reason") == "api_error"
+        or type(status) is int
+        or api_error in API_ERROR_CODES
+        or outcome.get("api_error") in API_ERROR_CODES
+    )
+    text = outcome.get("result")
+    if not refused_by_api or not isinstance(text, str):
+        return None
+    from validators.secret_scan import mask_text
+
+    text = " ".join("".join(c if c.isprintable() else " " for c in text[:4096]).split())
+    text = mask_text(text)[0]
+    if len(text) > MAX_PROVIDER_MESSAGE_CHARS:
+        text = text[: MAX_PROVIDER_MESSAGE_CHARS - 1] + "…"
+    return text or None
 
 
 def _failure_reason(outcome: object, api_error: str | None) -> str:
@@ -381,6 +468,8 @@ def _failure_reason(outcome: object, api_error: str | None) -> str:
         reported = outcome.get("api_error")
         if isinstance(reported, str) and reported in API_ERROR_CODES:
             api_error = reported
+    if api_error in (None, "unknown") and _gateway_budget_exceeded(outcome):
+        return "billing_error"
     if api_error in API_ERROR_CODES and api_error != "server_error":
         return _API_ERROR_ALIASES.get(api_error, api_error)
     if not isinstance(outcome, dict):
@@ -788,6 +877,8 @@ class ClaudeCliTransport:
             reason, hint = (
                 ("model_refusal", refusal_hint(refused)) if refused is not None else _stderr_failure(bytes(stderr_tail))
             )
+            if reason == "no_result":
+                hint = no_result_hint(proc.returncode)
             raise TransportError(
                 f"host call failed: {reason}" + (f"; {hint}" if hint else "") + f" (exit {proc.returncode})",
                 reason=reason,
@@ -820,6 +911,8 @@ class ClaudeCliTransport:
                 exit_code=proc.returncode,
                 usage_window=usage_window,
                 refusal_category=refused,
+                # A declined turn's result text is model output, never a provider message.
+                provider_message=provider_message(outcome, api_error) if refused is None else None,
                 http_status=(
                     outcome["api_error_status"]
                     if isinstance(outcome, dict)

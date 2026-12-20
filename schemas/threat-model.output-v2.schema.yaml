@@ -588,6 +588,14 @@ properties:
                     $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/abuse_case_analysis/properties/cases/items/properties/steps/items/properties/controls_found
                   unverified:
                     $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/abuse_case_analysis/properties/cases/items/properties/steps/items/properties/unverified
+                  action:
+                    $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/abuse_case_analysis/properties/cases/items/properties/steps/items/properties/action
+                  from:
+                    $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/abuse_case_analysis/properties/cases/items/properties/steps/items/properties/from
+                  to:
+                    $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/abuse_case_analysis/properties/cases/items/properties/steps/items/properties/to
+                  reason:
+                    $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/abuse_case_analysis/properties/cases/items/properties/steps/items/properties/reason
       catalog_evaluated:
         $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/abuse_case_analysis/properties/catalog_evaluated
   tier_root_causes:
@@ -827,6 +835,31 @@ properties:
                 pattern: ^[a-f0-9]{64}$
         verification_context:
           $ref: https://appsec-advisor/schemas/verification-context.schema.json
+        input_source:
+          description: Where an injection finding's inserted values come from (REQ-009). A review cites repository-qualified evidence; scanner hints and unknown sources may cite less.
+          type: object
+          additionalProperties: false
+          required: [kind, reason]
+          if: {required: [basis], properties: {basis: {const: review}}}
+          then: {properties: {evidence: {items: {required: [repository_id, sha256]}}}}
+          properties:
+            kind: {enum: [outside, configuration, constant, unknown]}
+            reason: {type: string, minLength: 1, maxLength: 500}
+            basis: {enum: [review, scanner]}
+            evidence: {type: array, items: {type: object, additionalProperties: false, required: [file, line], properties: {file: {type: string, minLength: 1, maxLength: 512}, line: {type: integer, minimum: 1}, repository_id: {type: string, pattern: "^repo-[a-f0-9]{16}$"}, sha256: {type: string, pattern: "^[a-f0-9]{64}$"}}}}
+            values: &reviewed_values
+              type: array
+              minItems: 1
+              items:
+                type: object
+                additionalProperties: false
+                required: [name, kind, safeguard, flow, evidence]
+                properties:
+                  name: {type: string, maxLength: 120}
+                  kind: {enum: [outside, configuration, constant, unknown]}
+                  safeguard: {enum: [effective, ineffective, absent, unknown]}
+                  flow: {type: string, maxLength: 500}
+                  evidence: {type: array, maxItems: 8, items: {type: object, additionalProperties: false, required: [file, line, repository_id, sha256], properties: {file: {type: string, minLength: 1, maxLength: 512}, line: {type: integer, minimum: 1}, repository_id: {type: string, pattern: "^repo-[a-f0-9]{16}$"}, sha256: {type: string, pattern: "^[a-f0-9]{64}$"}}}}
         exploit_path:
           description: The exploitation path the independent evidence review established in source (REQ-054); each part shown with its evidence or not shown with the gap. It never decides the verdict.
           type: object
@@ -938,6 +971,34 @@ properties:
                       pattern: ^[a-f0-9]{64}$
                 explanation:
                   $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/mechanism_trace/properties/control/properties/explanation
+        source_lines:
+          type: array
+          maxItems: 64
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - file
+            - line
+            - code
+            - function
+            - repository_id
+            - sha256
+            properties:
+              file:
+                $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/source_lines/items/properties/file
+              line:
+                $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/source_lines/items/properties/line
+              code:
+                $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/source_lines/items/properties/code
+              function:
+                $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/threats/items/properties/source_lines/items/properties/function
+              repository_id:
+                type: string
+                pattern: ^repo-[a-f0-9]{16}$
+              sha256:
+                type: string
+                pattern: ^[a-f0-9]{64}$
         boundary_refs:
           type: array
           maxItems: 2
@@ -1113,6 +1174,29 @@ properties:
     $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/cross_repo_dependencies
   meta_findings:
     $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta_findings
+  untainted_injection_sites:
+    description: Injection patterns whose every inserted value comes from constants or configuration users cannot change (REQ-009); insecure practices without a finding.
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [title, evidence, input_source]
+      properties:
+        title: {type: string, maxLength: 512}
+        cwe: {type: [string, "null"]}
+        source_check_id: {type: [string, "null"]}
+        component_id: {type: string}
+        evidence: {type: object, additionalProperties: true, required: [file, line, repository_id, sha256], properties: {file: {type: string, minLength: 1, maxLength: 512}, line: {type: integer, minimum: 1}, repository_id: {type: string, pattern: "^repo-[a-f0-9]{16}$"}, sha256: {type: string, pattern: "^[a-f0-9]{64}$"}}}
+        input_source:
+          type: object
+          additionalProperties: false
+          required: [kind, reason, evidence]
+          properties:
+            kind: {enum: [constant, configuration]}
+            reason: {type: string, maxLength: 500}
+            basis: {enum: [review, scanner]}
+            values: *reviewed_values
+            evidence: {type: array, minItems: 1, items: {type: object, additionalProperties: true, required: [file, line, repository_id, sha256], properties: {file: {type: string, minLength: 1, maxLength: 512}, line: {type: integer, minimum: 1}, repository_id: {type: string, pattern: "^repo-[a-f0-9]{16}$"}, sha256: {type: string, pattern: "^[a-f0-9]{64}$"}}}}
   weaknesses:
     type:
     - array

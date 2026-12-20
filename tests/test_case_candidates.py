@@ -1444,6 +1444,20 @@ def test_sign_in_signals_take_linear_time_on_hostile_files(signal):
         assert time.perf_counter() - started < 0.5, (signal, text[:8])
 
 
+@pytest.mark.parametrize(
+    ("signal", "opening"), [("command_execution", "new Template("), ("xml_or_deserialization", "@JsonTypeInfo(")]
+)
+def test_java_call_signals_take_linear_time_on_long_lines(signal, opening):
+    # A pattern that looks ahead on the line stays bounded when the opening repeats without its end.
+    import time
+
+    pattern = cc._SIGNAL_CODE[signal]
+    for text in (opening * 5_000, (opening + "a" * 1990 + "\n") * 10):
+        started = time.perf_counter()
+        pattern.search(text)
+        assert time.perf_counter() - started < 0.5, (signal, text[:16])
+
+
 # A checkout route under a prefix guard whose handler writes the wallet of the caller the guard set,
 # and a helper no route reaches.
 REACHED = {
@@ -1626,3 +1640,22 @@ def test_unqualified_client_flow_cannot_choose_between_shared_operations(tmp_pat
     flow = {"from": "web", "to": "api", "evidence": evidence}
     pilot._link_client_routes(facts, "one", components, {"data_flows": [flow]})
     assert [r["path"] for r in facts["routes"].values() if r.get("client_calls")] == ["/one"]
+
+
+@pytest.mark.parametrize(
+    ("filename", "call"),
+    [
+        ("Repo.java", "jdbc.queryForList(sql);"),
+        ("Repo.java", "jdbc.queryForObject(sql, Long.class);"),
+        ("Repo.java", 'em.createQuery(sql).setParameter("id", id);'),
+        ("repo.ts", "prisma.$queryRawUnsafe(sql);"),
+        ("repo.py", "session.execute(text(sql))"),
+    ],
+)
+def test_sql_site_makes_verification_applicable_without_scanner(tmp_path, catalog, filename, call):
+    root = write_repo(tmp_path, {filename: call})
+    facts = cc.route_facts(root, build_inventory(root), [], components={"api": [filename]})
+    case = _case(catalog, "TC-INPUT-01")
+    assert cc.applies(case, facts, "api")[0]
+    (candidate,) = cc.starting_candidates(case, "api", facts, [])["candidates"]
+    assert candidate["anchor"] == {"file": filename, "line": 1}

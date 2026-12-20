@@ -51,6 +51,41 @@
             "minLength": 10,
             "maxLength": 500
           },
+          "input_source": {
+            "description": "REQ-009, for an injection finding only: where every value the finding inserts into the query, command, expression, template, URL or path comes from. outside: from a request, stored data, an uploaded file, a message, another service, or configuration editable through the application. constant: only literals or constants fixed in the code. configuration: only configuration that users of the system cannot change, such as a property file or environment variable, possibly with constants. unknown: the served source does not establish the source of every value. constant and configuration cite each declaration or read in evidence_indices; the controller then lists the location as an insecure practice without a finding. Indices refer to this decision's evidence array, starting at zero.",
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["kind", "reason", "evidence_indices"],
+            "properties": {
+              "kind": {"enum": ["outside", "unknown", "constant", "configuration"]},
+              "values": {
+                "description": "One entry per value and caller path. Name the inserted identifier and caller, explain transformations, protection at this use and any gap. For a constant or fixed configuration cite both the source and the affected operation, even when the verdict is ambiguous. Cite each established step in order from this decision only. Reserve an unknown entry for paths that do not fit.",
+                "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true,
+                "items": {
+                  "type": "object", "additionalProperties": false,
+                  "required": ["name", "kind", "safeguard", "flow", "evidence_indices"],
+                  "properties": {
+                    "name": {"type": "string", "maxLength": 120, "pattern": "\\S"},
+                    "kind": {"enum": ["outside", "unknown", "constant", "configuration"]},
+                    "safeguard": {"enum": ["effective", "ineffective", "absent", "unknown"]},
+                    "flow": {"type": "string", "maxLength": 500, "pattern": "\\S"},
+                    "evidence_indices": {
+                      "type": "array", "maxItems": 8, "uniqueItems": true,
+                      "items": {"type": "integer", "minimum": 0, "maximum": 7}
+                    }
+                  }
+                }
+              },
+              "reason": {"type": "string", "minLength": 20, "maxLength": 500, "pattern": "\\S"},
+              "evidence_indices": {
+                "type": "array",
+                "minItems": 0,
+                "maxItems": 8,
+                "uniqueItems": true,
+                "items": {"type": "integer", "minimum": 0, "maximum": 7}
+              }
+            }
+          },
           "exploit_conditions": {
             "description": "The exploitation path the review could establish in served source: access by the relevant attacker, the concrete unauthorized effect, and the relevant controls and why they do not prevent it. A part the source does not establish has shown false, its reason names the gap, and it needs no evidence. Required by the controller at thorough depth when verifying a confirmed-exploitable finding without mechanism_trace; otherwise optional and never decides the verdict. Indices refer to this decision's evidence array, starting at zero.",
             "type": ["object", "null"],

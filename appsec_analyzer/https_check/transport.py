@@ -12,8 +12,10 @@ import ipaddress
 import re
 import socket
 import ssl
+import threading
 import time
 import urllib.request
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from urllib.parse import unquote, urlsplit
@@ -134,10 +136,26 @@ def _deadline_timeout(deadline: float) -> float:
     return min(remaining, CONNECT_SECONDS)
 
 
+def _addresses(host: str, port: int, deadline: float) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """Bound the wait for getaddrinfo. A late resolver can never open a connection."""
+    result = Future()
+
+    def lookup():
+        try:
+            result.set_result(_resolve(host, port, type=socket.SOCK_STREAM))
+        except Exception as exc:
+            result.set_exception(exc)
+
+    threading.Thread(target=lookup, daemon=True).start()
+    rows = result.result(timeout=max(0, deadline - time.monotonic()))
+    return list(dict.fromkeys(ipaddress.ip_address(row[4][0].split("%", 1)[0]) for row in rows))
+
+
 def _direct(target: Target, deadline: float) -> tuple[socket.socket, str]:
     try:
-        rows = _resolve(target.host, target.port, type=socket.SOCK_STREAM)
-        addresses = list(dict.fromkeys(ipaddress.ip_address(row[4][0].split("%", 1)[0]) for row in rows))
+        addresses = _addresses(target.host, target.port, deadline)
+    except TimeoutError:
+        raise CheckFailure("dns", "timeout", "the host name could not be resolved in time") from None
     except (OSError, UnicodeError, ValueError):
         raise CheckFailure("dns", "not_resolved", "the host name could not be resolved") from None
     if not addresses:
@@ -181,14 +199,25 @@ def _read_head(sock, deadline: float, buffer: bytes = b"") -> tuple[bytes, bytes
 
 def _proxy_socket(route: Route, deadline: float) -> socket.socket:
     parsed = urlsplit(route.proxy_url)
+    port = parsed.port or 80
     try:
-        return _connect((parsed.hostname, parsed.port or 80), timeout=_deadline_timeout(deadline))
+        # Resolve only the proxy here. The proxy still resolves the deployment.
+        addresses = _addresses(parsed.hostname, port, deadline)
+        for index, address in enumerate(addresses):
+            try:
+                return _connect((str(address), port), timeout=_deadline_timeout(deadline))
+            except TimeoutError:
+                if index + 1 == len(addresses) or time.monotonic() >= deadline:
+                    raise
+            except OSError:
+                continue
     except TimeoutError:
         raise CheckFailure(
             "proxy", "proxy_timeout", f"the proxy {route.proxy} did not accept a connection in time"
         ) from None
-    except OSError:
-        raise CheckFailure("proxy", "proxy_unreachable", f"the proxy {route.proxy} could not be reached") from None
+    except (OSError, UnicodeError, ValueError):
+        pass
+    raise CheckFailure("proxy", "proxy_unreachable", f"the proxy {route.proxy} could not be reached")
 
 
 def _proxy_authorization(route: Route) -> str:

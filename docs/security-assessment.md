@@ -74,7 +74,7 @@ Each finding card shows the affected code lines and the fix with its priority, e
 
 After the findings are final, a further model step proposes a change to the vulnerable lines of each finding with a source location. The change builds on what the project already uses and, with a requirements catalog, on its requirements. The step uses the evidence-review model with one or more calls per component, reads only source of the assessed repositories with secrets masked, and adds model cost that has not been measured yet. A card shows the proposal only when its lines match the examined source and the helpers it names exist there; otherwise the card keeps the steps. Next to a proposed change, the steps without code fold away, and the card shows the check for the change. When an existing control may already prevent the finding, the card names the control and how to confirm it instead. Proposed changes are untested, so review them before you apply them.
 
-For findings that a request or other input reaches, the analysis records `verification_context` in `appsec-assessment.yaml` where the source supports it, with source-cited query construction, input processing and filter order, existing controls, prerequisites, and expected observations with control experiments. Missing facts stay explicit. If a survey, investigation or open-review response omits the context, its finding receives an empty variant list and an unresolved reason; this does not mean the finding is untestable. Each route or input variant keeps its own context, including in pentest-task exports. This helps a separate authorized runtime test; Analyzer does not contact the target, and these hypotheses do not establish exploitation or grant permission. Older assessments remain readable without it.
+For findings that a request or other input reaches, the analysis records `verification_context` in `appsec-assessment.yaml` where the source supports it, with source-cited query construction, input processing and filter order, existing controls, prerequisites, and expected observations with control experiments. Missing facts stay explicit. If a survey, investigation or open-review response omits the context, its finding receives an empty variant list and an unresolved reason; this does not mean the finding is untestable. The findings overview counts the findings with variants, without a variant, and without details, and each finding card shows the number of recorded variants and the open questions. These counts describe test plans, not test results. Each route or input variant keeps its own context, including in pentest-task exports. This helps a separate authorized runtime test; Analyzer does not contact the target, and these hypotheses do not establish exploitation or grant permission. Older assessments remain readable without it.
 
 Findings and their instances retain known `route_ids`, resolved through `attack_surface[].route_ids`. The published inventory includes evidenced resource-generator routes used during verification. IDs are unique across the selected repositories, and source locations retain their repository names. Unknown authentication remains unknown. Separate runtime variants do not define an executable write/read workflow; a runtime verifier must establish that proof separately.
 
@@ -173,9 +173,11 @@ Every assessment writes private diagnostics to `.assessment-work/diagnostics/att
 
 When an analysis job fails, the assessment also writes a private debug file, `failed-jobs.json`, in the same attempt directory. The stop message or the closing summary names it. It covers every failed job, whether the run stopped or finished with missing checks. For each job it holds the exact requests, every model answer, each rejection with the Analyzer check behind it and that check's code, and, for calls that stopped, the failure code, timing and host message. It also names the Analyzer version, profile, models and analyzed commit. You can give it to a coding assistant to find out whether Analyzer, the model, or the host caused the failure.
 
+When the model provider or a gateway rejects a call and the run stops, the stop message names the failure code, the HTTP status and the host's exit code. With Claude CLI it also shows the provider's own error message in a `Provider` row, for example `API Error: 422 Budget has been exceeded!`. Analyzer removes control characters, masks recognizable secrets and shows at most 300 characters. The message can still contain account names, cost figures or parts of the request, so check it before you share console output or CI logs. It appears only in the stop message and the debug file, not in the diagnostics, reports or saved results. Other hosts show the code only. If the run replaced optional checks, repeated model calls or used answers of a fallback model before it stopped, `Earlier` rows in the stop message say so.
+
 Unlike the diagnostics, the debug file contains requests with source excerpts and model answers. Secrets are masked, and Analyzer sends the file nowhere. If you give it to a different model provider than the one that ran the assessment, that provider receives your source code. A job too large for the 16 MiB file moves complete into its own `failed-jobs.<job>.json` file next to it; requests and answers are never shortened. A cancelled job and a spent budget are not failures and write no debug file. Without private diagnostics there is no debug file either.
 
-Each analysis job has at most six exchanges with the model, for source requests, the result, and corrections. A valid result ends the job at once. If no result passes validation, the job stops. The error message names the analysis role, the component, and the batch, and gives the number of exchanges, source-read rounds, and rejected results. A source-coverage failure says whether a source line was not read or a decision cited the wrong source. Each `Attempts` row names the Analyzer check that rejected the result, as file, line and function, and the correction that followed. A correction is either a full new result or a fix of only the cited lines. The diagnostics record the same under `attempt_trail`. Other stops name the Analyzer check in a `Check` row. A schema violation names the field, the rule and the schema rule path. A larger overall call budget does not raise the limit per job.
+An analysis job usually allows up to six exchanges with the model, including source requests, the result and corrections. At thorough depth, an evidence review that includes injection findings allows up to nine. A valid result ends the job at once. If no result passes validation, the job stops. The error message names the analysis role, the component, and the batch, and gives the number of exchanges, source-read rounds, and rejected results. A source-coverage failure says whether a source line was not read or a decision cited the wrong source. Each `Attempts` row names the Analyzer check that rejected the result, as file, line and function, and the correction that followed. A correction is either a full new result or a fix of only the cited lines. The diagnostics record the same under `attempt_trail`. Other stops name the Analyzer check in a `Check` row. A schema violation names the field, the rule and the schema rule path. A larger overall call budget does not raise the limit per job.
 
 Accepted steps stay saved. With unchanged source and settings and enough time left, repeat the command with `--resume`, not `--rebuild`. If the same rejection repeats, find the cause before you try again.
 
@@ -197,7 +199,7 @@ Report writing completes the required Security Architecture section first. It th
 
 ### Output and continuation
 
-Directories without Git require `--output`. For local Git checkouts and Git URLs without `--output`, results go to the private user-data directory under `appsec-analyzer/assessments`. An explicit output directory must be outside the selected checkouts and private (mode 0700). A missing directory is created that way, unless its path leads through a link or into a source checkout. The main files are `appsec-assessment.html`, `appsec-assessment.md`, and `appsec-assessment.yaml`; the completion message names the HTML report first. The HTML report needs no additional program. `--pdf` needs WeasyPrint; if it is missing or does not start, `assess` stops before any model call, also on `--resume`, and names the install command. `--no-html` skips the HTML report for one run; a report left out can be created later with [`export`](#exports-and-compatibility) without model calls. `--no-markdown` leaves out `appsec-assessment.md` and its figure files for one run; the HTML report embeds the figures. If the HTML report cannot be written, the run keeps the Markdown report and says so. `--no-markdown` cannot be combined with `--no-html`. Optional exports run after model and report validation.
+Directories without Git require `--output`. For local Git checkouts and Git URLs without `--output`, results go to the private user-data directory under `appsec-analyzer/assessments`. An explicit output directory must be outside the selected checkouts and private (mode 0700). A missing directory is created that way, unless its path leads through a link or into a source checkout. The main files are `appsec-assessment.html`, `appsec-assessment.md`, and `appsec-assessment.yaml`; the completion message names the HTML report first. Each result also gets `README.md`, a short guide for people and coding assistants. Analyzer builds it from the model without a model call. It lists the files, counts findings and mitigations, explains how the IDs in the model link, and ends with tables of Critical and High findings, P1 and P2 mitigations, and abuse cases. If the output directory already holds a `README.md` that Analyzer did not write, the run keeps that file and says so. The HTML report needs no additional program. `--pdf` needs WeasyPrint; if it is missing or does not start, `assess` stops before any model call, also on `--resume`, and names the install command. `--no-html` skips the HTML report for one run; a report left out can be created later with [`export`](#exports-and-compatibility) without model calls. `--no-markdown` leaves out `appsec-assessment.md` and its figure files for one run; the HTML report embeds the figures. If the HTML report cannot be written, the run keeps the Markdown report and says so. `--no-markdown` cannot be combined with `--no-html`. Optional exports run after model and report validation.
 
 Recognized tool metadata may already exist in the output directory: directories named `.git`, `.claude`, `.codex`, `.cursor`, `.vscode`, or `.idea`, and regular files named `.git`, `.gitignore`, `.gitattributes`, `.editorconfig`, `AGENTS.md`, or `CLAUDE.md`. Analyzer leaves these entries untouched and does not use their contents as analysis input. The `.git` file form supports Git worktrees. Links and entries of the wrong type do not qualify. This applies to a first run, a new scan, and `--rebuild`. Other unrelated files and edited reports still block a new scan; move the named conflicts or choose another `--output`.
 
@@ -288,10 +290,10 @@ The survey and verification work independently. Verification starts from routes 
 | --- | --- |
 | Verification found the weakness on the same line as a survey or scanner finding, with the same CWE or a CWE of the same weakness family, such as CWE-639 and CWE-862 for missing authorization. | One finding. Its card's reliability line names the methods, such as "found by survey and verification", and the verification items. It keeps every location, item, and scanner rule, the severity of its most severe part, and the evidence review verdict of the survey or scanner finding. |
 | Verification found a protecting control on the line where the survey reported a weakness with the same CWE. | The survey finding stays and is marked "Contradicted by verification". Check the code before you close it. |
-| Only verification found the weakness. | A finding of its own, with an ID, a priority, and a mitigation like any other. Its card's reliability line says "found by verification". If no post-check confirmed it, it passes the same evidence review as a survey finding. Confirmed there, it is scored like a survey finding. Refuted there, it stays unscored and is marked "Contradicted by the evidence review" with the review's reason; check the code before you close it. If the review leaves it open, or the budget does not cover the review, it is labelled as unproven and left unscored. |
+| Only verification found the weakness. | A finding of its own, with an ID, a priority, and a mitigation like any other. Its card's reliability line says "found by verification". It passes the same evidence review as a survey finding if it concerns injection or if no post-check confirmed it. Confirmed there, it is scored like a survey finding. Refuted there, it stays unscored and is marked "Contradicted by the evidence review" with the review's reason; check the code before you close it. If the review leaves it open, or the budget does not cover the review, it is labelled as unproven and left unscored. |
 | Only the survey found the weakness, or verification did not examine the location. | The survey finding stays unchanged. |
 
-A route registration or a matching code pattern confirms where to look. A finding reported only by verification still needs evidence review unless automatic checks establish the control failure for every linked candidate. This can use more of the assessment budget. An unresolved finding stays unscored.
+A route registration or a matching code pattern confirms where to look. An automatic check can settle other findings when it establishes the control failure for every linked candidate. For injection findings, an independent review still checks the source of the values. This can send more source code to the selected model and use more of the assessment budget. An unresolved finding stays unscored.
 
 When several operations share a source line, each selected operation keeps its own route ID. For client restrictions, Analyzer uses evidence of calls to the server in the same repository to start the check at the receiving route. If the sources do not establish the connection or the server check, the result can remain undecidable.
 
@@ -319,7 +321,7 @@ Verification adds model calls and sends more source to the model. Each component
 
 Before the survey, Analyzer names the components selected for verification. Before verification starts, it estimates the job costs and says whether the remaining budget covers them. Reused jobs need no new call and are left out of the estimate. Until a verification job finishes, the estimate uses the survey cost per job.
 
-Jobs that do not fit the remaining budget do not run. Their locations stay undecidable, and the summary and the report mark the aspect incomplete. Progress separates Scanners, Survey, and Verify. When a method starts, a line marked with `›` says in plain words what it does, in colour on a terminal. The evidence review's line opens the same way. Progress shows each component once verification finishes, with its duration unless reused, and any jobs without a result.
+Jobs that do not fit the remaining budget do not run. Their locations stay undecidable, and the summary and the report mark the aspect incomplete. Progress separates Scanners, Survey, and Verify. When a method starts, a line marked with `›` below its start line says in plain words what it does, in colour on a terminal. The evidence review's line has the same explanation below its counts. The budget used so far appears when a method or phase ends and on the live status line, not on each component's line. Progress shows each component once verification finishes, with its duration unless reused, and any jobs without a result.
 
 ### Configure verification
 
@@ -366,9 +368,66 @@ Every finding card has a **Reliability** line. It says how sure the report is th
 
 The level is a judgement, not a probability. High is not proof: the same model family reviews what it found, and even a review can confirm a false claim. Check low findings before you act on them, and check high ones before you rely on them for a release decision.
 
+### How injection findings are rated
+
+An injection finding inserts a value into a query, command, expression, template, page, URL, or file path, for example SQL injection, NoSQL injection, command injection, SpEL injection, cross-site scripting, server-side request forgery, or path traversal. Its rating depends on where the inserted values come from:
+
+| Source of the values | Result |
+| --- | --- |
+| From outside the system: request data, stored or database values, uploaded files, messages, other services, or configuration that administrators or tenants can change in the application | The finding keeps its rating. Confirmation requires evidence that an external input reaches the affected code along a path where protection is absent or ineffective. |
+| Unknown, for example a parameter whose callers the review could not read | The finding is rated at most Medium. Its card says **Check first** and asks you to check whether a value from outside reaches it. |
+| Only constants in the code, or configuration that users cannot change, such as a property file, an `@Value` property, or an environment variable | No finding. The place is listed under **Insecure practices without a finding** in the Weakness Register, with the cited constant or configuration. |
+
+The source scanner recognizes selected patterns. The survey and verification can also identify injections that the scanner misses. Once a finding enters review, Analyzer looks for assignments, callers and writes to stored fields in the same repository. The examples below describe the coverage of those checks.
+
+| Language | Examples of scanner candidates | Clues for the input review |
+| --- | --- | --- |
+| Python | SQL including SQLAlchemy `text`, shell commands, outbound requests and file paths | Functions with return annotations, f-strings, concatenation, `%` and `.format` arguments |
+| JavaScript and TypeScript, including JSX, TSX, MJS and CJS | SQL templates and calls such as `query` and `execute`, shell commands, outbound requests and file paths | Functions, arrow functions, template substitutions and method calls |
+| Java | Spring JDBC and JPA queries, shell commands, outbound requests and file paths | Methods, concatenation, getters and setters |
+| Go and C# | SQL, commands, outbound requests and file paths | Go receivers, `:=` and `fmt.Sprintf` arguments, C# methods and interpolated strings |
+| PHP and Ruby | SQL, commands, outbound requests and file paths | PHP object access and string concatenation, Ruby methods and string interpolation |
+| Kotlin and Dart | Selected mobile SQL calls | Function declarations, concatenation and string templates |
+| C, C++, Rust, Scala and Swift | No dedicated scanner rule in this group | Simple function definitions and calls with parentheses |
+
+The Node.js scanner also follows request fields and database reads into executable NoSQL predicates, code evaluation and template compilation. These checks cover JS, TS, MJS and CJS files within one handler and up to 120 lines. For Python, JavaScript and TypeScript, including JSX and TSX, separate checks follow model output into uses such as HTML rendering, SQL execution and outbound requests.
+
+For simple Python and JavaScript SQL assignments the scanner also checks the next line for a call using that variable. During review, Analyzer can look further back for assignments. It parses short Python expressions with the Python syntax parser and uses text patterns for other languages. It can miss aliases, dynamic calls, generated queries and writes through a framework. A matching name can also refer to unrelated code. The reviewer must check each connection against the source.
+
+The scanner can flag a literal, a constant or a configuration read in the same file for the reviewer. To exclude a finding, the reviewer must identify each inserted value and cite both its fixed source and where the operation uses it. If the review leaves out a recognizable input, Analyzer requests a correction within the existing review limits. If the review cannot run or leaves a source unresolved, the finding stays visible with **Check first** and no CVSS score.
+
+A matching pattern alone shows an insecure practice. Even a Critical attack chain cannot raise an unconfirmed injection to Critical.
+
+In **Threat analysis**, progress shows the taint review, which traces where a value inserted into a query or command comes from, as its own step, **Dataflow**, next to Scanners, Survey and Verify. It runs during each component's evidence review, while other components are still in the survey, so it has no phase number of its own. Its first line says in plain words what it does. When a component's injection candidates are reviewed, a line names the component, the number of candidates, and how the review decided their values: from outside input, of unknown origin, only constants or fixed configuration, refuted, or not reviewed. The line also shows the duration. At the end of the phase, a **Dataflow** line sums up all components. While a review runs, the component's bar says **Dataflow review** with the number of candidates in its active review batches. A retry can check the same candidate again, so a component can get a second line.
+
+At the end of **Consolidation**, the console shows **Injection** when there are injection findings or excluded sites. It counts each finding once. **Check first** flags unknown sources. External input alone does not confirm exploitation. The summary also counts distinct locations excluded because all inserted values were fixed.
+
+The overview shows whether exploitation is confirmed. **Check first** identifies findings that need manual review even when the cards are closed. Injection cards separate each reviewed input and its safeguards from who can reach the operation. For example, binding a customer ID protects that value. A sort field in the same query needs its own check. The injection summary counts findings separately from locations excluded for fixed inputs. When several registrations share a method and URL, the card shows the login requirement and location for the linked registration. Earlier results can lack registration or source details. The report distinguishes missing details from a review that left an input unresolved.
+
+The SARIF export keeps one code flow per reviewed input path with cited locations. Each step retains the order of the citations and, in combined assessments, the repository it belongs to. A single citation can show just one step. Exporting a saved assessment does not repeat the review or reconstruct missing steps.
+
+Each review starts with the affected code and can follow leads only in the files it is allowed to read.
+
+| Depth | What the reviewer follows | Extra read rounds per review job | Total extra excerpts per job |
+| --- | --- | ---: | ---: |
+| Quick | Nearby code and direct callers | 1 | 12 |
+| Standard | Calls across files and writes to stored values | 3 | 24 |
+| Thorough | Alternative callers, transformations, safeguards and write paths | 6 | 48 |
+
+These are upper limits shared by the findings in a job. The reviewer requests more code only for open questions. A complete answer ends the review. Deeper reviews can send more source to the selected model, take longer and use more of the authorized budget. Missing code or an exhausted budget can leave paths unresolved. The same source and severity rules apply at every depth, including when an abuse case first identifies the finding.
+
+Every finding card has an **Exploitation** line. It says whether the evidence confirms that the weakness can be exploited, or only shows the insecure practice. A confirmation reads "confirmed by static analysis": the code shows the weakness can be exploited, but no attack was carried out. When the finding has a traced data flow, the card also shows it under **Data flow**. The first line says whether the evidence review checked the flow in the code. Analyzer reads code and never tests the running system, so the card says that too. In HTML and PDF, follow the arrows from the entry point to the affected code. Alternative entry points appear together. The highlighted note explains the failed safeguard. Markdown lists the same details.
+
+- **Entry:** the HTTP method and path from the route inventory, whether a login is required, and where the route is registered. A route without a login is reachable from the internet only if the application is exposed there, which the repository does not show. If no route matches, the card says so.
+- **Parameter:** the request fields that carry the input, as the finding and its verification plan name them. These names come from the model.
+- Where the input is read and where it reaches the affected code. One location shared by these steps is named once.
+- **Safeguard:** whether it is missing, ineffective, or bypassed, and why. SARIF reports the evidence tier and, when available, the input source. If the evidence review contradicts a finding, SARIF records the reason as information without a fix.
+
+These rules do not prove that a value is safe at runtime. A constant can still be changed in a later commit, so parameterized queries remain the better fix.
+
 ### How a finding could be exploited
 
-A finding without a traced data flow can have a **How it could be exploited** list. The evidence review fills it in after deciding the finding, in three parts: who can reach the weakness and how (access), what an attacker gains (effect), and which control should stop it and why it does not (controls). A part the review could show cites its source lines. A part it could not show says *not shown in the reviewed source* and names what was missing, such as middleware whose registration the review did not see.
+A finding without a traced data flow can have a **How it could be exploited** list. The evidence review fills it in after deciding the finding, in three parts: who can reach the weakness and how (access), what an attacker gains (effect), and which control should stop it and why it does not (controls). The entry points and parameters follow the access part, as on the **Data flow** card. A part the review could show cites its source lines. A part it could not show says *not shown in the reviewed source* and names what was missing, such as middleware whose registration the review did not see.
 
 The list never changes the finding's reliability or verdict. It is only as complete as the source the review received, and it does not prove that the attack works in the running system. The YAML result holds the same path as `exploit_path`.
 
@@ -473,10 +532,39 @@ With `--base-url URL`, `assess` also checks the TLS settings, certificate, and s
 - It sends one anonymous GET to the given path and follows no redirect.
 - The report shows the result in the section HTTPS Check of the Deployment under System Overview, in Markdown, HTML, and YAML (`meta.deployment`). The result describes the deployment, not a commit or one repository of a combined assessment.
 - No model sees the result. It changes no finding, severity, ranking, or score.
-- A failed check appears in the report and does not stop the assessment.
-- `--resume` reuses a completed check with the same address and expected exposure and otherwise checks once more. Re-rendering and exports use the saved result.
+- For a representative response, the report links weak, missing or unusable results to related topics. A line in the Management Summary names them after Security Posture. Finding cards, Top Threats groups, Operational Strengths and §6 control categories on the same topic carry a note with a link to the check, and each recommendation in the check lists the related findings and control categories. For example, a missing CSP is noted on cross-site scripting findings and in Browser and Cross-Origin Controls. The topics come from a fixed table of finding CWEs, strength groups and control categories, so a note can occasionally sit next to a finding the observation does not affect.
+- If the check fails, the assessment continues. The start and closing warnings remain visible with `--quiet`. The report and `.run-issues.json` record the cause. Invalid input, such as a URL with credentials, still stops the run before the check.
+- `--resume` reuses a completed check when the scheme, host, port, full path, query and expected exposure match. A fragment change alone makes no difference. If an older run lacks the request comparison, response context or current masking rules, Analyzer checks once more. Re-rendering and exports use the saved result.
+
+Use the status and response type to decide whether you checked the intended page. The request prefers HTML. An API can return an HTML login page or an error from a gateway. Analyzer reads only the headers and cannot tell whether the body matches the declared type. The standalone command returns 0 for any completed response, 1 if the check failed and 2 for invalid input.
+
+| Response | What the check establishes |
+| --- | --- |
+| Successful HTML or XHTML | Document checks include script and framing restrictions. |
+| Successful JSON, including media types ending in `+json` | Check the declared Content-Type. For sensitive data, look for `Cache-Control: no-store`. Its absence alone is no defect. The check cannot establish what caches stored. |
+| Redirect, no content, problem details, other or unknown type | The result is limited to this response. The check cannot establish how a normal page or API result is protected. |
+| HTTP 401 or 403 | The endpoint denied anonymous access. The headers may describe a sign-in or denial page. |
+| HTTP 404, 405 or other error | Check the path, method and service. HTTP 502 and 504, or a 5xx through a configured proxy, leave application reachability unknown. |
+
+Only successful 2xx HTML and JSON responses with no indication of empty content or problem details count as representative for this request. Limited observations and advice stay in the deployment section. In structured results, see `http.response_kind`, `http.representative`, `http.limitation` and `http.reachability`. Older reports may lack these fields.
+
+For a valid certificate, the check shows the full days remaining at check time. More than 30 days is OK. With 8–30 days left, a notice suggests confirming the renewal schedule. With 7 days or less, a warning calls for immediate attention. Less than a day still counts as valid until the expiry time. A certificate validation error stops the request.
+
+Below the results, the command and report show the evidence: the status and the evaluated headers of the response, one per line. Other headers, cookies, `Location` and the body are left out. CSP nonces and hashes and URL query values appear as `…`, and long values are shortened. The start checks of `assess` show no header values. Results saved before this excerpt existed have none.
+
+The command and report suggest fixes for each weak, missing or unusable protection. The same guidance appears in `check-https --json` and in the report under `meta.deployment.https_check`. Look for the optional fields `http.notice`, `tls.renewal`, `headers[].recommendation` and `evidence`. Earlier reports may omit these fields.
 
 `--pentest-target` stays a separate option for pentest exports; neither option takes the other's value.
+
+### Interpret browser protections
+
+The command and assessment report distinguish a setting the server sent (`observed`) from a specific behavior the policy limits (`restricted`). A policy can limit one behavior and leave another open. The totals count individual checks, including several checks of the same Content Security Policy (CSP). Older reports keep the results recorded at check time.
+
+- **CSP.** On HTML pages, Analyzer checks script elements, inline event handlers and evaluation of strings as code separately. For example, `script-src-elem 'unsafe-inline'` can permit inline scripts even with `default-src 'self'`. Enforced policies apply together. A report-only policy blocks nothing. The check also covers embedded objects, base URLs, form submissions and framing, and describes connection limits and upgrades of insecure requests. It does not assess individual trusted hosts, nonce quality or policies in the page body.
+- **HSTS.** For HTTPS domain names, Analyzer flags a lifetime below 180 days as weak. From 180 to under 365 days it shows a notice. A year meets the Analyzer target. A short lifetime can be intentional during rollout. The result says whether the rule includes subdomains. Preloading is optional.
+- **CORS.** A wildcard permits public reads without credentials. A wildcard combined with credential permission is unusable for credentialed reads. The check sends no `Origin` header, so it cannot determine whether the server reflects arbitrary origins or exposes private data.
+- **Cookies.** For each cookie the response sets, Analyzer names the cookie and its `Secure`, `HttpOnly` and `SameSite` attributes. It never shows the value. Over HTTPS, a cookie without `Secure` is weak, and `SameSite=None` without `Secure` is weak because browsers reject it. A missing `HttpOnly` is a notice, because scripts may need some cookies; session cookies should have it. Over HTTP, the redirect result covers the transport. Cookies set later, for example after sign-in or by scripts, are not part of this one anonymous request.
+- **Optional policies.** For HTML, Analyzer describes simple camera, microphone and geolocation rules in Permissions-Policy, window relationships in Cross-Origin-Opener-Policy (COOP) and embedding in Cross-Origin-Embedder-Policy (COEP). It also describes Cross-Origin-Resource-Policy (CORP) for resource responses. An absent optional policy is `not set`. Unsupported rules are `not checkable`. Neither result establishes a security defect.
 
 ## Review an assessment with AI
 
@@ -504,19 +592,53 @@ Offline tests cover the handoff, but live interactive behavior and the assistant
 
 ## Exports and compatibility
 
-Exports can be requested on `assess`, or generated later without model calls:
+To export a saved assessment as HTML and YAML without model calls, run
 
 ```sh
 appsec-analyzer export --assessment /path/to/assessment \
-  --output /path/to/new-export --formats markdown yaml html pdf sarif threatdragon pentest-tasks
+  --output /path/to/new-export
 ```
+
+Add `--svg` for separate diagrams, `--pdf` for a PDF, or both for all four outputs. The `--html` switch explicitly requests the HTML report. Each format is written once.
+
+Use `--formats` to replace the default selection. For example, `--formats markdown yaml` gives the previous default files. The switches also work with an explicit selection. For example, `--formats yaml --svg` writes YAML and diagrams without HTML.
 
 `export` requires a completed `.assessment-state.json`, a model that passes the current schema, and artifacts matching every recorded digest. The source directory must be owned by the current user and private (mode 0700). The destination must not exist and must be outside Git checkouts and separate from the source; its parent must exist. Analyzer creates it with mode 0700 and publishes files with mode 0600. An interrupted or failed export is not a completed bundle; retry into a new directory. The saved assessment is left unchanged. Older standalone files without compatible state require explicit migration or reassessment.
 
 A saved assessment can contain up to 64 MiB per published file and 128 MiB across all published files, including optional exports and stamped copies. Analyzer checks these limits before publishing and when opening the result for export or review.
 
-The default formats are `markdown yaml`. Markdown, HTML and PDF require the recorded Markdown report, which a run with `--no-markdown` does not keep. HTML needs no additional program; PDF requires WeasyPrint. Document conversion embeds only recorded local images, validated embedded SVG, and diagrams that the built-in renderer draws from shapes and encoded text; it rejects active markup and external image resources. HTML draws Mermaid diagrams with that renderer, without a browser; a diagram it cannot draw stays a code block, with a warning. PDF keeps Mermaid source as a code block, with a warning. SARIF and pentest tasks retain the existing evidence and CWE filters, and Threat Dragon is a lossy diagram projection. Keep YAML for the complete model. Missing tools, modified inputs or failed validation cause exit 2 without a success result; success returns JSON with artifact digests and `model_calls: 0`.
+Markdown, HTML and PDF require the saved Markdown report. If the run used `--no-markdown`, select formats that use only YAML, such as `--formats yaml svg`. HTML needs no additional program; PDF requires WeasyPrint. Document conversion embeds only recorded local images, validated embedded SVG, and diagrams that the built-in renderer draws from shapes and encoded text; it rejects active markup and external image resources. HTML draws Mermaid diagrams with that renderer, without a browser; a diagram it cannot draw stays a code block, with a warning. PDF keeps Mermaid source as a code block, with a warning. SARIF and pentest tasks retain the existing evidence and CWE filters, and Threat Dragon is a lossy diagram projection. Keep YAML for the complete model. Missing tools, modified inputs or failed validation cause exit 2 without a success result; success returns JSON with artifact digests and `model_calls: 0`.
 
 `results` checks the hashes of already published files. The published model is `appsec-assessment.yaml`.
+
+### Export individual SVG diagrams
+
+Use `--svg` to add diagrams to the HTML and YAML export. For diagrams alone, run
+
+```sh
+appsec-analyzer export --assessment /path/to/assessment \
+  --output /path/to/new-export --formats svg
+```
+
+The command reads the saved YAML, so it also works after `assess --no-markdown`. It leaves the report unchanged and needs no model calls or extra programs. The diagrams can contain internal file paths, routes, source code lines and case descriptions, so share them like the report.
+
+The diagrams go into the `diagrams` folder of the export, apart from the reports. Files are named `data-flow-<finding-id>.svg` and `abuse-case-<case-id>.svg`, and the export JSON lists them with that folder, such as `diagrams/data-flow-F-007.svg`. Remove the fixed prefix and the `.svg` extension to get the exact report ID, including its hyphens and leading zeros. When combining exports from different assessments, pair the ID with the `run_id` from the export JSON.
+
+Each diagram can be read without the report. A one-sentence summary sits at the top and a legend at the bottom.
+
+- `data-flow-F-007.svg` reads from top to bottom. It starts with the entry route, its method and the parameter, then crosses the trust boundary into the function that reads the input. Each step shows its code line, with the attacker-controlled value underlined in red. The safeguard is a hexagon with the reason it does not protect. The vulnerable step has a red frame, and the finding's fix stands beside it. A finding in the register gets a diagram if it has a recorded trace or a reviewed input path with a usable source location. Alternative entry points share one step.
+- `abuse-case-AC-T-002.svg` is a sequence diagram. The attacker and the parts of the system involved are columns, and each step is an arrow labelled with what the attacker does. The box beside each step gives its result, the finding that makes it possible and, for an open step, why it stayed open. A green box marks the fix that breaks the chain. The header gives the goal, the actor and the overall verdict and flags incomplete checks. Catalog entries without recorded steps get no diagram.
+
+Code lines and function names are recorded during the assessment, while the repository is still there. Results from earlier Analyzer versions, and combined assessments of several repositories, show file and line instead. A line that may contain a secret is never shown, and a comment at the end of a code line is left out. The function name is read from the nearest enclosing declaration and can be missing. If the finding does not name its route, the diagram uses the route whose handler contains the input and says so. Abuse cases from earlier versions show the recorded outcome of each step between the attacker and the system.
+
+When a review records several inputs or callers, follow the path labels (P1, P2, …) and arrows. A shared step means that the paths cite the same source location. Each path keeps its own safeguard result. The arrows show the order of the recorded evidence. A gap interrupts the arrows. The compact trace and the detailed paths appear separately in the same file when both are available. If every path passes only the lines the trace already shows, the paths are listed without repeating those steps.
+
+The JSON response lists the generated files and their digests. If neither kind of diagram is available, the response includes a warning.
+
+Tools can read the SVG root's `id` and `data-kind` (`data-flow` or `abuse-case`). Each step is a group with `data-step` and a stable `id`, such as `F-007-input` or `AC-T-002-step-1`. In a data flow, each connection has its own `id` and refers to the step IDs through `data-from` and `data-to`. Source references use `data-file`, `data-line` and, when available, `data-repository-id` and `data-sha256`. Abuse case steps carry `data-verdict`, `data-unverified` and any linked `data-finding-id`; each party is a group with `data-participant`, and a chain-breaking fix carries `data-mitigation-id`. These identifiers refer to the saved assessment. Use the YAML for the complete model.
+
+For each reviewed path, the group with `data-path` gives the input name (`data-name`), source kind (`data-source`), safeguard result (`data-safeguard`) and ordered step IDs (`data-steps`). Steps and connections list the path IDs they belong to in `data-paths`. These lists use spaces as separators. Follow the same path ID through a shared step to keep different callers separate. A step with `data-gap="true"` has no usable citation and no connecting arrows.
+
+### Other workflows
 
 Interactive triage, automated code fixes, baseline installation, and plugin hooks are not part of the public Analyzer CLI. The separate [security score](security-score.md) gives a limited deterministic indication without model calls. The independent [AuthNZ review](authnz-review.md) checks authentication and authorization through Claude CLI without a prior assessment. To check a single abuse case, see the [Threat Analyst guide](threat-analyst.md).

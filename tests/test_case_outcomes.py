@@ -458,7 +458,8 @@ def test_a_finding_in_one_component_keeps_other_components_outcomes_and_disable_
     out = _appendix(tmp_path, rows, [{"id": "T-001", "risk": "High"}])
     attention, other = out.split("### Other items", 1)
     assert ">Order API<" in attention and 'href="#f-001"' in attention
-    assert "TC-AUTHZ-01 (Web Client)" in other
+    # Not applicable names no components: every component the appendix leaves unnamed has it.
+    assert ("TC-AUTHZ-01 (Web Client)" in other) is (outcome != "not_applicable")
     assert {"no_finding": "No finding, no control", "not_applicable": "Not applicable", "disabled": "Disabled"}[
         outcome
     ] in other
@@ -584,11 +585,11 @@ def test_appendix_lists_components_a_test_case_does_not_apply_to_in_one_row(cata
     out = compose._render_appendix_test_cases(
         _mk_ctx(tmp_path, yaml_data={"test_case_results": block, "components": names}), None, {}
     )
-    # The item is named once, in the compact list, with its anchor and the components it does not apply to.
+    # The item is named once, in the compact list, with its anchor and without a component list.
     other = out.split("### Other items", 1)[1]
     assert out.count("TC-AUTHZ-04") == 1 and '<a id="tc-authz-04"></a>TC-AUTHZ-04' in other
-    assert "Not applicable for all components: " in other
-    # When another component has another outcome, the not-applicable ones are named.
+    assert "Not applicable: " in other and "for all components" not in other
+    # When another component has another outcome, only that one is named; the rest stay not applicable.
     rows[1].update(outcome="no_finding", reason="every candidate location was rejected with evidence")
     out = compose._render_appendix_test_cases(
         _mk_ctx(tmp_path, yaml_data={"test_case_results": block, "components": names}), None, {}
@@ -596,7 +597,7 @@ def test_appendix_lists_components_a_test_case_does_not_apply_to_in_one_row(cata
     (authz,) = [line for line in out.splitlines() if line.startswith("- **AuthZ**")]
     no_finding, not_applicable = authz.split("; Not applicable: ", 1)
     assert "TC-AUTHZ-04 (Store)" in no_finding
-    assert "TC-AUTHZ-04 Tenant data stays isolated (Order API, CI)" in not_applicable
+    assert "TC-AUTHZ-04" in not_applicable and "(Order API, CI)" not in authz
 
 
 @pytest.mark.parametrize(
@@ -978,6 +979,8 @@ def test_a_verification_finding_at_a_survey_or_scanner_location_with_the_same_we
     ]
     assert merged[2]["found_by"] == ["scanners", "verification"]
     assert "verification" not in merged[1] and len(merged) == 6
+    assert merged[3]["input_source"]["kind"] == "unknown"
+    assert merged[3]["evidence_tier"] == "insecure-practice"
 
 
 def test_unclassified_cwes_join_only_when_they_are_identical():
@@ -1301,6 +1304,33 @@ def test_a_finding_card_shows_the_reviewed_exploit_path():
         "- Effect: not shown in the reviewed source: See \\[here\\](https://evil.example) &lt;img src=x&gt;",
         "- Controls: not shown in the reviewed source: The middleware registration was not served",
     ]
+
+
+def test_the_exploit_path_names_entry_points_and_parameters_after_access():
+    """REQ-054: the access part is followed by the entry points from the route inventory and the parameters."""
+    from renderers import compose_threat_model as compose
+
+    route = {"entry_point": "POST /export", "auth_required": True, "route_ids": ["R-007"]}
+    path = {
+        "access": {
+            "shown": True,
+            "reason": "Any signed-in user posts a UserId.",
+            "evidence": [{"file": "a.ts", "line": 1}],
+        },
+        "effect": {"shown": False, "reason": "Not served."},
+    }
+    threat = {"exploit_path": path, "route_ids": ["R-007"], "affected_parameter": "UserId"}
+    assert compose._exploit_path_card(threat, [route]).splitlines()[2:] == [
+        "- Access: Any signed-in user posts a UserId (a.ts:1)",
+        "- Entry: `POST /export` · login required",
+        "- Parameter: parameter `UserId`",
+        "- Effect: not shown in the reviewed source: Not served",
+    ]
+    without_access = {"exploit_path": {"effect": path["effect"]}, "route_ids": ["R-007"]}
+    assert (
+        compose._exploit_path_card(without_access, [route]).splitlines()[2]
+        == "- Entry: `POST /export` · login required"
+    )
 
 
 @pytest.mark.parametrize("threat", [{}, {"exploit_path": None}, {"exploit_path": {}}, {"exploit_path": {"x": {}}}])
