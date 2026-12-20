@@ -13,7 +13,13 @@ from model.build_threat_model_yaml import build_assessment_model
 from model.merge_threats import _merge_member_metadata, combined_verification_context
 from renderers.render_pentest_tasks import build_document
 from runtime.assessment_host import ExchangeError
-from shared.assessment_sources import MISSING_CONTEXT_NOTE, validate_portable_model
+from shared.assessment_sources import (
+    MISSING_CONTEXT_NOTE,
+    SALVAGED_CONTEXT_NOTE,
+    open_questions,
+    runtime_details,
+    validate_portable_model,
+)
 from validators.validate_intermediate import validate_pentest_tasks, validate_threat_model_output
 
 from tests.test_multi_repo_analysis import FP, sources, stride
@@ -226,6 +232,44 @@ def test_an_older_combined_note_is_dropped_beside_real_variants():
     combined = combined_verification_context([older, context({"file": "routes.py", "line": 1})])
     assert combined["unknowns"] == ["The write route is unresolved."]
     assert len(combined["variants"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, "none"),
+        ({"version": 1, "variants": [], "unknowns": [MISSING_CONTEXT_NOTE]}, "none"),
+        ({"version": 1, "variants": [], "unknowns": [SALVAGED_CONTEXT_NOTE]}, "none"),
+        ({"version": 1, "variants": [], "unknowns": ["The render route is unresolved."]}, "no-variant"),
+        ({"version": 1, "variants": [], "unknowns": []}, "no-variant"),
+        ("variants", "variants"),
+    ],
+)
+def test_runtime_details_tell_a_gap_from_a_finding_without_a_variant(value, expected):
+    finding = {"local_id": "s1"}
+    if value == "variants":
+        value = context({"file": "routes.py", "line": 1})
+        value["unknowns"] = [MISSING_CONTEXT_NOTE]
+    if value is not None:
+        finding["verification_context"] = value
+    original = copy.deepcopy(finding)
+    assert runtime_details(finding) == expected
+    assert MISSING_CONTEXT_NOTE not in open_questions(finding.get("verification_context"))
+    assert finding == original
+
+
+def test_a_removed_context_gives_way_like_a_missing_one():
+    removed = {"version": 1, "variants": [], "unknowns": [SALVAGED_CONTEXT_NOTE]}
+    combined = combined_verification_context([removed, context({"file": "routes.py", "line": 1})])
+    assert SALVAGED_CONTEXT_NOTE not in combined["unknowns"] and len(combined["variants"]) == 1
+    assert combined_verification_context([removed, None]) == removed
+
+
+def test_salvage_uses_the_shared_removed_context_note(tmp_path):
+    artifact = {"threats": [{"local_id": "s1", "verification_context": context({"file": "a.py", "line": 1})}]}
+    assert stage.stride_salvage(artifact, None)["threats"][0]["verification_context"]["unknowns"] == [
+        SALVAGED_CONTEXT_NOTE
+    ]
 
 
 def _missing():

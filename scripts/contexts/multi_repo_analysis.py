@@ -20,6 +20,7 @@ from runtime.assessment_host import ExchangeError, Rejection, read_slice
 from runtime.multi_repo_scope import ScopeError
 from shared.assessment_sources import (
     MISSING_CONTEXT_NOTE,
+    SALVAGED_CONTEXT_NOTE,
     set_admitted_hashes,
     source_key,
     source_rows,
@@ -1310,9 +1311,7 @@ def stride_salvage(artifact, exc):
         threat["verification_context"] = {
             "version": 1,
             "variants": [],
-            "unknowns": [
-                "Runtime context was removed after validation failed; source-grounded test details remain unresolved."
-            ],
+            "unknowns": [SALVAGED_CONTEXT_NOTE],
         }
     return artifact
 

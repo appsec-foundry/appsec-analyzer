@@ -3477,6 +3477,7 @@ requirements:
       - scripts/contexts/build_architect_context.py
       - scripts/model/merge_threats.py
       - scripts/renderers/render_pentest_tasks.py
+      - scripts/renderers/compose_threat_model.py
     decisions: []
     documents:
       - README.md
@@ -3498,3 +3499,8 @@ requirements:
       - tests/test_verification_context.py::test_a_missing_context_note_gives_way_to_the_context_of_another_part
       - tests/test_verification_context.py::test_an_older_combined_note_is_dropped_beside_real_variants
       - tests/test_verification_context.py::test_every_finding_carries_a_context_or_its_reason
+      - tests/test_verification_context.py::test_runtime_details_tell_a_gap_from_a_finding_without_a_variant
+      - tests/test_verification_context.py::test_a_removed_context_gives_way_like_a_missing_one
+      - tests/test_verification_context.py::test_salvage_uses_the_shared_removed_context_note
+      - tests/test_compose_threat_model.py::test_the_register_counts_runtime_test_details_once_per_card
+      - tests/test_compose_threat_model.py::test_an_empty_register_shows_no_runtime_test_count

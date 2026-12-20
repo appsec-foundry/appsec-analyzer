@@ -63,7 +63,7 @@ from shared._finding_state import POST_CHECK_BASIS, is_refuted, is_review_contra
 from shared._injection import FIXED_KINDS, finding_cwes, is_injection, supports_exploitation
 from shared._severity_policy import normalize_risks
 from shared._shared_sources import CODE_LEVEL_SOURCES, DESIGN_LEVEL_SOURCES
-from shared.assessment_sources import MISSING_CONTEXT_NOTE
+from shared.assessment_sources import GAP_NOTES, is_gap_context
 
 from model.finding_intake import apply_intake
 from model.reclassify_components import resolve_owner
@@ -2417,13 +2417,13 @@ def combined_verification_context(contexts) -> dict | None:
     Combined findings keep each concrete variant; beyond twelve the omission is stated as an unknown.
     A part whose analysis supplied no context adds nothing beside another part's context; only gaps stay a gap.
     """
-    variants, unknowns, seen, present, missing = [], [], set(), False, False
+    variants, unknowns, seen, present, gaps = [], [], set(), False, []
     for context in contexts:
         if not context:
             continue
-        own = [gap for gap in context.get("unknowns", []) if gap != MISSING_CONTEXT_NOTE]
-        if not own and not context.get("variants") and MISSING_CONTEXT_NOTE in context.get("unknowns", []):
-            missing = True
+        own = [gap for gap in context.get("unknowns", []) if gap not in GAP_NOTES]
+        if is_gap_context(context):
+            gaps += [gap for gap in context["unknowns"] if gap in GAP_NOTES and gap not in gaps]
             continue
         present = True
         for gap in own:
@@ -2436,7 +2436,7 @@ def combined_verification_context(contexts) -> dict | None:
                 seen.add(key)
                 variants.append({**payload, "id": f"variant-{len(variants) + 1:03d}"})
     if not present:
-        return {"version": 1, "variants": [], "unknowns": [MISSING_CONTEXT_NOTE]} if missing else None
+        return {"version": 1, "variants": [], "unknowns": gaps} if gaps else None
     if len(variants) > 12:
         unknowns.insert(0, f"{len(variants) - 12} further runtime variants omitted by the context limit.")
     return {"version": 1, "variants": variants[:12], "unknowns": unknowns[:12]}

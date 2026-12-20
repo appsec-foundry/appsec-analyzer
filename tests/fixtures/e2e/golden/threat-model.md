@@ -654,6 +654,8 @@ Grouped by severity, then by attack vector (Repo-Read → Internet-Anon → Inte
 
 **Findings overview.** One row per finding card below. *Threat* is the finding's row in the Top Threats table, *Fix* the priority of its fix or the decision its card asks for first, and *Reliability* how sure the report is that the finding is real. The analysis reads the code and runs no runtime tests, so *confirmed* means the code shows that the weakness can be exploited, not that an attack was carried out.
 
+**Runtime-test details:** 4 findings · 0 with variants · 0 without a variant · 4 without details. These counts describe the test plans the analysis recorded for a later runtime check, not test results.
+
 **🔴 Critical**
 
 <table style="table-layout:fixed;width:100%;max-width:1240px">
