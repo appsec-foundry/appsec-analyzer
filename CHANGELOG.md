@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+## 0.2.3 (2026-12-20)
+
 ### Added
 
 - Each assessment includes a [`README.md`](docs/security-assessment.md#output-and-continuation) that lists files, summarizes results and explains how findings, mitigations and abuse cases relate. Analyzer keeps any README you wrote.
