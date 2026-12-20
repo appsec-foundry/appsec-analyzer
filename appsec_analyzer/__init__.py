@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 INTERFACE_VERSION = 1
-ENGINE_VERSION = "0.2.3"
+ENGINE_VERSION = "0.2.4.dev0"
 
 
 def resource_root() -> Path:
