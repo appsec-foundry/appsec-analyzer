@@ -95,6 +95,27 @@ def test_source_lines_reads_only_cited_lines_inside_the_repository(tmp_path):
     ]
 
 
+def test_source_lines_record_the_evidence_of_an_injection_finding(tmp_path):
+    """The affected code of an injection finding without a trace is shown in its data flow (REQ-014)."""
+    repo = tmp_path / "repo"
+    (repo / "routes").mkdir(parents=True)
+    (repo / "routes" / "search.ts").write_text(JS)
+    sources = esl._Sources(repo)
+    untraced = {"id": "T-002", "cwe": "CWE-89", "evidence": [dict(file="routes/search.ts", line=9)]}
+    assert esl.source_lines(untraced, sources) == [
+        {
+            "file": "routes/search.ts",
+            "line": 9,
+            "code": "models.sequelize.query(`SELECT ${criteria}`)",
+            "function": "searchProducts",
+        }
+    ]
+    # Other classes draw no data flow without a trace, so their evidence is not read.
+    assert esl.source_lines(dict(untraced, cwe="CWE-862"), sources) == []
+    qualified = dict(untraced, evidence=[dict(file="routes/search.ts", line=9, repository_id="repo-" + "1" * 16)])
+    assert esl.source_lines(qualified, sources) == []
+
+
 def test_source_lines_never_record_secrets(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
