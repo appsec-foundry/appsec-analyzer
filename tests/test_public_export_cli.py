@@ -171,18 +171,31 @@ def test_svg_export_from_yaml(tmp_path):
     public = json.loads(result.stdout)
     assert public["model_calls"] == 0 and not public["warnings"]
     assert (output / "appsec-assessment.yaml").read_bytes() == REPORT.read_bytes()
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from renderers._severity_rollup import register_threats as _register
+    from shared._injection import is_injection as _is_injection
+
     model = yaml.safe_load(REPORT.read_bytes())
-    flows = {f"diagrams/data-flow-F-{t['id'][2:]}.svg" for t in model["threats"] if t.get("mechanism_trace")}
-    cases = {f"diagrams/abuse-case-{c['id']}.svg" for c in model["abuse_case_analysis"]["cases"]}
-    assert len(flows) == 10 and len(cases) == 14
+    traced = {f"diagrams/data-flow-F-{t['id'][2:]}.svg" for t in model["threats"] if t.get("mechanism_trace")}
+    # Every injection finding in the register gets a data flow, traced or not (REQ-014).
+    flows = traced | {f"diagrams/data-flow-F-{t['id'][2:]}.svg" for t in _register(model) if _is_injection(t)}
+    # An abuse case's file name carries the findings of its steps, in step order, each once.
+    named = {}
+    for c in model["abuse_case_analysis"]["cases"]:
+        ids = list(dict.fromkeys(s["finding_id"] for s in c["steps"] if s.get("finding_id")))
+        named[f"diagrams/abuse-case-{'_'.join([c['id'], *ids])}.svg"] = ids
+    cases = set(named)
+    assert len(traced) == 10 and len(flows) == 23 and len(cases) == 14
     assert set(public["deliverables"]) == flows | cases | {"appsec-assessment.yaml"}
+    assert public["abuse_case_findings"] == named
+    assert "diagrams/abuse-case-AC-T-005_F-020_F-019.svg" in cases and "diagrams/abuse-case-AC-T-007.svg" in cases
     for name in flows | cases:
         path = output / name
         assert path.stat().st_mode & 0o777 == 0o600
         assert public["deliverables"][name] == hashlib.sha256(path.read_bytes()).hexdigest()
         root = ET.parse(path).getroot()
         assert root.tag == "{http://www.w3.org/2000/svg}svg"
-        assert name == f"diagrams/{root.get('data-kind')}-{root.get('id')}.svg"
+        assert name.removesuffix(".svg").split("_")[0] == f"diagrams/{root.get('data-kind')}-{root.get('id')}"
         kind = "Data flow" if name in flows else "Abuse case"
         assert _visible_text(root, "kind") == f"{kind} · {root.get('id')}"
         caption = root.find("./{*}text[@data-role='caption']")
@@ -192,7 +205,13 @@ def test_svg_export_from_yaml(tmp_path):
         assert len(set(ids)) == len(ids)
         steps = [node.get("id") for node in root.findall("./*[@data-step]")]
         edges = [(node.get("data-from"), node.get("data-to")) for node in root.findall("./*[@data-from]")]
-        if name in flows:
+        if name in flows and root.find("./*[@data-step='gap']") is not None:
+            # An unestablished flow: the gap and the affected code, joined by no recorded edge.
+            assert not edges and name not in traced
+            assert steps[-2:] == [f"{root.get('id')}-gap", f"{root.get('id')}-sink"]
+            assert root.find(".//*[@id='" + root.get("id") + "-control']").get("data-status") == "not-established"
+            assert "not fully established" in _visible_text(root, "caption")
+        elif name in flows:
             assert edges == list(zip(steps, steps[1:]))
         else:
             # A sequence diagram: every step is one arrow between parties, never an edge between steps.
@@ -208,7 +227,7 @@ def test_svg_export_from_yaml(tmp_path):
     assert login.find(".//*[@id='F-007-control']").get("data-status") == "absent-at-sink"
     assert login.find(".//*[@data-entry-point='POST /rest/user/login']") is not None
     assert "not tested against a running system" in "".join(login.getroot().itertext())
-    case = ET.parse(output / "diagrams" / "abuse-case-AC-T-002.svg")
+    case = ET.parse(output / "diagrams" / "abuse-case-AC-T-002_F-005_F-013.svg")
     assert case.getroot().get("data-verdict") == "fully_viable"
     assert case.find(".//*[@id='AC-T-002-step-1']").get("data-finding-id") == "F-005"
     assert case.find(".//*[@id='AC-T-002-step-2']").get("data-finding-id") == "F-013"
@@ -220,13 +239,17 @@ def test_svg_export_from_yaml(tmp_path):
     registration = "F-013 · Registration lets callers set their own role"
     assert _visible_text(case.find(".//*[@data-step='step-2']"), "finding").startswith("Works because: F-013 · ")
     assert _visible_text(case.find(".//*[@data-step='step-2']"), "finding").endswith(registration[8:])
-    single = ET.parse(output / "diagrams" / "abuse-case-AC-B-002.svg")
+    single = ET.parse(output / "diagrams" / "abuse-case-AC-B-002_F-013.svg")
     assert _visible_text(single, "caption") == registration
     assert single.find(".//*[@data-finding-id='F-013']") is not None
     assert single.find(".//*[@data-role='finding']") is None
     unresolved = ET.parse(output / "diagrams" / "abuse-case-AC-B-004.svg")
     assert "could not establish" in _visible_text(unresolved, "caption")
     assert unresolved.find(".//*[@data-finding-id]") is None
+
+
+# The injection findings of the quick-run fixture; each gets a data flow, traced or not (REQ-014).
+_QUICK_FLOWS = {f"diagrams/data-flow-F-{n}.svg" for n in ("001", "002", "003", "007", "013")}
 
 
 def _svg_model():
@@ -267,7 +290,8 @@ def test_export_format_selection(tmp_path, capsys, options, extensions):
         return
     assert status == 0, captured.err
     public = json.loads(captured.out)
-    expected = {"diagrams/data-flow-F-001.svg" if ext == "svg" else f"appsec-assessment.{ext}" for ext in extensions}
+    expected = {f"appsec-assessment.{ext}" for ext in extensions if ext != "svg"}
+    expected |= _QUICK_FLOWS if "svg" in extensions else set()
     assert public["model_calls"] == 0
     written = {str(p.relative_to(output)) for p in output.rglob("*") if p.is_file()}
     assert set(public["deliverables"]) == written == expected
@@ -292,10 +316,7 @@ def test_export_document_switches_without_markdown(tmp_path, capsys):
         assert "need the Markdown report" in capsys.readouterr().err
         assert not output.exists()
     assert cli.main([*command, "--formats", "yaml", "--svg"]) == 0
-    assert set(json.loads(capsys.readouterr().out)["deliverables"]) == {
-        "appsec-assessment.yaml",
-        "diagrams/data-flow-F-001.svg",
-    }
+    assert set(json.loads(capsys.readouterr().out)["deliverables"]) == {"appsec-assessment.yaml", *_QUICK_FLOWS}
 
 
 def test_svg_export_separates_unchecked_steps_and_keeps_labels_inert(tmp_path):
@@ -332,7 +353,7 @@ def test_svg_export_separates_unchecked_steps_and_keeps_labels_inert(tmp_path):
             )
         ],
     }
-    # A linked finding can supply the caption even if it has no data flow of its own.
+    # A linked finding can supply the caption even if it has no trace of its own.
     model["threats"][1]["title"] = "Unescaped <script> & text (server.js:12)"
     cases = model["abuse_case_analysis"]["cases"]
     cases.append(
@@ -367,7 +388,11 @@ def test_svg_export_separates_unchecked_steps_and_keeps_labels_inert(tmp_path):
     assert "not checked" in "".join(steps[1].itertext())
     assert "did not reach this step" in _visible_text(steps[1], "reason")
     assert case.find(".//{*}script") is None
-    linked = ET.parse(output / "diagrams" / "abuse-case-AC-T-102.svg")
+    assert after["abuse_case_findings"] == {
+        "diagrams/abuse-case-AC-T-101.svg": [],
+        "diagrams/abuse-case-AC-T-102_F-002.svg": ["F-002"],
+    }
+    linked = ET.parse(output / "diagrams" / "abuse-case-AC-T-102_F-002.svg")
     assert linked.find(".//{*}script") is None
     assert _visible_text(linked, "caption") == "F-002 · Unescaped <script> & text"
     repeated = export_assessment(str(source), str(tmp_path / "repeat"), ("svg",))
@@ -608,7 +633,7 @@ def test_svg_reviewed_paths(tmp_path):
     source = _bundle(tmp_path, markdown=None, extra={"appsec-assessment.yaml": yaml.safe_dump(model).encode()})
     output = tmp_path / "paths"
     result = export_assessment(str(source), str(output), ("svg",))
-    assert set(result["deliverables"]) == {"diagrams/data-flow-F-001.svg"}
+    assert set(result["deliverables"]) == _QUICK_FLOWS
     assert result["model_calls"] == 0
     root = ET.parse(output / "diagrams" / "data-flow-F-001.svg").getroot()
     assert "P1–P2" in _visible_text(root, "caption")
@@ -671,14 +696,25 @@ def test_svg_path_boundaries():
         *zip(repeat, repeat[1:]),
     ]
     del finding["mechanism_trace"]
+
+    def unestablished():
+        """No path is built: the injection finding keeps only its gap and affected code."""
+        name, body = next(diagrams(model))
+        root = ET.fromstring(body)
+        return (
+            name == "data-flow-F-001.svg"
+            and root.find("./*[@data-path]") is None
+            and bool(root.find("./*[@data-step='gap']") is not None)
+        )
+
     source["basis"] = "scanner"
-    assert not list(diagrams(model))
+    assert unestablished()
     source["basis"] = "review"
     finding["evidence_review_contradicted"] = {"reason": "The review contradicted this finding."}
-    assert not list(diagrams(model))
+    assert unestablished()
     del finding["evidence_review_contradicted"]
     source["values"] = [_reviewed_value("bad", [None, dict(a, line=True), dict(a, file="https://invalid")])]
-    assert not list(diagrams(model))
+    assert unestablished()
     source["values"] = [_reviewed_value("oversized", [a] * 2049)]
     with pytest.raises(ValueError, match="too many reviewed inputs"):
         list(diagrams(model))
@@ -697,10 +733,74 @@ def test_svg_export_rejects_collisions(tmp_path):
 
 
 def test_svg_export_without_diagrams(tmp_path):
-    source = _bundle(tmp_path)
+    """Findings of other classes without a trace get no data flow; the export says there is nothing to draw."""
+    model = yaml.safe_load((ROOT / "tests/fixtures/report-anatomy/quick-run/threat-model.yaml").read_bytes())
+    model["threats"] = [t for t in model["threats"] if t["cwe"] not in ("CWE-78", "CWE-89", "CWE-918")]
+    source = _bundle(tmp_path, extra={"appsec-assessment.yaml": yaml.safe_dump(model).encode()})
     public = export_assessment(str(source), str(tmp_path / "svg"), ("svg",))
-    assert public["deliverables"] == {}
-    assert public["warnings"] == ["No traced finding data flows or recorded abuse cases to export as SVG."]
+    assert public["deliverables"] == {} and "abuse_case_findings" not in public
+    assert public["warnings"] == ["No injection findings, traced data flows or recorded abuse cases to export as SVG."]
+
+
+def test_svg_injection_flow_without_trace_marks_the_gaps():
+    """REQ-014: an injection finding without trace or cited paths shows the affected code and never bridges the gap."""
+    from appsec_analyzer.engine import initialize
+
+    initialize()
+    from exporters.export_svg import diagrams
+
+    model = _svg_model()  # T-001 carries a trace
+    finding = model["threats"][1]  # T-002, CWE-78, no trace and no reviewed paths
+    finding["input_source"] = {"kind": "unknown", "reason": "The caller of runReport could not be read."}
+    finding["source_lines"] = [
+        {"file": "server.js", "line": 23, "code": "exec(`report ${name}`)", "function": "runReport"}
+    ]
+    flows = dict(diagrams(model))
+    root = ET.fromstring(flows["data-flow-F-002.svg"])
+    assert _visible_text(root, "caption") == (
+        "The flow to server.js:23 is not fully established; the steps the review could not show are marked."
+    )
+    assert [n.get("id") for n in root.findall("./*[@data-step]")][-2:] == ["F-002-gap", "F-002-sink"]
+    gap = root.find("./*[@id='F-002-gap']")
+    assert gap.get("data-status") == "not-established"
+    assert "caller of runReport could not be read" in "".join(gap.itertext())
+    sink = root.find("./*[@id='F-002-sink']")
+    assert (sink.get("data-file"), sink.get("data-line")) == ("server.js", "23")
+    assert "exec(`report ${name}`)" in _visible_text(sink, "code")
+    assert "AFFECTED CODE · CWE-78" in _visible_text(sink, "step")
+    assert root.find(".//*[@id='F-002-control']").get("data-status") == "not-established"
+    # Only dashed gap markers stand between the entry and the affected code, never a recorded edge.
+    assert not root.findall("./*[@data-from]")
+    assert root.findall("./*[@data-role='gap-connection']")
+    assert all(p.get("stroke-dasharray") for g in root.findall("./*[@data-role='gap-connection']") for p in g[:1])
+    assert "not established by the review" in _visible_text(root, "legend")
+
+    # A non-injection finding without a trace, and a refuted injection finding, get no data flow.
+    assert "data-flow-F-004.svg" not in flows
+    model["threats"][1]["evidence_check"] = model["threats"][1]["evidence_basis"] = "refuted"
+    assert "data-flow-F-002.svg" not in dict(diagrams(model))
+    # A trace keeps its diagram as before.
+    assert "F-001-gap" not in flows["data-flow-F-001.svg"].decode()
+
+
+def test_svg_abuse_case_names_carry_their_findings():
+    """REQ-014: the case ID, then each distinct finding of its steps in step order; long lists are counted."""
+    from appsec_analyzer.engine import initialize
+
+    initialize()
+    from exporters.export_svg import abuse_case_findings, case_file_name
+
+    steps = [{"finding_id": f} for f in ("F-020", None, "F-019", "F-020")]
+    assert case_file_name({"id": "AC-T-005", "steps": steps}) == "abuse-case-AC-T-005_F-020_F-019.svg"
+    assert case_file_name({"id": "AC-B-004", "steps": [{"finding_id": None}]}) == "abuse-case-AC-B-004.svg"
+    many = {"id": "AC-T-001", "steps": [{"finding_id": f"F-{n:03d}"} for n in range(1, 60)]}
+    name = case_file_name(many)
+    assert len(name) <= 199 and name.endswith("-more.svg")
+    kept = name.removesuffix(".svg").split("_")
+    assert kept[0] == "abuse-case-AC-T-001" and kept[1:-1] == [f"F-{n:03d}" for n in range(1, len(kept) - 1)]
+    assert kept[-1] == f"and-{59 - (len(kept) - 2)}-more"
+    findings = abuse_case_findings({"abuse_case_analysis": {"cases": [many]}})
+    assert findings == {name: [f"F-{n:03d}" for n in range(1, 60)]}
 
 
 def test_export_preserves_existing_destination(tmp_path):

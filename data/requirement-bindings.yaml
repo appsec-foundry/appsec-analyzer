@@ -1761,6 +1761,9 @@ requirements:
       - tests/test_public_export_cli.py::test_svg_export_without_diagrams
       - tests/test_public_export_cli.py::test_svg_data_flow_shows_route_functions_code_and_fix
       - tests/test_public_export_cli.py::test_svg_abuse_case_draws_actions_between_parties_with_reasons_and_fixes
+      - tests/test_public_export_cli.py::test_svg_injection_flow_without_trace_marks_the_gaps
+      - tests/test_public_export_cli.py::test_svg_abuse_case_names_carry_their_findings
+      - tests/test_emit_source_lines.py::test_source_lines_record_the_evidence_of_an_injection_finding
       - tests/test_emit_source_lines.py::test_enclosing_function_skips_siblings_and_statements
       - tests/test_emit_source_lines.py::test_source_lines_reads_only_cited_lines_inside_the_repository
       - tests/test_emit_source_lines.py::test_source_lines_never_record_secrets
