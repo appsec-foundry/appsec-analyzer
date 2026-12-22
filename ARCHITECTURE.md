@@ -35,6 +35,7 @@ Keep workflow coordination, calculation, and presentation separate. Reusable mod
 | Local source scan | [scanners/service.py](appsec_analyzer/scanners/service.py) admits local checkouts and validates the scan result. The CLI handles remote checkouts, output files and terminal display. |
 | Score workflow | [score/service.py](appsec_analyzer/score/service.py) checks source admission, runs collection, checks evidence, and validates the result. |
 | Score collection | [score/collection.py](appsec_analyzer/score/collection.py) selects scanners, runs them, and collects their results. |
+| Score technology overview | [tech_stack.py](scripts/analyzers/tech_stack.py) names declared technologies and scanner coverage from the private snapshot. It never affects the score. |
 | Score calculation | [score/calculation.py](appsec_analyzer/score/calculation.py) calculates scores from rules, findings, and a `ScoringPolicy`. Pass a loaded policy to calculate without file access or process execution. |
 | Score presentation | [score/render.py](appsec_analyzer/score/render.py) formats results. [score/progress.py](appsec_analyzer/score/progress.py) displays `ScoreEvent` progress and adapts older text callbacks. |
 | Focused analysis | [analyze_threats/cli.py](appsec_analyzer/analyze_threats/cli.py) handles terminal interaction. [preparation.py](appsec_analyzer/analyze_threats/preparation.py) selects scope and prepares project documents. |

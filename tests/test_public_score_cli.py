@@ -860,3 +860,30 @@ def test_score_names_source_it_cannot_mask_without_details(repo, monkeypatch, ca
     output = capsys.readouterr()
     assert not output.out and "could not be checked for secrets" in output.err
     assert "Model input" not in output.err and "Traceback" not in output.err
+
+
+def test_score_reports_declared_stack_without_changing_the_score(repo, monkeypatch):
+    result = scoring.score_repository(str(repo))
+    _validate(result)
+    stack = result.pop("tech_stack")
+    assert stack["components"][0]["technologies"] == [
+        {"name": "Express", "version": "4", "coverage": "covered", "routes": 1}
+    ]
+    assert not {str(repo), "cookie"} & set(json.dumps(stack).split('"'))
+    monkeypatch.setattr("appsec_analyzer.score.service._tech_stack", lambda *_: {**stack, "components": []})
+    other = scoring.score_repository(str(repo))
+    other.pop("tech_stack")
+    assert other == result
+
+
+def test_failed_stack_overview_warns_and_keeps_the_score(repo, monkeypatch, capsys):
+    def fail(*_):
+        raise ValueError("secret detail")
+
+    monkeypatch.setattr("appsec_analyzer.score.service.tech_stack.detect", fail)
+    assert cli.main(["score", str(repo), "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    _validate(result)
+    assert result["verdict"] == "scored" and "tech_stack" not in result
+    assert any("technology overview" in warning for warning in result["warnings"])
+    assert "secret detail" not in json.dumps(result)
