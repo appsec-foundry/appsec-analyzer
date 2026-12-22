@@ -87,3 +87,105 @@ runtimes:
     label: Ruby
   - pattern: "php[-:]?(\\d+(\\.\\d+)?)"
     label: PHP
+
+# Vocabulary for the technology overview of `score` (scripts/analyzers/tech_stack.py). It changes no score.
+#
+# languages: the names scripts/analyzers/repo_profile.py assigns, with JSX/TSX merged. coverage says how far the
+#   score's source scanners read the language: `covered` (source checks and routes), `partial` (`limit` says what is
+#   missing) or `not_covered`. Languages not listed here are markup, styling or tooling and are not shown.
+# technologies: side is frontend, backend, fullstack (shown on both sides) or data. packages lists the declared
+#   dependency names per ecosystem of scripts/shared/_lib_manifest.py; `*` is a wildcard. routes is the framework
+#   name scripts/analyzers/route_inventory.py reports. A backend framework without it is `partial`, because its
+#   routes are not read, unless coverage says otherwise.
+# security_roles: the roles above whose packages the overview names; security_packages adds further ones.
+stack:
+  languages:
+    JavaScript: {coverage: covered}
+    TypeScript: {coverage: covered}
+    Python: {coverage: covered}
+    Java: {coverage: covered}
+    Kotlin: {coverage: covered}
+    C#: {coverage: partial, limit: only minimal API routes are read}
+    Go: {coverage: partial, limit: routes are not read}
+    PHP: {coverage: partial, limit: routes are not read}
+    Ruby: {coverage: partial, limit: routes are not read}
+    Dart: {coverage: partial, limit: only a few source checks}
+    Swift: {coverage: partial, limit: only a few source checks}
+    Objective-C: {coverage: partial, limit: only a few source checks}
+    Scala: {coverage: partial, limit: no source checks}
+    C: {coverage: not_covered}
+    C++: {coverage: not_covered}
+    Elixir: {coverage: not_covered}
+    Erlang: {coverage: not_covered}
+    Groovy: {coverage: not_covered}
+    Lua: {coverage: not_covered}
+    Perl: {coverage: not_covered}
+    Rust: {coverage: not_covered}
+
+  technologies:
+    - {name: Angular, side: frontend, packages: {npm: ["@angular/core"]}}
+    - {name: AngularJS, side: frontend, packages: {npm: [angular]}}
+    - {name: React, side: frontend, packages: {npm: [react, react-dom]}}
+    - {name: Vue, side: frontend, packages: {npm: [vue]}}
+    - {name: Svelte, side: frontend, packages: {npm: [svelte]}}
+    - {name: Solid, side: frontend, packages: {npm: [solid-js]}}
+    - {name: Preact, side: frontend, packages: {npm: [preact]}}
+    - {name: Ember, side: frontend, packages: {npm: [ember-source]}}
+    - {name: Lit, side: frontend, packages: {npm: [lit]}}
+    - {name: jQuery, side: frontend, packages: {npm: [jquery], gem: [jquery-rails], maven: ["org.webjars:jquery"], nuget: [jQuery]}}
+    - {name: Blazor WebAssembly, side: frontend, packages: {nuget: [Microsoft.AspNetCore.Components.WebAssembly]}}
+    - {name: Thymeleaf, side: frontend, packages: {maven: ["org.springframework.boot:spring-boot-starter-thymeleaf", "org.thymeleaf:*"]}}
+    - {name: Next.js, side: fullstack, packages: {npm: [next]}}
+    - {name: Nuxt, side: fullstack, packages: {npm: [nuxt, nuxt3]}}
+    - {name: SvelteKit, side: fullstack, packages: {npm: ["@sveltejs/kit"]}}
+    - {name: Remix, side: fullstack, packages: {npm: ["@remix-run/node", "@remix-run/react"]}}
+    - {name: Astro, side: fullstack, packages: {npm: [astro]}}
+
+    - {name: NestJS, side: backend, routes: nestjs, packages: {npm: ["@nestjs/core"]}}
+    - {name: Express, side: backend, routes: express, packages: {npm: [express]}}
+    - {name: Fastify, side: backend, routes: fastify, packages: {npm: [fastify]}}
+    - {name: Koa, side: backend, routes: koa, packages: {npm: [koa]}}
+    - {name: hapi, side: backend, routes: hapi, packages: {npm: ["@hapi/hapi"]}}
+    - {name: Spring Boot, side: backend, routes: spring, packages: {maven: ["org.springframework.boot:spring-boot-starter*"]}}
+    - {name: Spring MVC, side: backend, routes: spring, packages: {maven: ["org.springframework:spring-webmvc"]}}
+    - {name: Quarkus, side: backend, routes: jaxrs, packages: {maven: ["io.quarkus:quarkus-*"]}}
+    - {name: Jersey, side: backend, routes: jaxrs, packages: {maven: ["org.glassfish.jersey.*:*"]}}
+    - {name: Micronaut, side: backend, packages: {maven: ["io.micronaut:micronaut-http-server*"]}}
+    - {name: Ktor, side: backend, packages: {maven: ["io.ktor:ktor-server-*"]}}
+    - {name: Django, side: backend, routes: django, packages: {pip: [django]}}
+    - {name: Flask, side: backend, routes: flask, packages: {pip: [flask]}}
+    - {name: FastAPI, side: backend, routes: fastapi, packages: {pip: [fastapi]}}
+    - {name: ASP.NET Core, side: backend, routes: aspnet-minimal, coverage: partial, limit: only minimal API routes are read, packages: {nuget: [Microsoft.AspNetCore.App]}}
+    - {name: ASP.NET MVC, side: backend, packages: {nuget: [Microsoft.AspNet.Mvc]}}
+    - {name: Laravel, side: backend, packages: {composer: [laravel/framework]}}
+    - {name: Symfony, side: backend, packages: {composer: [symfony/framework-bundle]}}
+    - {name: Slim, side: backend, packages: {composer: [slim/slim]}}
+    - {name: Rails, side: backend, packages: {gem: [rails]}}
+    - {name: Sinatra, side: backend, packages: {gem: [sinatra]}}
+    - {name: Gin, side: backend, packages: {go: [github.com/gin-gonic/gin]}}
+    - {name: Echo, side: backend, packages: {go: ["github.com/labstack/echo*"]}}
+    - {name: Fiber, side: backend, packages: {go: ["github.com/gofiber/fiber*"]}}
+    - {name: chi, side: backend, packages: {go: ["github.com/go-chi/chi*"]}}
+    - {name: Actix Web, side: backend, coverage: not_covered, packages: {cargo: [actix-web]}}
+    - {name: Axum, side: backend, coverage: not_covered, packages: {cargo: [axum]}}
+    - {name: Rocket, side: backend, coverage: not_covered, packages: {cargo: [rocket]}}
+
+    - {name: PostgreSQL, side: data, packages: {npm: [pg, postgres], pip: [psycopg, psycopg2, psycopg2-binary, asyncpg], maven: ["org.postgresql:postgresql"], gem: [pg], go: ["github.com/lib/pq", "github.com/jackc/pgx*"], nuget: [Npgsql, "Npgsql.*"]}}
+    - {name: MySQL/MariaDB, side: data, packages: {npm: [mysql, mysql2, mariadb], pip: [mysqlclient, pymysql, mysql-connector-python], maven: ["com.mysql:mysql-connector-j", "mysql:mysql-connector-java", "org.mariadb.jdbc:mariadb-java-client"], gem: [mysql2], go: [github.com/go-sql-driver/mysql], nuget: [MySql.Data, MySqlConnector, Pomelo.EntityFrameworkCore.MySql]}}
+    - {name: SQLite, side: data, packages: {npm: [sqlite3, better-sqlite3], pip: [aiosqlite], maven: ["org.xerial:sqlite-jdbc"], gem: [sqlite3], go: [github.com/mattn/go-sqlite3, modernc.org/sqlite], nuget: [Microsoft.Data.Sqlite, Microsoft.EntityFrameworkCore.Sqlite]}}
+    - {name: SQL Server, side: data, packages: {npm: [mssql, tedious], pip: [pymssql], maven: ["com.microsoft.sqlserver:mssql-jdbc"], nuget: [Microsoft.Data.SqlClient, System.Data.SqlClient, Microsoft.EntityFrameworkCore.SqlServer]}}
+    - {name: Oracle Database, side: data, packages: {npm: [oracledb], pip: [oracledb, cx_oracle], maven: ["com.oracle.database.jdbc:*"]}}
+    - {name: H2, side: data, packages: {maven: ["com.h2database:h2"]}}
+    - {name: HSQLDB, side: data, packages: {maven: ["org.hsqldb:hsqldb"]}}
+    - {name: MongoDB, side: data, packages: {npm: [mongodb, mongoose], pip: [pymongo, motor, mongoengine], maven: ["org.mongodb:*", "org.springframework.boot:spring-boot-starter-data-mongodb*"], gem: [mongoid], go: ["go.mongodb.org/mongo-driver*"], nuget: [MongoDB.Driver]}}
+    - {name: MarsDB, side: data, packages: {npm: [marsdb]}}
+    - {name: Redis, side: data, packages: {npm: [redis, ioredis], pip: [redis], maven: ["redis.clients:jedis", "org.springframework.boot:spring-boot-starter-data-redis*"], gem: [redis], go: ["github.com/redis/go-redis*", "github.com/go-redis/redis*"], nuget: [StackExchange.Redis]}}
+    - {name: Elasticsearch, side: data, packages: {npm: ["@elastic/elasticsearch"], pip: [elasticsearch], maven: ["co.elastic.clients:elasticsearch-java", "org.springframework.boot:spring-boot-starter-data-elasticsearch"]}}
+
+  security_roles: [identity, edge]
+  security_packages:
+    - "dompurify|isomorphic-dompurify|sanitize-html|bleach|nh3|express-validator"
+    - "org\\.keycloak:.*|com\\.auth0:.*|org\\.owasp\\..*|org\\.springframework\\.boot:spring-boot-starter-oauth2-.*"
+    - "Microsoft\\.AspNetCore\\.(Authentication|Identity)\\..*|Microsoft\\.Identity\\.Web"
+    - "devise|pundit|cancancan|rack-attack|rack-cors|laravel/(sanctum|passport)"
+    - "github\\.com/golang-jwt/jwt.*|golang\\.org/x/crypto|golang\\.org/x/oauth2"

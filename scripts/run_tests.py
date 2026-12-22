@@ -561,6 +561,7 @@ GROUPS = {
         review_sources
         score_summary
         startup_preflight
+        tech_stack
         threat_analysis_cli
         verification_budget
     """),
@@ -2118,6 +2119,8 @@ SOURCE_TESTS = {
         threat_fixture
     """),
     "data/deployment-technology.yaml": _tests("""
+        tech_stack
+        public_score_cli
         iac_resource_checks
         check_target_specificity
         deployment_inventory
@@ -2401,6 +2404,10 @@ SOURCE_TESTS = {
         requirements_verification
         run_path_guard
         stride_outputs
+    """),
+    "scripts/analyzers/tech_stack.py": _tests("""
+        tech_stack public_score_cli score_summary module_boundaries analyzer_distribution
+        plain_directory remote_repositories check_target_specificity
     """),
     "scripts/analyzers/security_score.py": _tests("""
         check_target_specificity
