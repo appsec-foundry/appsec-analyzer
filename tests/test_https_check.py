@@ -383,7 +383,7 @@ def test_a_check_reports_tls_certificate_and_headers_from_one_request(net, capsy
     assert _row(document, "version-headers") == {
         "id": "version-headers",
         "header": "Server and framework versions",
-        "state": ev.OBSERVED,
+        "state": ev.NOT_SET,
         "summary": "no server or framework names sent",
     }
     assert (server.connections, len(server.requests)) == (1, 1)
@@ -718,7 +718,7 @@ def test_cors_is_judged_only_from_the_answer_without_an_origin(headers, expected
 
 
 def test_version_headers_are_reduced_to_safe_names_and_weak_with_a_version():
-    assert _evaluate(200)["version-headers"] == (ev.OBSERVED, "no server or framework names sent")
+    assert _evaluate(200)["version-headers"] == (ev.NOT_SET, "no server or framework names sent")
     rows = _evaluate(302, ("Server", "nginx"), ("X-Powered-By", "Express"), ("Location", "/next"))
     assert rows["version-headers"] == (
         ev.OBSERVED,
@@ -1112,7 +1112,8 @@ def test_the_report_section_renders_the_observation_and_is_absent_without_it(tmp
         "with HTTP 302, a redirect to sso.test." in out
     )
     assert "| TLS | TLSv1.3 | TLS_AES_128_GCM_SHA256 |" in out
-    assert "| Strict-Transport-Security | missing | missing: x |" in out
+    # The state is not repeated in the details.
+    assert "| Strict-Transport-Security | missing | x |" in out
     assert "It does not change any finding, severity, or score." in out
     legacy = phase.deployment_block("https://app.test/login", "internal", _completed())
     legacy["https_check"]["tls"].pop("renewal")
@@ -1499,7 +1500,11 @@ def test_open_check_results_link_to_findings_controls_and_the_summary():
     assert "Set-Cookie attributes weak" in links.finding_note(cookie, model)
     assert "CORS" not in links.finding_note(xss, model) and links.finding_note(sql, model) == ""
     assert "Access-Control-Allow-Origin weak" in links.finding_note(cors, model)
-    assert "rating of this finding is unchanged" in links.finding_note(xss, model)
+    # The note names the result and links to the check; the check section says once that ratings are unchanged.
+    assert links.finding_note(xss, model).endswith("([HTTPS Check of the Deployment](#https-check-of-the-deployment)).")
+    # CWE-311 also names unencrypted stored data, so it is not on the transport topic.
+    assert links.finding_note({"id": "T-009", "cwe": "CWE-311"}, model) == ""
+    assert "Strict-Transport-Security" in links.finding_note({"id": "T-009", "cwe": "CWE-319"}, model)
     related = links.related_findings(model)
     assert related["csp"] == ["T-001"] and related["cookies"] == ["T-002"] and related["cors"] == ["T-004"]
     assert "Set-Cookie attributes weak" in links.cluster_note("auth_session", model)
@@ -1546,7 +1551,7 @@ def test_the_report_links_never_change_ratings(tmp_path):
         ),
         "### 6.3 Session and Token Controls\n\nBody.\n",
     )
-    note = "**Deployment check:** Set-Cookie attributes weak at `https://app.test/`"
+    note = "**Deployment check:** Set-Cookie attributes weak ([HTTPS Check of the Deployment]"
     assert note in md and md.index("### 6.3 Session and Token Controls") < md.index(note) < md.index("Body.")
     assert json.dumps(model["threats"], sort_keys=True) == before
 

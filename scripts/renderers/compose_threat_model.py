@@ -16381,20 +16381,42 @@ def _render_platform_security_settings(ctx: RenderContext, env: jinja2.Environme
             f"**{row['platform']}/{row['repository']}** ({row['visibility']}), {row['access']} access, "
             f"checked {row['checked_at']}",
             "",
-            "| ID | Check | State | Reason |",
-            "|---|---|---|---|",
         ]
-        lines += [
-            f"| {c['id']} | {c['title']} | {c['state']} | {c.get('reason') or ''} |"
-            for c in row.get("checks") or []
-            if _PLATFORM_ID.fullmatch(str(c.get("id", "")))
-        ]
+        checks = [c for c in row.get("checks") or [] if _PLATFORM_ID.fullmatch(str(c.get("id", "")))]
+        results = {(c["state"], c.get("reason") or "") for c in checks}
+        if len(checks) > 1 and len(results) == 1:
+            # One result for every check reads as one sentence; a table of equal rows adds nothing.
+            state, reason = next(iter(results))
+            lines += [
+                f"All {len(checks)} checks are `{state}`{f' ({reason})' if reason else ''}: "
+                + "; ".join(f"{c['id']} {c['title']}" for c in checks)
+                + ".",
+                "",
+            ]
+            continue
+        lines += ["| ID | Check | State | Reason |", "|---|---|---|---|"]
+        lines += [f"| {c['id']} | {c['title']} | {c['state']} | {c.get('reason') or ''} |" for c in checks]
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
 
 def _cell(value: object) -> str:
     return str(value or "").replace("|", "\\|").replace("\n", " ")
+
+
+# Optional settings whose absence needs no explanation; other `not set` rows carry advice and keep their row.
+_FOLDED_WHEN_NOT_SET = frozenset(
+    {
+        "permissions-policy",
+        "coop",
+        "coep",
+        "corp",
+        "version-headers",
+        "cookies",
+        "connect-src",
+        "upgrade-insecure-requests",
+    }
+)
 
 
 def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
@@ -16429,10 +16451,14 @@ def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, 
         )
         if kind := http.get("response_kind"):
             label = kind.upper() if kind in ("html", "json") else kind.replace("_", " ")
-            detail = http.get("limitation") or "Representative of this request only."
-            if not http.get("representative"):
-                detail = f"Limited. {detail} Observations stay in this section."
-            lines.append(f"| Response context | {_cell(label)} | {_cell(detail)} |")
+            if http.get("representative") and not http.get("limitation"):
+                # The usual case needs no row of its own.
+                lines[-1] = lines[-1][:-2] + f", {_cell(label)} response; representative of this request only |"
+            else:
+                detail = http.get("limitation") or "Representative of this request only."
+                if not http.get("representative"):
+                    detail = f"Limited. {detail} Observations stay in this section."
+                lines.append(f"| Response context | {_cell(label)} | {_cell(detail)} |")
         elif http.get("notice"):
             lines.append(f"| Response context | Notice | {_cell(http['notice'])} |")
     tls = check.get("tls")
@@ -16453,14 +16479,28 @@ def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, 
     elif str(check.get("target") or "").startswith("http://"):
         lines.append("| TLS | not used | this address uses unencrypted HTTP |")
     advice = []
+    # Absent optional settings and rows that do not apply follow the table as one line each.
+    folded: dict[str, list[str]] = {"not set": [], "not applicable": []}
     related = _deployment_links.related_findings(ctx.yaml_data)
     for row in check.get("headers") or []:
         if isinstance(row, dict):
-            lines.append(f"| {_cell(row.get('header'))} | {_cell(row.get('state'))} | {_cell(row.get('summary'))} |")
+            state, summary = str(row.get("state") or ""), str(row.get("summary") or "")
+            if state in folded and (state == "not applicable" or row.get("id") in _FOLDED_WHEN_NOT_SET):
+                name = _cell(row.get("header"))
+                # Why a row does not apply differs per row; an absent optional setting needs no reason.
+                folded[state].append(f"{name} ({_cell(summary)})" if state == "not applicable" and summary else name)
+                continue
+            # The state column already says it.
+            summary = summary.removeprefix(f"{state}: ")
+            lines.append(f"| {_cell(row.get('header'))} | {_cell(state)} | {_cell(summary)} |")
             if row.get("recommendation"):
                 text = f"- **{_cell(row.get('header'))}** — {_cell(row['recommendation'])}"
                 links = _deployment_check_related(ctx, row, related)
                 advice.append(f"{text} {links}" if links else text)
+    if folded["not set"]:
+        lines += ["", "Optional and not set in this response: " + ", ".join(folded["not set"]) + "."]
+    if folded["not applicable"]:
+        lines += ["", "Not applicable to this response: " + "; ".join(folded["not applicable"]) + "."]
     if advice:
         lines += ["", "**Recommendations**", "", *advice]
     evidence = check.get("evidence")

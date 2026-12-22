@@ -21,7 +21,8 @@ TOPICS: dict[str, tuple[str, frozenset, frozenset, frozenset, tuple[str, ...]]] 
     "transport": (
         "transport security",
         frozenset({"https-redirect", "hsts"}),
-        frozenset({"CWE-319", "CWE-311", "CWE-523", "CWE-295", "CWE-297", "CWE-757", "CWE-326"}),
+        # Not CWE-311 or CWE-326: they also name unencrypted or weakly encrypted stored data.
+        frozenset({"CWE-319", "CWE-523", "CWE-295", "CWE-297", "CWE-757"}),
         frozenset({"http_stack"}),
         ("Cryptography Secrets and Data Protection",),
     ),
@@ -141,10 +142,7 @@ def finding_note(finding: dict, yaml_data: dict) -> str:
     rows = finding_topics(finding, yaml_data)
     if not rows:
         return ""
-    return (
-        f"**Deployment check:** {results_text(rows)} at `{_target(yaml_data)}` "
-        f"([{SECTION}]({ANCHOR})). One request at check time; the rating of this finding is unchanged."
-    )
+    return f"**Deployment check:** {results_text(rows)} ([{SECTION}]({ANCHOR}))."
 
 
 def related_findings(yaml_data: dict) -> dict[str, list[str]]:
@@ -169,7 +167,7 @@ def cluster_note(cluster_id: str, yaml_data: dict) -> str:
     rows = [row for topic, rows in _rows_by_topic(yaml_data).items() if cluster_id in TOPICS[topic][3] for row in rows]
     if not rows:
         return ""
-    return f"Deployment check at `{_target(yaml_data)}`: {results_text(rows)} ([{SECTION}]({ANCHOR}))"
+    return f"Deployment check: {results_text(rows)} ([{SECTION}]({ANCHOR}))"
 
 
 def section_notes(yaml_data: dict) -> dict[str, str]:
@@ -178,12 +176,8 @@ def section_notes(yaml_data: dict) -> dict[str, str]:
     for topic, rows in _rows_by_topic(yaml_data).items():
         for title in TOPICS[topic][4]:
             by_title.setdefault(title, []).extend(rows)
-    target = _target(yaml_data)
     return {
-        title: (
-            f"**Deployment check:** {results_text(rows)} at `{target}` ([{SECTION}]({ANCHOR})). "
-            "This observation of the deployment does not change the verdict of this category."
-        )
+        title: f"**Deployment check:** {results_text(rows)} ([{SECTION}]({ANCHOR}))."
         for title, rows in by_title.items()
     }
 
