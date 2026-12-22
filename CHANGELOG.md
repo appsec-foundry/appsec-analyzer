@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+### Added
+
+- `score` shows the [tech stack](docs/security-score.md#tech-stack) the repository declares, such as Angular, Spring Boot, databases and security libraries, and says which languages and frameworks its checks cover. Each area also shows what its checks observed. Scores do not change; if you validate results against a saved copy of the score schema, update it.
+
 ### Changed
 
 - Abuse-case SVG names carry the findings of their steps, such as `abuse-case-AC-T-002_F-005_F-013.svg`. Tools that read the case ID from the file name must cut at the first underscore; the export JSON lists all findings under `abuse_case_findings`. See [SVG diagrams](docs/security-assessment.md#export-individual-svg-diagrams).

@@ -28,7 +28,28 @@ Calculating security score for /path/to/project
 
 The score runs route inventory, architecture coverage, configuration/IaC, and source-auth scanners. These differ from the scanner set used by `scan-sources`. It reports indicator scores, applicable check counts, finding counts, the ten most severe distinct checks with example locations, and warnings. Scanner observations are unverified. Use [a full assessment](security-assessment.md) for contextual findings, severity justification, and remediation.
 
-The text result shows the overall score, the repository, check coverage, and severity totals. Areas are ordered from weakest to strongest, with check and finding counts. Areas without a scoring baseline show as `unscored`. The ten leading findings show severity, title, an example location, and how often they repeat. Warnings and incomplete work stay visible. The footer names the commit and the number of files captured. JSON and YAML add detailed control signals and comparison metadata.
+The text result shows the overall score, the repository, check coverage, and severity totals. Areas are ordered from weakest to strongest, with check and finding counts. Areas without a scoring baseline show as `unscored`. The `Controls` column says what the checks of an area observed: a control is `in place`, `partly in place`, `weak` or `missing`, `not proven` when the code needs a control and the checks could not confirm one, or `unsafe pattern`. The ten leading findings show severity, title, an example location, and how often they repeat. Warnings and incomplete work stay visible. The footer names the commit and the number of files captured. JSON and YAML add detailed control signals and comparison metadata.
+
+### Tech stack
+
+Before the areas, the text result names the technologies the repository declares. This example shortens the output for Juice Shop:
+
+```text
+Tech stack · as declared in the repository
+
+  Languages    TypeScript 97% · JavaScript 3%
+  Frontend     Angular 22 · TypeScript (frontend/)
+  Backend      Express 4 · TypeScript · Node.js 22 · 160 routes read
+  Data         MarsDB, SQLite
+  Security     express-jwt, helmet, jsonwebtoken, sanitize-html
+  Deployment   Dockerfile, Docker Compose, Terraform, GitHub Actions
+
+  Checked      TypeScript, JavaScript, Express
+```
+
+`Checked`, `Partly` and `Not checked` say how far the score covers each language and backend framework. For example, PHP appears under `Partly` because its routes are not read. A high score says little about technologies that are not checked.
+
+Frameworks, databases and security libraries come from dependency files such as `package.json`, `pom.xml` or `requirements.txt`. The declaration does not prove that the code uses them, and the version is the declared major version, not the installed one. Only technologies Analyzer knows are named, so this is not a complete dependency list. Language shares count source files. Tests, examples, documentation, bundled libraries, and test or development dependencies of the backend are left out. The overview does not change the score. JSON and YAML contain it as `tech_stack`.
 
 Score colors are red below 25, orange below 50, yellow below 75, and green from 75. They describe scanner scores, not security approval. Redirected output and `TERM=dumb` have no colors. A nonempty `NO_COLOR` turns colors off. A nonzero, nonempty `FORCE_COLOR` turns them on unless `NO_COLOR` is set. JSON and YAML never contain styling codes.
 

@@ -131,7 +131,9 @@ requirements:
       - appsec_analyzer/scanners/**
       - appsec_analyzer/score_progress.py
       - scripts/analyzers/security_score.py
+      - scripts/analyzers/tech_stack.py
       - data/security-score-indicators.yaml
+      - data/deployment-technology.yaml
       - schemas/security-score.schema.yaml
       - setup.py
       - MANIFEST.in
@@ -197,6 +199,16 @@ requirements:
       - tests/test_runtime_doc_cli_contract.py::test_documented_flags_exist_in_the_scripts_parser
       - tests/test_public_score_cli.py::test_score_is_discoverable_without_model
       - tests/test_public_score_cli.py::test_missing_runtime_is_an_operational_error_without_internal_details
+      - tests/test_tech_stack.py::test_names_frontend_and_backend_with_versions_runtime_and_routes
+      - tests/test_tech_stack.py::test_spring_boot_version_comes_from_the_parent_module
+      - tests/test_tech_stack.py::test_test_and_development_dependencies_do_not_name_a_backend_or_database
+      - tests/test_tech_stack.py::test_framework_without_found_routes_is_not_shown_as_covered
+      - tests/test_tech_stack.py::test_hostile_manifests_are_bounded_and_never_fail
+      - tests/test_tech_stack.py::test_vocabulary_claims_match_the_scanners
+      - tests/test_public_score_cli.py::test_score_reports_declared_stack_without_changing_the_score
+      - tests/test_public_score_cli.py::test_failed_stack_overview_warns_and_keeps_the_score
+      - tests/test_score_summary.py::test_tech_stack_precedes_areas_and_names_what_is_not_covered
+      - tests/test_score_summary.py::test_area_rows_show_what_the_checks_observed
       - tests/test_security_score.py::test_the_weaker_half_decides_the_headline
       - tests/test_security_score.py::test_full_top_finding_titles_preserve_legacy_defaults_and_grouping
       - tests/test_security_score.py::test_invalid_or_failed_producer_withholds_headline
