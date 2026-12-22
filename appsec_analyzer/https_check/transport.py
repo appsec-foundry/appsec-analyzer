@@ -335,16 +335,25 @@ def _response(sock: ssl.SSLSocket, deadline: float) -> tuple[int, list[tuple[str
     return status, headers, ignored
 
 
+def request_lines(target: Target, user_agent: str, *, absolute: bool = False) -> list[str]:
+    """The one GET as it is sent, without the credentials a proxy may need."""
+    # Plain HTTP through a proxy: the absolute form names the target.
+    path = f"http://{target.authority}{target.request_path}" if absolute else target.request_path
+    return [
+        f"GET {path} HTTP/1.1",
+        f"Host: {target.authority}",
+        f"User-Agent: {user_agent}",
+        f"Accept: {ACCEPT}",
+        "Accept-Encoding: identity",
+        "Connection: close",
+    ]
+
+
 def _get(conn, target: Target, route: Route, user_agent: str, deadline: float, facts: dict | None):
     """Send the one GET and read the response headers."""
-    path, extra = target.request_path, ""
-    if target.scheme == "http" and route.kind == "proxy":
-        # Plain HTTP through a proxy: the absolute form names the target, and the credentials go to the proxy.
-        path, extra = f"http://{target.authority}{target.request_path}", _proxy_authorization(route)
-    request = (
-        f"GET {path} HTTP/1.1\r\nHost: {target.authority}\r\nUser-Agent: {user_agent}\r\n"
-        f"Accept: {ACCEPT}\r\nAccept-Encoding: identity\r\nConnection: close\r\n{extra}\r\n"
-    )
+    absolute = target.scheme == "http" and route.kind == "proxy"
+    extra = _proxy_authorization(route) if absolute else ""
+    request = "\r\n".join(request_lines(target, user_agent, absolute=absolute)) + f"\r\n{extra}\r\n"
     try:
         conn.settimeout(_deadline_timeout(deadline))
         conn.sendall(request.encode("ascii"))

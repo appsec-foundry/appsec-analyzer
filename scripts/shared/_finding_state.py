@@ -160,6 +160,8 @@ def reliability(threat: dict | None) -> str:
     """
     if not isinstance(threat, dict) or is_review_contradicted(threat) or threat.get("verification_contradicted"):
         return "low"
+    if threat.get("source") == "deployment-check":
+        return "high"  # REQ-053: the recorded response shows it; no claim about the source needs a second method.
     if evidence_basis(threat) == POST_CHECK_BASIS:
         return "medium"
     if not evidence_established(threat):

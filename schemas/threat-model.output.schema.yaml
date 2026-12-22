@@ -101,7 +101,8 @@ properties:
         description: >-
           The deployment address given with --base-url and, after its check, one HTTPS observation of it
           (REQ-053). Fixed values only. It describes the deployment at check time, not a commit or one of the
-          assessed repositories, and no model role, finding, severity, or score uses it.
+          assessed repositories, and no model role uses it. Open protections add at most one finding with the
+          source deployment-check; no other finding, severity, or score depends on it.
         additionalProperties: false
         required: [base_url, expected_exposure]
         properties:
@@ -192,6 +193,12 @@ properties:
                 additionalProperties: false
                 required: [status_line, headers]
                 properties:
+                  request:
+                    type: array
+                    description: The one GET as sent, one line each, without proxy credentials. Older records have none.
+                    minItems: 1
+                    maxItems: 6
+                    items: {type: string, maxLength: 400, pattern: '^(GET |(Host|User-Agent|Accept|Accept-Encoding|Connection): )[^`\x00-\x1f\x7f]+$'}
                   status_line: {type: string, pattern: '^HTTP [1-5][0-9][0-9]$'}
                   headers:
                     type: array
@@ -2023,6 +2030,7 @@ properties:
             - config-scan
             # Static source-auth scanner — see threats-merged.schema.yaml.
             - source-scan
+            - deployment-check
             # M-3: Implementation-defect — see threats-merged.schema.yaml.
             - configuration-defect
         rule_id:

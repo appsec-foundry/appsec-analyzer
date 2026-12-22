@@ -280,6 +280,11 @@ def validate_portable_model(document: dict) -> None:
     # its job read, or at a candidate the controller assigned, such as a route a file of another component
     # registers. The job's review decides which files; the anchor stays in a repository of the component.
     for finding in document["threats"]:
+        if (finding.get("source"), finding["component"]) == ("deployment-check", "deployment"):
+            # REQ-053: observed at the running application, so it cites no source of any component.
+            if finding.get("evidence") or finding.get("instances"):
+                raise ValueError("Deployment finding cites source it did not examine")
+            continue
         if finding["component"] not in component_ids:
             raise ValueError("Finding refers to an unknown component")
         anchor = (finding.get("evidence") or [None])[0]

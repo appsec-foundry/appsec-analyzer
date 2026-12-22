@@ -19,7 +19,7 @@ from appsec_analyzer.https_check.evaluate import (
 )
 from appsec_analyzer.https_check.evidence import excerpt, text_lines
 from appsec_analyzer.https_check.target import EXPOSURES, TargetError, parse_target
-from appsec_analyzer.https_check.transport import CheckFailure, exchange, plan_route
+from appsec_analyzer.https_check.transport import CheckFailure, exchange, plan_route, request_lines
 from appsec_analyzer.terminal import field
 
 # Earlier private records may contain unmasked values and lack the response context.
@@ -111,7 +111,12 @@ def check(url: str, exposure: str = "unknown", *, now: datetime | None = None) -
             "tls": result.tls,
             "http": http,
             "headers": rows,
-            "evidence": excerpt(result.status, result.headers, json_response=http["response_kind"] == "json"),
+            "evidence": excerpt(
+                result.status,
+                result.headers,
+                json_response=http["response_kind"] == "json",
+                request=request_lines(target, USER_AGENT, absolute=target.scheme == "http" and route.kind == "proxy"),
+            ),
             "limits": limits(route.kind, target.scheme),
         }
     )
@@ -280,7 +285,8 @@ def render_text(document: dict, *, width: int = 88) -> str:
             for row in advice:
                 lines += _wrapped("  • ", f"{row['header']} — {row['recommendation']}", width)
     if evidence := document.get("evidence"):
-        lines += ["", "Response excerpt (evaluated headers only; nonces, hashes, and query values masked)"]
+        title = "Request and response (evaluated headers only; nonces, hashes, and query values masked)"
+        lines += ["", *textwrap.wrap(title, width)]
         lines += [f"  {field(line)}" for line in text_lines(evidence)]
     lines += ["", *textwrap.wrap(document["limits"], width)]
     return "\n".join(lines)

@@ -321,6 +321,7 @@ def _build_result(
     *,
     qualified: bool = False,
     cases: dict[str, dict] | None = None,
+    deployment: str = "deployment",
 ) -> dict:
     tid = _threat_id(threat)
     risk = threat.get("risk") or threat.get("severity")
@@ -351,6 +352,15 @@ def _build_result(
                 continue
             seen.add(key)
             locations.append({"physicalLocation": _physical_location(ev, uri, qualified)})
+    if threat.get("source") == "deployment-check":
+        # REQ-053: no source file is affected. Code scanning expects a relative path, so a fixed name stands
+        # for the deployment and the logical location carries the address.
+        locations = [
+            {
+                "physicalLocation": {"artifactLocation": {"uri": "deployment"}, "region": {"startLine": 1}},
+                "logicalLocations": [{"fullyQualifiedName": deployment, "kind": "resource"}],
+            }
+        ]
     if locations:
         result["locations"] = locations
 
@@ -453,6 +463,8 @@ def build_sarif(
             mitigations_by_id[mid] = m
 
     boundary_facts = _boundary_facts(data)
+    meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+    deployment = str((meta.get("deployment") or {}).get("base_url") or "deployment")
 
     rules: list[dict] = []
     results: list[dict] = []
@@ -470,7 +482,11 @@ def build_sarif(
         if rule_id not in seen_rule_ids:
             rules.append(_build_case_rule(cases[case_id]) if case_id else _build_rule(threat, mitigations_by_id))
             seen_rule_ids.add(rule_id)
-        results.append(_build_result(threat, mitigations_by_id, boundary_facts, qualified=qualified, cases=cases))
+        results.append(
+            _build_result(
+                threat, mitigations_by_id, boundary_facts, qualified=qualified, cases=cases, deployment=deployment
+            )
+        )
 
     run: dict[str, Any] = {
         "tool": {

@@ -15201,6 +15201,9 @@ def _build_threat_card(
         # earlier form ``` `file`:line ``` left the line number bare outside the
         # backticks (user report 2026-06-12).
         loc_part = (f"`{ev_file}" + (f":{ev_line}" if ev_line else "") + "`") if ev_file else "—"
+    if on_deployment := _deployment_links.is_deployment_finding(t):
+        # REQ-053: observed at the running application, so it names the address instead of a component and file.
+        comp_part, loc_part = "Deployment", f"`{_deployment_links.target(ctx.yaml_data)}`"
     meta_line = f"**Severity:** {sev_disp}  ·  **Component:** {comp_part}  ·  **Location:** {loc_part}"
 
     # Root cause (2026-07-14 redesign, 2026-12 card layout): the weakness this finding
@@ -15437,7 +15440,7 @@ def _build_threat_card(
         fields.append(violated_card)
     if boundary_card:
         fields.append(boundary_card)
-    if deployment_card := _deployment_links.finding_note(t, ctx.yaml_data):
+    if not on_deployment and (deployment_card := _deployment_links.finding_note(t, ctx.yaml_data)):
         fields.append(deployment_card)
     if instances_card:
         fields.append(instances_card)
@@ -15448,6 +15451,8 @@ def _build_threat_card(
         fields.append(data_flow_card)
     if exploit_path_card := _exploit_path_card(t, surface):
         fields.append(exploit_path_card)
+    if on_deployment:
+        fields.extend(_deployment_links.exchange_fields(ctx.yaml_data))
     if evidence_card:
         fields.append(evidence_card)
     if snippet_block:
@@ -16433,8 +16438,7 @@ def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, 
     lines = [
         "### HTTPS Check of the Deployment",
         "",
-        f"`{check.get('target')}` at {check.get('checked_at')}, {way}. "
-        "It does not change any finding, severity, or score.",
+        f"`{check.get('target')}` at {check.get('checked_at')}, {way}. " + _deployment_links.effect_text(ctx.yaml_data),
         "",
         f"Expected exposure according to the operator: {block.get('expected_exposure')}. {check.get('answer') or ''}".rstrip(),
         "",
@@ -16505,7 +16509,8 @@ def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, 
         lines += ["", "**Recommendations**", "", *advice]
     evidence = check.get("evidence")
     if isinstance(evidence, dict) and evidence.get("status_line"):
-        response = [str(evidence["status_line"])]
+        request = [str(line) for line in evidence.get("request") or []]
+        response = [*request, *([""] if request else []), str(evidence["status_line"])]
         response += [
             f"{line.get('name')}: {line.get('value')}"
             for line in evidence.get("headers") or []
@@ -16513,7 +16518,8 @@ def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, 
         ]
         lines += [
             "",
-            "**Evidence** — the status and the evaluated headers of the response. Other headers, cookies, and the "
+            "**Evidence** — the request as sent, the status and the evaluated headers of the response. "
+            "Other headers, cookies, and the "
             "body are not shown; CSP nonces and hashes and URL query values are masked with …",
             "",
             "```text",
@@ -16925,6 +16931,8 @@ def _reliability_card(t: dict) -> str:
 
     Severity is a separate question.
     """
+    if _deployment_links.is_deployment_finding(t):
+        return "**Reliability:** High · observed in the recorded response"
     level = _finding_state.reliability(t)
     found = _found_by(t)
     if level == "high":
@@ -16956,6 +16964,8 @@ def _exploitation_card(t: dict) -> str:
 
     The analysis reads code and runs nothing, so a confirmation names its static origin.
     """
+    if _deployment_links.is_deployment_finding(t):
+        return "**Exploitation:** not confirmed · the response shows the open protections, not an attack that uses them"
     state = _exploitation(t)
     if state == "contradicted":
         return "**Exploitation:** not confirmed · the evidence review contradicts this finding"
@@ -17894,6 +17904,8 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
             where = f"Multiple locations ({places})"
         elif file:
             where = f"<code>{plain_text(file)}{f':{plain_text(line)}' if line else ''}</code>"
+        elif _deployment_links.is_deployment_finding(t):
+            where = f"<code>{plain_text(_deployment_links.target(ctx.yaml_data))}</code>"
         else:
             where = "—"
         threat = " ".join(f"[{glyph}](#{anchor})" if anchor else glyph for glyph, anchor in numbers.get(visible, []))

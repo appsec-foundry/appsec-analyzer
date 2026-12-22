@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import re
 
+from model import deployment_finding
+
 ANCHOR = "#https-check-of-the-deployment"
 SECTION = "HTTPS Check of the Deployment"
 OPEN_STATES = ("weak", "missing", "unusable")
@@ -125,14 +127,31 @@ def results_text(rows: list[dict]) -> str:
     return ", ".join(f"{row.get('header')} {row.get('state')}" for row in rows)
 
 
-def _target(yaml_data: dict) -> str:
+def target(yaml_data: dict) -> str:
     return str((check_of(yaml_data) or {}).get("target") or "")
+
+
+def is_deployment_finding(finding: dict) -> bool:
+    """The finding that the check itself raised; it needs no note about the check."""
+    return finding.get("source") == deployment_finding.SOURCE
+
+
+def exchange_fields(yaml_data: dict) -> list[str]:
+    """The recorded request and response of the finding the check raised, with a link to the full check."""
+    text = deployment_finding.exchange_text(check_of(yaml_data) or {})
+    if not text:
+        return []
+    return [
+        "**Recorded request and response** — only evaluated headers; nonces, hashes and query values are masked. "
+        f"All results: [{SECTION}]({ANCHOR}).",
+        f"```text\n{text}\n```",
+    ]
 
 
 def finding_topics(finding: dict, yaml_data: dict) -> list[dict]:
     """The open check rows on the topic of one finding."""
     cwe = _cwe(finding)
-    if not cwe:
+    if not cwe or is_deployment_finding(finding):
         return []
     return [row for topic, rows in _rows_by_topic(yaml_data).items() if cwe in TOPICS[topic][2] for row in rows]
 
@@ -150,9 +169,19 @@ def related_findings(yaml_data: dict) -> dict[str, list[str]]:
     findings = [t for t in (yaml_data or {}).get("threats") or [] if isinstance(t, dict)]
     related: dict[str, list[str]] = {}
     for topic, rows in _rows_by_topic(yaml_data).items():
-        ids = [_finding_id(t) for t in findings if _cwe(t) in TOPICS[topic][2] and _finding_id(t)]
+        ids = [
+            _finding_id(t)
+            for t in findings
+            if _cwe(t) in TOPICS[topic][2] and _finding_id(t) and not is_deployment_finding(t)
+        ]
         for row in rows:
-            related[row["id"]] = ids
+            # The finding the check raised for this row comes first.
+            own = [
+                _finding_id(t)
+                for t in findings
+                if is_deployment_finding(t) and row["id"] in (t.get("open_protections") or [])
+            ]
+            related[row["id"]] = own + ids
     return related
 
 
@@ -197,6 +226,15 @@ def group_topics(finding_ids: list[str], yaml_data: dict) -> list[str]:
     return [TOPICS[topic][0] for topic in _rows_by_topic(yaml_data) if cwes & TOPICS[topic][2]]
 
 
+def effect_text(yaml_data: dict) -> str:
+    """What the check adds to the findings: the finding it raised, or nothing."""
+    own = next((_finding_id(t) for t in (yaml_data or {}).get("threats") or [] if is_deployment_finding(t)), "")
+    if own:
+        number = _number(own)
+        return f"It changes no other finding, severity, or score. Open protections: [F-{number}](#f-{number})."
+    return "It does not change any finding, severity, or score."
+
+
 def summary_line(yaml_data: dict) -> str:
     """The Management Summary line naming the open check results, or ''."""
     rows = open_rows(yaml_data)
@@ -204,7 +242,7 @@ def summary_line(yaml_data: dict) -> str:
         return ""
     count = len(rows)
     return (
-        f"**Deployment check.** One request to `{_target(yaml_data)}` found {count} open "
+        f"**Deployment check.** One request to `{target(yaml_data)}` found {count} open "
         f"{'protection' if count == 1 else 'protections'}: {results_text(rows)}. "
-        f"See [{SECTION}]({ANCHOR}); this observation changes no finding, severity, or score."
+        f"See [{SECTION}]({ANCHOR}). {effect_text(yaml_data)}"
     )

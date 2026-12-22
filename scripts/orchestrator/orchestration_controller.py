@@ -5369,6 +5369,7 @@ def _assessment_render(
         # REQ-053: the deployment observation joins the model only after all model work,
         # so no analysis or summary role sees it; composition and exports read it from here.
         # It adds no enrichment, so a receipt that was current before stays current.
+        from model import deployment_finding
         from model.enrichment_pass import EnrichmentContinuation
         from shared._atomic_io import atomic_write_text
 
@@ -5376,6 +5377,7 @@ def _assessment_render(
         model = yaml.safe_load(model_path.read_text(encoding="utf-8"))
         continuation = EnrichmentContinuation(model)
         model["meta"]["deployment"] = deployment
+        deployment_finding.add(model)
         continuation.refresh(model)
         atomic_write_text(model_path, yaml.safe_dump(model, sort_keys=False, allow_unicode=True))
     _write_assessment_stage_stats(workspace, jobs.timing, jobs.budget, show_costs=_AssessmentProgress.show_costs)
