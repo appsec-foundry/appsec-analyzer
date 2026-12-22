@@ -31,7 +31,7 @@ def _https_check(base_url: str) -> str:
     checks = "redirect to HTTPS" if shown.startswith("http://") else "TLS version, certificate"
     return (
         f"{field(shown)} (--base-url) · {checks} and security headers from one anonymous GET; "
-        "shown in the report, not as findings"
+        "open protections become one finding"
     )
 
 

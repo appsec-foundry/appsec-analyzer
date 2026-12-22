@@ -624,7 +624,7 @@ def _version_headers(headers) -> dict:
             shown.append(f"{name}: {value}")
             versions = versions or bool(_VERSION.search(values[0]))
     if not shown:
-        return _row("version-headers", OBSERVED, "no server or framework names sent")
+        return _row("version-headers", NOT_SET, "no server or framework names sent")
     if versions:
         return _row("version-headers", WEAK, "versions disclosed: " + "; ".join(shown))
     return _row("version-headers", OBSERVED, "product names without versions: " + "; ".join(shown))

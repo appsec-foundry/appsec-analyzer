@@ -32,6 +32,11 @@ DOCUMENT = {
         {"id": "base-uri", "header": "CSP base-uri", "state": "restricted", "summary": "blocks all destinations"},
         {"id": "coop", "header": "Cross-Origin-Opener-Policy", "state": "not set", "summary": "no explicit policy"},
     ],
+    "evidence": {
+        "request": ["GET /login HTTP/1.1", "Host: app.test"],
+        "status_line": "HTTP 200",
+        "headers": [{"name": "Content-Type", "value": "text/html"}],
+    },
     "limits": "limits",
 }
 
@@ -74,6 +79,18 @@ def test_the_observation_reaches_the_report_but_no_model_role(tmp_path, monkeypa
     assert "### HTTPS Check of the Deployment" in report and "MARKISSUER CA" in report
     assert advice in report and "| Renewal | notice |" in report
     assert "CSP base-uri" in report and "restricted" in report
+    # The open protection is one finding with the recorded exchange, added after all model work.
+    (finding,) = [t for t in model["threats"] if t["source"] == "deployment-check"]
+    assert finding["open_protections"] == ["hsts"] and finding["risk"] == "Medium" and not finding["evidence"]
+    number = finding["id"].removeprefix("T-")
+    card = report[report.index(f"#### F-{number} ·") :]
+    assert "**Component:** Deployment" in card and "**Location:** `https://app.test/login`" in card
+    exchange = (
+        "TLSv1.3, TLS_AES_128_GCM_SHA256\n\nGET /login HTTP/1.1\nHost: app.test\n\nHTTP 200\nContent-Type: text/html"
+    )
+    assert f"```text\n{exchange}\n```" in card
+    assert f"Open protections: [F-{number}](#f-{number})" in report.replace(" 🟡", "")
+    assert not outcome["gate_violations"]
 
     from exporters.export_html import export_html
 
@@ -134,6 +151,7 @@ def test_failed_check_warns_and_publishes(tmp_path, monkeypatch, capsys, quiet):
     model = (out / "appsec-assessment.yaml").read_text()
     check = yaml.safe_load(model)["meta"]["deployment"]["https_check"]
     assert check["outcome"] == "failed" and check["headers"] == []
+    assert "deployment-check" not in model
     assert check["failure"]["stage"] == ("connect" if quiet else "dns")
     reports = [(out / f"appsec-assessment.{suffix}").read_text() for suffix in ("md", "html")]
     for report in reports:

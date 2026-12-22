@@ -15201,6 +15201,9 @@ def _build_threat_card(
         # earlier form ``` `file`:line ``` left the line number bare outside the
         # backticks (user report 2026-06-12).
         loc_part = (f"`{ev_file}" + (f":{ev_line}" if ev_line else "") + "`") if ev_file else "—"
+    if on_deployment := _deployment_links.is_deployment_finding(t):
+        # REQ-053: observed at the running application, so it names the address instead of a component and file.
+        comp_part, loc_part = "Deployment", f"`{_deployment_links.target(ctx.yaml_data)}`"
     meta_line = f"**Severity:** {sev_disp}  ·  **Component:** {comp_part}  ·  **Location:** {loc_part}"
 
     # Root cause (2026-07-14 redesign, 2026-12 card layout): the weakness this finding
@@ -15437,7 +15440,7 @@ def _build_threat_card(
         fields.append(violated_card)
     if boundary_card:
         fields.append(boundary_card)
-    if deployment_card := _deployment_links.finding_note(t, ctx.yaml_data):
+    if not on_deployment and (deployment_card := _deployment_links.finding_note(t, ctx.yaml_data)):
         fields.append(deployment_card)
     if instances_card:
         fields.append(instances_card)
@@ -15448,6 +15451,8 @@ def _build_threat_card(
         fields.append(data_flow_card)
     if exploit_path_card := _exploit_path_card(t, surface):
         fields.append(exploit_path_card)
+    if on_deployment:
+        fields.extend(_deployment_links.exchange_fields(ctx.yaml_data))
     if evidence_card:
         fields.append(evidence_card)
     if snippet_block:
@@ -16381,20 +16386,42 @@ def _render_platform_security_settings(ctx: RenderContext, env: jinja2.Environme
             f"**{row['platform']}/{row['repository']}** ({row['visibility']}), {row['access']} access, "
             f"checked {row['checked_at']}",
             "",
-            "| ID | Check | State | Reason |",
-            "|---|---|---|---|",
         ]
-        lines += [
-            f"| {c['id']} | {c['title']} | {c['state']} | {c.get('reason') or ''} |"
-            for c in row.get("checks") or []
-            if _PLATFORM_ID.fullmatch(str(c.get("id", "")))
-        ]
+        checks = [c for c in row.get("checks") or [] if _PLATFORM_ID.fullmatch(str(c.get("id", "")))]
+        results = {(c["state"], c.get("reason") or "") for c in checks}
+        if len(checks) > 1 and len(results) == 1:
+            # One result for every check reads as one sentence; a table of equal rows adds nothing.
+            state, reason = next(iter(results))
+            lines += [
+                f"All {len(checks)} checks are `{state}`{f' ({reason})' if reason else ''}: "
+                + "; ".join(f"{c['id']} {c['title']}" for c in checks)
+                + ".",
+                "",
+            ]
+            continue
+        lines += ["| ID | Check | State | Reason |", "|---|---|---|---|"]
+        lines += [f"| {c['id']} | {c['title']} | {c['state']} | {c.get('reason') or ''} |" for c in checks]
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
 
 def _cell(value: object) -> str:
     return str(value or "").replace("|", "\\|").replace("\n", " ")
+
+
+# Optional settings whose absence needs no explanation; other `not set` rows carry advice and keep their row.
+_FOLDED_WHEN_NOT_SET = frozenset(
+    {
+        "permissions-policy",
+        "coop",
+        "coep",
+        "corp",
+        "version-headers",
+        "cookies",
+        "connect-src",
+        "upgrade-insecure-requests",
+    }
+)
 
 
 def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
@@ -16411,8 +16438,7 @@ def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, 
     lines = [
         "### HTTPS Check of the Deployment",
         "",
-        f"`{check.get('target')}` at {check.get('checked_at')}, {way}. "
-        "It does not change any finding, severity, or score.",
+        f"`{check.get('target')}` at {check.get('checked_at')}, {way}. " + _deployment_links.effect_text(ctx.yaml_data),
         "",
         f"Expected exposure according to the operator: {block.get('expected_exposure')}. {check.get('answer') or ''}".rstrip(),
         "",
@@ -16429,10 +16455,14 @@ def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, 
         )
         if kind := http.get("response_kind"):
             label = kind.upper() if kind in ("html", "json") else kind.replace("_", " ")
-            detail = http.get("limitation") or "Representative of this request only."
-            if not http.get("representative"):
-                detail = f"Limited. {detail} Observations stay in this section."
-            lines.append(f"| Response context | {_cell(label)} | {_cell(detail)} |")
+            if http.get("representative") and not http.get("limitation"):
+                # The usual case needs no row of its own.
+                lines[-1] = lines[-1][:-2] + f", {_cell(label)} response; representative of this request only |"
+            else:
+                detail = http.get("limitation") or "Representative of this request only."
+                if not http.get("representative"):
+                    detail = f"Limited. {detail} Observations stay in this section."
+                lines.append(f"| Response context | {_cell(label)} | {_cell(detail)} |")
         elif http.get("notice"):
             lines.append(f"| Response context | Notice | {_cell(http['notice'])} |")
     tls = check.get("tls")
@@ -16453,19 +16483,34 @@ def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, 
     elif str(check.get("target") or "").startswith("http://"):
         lines.append("| TLS | not used | this address uses unencrypted HTTP |")
     advice = []
+    # Absent optional settings and rows that do not apply follow the table as one line each.
+    folded: dict[str, list[str]] = {"not set": [], "not applicable": []}
     related = _deployment_links.related_findings(ctx.yaml_data)
     for row in check.get("headers") or []:
         if isinstance(row, dict):
-            lines.append(f"| {_cell(row.get('header'))} | {_cell(row.get('state'))} | {_cell(row.get('summary'))} |")
+            state, summary = str(row.get("state") or ""), str(row.get("summary") or "")
+            if state in folded and (state == "not applicable" or row.get("id") in _FOLDED_WHEN_NOT_SET):
+                name = _cell(row.get("header"))
+                # Why a row does not apply differs per row; an absent optional setting needs no reason.
+                folded[state].append(f"{name} ({_cell(summary)})" if state == "not applicable" and summary else name)
+                continue
+            # The state column already says it.
+            summary = summary.removeprefix(f"{state}: ")
+            lines.append(f"| {_cell(row.get('header'))} | {_cell(state)} | {_cell(summary)} |")
             if row.get("recommendation"):
                 text = f"- **{_cell(row.get('header'))}** — {_cell(row['recommendation'])}"
                 links = _deployment_check_related(ctx, row, related)
                 advice.append(f"{text} {links}" if links else text)
+    if folded["not set"]:
+        lines += ["", "Optional and not set in this response: " + ", ".join(folded["not set"]) + "."]
+    if folded["not applicable"]:
+        lines += ["", "Not applicable to this response: " + "; ".join(folded["not applicable"]) + "."]
     if advice:
         lines += ["", "**Recommendations**", "", *advice]
     evidence = check.get("evidence")
     if isinstance(evidence, dict) and evidence.get("status_line"):
-        response = [str(evidence["status_line"])]
+        request = [str(line) for line in evidence.get("request") or []]
+        response = [*request, *([""] if request else []), str(evidence["status_line"])]
         response += [
             f"{line.get('name')}: {line.get('value')}"
             for line in evidence.get("headers") or []
@@ -16473,7 +16518,8 @@ def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, 
         ]
         lines += [
             "",
-            "**Evidence** — the status and the evaluated headers of the response. Other headers, cookies, and the "
+            "**Evidence** — the request as sent, the status and the evaluated headers of the response. "
+            "Other headers, cookies, and the "
             "body are not shown; CSP nonces and hashes and URL query values are masked with …",
             "",
             "```text",
@@ -16885,6 +16931,8 @@ def _reliability_card(t: dict) -> str:
 
     Severity is a separate question.
     """
+    if _deployment_links.is_deployment_finding(t):
+        return "**Reliability:** High · observed in the recorded response"
     level = _finding_state.reliability(t)
     found = _found_by(t)
     if level == "high":
@@ -16916,6 +16964,8 @@ def _exploitation_card(t: dict) -> str:
 
     The analysis reads code and runs nothing, so a confirmation names its static origin.
     """
+    if _deployment_links.is_deployment_finding(t):
+        return "**Exploitation:** not confirmed · the response shows the open protections, not an attack that uses them"
     state = _exploitation(t)
     if state == "contradicted":
         return "**Exploitation:** not confirmed · the evidence review contradicts this finding"
@@ -17854,6 +17904,8 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
             where = f"Multiple locations ({places})"
         elif file:
             where = f"<code>{plain_text(file)}{f':{plain_text(line)}' if line else ''}</code>"
+        elif _deployment_links.is_deployment_finding(t):
+            where = f"<code>{plain_text(_deployment_links.target(ctx.yaml_data))}</code>"
         else:
             where = "—"
         threat = " ".join(f"[{glyph}](#{anchor})" if anchor else glyph for glyph, anchor in numbers.get(visible, []))

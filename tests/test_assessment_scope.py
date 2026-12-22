@@ -269,7 +269,7 @@ def test_a_base_url_names_the_https_check_in_the_scope_without_query_or_fragment
     rows = scope_facts(None, cfg, base_url)
     assert [key for key, _ in rows] == ["Focus", "HTTPS check", "Abuse cases", "Coverage", "Excludes"]
     facts = dict(rows)
-    assert facts["HTTPS check"] == f"{row} from one anonymous GET; shown in the report, not as findings"
+    assert facts["HTTPS check"] == f"{row} from one anonymous GET; open protections become one finding"
     assert "MARKQUERY" not in str(rows) and "MARKFRAGMENT" not in str(rows)
     assert (
         facts["Excludes"]

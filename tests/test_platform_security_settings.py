@@ -1229,6 +1229,14 @@ def test_section_renders_checked_and_skipped_selections_and_is_absent_without_a_
     ctx = _mk_ctx(tmp_path, yaml_data={"meta": {"platform_security_settings": report_block(document)}})
     out = compose._render_platform_security_settings(ctx, None, {})
     assert out.startswith("### Platform Security Settings")
-    assert "| PLATSEC-001 |" in out and "Repository selection 2: skipped (local repository" in out
+    # One result for every check is one sentence that still names each check; mixed results are a table.
+    assert "All 7 checks are `set`: PLATSEC-001 " in out and "PLATSEC-007 " in out and "| PLATSEC-001 |" not in out
+    assert "Repository selection 2: skipped (local repository" in out
+    mixed = _checked(_result())
+    mixed["repositories"][0]["result"]["checks"][0].update(state=checks.NOT_CHECKABLE, reason="missing permission")
+    mixed_ctx = _mk_ctx(tmp_path, yaml_data={"meta": {"platform_security_settings": report_block(mixed)}})
+    mixed_out = compose._render_platform_security_settings(mixed_ctx, None, {})
+    assert "| PLATSEC-001 | " in mixed_out and "| not checkable | missing permission |" in mixed_out
+    assert "| PLATSEC-002 | " in mixed_out and "All 7 checks" not in mixed_out
     assert "unknown, not missing protection" in out
     assert compose._render_platform_security_settings(_mk_ctx(tmp_path, yaml_data={"meta": {}}), None, {}) == ""
