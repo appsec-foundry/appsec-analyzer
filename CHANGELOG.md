@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+### Added
+
+- When an assessment completes, the terminal names up to five [key security concerns](docs/security-assessment.md#progress-and-diagnostics) with their finding IDs. CI logs that record the output then contain them too.
+
 ### Changed
 
 - Abuse-case SVG names carry the findings of their steps, such as `abuse-case-AC-T-002_F-005_F-013.svg`. Tools that read the case ID from the file name must cut at the first underscore; the export JSON lists all findings under `abuse_case_findings`. See [SVG diagrams](docs/security-assessment.md#export-individual-svg-diagrams).
