@@ -361,6 +361,8 @@ Titles are the only text taken from the analysis. Each title is reduced to one l
 
 Intended and negative cases cover a file list with and without the Markdown report and figures, counts and severities equal to the report, a part that did not run next to one that found nothing, a title with line breaks, table separators, backticks, links and instructions, a table above the row limit, release and development generator data, a changed guide refused by `review` and `export`, and a saved result without a guide accepted.
 
+When `assess` completes, its closing summary shows the first five security concerns of the report's verdict below the verdict, in the report's order, with the report's text and finding IDs. A concern that rests only on a design risk has no finding ID. If the verdict holds more, the summary names how many more the report's Management Summary lists. Without recorded concerns the row is left out and nothing takes its place. The row needs no model call. Control characters in the text never reach the terminal. Intended and negative cases cover text and IDs equal to the recorded report, more than five concerns, a model without a verdict, and a concern with control characters.
+
 ## REQ-050: Find the cause of a failed run
 
 When an analysis job fails, write one private debug file in the output directory, separate from the shared diagnostic feed of REQ-016. Include every failed job of the run, whether the run stopped or finished with missing checks, and name the file's path in the final message.

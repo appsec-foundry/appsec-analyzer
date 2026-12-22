@@ -6814,10 +6814,10 @@ def _launch_main(command: str, argv: list[str]) -> int:
 def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> None:
     """The closing result block: what was assessed, what it found, where it is and what comes next.
 
-    Verdict, finding and mitigation rows come from the `show-security-assessment`
+    Verdict, key concern, finding and mitigation rows come from the `show-security-assessment`
     summary, so both name the same numbers. Embedded figures are omitted.
     """
-    from renderers.summarize_threat_model import completion_rows
+    from renderers.summarize_threat_model import CONCERN_MARK, completion_rows
 
     kind = "Combined security assessment" if len(outcome["repositories"]) > 1 else "Security assessment"
     models = (outcome.get("usage") or {}).get("models") or {}
@@ -6879,11 +6879,15 @@ def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> N
     indent = 2 + label_width + 1
     width = _AssessmentConsole.columns() - 1 - indent if _AssessmentConsole.wraps() else 0
     for key, value, role in rows:
-        pieces = _AssessmentConsole._wrap_parts(value, width, width) if 20 < width < len(value) else [value]
+        # Wrapped lines of a listed entry align with its text, not its mark.
+        mark = CONCERN_MARK if value.startswith(CONCERN_MARK) else ""
+        room = width - len(mark)
+        text = value[len(mark) :]
+        pieces = _AssessmentConsole._wrap_parts(text, room, room) if 20 < room < len(text) else [text]
         roles = (role,) if role else ()
-        print(f"  {out(f'{key:<{label_width}}', 'muted')} {out(pieces[0], *roles)}", file=stream)
+        print(f"  {out(f'{key:<{label_width}}', 'muted')} {out(mark + pieces[0], *roles)}", file=stream)
         for piece in pieces[1:]:
-            print(" " * indent + out(piece, *roles), file=stream)
+            print(" " * (indent + len(mark)) + out(piece, *roles), file=stream)
     from renderers.render_completion_summary import extract_run_issues, render_run_issues, render_security_notice
 
     for line in render_run_issues(

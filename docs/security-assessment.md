@@ -153,6 +153,8 @@ Claude host diagnostics distinguish explicit DNS failures such as `EAI_AGAIN` fr
 
 ### Progress and diagnostics
 
+Below the verdict, the closing summary names up to five key security concerns from the report’s Management Summary with their finding IDs. The order does not express severity. These lines name concrete weaknesses, so restrict access to CI logs and a saved `console.log` as you would for the report.
+
 The closing summary uses the same finding counts as the report’s Management Summary. When the findings register has different counts, it lists those separately: the summary counts insecure-practice sites under their weakness and includes each design risk once. Verification counts check results, rather than findings, and distinguishes component checks from repository rule checks. Its outcome counts include checks without findings, inapplicable checks, and disabled checks.
 
 If the budget cannot cover an optional model job, progress shows a `Coverage gap` warning with the role and the reservation. Failures that use a fallback are also shown without `--verbose`. Progress percentages estimate completed work, rather than elapsed time; the remaining-time estimate changes as jobs finish. Phase totals separate work that was checked, left unresolved, or skipped. A checked abuse case can still be inconclusive. The closing summary repeats review coverage, including unchecked abuse cases; partial verification and a partially blocked attack are separate results. The final summary lists concrete omissions and unresolved checks once under `Coverage`. Notes about importing an earlier assessment appear separately under `Run notes`. A published report does not mean that every optional check ran, even at thorough depth. `--quiet` hides live progress.

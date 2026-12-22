@@ -6194,6 +6194,29 @@ def test_closing_summary_aligns_values_keeps_extensions_and_names_review_gaps(tm
     assert continuation.startswith(" " * value_column)
 
 
+def test_closing_summary_indents_wrapped_key_concerns(tmp_path, monkeypatch):
+    """REQ-055: a wrapped concern stays within the width and aligns with its own text."""
+    from renderers.term_style import Style
+
+    body = "Missing ownership checks let any signed-in customer read or change the baskets of another customer."
+    (tmp_path / "appsec-assessment.yaml").write_text(
+        "threats: []\nverdict:\n  severity: red\n  opening: Not safe.\n  bullets:\n"
+        f"    - {{title: Baskets, body: '{body}', findings: [F-001]}}\n"
+    )
+    outcome = dict(repositories=["demo"], output=str(tmp_path), deliverables=[], calls=1, spent_usd=0.1)
+    monkeypatch.setattr(controller._AssessmentConsole, "max_columns", 70)
+    stream = io.StringIO()
+    controller._print_completion(outcome, "1m", Style(False), stream)
+    lines = stream.getvalue().splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("  Key concerns "))
+    end = next(i for i, line in enumerate(lines) if line.startswith("  Findings "))
+    assert end - start > 1
+    assert lines[start][15:].startswith("• Missing")
+    assert all(line[:17] == " " * 17 and line[17] != " " and len(line) < 70 for line in lines[start + 1 : end])
+    text = " ".join([lines[start][17:], *(line.strip() for line in lines[start + 1 : end])])
+    assert text == f"{body} (F-001)"
+
+
 def test_the_completion_names_the_html_report_first(tmp_path):
     from renderers.term_style import Style
 

@@ -3427,6 +3427,7 @@ requirements:
     applies_to:
       - scripts/renderers/render_result_guide.py
       - scripts/renderers/_severity_rollup.py
+      - scripts/renderers/summarize_threat_model.py
       - scripts/orchestrator/orchestration_controller.py
       - data/result-guide.yaml
       - templates/result-readme.md
@@ -3437,6 +3438,7 @@ requirements:
       - docs/security-assessment.md
       - docs/internal/contracts/requirement-acceptance.md
       - specs/changes/reading-guide/proposal.md
+      - specs/changes/completion-key-concerns/proposal.md
     coverage: partial
     guards:
       - tests/test_result_guide.py::test_every_mapped_field_path_exists_in_the_output_schema
@@ -3451,6 +3453,10 @@ requirements:
       - tests/test_result_guide.py::test_a_saved_result_without_a_guide_still_opens
       - tests/test_multi_repo_assessment.py::test_publication_without_markdown_leaves_html_and_yaml
       - tests/test_multi_repo_assessment.py::test_publication_keeps_a_readme_it_did_not_write
+      - tests/test_summarize_threat_model.py::test_completion_rows_name_the_recorded_reports_key_concerns
+      - tests/test_summarize_threat_model.py::test_completion_rows_stop_at_five_key_concerns_and_count_the_rest
+      - tests/test_summarize_threat_model.py::test_key_concerns_print_no_control_characters
+      - tests/test_multi_repo_assessment.py::test_closing_summary_indents_wrapped_key_concerns
 
   REQ-048:
     applies_to:

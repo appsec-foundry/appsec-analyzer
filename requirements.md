@@ -62,7 +62,7 @@ Each requirement keeps its `REQ-NNN` ID when it moves or is reworded. Retired ID
 
 - **REQ-037:** **Work with an assessment using AI.** Users can open a saved assessment in a coding assistant with the context and guidance needed to discuss findings and prepare remediation. Analyzer offers this next step after completion and defaults to the assistant used for the assessment when available. Starting a review does not repeat the analysis or authorize changes.
 
-- **REQ-055:** **Find your way in a result.** Each assessment result includes a short guide that lists its files, summarizes what was found and checked, and shows how findings, fixes, and abuse cases relate, so people and coding assistants can use the result without reading the whole YAML file.
+- **REQ-055:** **Find your way in a result.** Each assessment result includes a short guide that lists its files, summarizes what was found and checked, and shows how findings, fixes, and abuse cases relate, so people and coding assistants can use the result without reading the whole YAML file. When an assessment completes, the terminal also names up to five main security concerns from the report, each with its finding IDs.
 
 ## Run and maintain assessments
 

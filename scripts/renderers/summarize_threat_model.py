@@ -722,8 +722,33 @@ def load_health_freshness(arg: str | None) -> dict | None:
     return fresh if isinstance(fresh, dict) else None
 
 
+_KEY_CONCERNS_MAX = 5
+# The closing console block indents the wrapped lines of a row that starts with this mark.
+CONCERN_MARK = "• "
+
+
+def _key_concern_rows(verdict: dict | None) -> list[tuple[str, str]]:
+    """The verdict's own scenarios with their finding ids, in the report's order (REQ-055).
+
+    Nothing replaces them when the model carries none. The text comes from a model that read
+    repository content, so only printable characters reach the terminal.
+    """
+    texts = []
+    for bullet in (verdict or {}).get("bullets") or []:
+        body = str(bullet.get("body") or "").strip() or str(bullet.get("title") or "")
+        text = " ".join("".join(c if c.isprintable() else " " for c in body).split())
+        if not text:
+            continue
+        findings = bullet.get("findings") or []
+        texts.append(f"{CONCERN_MARK}{text}" + (f" ({', '.join(findings)})" if findings else ""))
+    rows = [("" if index else "Key concerns", text) for index, text in enumerate(texts[:_KEY_CONCERNS_MAX])]
+    if len(texts) > _KEY_CONCERNS_MAX:
+        rows.append(("", f"{len(texts) - _KEY_CONCERNS_MAX} more in the report's Management Summary"))
+    return rows
+
+
 def completion_rows(output_dir: Path) -> list[tuple[str, str]]:
-    """Verdict, finding and mitigation rows for a run's closing console summary.
+    """Verdict, key concern, finding and mitigation rows for a run's closing console summary.
 
     The same summary and wording as this overview, so the console and
     ``show-security-assessment`` cannot disagree. Empty when the model is missing or
@@ -735,6 +760,7 @@ def completion_rows(output_dir: Path) -> list[tuple[str, str]]:
     counts = summary["severity_counts"]
     register = summary["register_counts"]
     rows = [("Verdict", verdict_headline(summary["verdict"]))] if summary.get("verdict") else []
+    rows += _key_concern_rows(summary.get("verdict"))
 
     def _tally(c: dict) -> str:
         return " · ".join([str(sum(c.values())), *(f"{sev} {n}" for sev, n in c.items() if n)])

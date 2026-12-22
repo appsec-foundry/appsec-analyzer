@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- When an assessment completes, the terminal names up to five [key security concerns](docs/security-assessment.md#progress-and-diagnostics) with their finding IDs. CI logs that record the output then contain them too.
 - `score` shows the [tech stack](docs/security-score.md#tech-stack) the repository declares, such as Angular, Spring Boot, databases and security libraries, and says which languages and frameworks its checks cover. Each area also shows what its checks observed. Scores do not change; if you validate results against a saved copy of the score schema, update it.
 
 ### Changed
