@@ -290,14 +290,19 @@ Covers the findings that verification reported but the survey did not report at 
 
 Covers the outcome of each verification item, the checks of the deployment and the hosting platform, how the run went, and the attack-vector vocabulary used in the findings.
 
-- `## Appendix: Verification Items` — only when verification ran.
+- `## Appendix: Verification Items` — only when verification ran. Not applicable results are only counted.
   - `### Results that need attention` — always. Items that failed or partly failed, by risk; results without Critical or High findings fold into a second table of the same form.
     - Table, only when an item failed or partly failed: `| Verification item | Where | Result | Findings |`
+  - `### Not examined` — only when this run left items of the catalog unexamined.
+    - Table: `| Verification item | Aspect |`
   - `### Not decided` — only when an item has no result for a component.
     - Table: `| Verification item | Where | Why it stayed open |`
   - `### Controls evidenced` — only when verification evidenced a control.
     - Table: `| Verification item | Where | Result |`
-  - `### Other items` — only when further items were not applicable or disabled.
+  - `### Disabled items` — only when the scan profile disabled items.
+    - Table: `| Verification item | Where | Reason |`
+  - `### No finding, no control` — only when verification found neither a weakness nor a control for an item.
+    - Table: `| Verification item | Where |`
 - `## Appendix: Platform and Deployment Checks` — only when the deployment or a repository's platform settings were checked. States what these checks change and that they describe the time of the check.
   - `### Deployment` — only when an assessment with `--base-url` ran the HTTPS check. Address, response, a result line that counts open protections as the deployment finding does, and for HTTPS the TLS version and certificate; other headers, the recorded request and response, and the limits fold.
     - Table, only when a response or certificate was read: `| Protection | Status | Result and next step |`

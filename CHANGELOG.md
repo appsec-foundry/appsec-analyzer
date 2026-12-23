@@ -23,6 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Abuse-case SVG names carry the findings of their steps, such as `abuse-case-AC-T-002_F-005_F-013.svg`. Tools that read the case ID from the file name must cut at the first underscore; the export JSON lists all findings under `abuse_case_findings`. See [SVG diagrams](docs/security-assessment.md#export-individual-svg-diagrams).
 - `export --svg` draws a data flow for every injection finding. Where the review could not establish the input or path, the diagram shows the affected code and marks the missing steps as gaps.
 - The Mitigation Register shows one table per priority with the fix, the findings it resolves and its effort, starting with the most severe findings. Reviews and risk decisions are listed separately. Tools that read the former list from the Markdown report must read the tables.
+- The appendix Verification Items lists items that were not examined, disabled items, and items without a finding or control in tables of their own instead of under “Other items”. Results that are not applicable are only counted; `appsec-assessment.yaml` lists them.
 
 ### Fixed
 

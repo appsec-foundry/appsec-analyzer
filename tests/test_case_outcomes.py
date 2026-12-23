@@ -217,8 +217,8 @@ def test_appendix_lists_every_catalog_test_case_and_never_shows_an_unexamined_on
     assert out.startswith('<a id="appendix-verification-items"></a>\n## Appendix: Verification Items')
     for case in catalog["test_cases"]:
         assert f'<a id="{case["id"].lower()}"></a>' in out
-    assert '<a id="tc-authz-01"></a>TC-AUTHZ-01' in out.split("### Other items", 1)[1]
-    assert "Not examined: " in out
+    unexamined = out.split("### Not examined", 1)[1].split("\n### ", 1)[0]
+    assert '<a id="tc-authz-01"></a><a href="#tc-authz-01">TC-AUTHZ-01</a>' in unexamined and ">AuthZ<" in unexamined
     not_decided = out.split("### Not decided", 1)[1].split("\n### ", 1)[0]
     assert '<a href="#tc-ci-01">TC-CI-01</a> Workflows run with least-privilege tokens' in not_decided
     assert ">Repository<" in not_decided and "No scanner result was recorded" in not_decided
@@ -288,9 +288,9 @@ def test_appendix_shows_one_row_per_component_and_never_words_partial_or_no_find
     assert ">Order API<" in attention and '<a href="#f-001">F-001</a>' in attention
     assert "<em>model review only</em>" in attention and "Holds at" in attention
     assert "Partial, not a control" not in attention
-    other = out.split("### Other items", 1)[1].split("\n### ", 1)[0]
-    assert "No finding, no control" in other and "TC-AUTHZ-03" in other
-    assert "Not examined: " in other and "TC-AUTHZ-04" in other
+    no_finding = out.split("### No finding, no control", 1)[1]
+    assert "TC-AUTHZ-03" in no_finding and ">Order API<" in no_finding and "\n### " not in no_finding
+    assert "TC-AUTHZ-04" in out.split("### Not examined", 1)[1].split("\n### ", 1)[0]
     assert "Control evidenced" not in out and "Partial control" not in out
     assert "Item details" not in out and "What must hold:" not in out and "Evidence for a control:" not in out
     assert "Fails at 1 of 1 location" in attention
@@ -456,13 +456,15 @@ def test_a_finding_in_one_component_keeps_other_components_outcomes_and_disable_
         _row("TC-AUTHZ-01", outcome, reason, component="web"),
     ]
     out = _appendix(tmp_path, rows, [{"id": "T-001", "risk": "High"}])
-    attention, other = out.split("### Other items", 1)
+    attention = out.split("### Results that need attention", 1)[1].split("\n### ", 1)[0]
     assert ">Order API<" in attention and 'href="#f-001"' in attention
-    # Not applicable names no components: every component the appendix leaves unnamed has it.
-    assert ("TC-AUTHZ-01 (Web Client)" in other) is (outcome != "not_applicable")
-    assert {"no_finding": "No finding, no control", "not_applicable": "Not applicable", "disabled": "Disabled"}[
-        outcome
-    ] in other
+    heading = {"no_finding": "### No finding, no control", "disabled": "### Disabled items"}.get(outcome)
+    if heading:
+        other = out.split(heading, 1)[1].split("\n### ", 1)[0]
+        assert "TC-AUTHZ-01" in other and ">Web Client<" in other
+    else:
+        # A not applicable result is only counted.
+        assert "1 not applicable" in out and "Web Client" not in out
     assert out.count('<a id="tc-authz-01"></a>') == 1
     if outcome == "disabled":
         assert "Team excludes" in other and "&lt;img" in other
@@ -477,9 +479,10 @@ def test_each_disabled_component_keeps_its_own_reason(tmp_path):
             _row("TC-AUTHZ-01", "disabled", "Excluded by team", component="web"),
         ],
     )
-    assert "(Order API) (Reviewed separately)" in out
-    assert "TC-AUTHZ-01 (Web Client) (Excluded by team)" in out
-    assert "Disabled for all components" not in out
+    rows = [line for line in out.split("### Disabled items", 1)[1].splitlines() if "TC-AUTHZ-01" in line]
+    assert [(">Order API<" in row, ">Reviewed separately<" in row) for row in rows] == [(True, True), (False, False)]
+    assert ">Web Client<" in rows[1] and ">Excluded by team<" in rows[1]
+    assert "All components" not in out
 
 
 def test_mixed_results_keep_protection_uncertainty_and_coverage_without_details(catalog, tmp_path):
@@ -565,7 +568,7 @@ def test_a_verification_finding_the_evidence_review_refuted_shows_the_reason_as_
     assert "<b>" not in second and second.endswith(" Check this finding before acting on it.")
 
 
-def test_appendix_lists_components_a_test_case_does_not_apply_to_in_one_row(catalog, tmp_path):
+def test_appendix_only_counts_results_that_are_not_applicable(catalog, tmp_path):
     from renderers import compose_threat_model as compose
 
     from tests.test_compose_threat_model_cov import _mk_ctx
@@ -585,19 +588,18 @@ def test_appendix_lists_components_a_test_case_does_not_apply_to_in_one_row(cata
     out = compose._render_appendix_test_cases(
         _mk_ctx(tmp_path, yaml_data={"test_case_results": block, "components": names}), None, {}
     )
-    # The item is named once, in the compact list, with its anchor and without a component list.
-    other = out.split("### Other items", 1)[1]
-    assert out.count("TC-AUTHZ-04") == 1 and '<a id="tc-authz-04"></a>TC-AUTHZ-04' in other
-    assert "Not applicable: " in other and "for all components" not in other
-    # When another component has another outcome, only that one is named; the rest stay not applicable.
+    # The item is not named, but a link to it still resolves, to the sentence about the count.
+    assert "3 not applicable" in out and "TC-AUTHZ-04" not in out
+    (counted,) = [line for line in out.splitlines() if "Not applicable results are only counted" in line]
+    assert '<a id="tc-authz-04"></a>' in counted
+    # When another component has another outcome, only that one is named.
     rows[1].update(outcome="no_finding", reason="every candidate location was rejected with evidence")
     out = compose._render_appendix_test_cases(
         _mk_ctx(tmp_path, yaml_data={"test_case_results": block, "components": names}), None, {}
     )
-    (authz,) = [line for line in out.splitlines() if line.startswith("- **AuthZ**")]
-    no_finding, not_applicable = authz.split("; Not applicable: ", 1)
-    assert "TC-AUTHZ-04 (Store)" in no_finding
-    assert "TC-AUTHZ-04" in not_applicable and "(Order API, CI)" not in authz
+    (row,) = [line for line in out.split("### No finding, no control", 1)[1].splitlines() if "TC-AUTHZ-04" in line]
+    assert ">Store<" in row and "Order API" not in row and ">CI<" not in row
+    assert "2 not applicable" in out and out.count('<a id="tc-authz-04"></a>') == 1
 
 
 @pytest.mark.parametrize(

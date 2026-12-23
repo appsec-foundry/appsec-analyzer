@@ -16385,15 +16385,6 @@ def _section6_headings(ctx: RenderContext) -> dict[str, str]:
 
 
 # Only `control` may read like a control; partial and no-finding labels say they are none.
-_TEST_CASE_OUTCOMES = {
-    "finding": "Finding",
-    "control": "Control evidenced",
-    "partial": "Partial, not a control",
-    "no_finding": "No finding, no control",
-    "undecidable": "Undecidable",
-    "not_applicable": "Not applicable",
-    "disabled": "Disabled",
-}
 # The counts above the tables: separators of their own, because a label may hold a comma.
 _TEST_CASE_COUNTS = {
     "finding": "findings",
@@ -16489,11 +16480,12 @@ def _table_text(value: object) -> str:
 
 
 def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
-    """Every catalog test case with its outcome in this run (REQ-040).
+    """The catalog test cases with their outcomes in this run (REQ-040).
 
     The catalog supplies the titles; the model supplies the outcomes. Each result appears once, with
-    finding links or the reason it stayed open. Technical catalog guidance stays in the catalog; a test
-    case without a result in this run is listed as not examined, never as a control."""
+    finding links or the reason it stayed open; not applicable results are only counted. Technical
+    catalog guidance stays in the catalog; a test case without a result in this run is listed as not
+    examined, never as a control."""
     block = ctx.yaml_data.get("test_case_results")
     results = block.get("results") if isinstance(block, dict) else None
     if not isinstance(results, list):
@@ -16529,6 +16521,12 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
         "undecidable or no-finding result is never a control, and neither is an item this run did not examine.",
         "",
     ]
+    inapplicable, inapplicable_at = counts.get("not_applicable", 0), len(lines)
+    if inapplicable:
+        lines += [
+            "Not applicable results are only counted here. `appsec-assessment.yaml` lists them per item and component.",
+            "",
+        ]
     incomplete = [str(value) for value in block.get("incomplete_aspects") or []]
     if incomplete:
         lines += [
@@ -16604,6 +16602,12 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
     def subject(case: dict, row: dict | None) -> str:
         return component(row) if row and row.get("scope") == "component" else "Repository"
 
+    def by_case(rows: list[tuple[dict, dict]]) -> list[tuple[dict, list[dict]]]:
+        grouped: dict[str, tuple[dict, list[dict]]] = {}
+        for case, row in rows:
+            grouped.setdefault(case["id"], (case, []))[1].append(row)
+        return list(grouped.values())
+
     attention, undecided, controls = [], [], []
     for case in cases:
         for row in by_id.get(case["id"]) or []:
@@ -16613,6 +16617,23 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
                 undecided.append((case, row))
             elif row.get("outcome") == "control":
                 controls.append((case, row))
+    unexamined = [case for case in cases if case["id"] not in by_id]
+    no_finding = by_case([(c, r) for c in cases for r in by_id.get(c["id"]) or [] if r.get("outcome") == "no_finding"])
+    disabled = []
+    for case in cases:
+        by_reason: dict[str, list[str]] = {}
+        for row in by_id.get(case["id"]) or []:
+            if row.get("outcome") == "disabled":
+                by_reason.setdefault(str(row.get("reason") or ""), []).append(subject(case, row))
+        disabled += [(case, reason, where) for reason, where in by_reason.items()]
+    scoped_components = {str(row.get("component_id")) for row in results if row.get("scope") == "component"}
+
+    def places(rows: list[dict]) -> str:
+        """The components of some results, or one phrase when the run examined no other component."""
+        named = {str(row.get("component_id")) for row in rows if row.get("scope") == "component"}
+        if len(named) > 1 and named == scoped_components:
+            return "All components"
+        return "<br/>".join(subject({}, row) for row in rows)
 
     anchored: set[str] = set()
 
@@ -16624,12 +16645,6 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
 
     def item(case: dict) -> str:
         return f"{anchor(case)}[{case['id']}](#{case['id'].lower()}) {_table_text(case['title'])}"
-
-    def by_case(rows: list[tuple[dict, dict]]) -> list[tuple[dict, list[dict]]]:
-        grouped: dict[str, tuple[dict, list[dict]]] = {}
-        for case, row in rows:
-            grouped.setdefault(case["id"], (case, []))[1].append(row)
-        return list(grouped.values())
 
     def attention_table(blocks: list[tuple[dict, list[dict]]]) -> str:
         return spanned_table(
@@ -16672,6 +16687,17 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
             lines += ["*" + " ".join(notes) + "*", ""]
     else:
         lines += ["No verification item reported a finding or a partial result.", ""]
+    if unexamined:
+        lines += [
+            "### Not examined",
+            "",
+            "Verification did not examine these items in this run. They are neither findings nor controls.",
+            "",
+            fixed_table(
+                ("Verification item", "Aspect"), [[item(case), case["aspect"]] for case in unexamined], (75, 25)
+            ),
+            "",
+        ]
     if undecided:
         lines += [
             "### Not decided",
@@ -16697,57 +16723,38 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
             "",
         ]
 
-    # Everything else stays listed, compactly, so the appendix still names every item and every disable reason.
-    scoped_components = {str(row.get("component_id")) for row in results if row.get("scope") == "component"}
-    rest: dict[str, dict[str, list[str]]] = {}
-    for case in cases:
-        rows = by_id.get(case["id"]) or []
-        if not rows:
-            rest.setdefault(case["aspect"], {}).setdefault("Not examined", []).append(
-                anchor(case) + case["id"] + " " + _table_text(case["title"])
-            )
-            continue
-        # A finding in one component must not hide a no-finding, inapplicable or disabled result elsewhere.
-        remaining = [row for row in rows if row["outcome"] not in ("finding", "partial", "undecidable", "control")]
-        groups = dict.fromkeys(
-            (row["outcome"], row["reason"] if row["outcome"] == "disabled" else "") for row in remaining
-        )
-        for outcome, reason in groups:
-            label = _TEST_CASE_OUTCOMES.get(outcome, outcome)
-            first = case["id"] not in anchored
-            entry = anchor(case) + case["id"]
-            if first:
-                entry += " " + _table_text(case["title"])
-            # The outcome per component stays visible: all components share one label, others name theirs.
-            where = [
-                component(row)
-                for row in remaining
-                if row["outcome"] == outcome
-                and (outcome != "disabled" or row["reason"] == reason)
-                and row.get("scope") == "component"
-            ]
-            # Not applicable is the outcome of every component the item names under no other label,
-            # so its component list would only repeat the rest of the system.
-            if outcome == "not_applicable":
-                pass
-            elif where and len(where) == len(scoped_components):
-                label += " for all components"
-            elif where:
-                entry += f" ({', '.join(where)})"
-            if outcome == "disabled":
-                entry += f" ({_safe_boundary_text(reason, table=True)})"
-            rest.setdefault(case["aspect"], {}).setdefault(label, []).append(entry)
-    if rest:
+    # A result of one component never hides a disabled or no-finding result of another.
+    if disabled:
         lines += [
-            "### Other items",
+            "### Disabled items",
             "",
-            "An examined item is not applicable in every component this appendix does not name for it.",
+            fixed_table(
+                ("Verification item", "Where", "Reason"),
+                [
+                    [item(case), "<br/>".join(where), html.escape(_table_text(reason)).replace("[", "&#91;")]
+                    for case, reason, where in disabled
+                ],
+                (45, 20, 35),
+            ),
             "",
         ]
-        for aspect, groups in rest.items():
-            parts = "; ".join(f"{label}: {', '.join(entries)}" for label, entries in groups.items())
-            lines.append(f"- **{aspect}** — {parts}")
-        lines.append("")
+    if no_finding:
+        lines += [
+            "### No finding, no control",
+            "",
+            "Verification found no weakness here, but no evidence of a control either.",
+            "",
+            fixed_table(
+                ("Verification item", "Where"),
+                [[item(case), places(rows)] for case, rows in no_finding],
+                (60, 40),
+            ),
+            "",
+        ]
+    # Finding cards and older exports may link to an item that is only counted; the link then opens the count.
+    if inapplicable:
+        only_counted = "".join(anchor(case) for case in cases if case["id"] in by_id)
+        lines[inapplicable_at] = only_counted + lines[inapplicable_at]
 
     return "\n".join(lines).rstrip() + "\n"
 
