@@ -19214,40 +19214,79 @@ def _card_fix_without_mitigation(t: dict, cwe_norm: str) -> list[str]:
     return fields
 
 
+_REGISTER_WHEN = {"P1": "before deployment", "P2": "this sprint", "P3": "next quarter", "P4": "backlog"}
+_REVIEW_TITLE_RE = re.compile(r"^Manual review:.*", re.IGNORECASE)
+
+
+def _register_row(ctx: RenderContext, m: dict, findings: list[str], *, check: bool) -> str:
+    """One register line: the measure, the findings it concerns, and for a fix its effort."""
+    title = None
+    if check and findings:
+        # "Manual review: verify <finding title>" would repeat the finding of the next cell.
+        title = _REVIEW_TITLE_RE.sub("Manual review", str(m.get("title") or "")) or None
+    measure = ctx.linkify_with_label(_mitigation_id(m), label_override=title)
+    if findings:
+        # The finding ID that tells equal titles apart stands in the next cell as well.
+        measure = re.sub(r"\s*\(\[?F-\d+\]?(?:\(#f-\d+\))?\)", "", measure)
+    cells = [measure, "<br/>".join(ctx.linkify_with_label(f) for f in findings)]
+    if not check:
+        cells.append(plain_text(m.get("effort") or "–"))
+    return "| " + " | ".join(re.sub(r"(?<!\\)\|", r"\\|", cell) for cell in cells) + " |"
+
+
 def _render_mitigation_register(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
     """Render §10 Mitigation Register: the priority index of all fixes.
 
     Each fix stands in full on the card of its finding in §8 (REQ-012: show
-    each fix once, with its finding), so this section only links to it. A
-    mitigation that no finding card names keeps its full block here, so its
-    guidance and its `m-nnn` anchor stay in the report.
+    each fix once, with its finding), so this section only links to it: one
+    table of fixes per priority, worst finding first, and a second one for the
+    reviews and risk decisions that come before a fix. A mitigation that no
+    finding card names keeps its full block here, so its guidance and its
+    `m-nnn` anchor stay in the report.
     """
-    mitigations = ctx.yaml_data.get("mitigations") or []
+    mitigations = [m for m in ctx.yaml_data.get("mitigations") or [] if isinstance(m, dict)]
     views = _fix_views(ctx)
     plan = _fix_plan(ctx)
+
+    def is_check(m: dict) -> bool:
+        return (m.get("kind") or "fix").strip().lower() in _NON_FIX_KINDS
+
+    def worst_first(m: dict) -> tuple[int, str]:
+        findings = plan.findings_of.get(_mitigation_id(m), [])
+        return min((_severity_rank(ctx.severity_for_ref(f)) for f in findings), default=99), _mitigation_id(m)
+
+    buckets = {
+        prio: sorted((m for m in mitigations if _mitigation_priority(m) == prio), key=worst_first)
+        for prio in _REGISTER_WHEN
+    }
+    counts = " · ".join(
+        f"{_PRIO_RAMP_TBL[prio.lower()]} [{prio}](#measures-{prio.lower()}) {_REGISTER_WHEN[prio]}: {len(bucket)}"
+        for prio, bucket in buckets.items()
+    )
     lines = [section["heading"], ""]
     lines += [
         "Each fix stands with its finding in the [Findings Register](#8-findings-register), with its steps "
-        "and a check. This index lists the fixes by priority: P1 before deployment, P2 this sprint, "
-        "P3 next quarter, P4 backlog.",
+        "and a check. This index lists the fixes by priority, those for the most severe findings first.",
+        "",
+        f"**Measures:** {counts}",
         "",
     ]
-    for prio in ("P1", "P2", "P3", "P4"):
-        bucket = [m for m in mitigations if isinstance(m, dict) and _mitigation_priority(m) == prio]
-        bucket.sort(key=lambda m: m.get("m_id") or m.get("id") or "")
+    for prio, bucket in buckets.items():
         sub_label = _MITIGATION_PRIORITY_LABELS[prio]
-        lines.append(f"### {sub_label}")
-        lines.append("")
+        # Renderers disagree on the anchor of a heading with a spaced dash, so the links above use their own.
+        lines += [f'<a id="measures-{prio.lower()}"></a>', f"### {sub_label}", ""]
         if not bucket:
-            lines.append(f"_No {prio} mitigations._")
-            lines.append("")
+            lines += [f"_No {prio} mitigations._", ""]
             continue
         indexed = [m for m in bucket if _mitigation_id(m) in plan.homes]
-        for m in indexed:
-            mid = _mitigation_id(m)
-            findings = " · ".join(ctx.linkify_with_label(f, compact=True) for f in plan.findings_of.get(mid, []))
-            lines.append(f"- {ctx.linkify_with_label(mid)} → {findings}")
-        if indexed:
+        for check, head in ((False, ("Fix", "Resolves", "Effort")), (True, ("Check first", "Finding"))):
+            chosen = [m for m in indexed if is_check(m) is check]
+            if not chosen:
+                continue
+            if check:
+                lines += ["**Reviews and decisions** - settle these before fixing the finding.", ""]
+            lines += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+            lines += [_register_row(ctx, m, plan.findings_of.get(_mitigation_id(m), []), check=check) for m in chosen]
             lines.append("")
         for m in bucket:
             if _mitigation_id(m) not in plan.homes:

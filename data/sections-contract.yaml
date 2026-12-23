@@ -1466,10 +1466,10 @@ sections:
     fragment_type: computed
     data_source: "threat-model.yaml#mitigations"
     sub_tables:
-      - { id: p1, heading: "### P1 — Immediate",     filter: "priority == P1", sort: [id:asc] }
-      - { id: p2, heading: "### P2 — This Sprint",   filter: "priority == P2", sort: [id:asc] }
-      - { id: p3, heading: "### P3 — Next Quarter",  filter: "priority == P3", sort: [id:asc] }
-      - { id: p4, heading: "### P4 — Backlog",       filter: "priority == P4", sort: [id:asc] }
+      - { id: p1, heading: "### P1 — Immediate",     filter: "priority == P1", sort: [severity:desc, id:asc] }
+      - { id: p2, heading: "### P2 — This Sprint",   filter: "priority == P2", sort: [severity:desc, id:asc] }
+      - { id: p3, heading: "### P3 — Next Quarter",  filter: "priority == P3", sort: [severity:desc, id:asc] }
+      - { id: p4, heading: "### P4 — Backlog",       filter: "priority == P4", sort: [severity:desc, id:asc] }
 
   # -------------------------------------------------------------------------
   # G. Back matter

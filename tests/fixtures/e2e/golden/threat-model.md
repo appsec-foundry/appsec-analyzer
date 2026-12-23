@@ -774,21 +774,31 @@ _No abuse cases were identified or mandated for this assessment._
 
 ## 10. Mitigation Register
 
-Each fix stands with its finding in the [Findings Register](#8-findings-register), with its steps and a check. This index lists the fixes by priority: P1 before deployment, P2 this sprint, P3 next quarter, P4 backlog.
+Each fix stands with its finding in the [Findings Register](#8-findings-register), with its steps and a check. This index lists the fixes by priority, those for the most severe findings first.
 
+**Measures:** ● [P1](#measures-p1) before deployment: 2 · ◕ [P2](#measures-p2) this sprint: 1 · ◑ [P3](#measures-p3) next quarter: 0 · ○ [P4](#measures-p4) backlog: 0
+
+<a id="measures-p1"></a>
 ### P1 — Immediate
 
-- ● [M-001](#m-001) — Parameterize SQL queries → 🔴 [F-001](#f-001) · 🔴 [F-002](#f-002)
-- ● [M-002](#m-002) — Externalize RSA key → 🔴 [F-003](#f-003)
+| Fix | Resolves | Effort |
+|----------------------|----------------------|------|
+| ● [M-001](#m-001) — Parameterize SQL queries | 🔴 [F-001](#f-001) — SQL injection in product search<br/>🔴 [F-002](#f-002) — SQL injection in login | Medium |
+| ● [M-002](#m-002) — Externalize RSA key | 🔴 [F-003](#f-003) — Hardcoded RSA private key | Medium |
 
+<a id="measures-p2"></a>
 ### P2 — This Sprint
 
-- ◕ [M-003](#m-003) — Remove DomSanitizer bypasses → 🟠 [F-010](#f-010)
+| Fix | Resolves | Effort |
+|----------------------|----------------------|------|
+| ◕ [M-003](#m-003) — Remove DomSanitizer bypasses | 🟠 [F-010](#f-010) — Persistent XSS via bypassSecurityTrustHtml | Medium |
 
+<a id="measures-p3"></a>
 ### P3 — Next Quarter
 
 _No P3 mitigations._
 
+<a id="measures-p4"></a>
 ### P4 — Backlog
 
 _No P4 mitigations._

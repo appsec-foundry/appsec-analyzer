@@ -238,11 +238,19 @@ Covers which abuse scenarios were checked against the code and with what outcome
 
 Covers every mitigation, ordered by urgency. A fix stands in full on its finding card in §8, so this chapter links to it.
 
-- `## 10. Mitigation Register` — always. A short intro, then four priority groups. Each group lists its mitigations as links, each followed by the findings whose cards name it. An empty group shows a one-line note.
+- `## 10. Mitigation Register` — always. A short intro with the number of mitigations per priority, then four priority groups. Each group has one table row per mitigation with a link to its card and the findings whose cards name it, worst finding first. Reviews and risk decisions stand in a table of their own after the fixes. An empty group shows a one-line note.
   - `### P1 — Immediate` — always.
+    - Table, only when a finding card names a fix of this priority: `| Fix | Resolves | Effort |`
+    - Table, only when a finding card names a review or risk decision of this priority: `| Check first | Finding |`
   - `### P2 — This Sprint` — always.
+    - Table, only when a finding card names a fix of this priority: `| Fix | Resolves | Effort |`
+    - Table, only when a finding card names a review or risk decision of this priority: `| Check first | Finding |`
   - `### P3 — Next Quarter` — always.
+    - Table, only when a finding card names a fix of this priority: `| Fix | Resolves | Effort |`
+    - Table, only when a finding card names a review or risk decision of this priority: `| Check first | Finding |`
   - `### P4 — Backlog` — always.
+    - Table, only when a finding card names a fix of this priority: `| Fix | Resolves | Effort |`
+    - Table, only when a finding card names a review or risk decision of this priority: `| Check first | Finding |`
 
 A mitigation that no finding card names is a block `#### M-NNN — <title>` in its priority group. The title names the action. The fields appear in this order:
 
