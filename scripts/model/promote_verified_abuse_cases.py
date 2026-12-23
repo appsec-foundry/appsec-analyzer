@@ -48,6 +48,7 @@ from model.merge_threats import (
     _exploit_path,
     _locations,
     _primary_evidence,
+    _record_code_proof,
     _review_identity,
     _review_reason,
     _settle_input_source,
@@ -385,6 +386,7 @@ def _review_injection(threat, decision, merged, step, case_match, verdict):
     site = _settle_input_source(threat, decision, dict)
     if path := _exploit_path(decision, dict):
         threat["exploit_path"] = path
+    _record_code_proof(threat, decision)
     if site:
         merged.setdefault("untainted_injection_sites", []).append({**site, "component_id": threat["component_id"]})
     reason = _review_reason(decision) or "The independent review could not establish the input source."

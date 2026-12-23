@@ -97,6 +97,20 @@
               "controls": {"$ref": "#/$defs/exploit_condition"}
             }
           },
+          "open_conditions": {
+            "description": "REQ-008, for a verified finding marked confirmed-exploitable: what its exploitation still depends on that the served source does not settle. Empty when the served source settles access, effect and controls. It never decides the verdict. setting: a setting or feature flag selects the vulnerable behavior. library: the behavior of a library or framework. generated-code: code generated at build or run time. deployment: how or where the system is deployed. unread-source: code that was not served.",
+            "type": ["array", "null"],
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "reason"],
+              "properties": {
+                "kind": {"enum": ["setting", "library", "generated-code", "deployment", "unread-source", "other"]},
+                "reason": {"type": "string", "minLength": 10, "maxLength": 300, "pattern": "\\S"}
+              }
+            }
+          },
           "follow_up": {
             "description": "REQ-056, set by the controller and absent from the model's contract: what the review's second round made of a finding the first round left open. confirmed, contradicted and open follow the verdict; a finding stays open also when that round failed. fixed_inputs: every inserted value has a fixed source, so the location leaves the findings. not_followed_up: the round did not fit the budget.",
             "enum": ["confirmed", "contradicted", "open", "fixed_inputs", "not_followed_up"]

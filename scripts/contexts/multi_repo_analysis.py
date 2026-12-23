@@ -1463,7 +1463,7 @@ def evidence_review_contract(depth: str = "standard") -> dict:
     """Every depth may record the exploitation path; only thorough requires it to confirm (see the validator).
 
     Below thorough the path is asked after the verdict: the decision lists it last, after its evidence,
-    so the model writes the verdict before it describes the path.
+    so the model writes the verdict before it describes the path and what stays open (REQ-008).
     """
     if depth not in ("quick", "standard", "thorough"):
         raise ExchangeError("Unsupported evidence review depth")
@@ -1473,6 +1473,7 @@ def evidence_review_contract(depth: str = "standard") -> dict:
     fields.pop("follow_up")
     if depth != "thorough":
         fields["exploit_conditions"] = fields.pop("exploit_conditions")
+    fields["open_conditions"] = fields.pop("open_conditions")
     return schema
 
 

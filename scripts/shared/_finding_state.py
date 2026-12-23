@@ -122,6 +122,33 @@ def is_confirmed(threat: dict | None) -> bool:
     return evidence_established(threat)
 
 
+PROOF_NOT_REVIEWED = {
+    "kind": "not-reviewed",
+    "reason": "The evidence review did not record whether the source settles the complete attack path.",
+}
+
+
+def code_proof(threat: dict | None) -> dict | None:
+    """Whether the code alone settles a confirmed finding, or which conditions stay open (REQ-008).
+
+    ``None`` for a finding that is not confirmed. A finding without a record, such as one of an earlier
+    assessment or one only an abuse-case step confirmed, is open: a missing statement is never proof.
+    """
+    if not isinstance(threat, dict) or not is_confirmed(threat) or is_review_contradicted(threat):
+        return None
+    recorded = threat.get("code_proof")
+    proof = dict(recorded) if isinstance(recorded, dict) else {}
+    conditions = [row for row in proof.get("open_conditions") or [] if isinstance(row, dict)]
+    if proof.get("status") != "settled" and not conditions:
+        conditions = [dict(PROOF_NOT_REVIEWED)]
+    if threat.get("verification_contradicted"):
+        conditions.append({"kind": "other", "reason": "Verification evidenced a control at this location."})
+    proof["status"] = "open" if conditions else "settled"
+    if conditions:
+        proof["open_conditions"] = conditions[:8]
+    return proof
+
+
 def is_carried_from_prior(threat: dict | None) -> bool:
     """The finding keeps the evidence verdict of an earlier assessment of the same source."""
     return evidence_basis(threat) == PRIOR_BASIS
