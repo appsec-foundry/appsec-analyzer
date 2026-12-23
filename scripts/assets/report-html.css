@@ -1,7 +1,20 @@
 /* Screen styles for the standalone HTML report, added after print.css.
+   One column for every block (headings, tables, diagrams, cards, code); only running text keeps a shorter line.
    Code excerpts and diffs as coloured rows, framed Critical and High cards, foldable Medium and lower cards,
    and the navigation: a contents panel beside the page on wide windows, a button back to the table of
    contents on narrow ones, and a link symbol on each heading. */
+@media screen{
+h1,h2,h3,h4{max-width:none}
+/* Lists and quotes end where paragraphs end: the indent is part of the line, not added to it. */
+ul,ol,blockquote{box-sizing:border-box;max-width:860px}
+li,blockquote p,.data-flow ol{max-width:none}
+/* Spacer lines of the Markdown report; the margins of the blocks separate them here. */
+body>br,blockquote>br{display:none}
+.cover-page blockquote{padding:0}
+.cover-page table{max-width:none}
+p.figure{box-sizing:border-box;max-width:none;margin:.9em 0;padding:16px;text-align:center;background:#fff;border:1px solid #d0d7de;border-radius:8px}
+p.figure img{display:block;margin:0 auto;max-height:none}
+}
 .codeblock{border:1px solid #e5e7eb;border-radius:6px;overflow:hidden;margin:6px 0 10px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px}
 .codecap{background:#f3f4f6;padding:4px 10px;color:#374151;font-size:12px;font-weight:600;border-bottom:1px solid #e5e7eb}
 .codeblock table{border-collapse:collapse;width:100%;margin:0;border:0;table-layout:fixed;font-size:1em}
@@ -16,7 +29,7 @@
 .codeblock tr.del td{background:#fde8e8} .codeblock tr.del td.sym{color:#b91c1c;border-left:3px solid #ef4444}
 .codeblock tr.add td{background:#e7f6ec} .codeblock tr.add td.sym{color:#15803d;border-left:3px solid #22c55e}
 .codeblock tr.gap td{color:#9ca3af;background:#fafafa}
-details.card{border:1px solid #e5e7eb;border-left:5px solid #a16207;border-radius:8px;padding:2px 14px;margin:0 0 12px}
+details.card{border:1px solid #e5e7eb;border-left:5px solid #a16207;border-radius:8px;padding:2px 16px 8px;margin:0 0 16px}
 details.card.low,details.card.info,details.card.informational{border-left-color:#6b7280}
 details.card summary{cursor:pointer}
 details.card summary h4{display:inline;margin:0}

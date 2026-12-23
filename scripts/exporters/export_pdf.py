@@ -576,9 +576,37 @@ _SET_COLUMN_SHARES = {("#", "Threat"): (5, 19, 20, 26, 30)}
 
 
 def _inject_table_colgroups(html: str) -> str:
-    """Insert a content-aware <colgroup> into every <table> that lacks one."""
+    """Insert a content-aware <colgroup> into every <table> that lacks one.
+
+    Tables with the same header row get the same widths, taken from the widest content of all of them,
+    so that a kind of table looks the same wherever it stands in the report.
+    """
     cell_re = re.compile(r"<t[hd][^>]*>(.*?)</t[hd]>", re.DOTALL | re.IGNORECASE)
     row_re = re.compile(r"<tr[^>]*>(.*?)</tr>", re.DOTALL | re.IGNORECASE)
+
+    table_re = re.compile(r"(<table[^>]*>)(.*?)</table>", re.DOTALL | re.IGNORECASE)
+    widest: dict[tuple[str, ...], list[int]] = {}
+
+    def _kind(inner: str) -> tuple[str, ...]:
+        """The texts of the header row; empty for a table without one."""
+        first = row_re.search(inner)
+        if not first or "<th" not in first[1].lower():
+            return ()
+        return tuple(re.sub(r"<[^>]+>", "", h).strip() for h in cell_re.findall(first[1]))
+
+    def _content(inner: str) -> list[int]:
+        """The widest visible line of each column, header included."""
+        rows = row_re.findall(inner)
+        content = [_colw_cell_text(re.sub(r"<[^>]+>", " ", h)) for h in cell_re.findall(rows[0])] if rows else []
+        for r in rows[1:]:
+            for i, cell in enumerate(cell_re.findall(r)[: len(content)]):
+                content[i] = max(content[i], _colw_cell_text(cell))
+        return content
+
+    for table in table_re.finditer(html):
+        if "<colgroup" not in table[2].lower() and (kind := _kind(table[2])):
+            content = _content(table[2])
+            widest[kind] = [max(pair) for pair in zip(widest.get(kind, content), content, strict=True)]
 
     def _one(m: re.Match[str]) -> str:
         open_tag, inner = m.group(1), m.group(2)
@@ -595,12 +623,8 @@ def _inject_table_colgroups(html: str) -> str:
         if shares and len(shares) == ncol:
             cols = "".join(f'<col style="width: {share}%" />' for share in shares)
             return f"{open_tag}\n<colgroup>{cols}</colgroup>{inner}</table>"
-        content = [_colw_cell_text(re.sub(r"<[^>]+>", " ", h)) for h in header_cells]
+        content = widest.get(_kind(inner)) or _content(inner)
         roles = [_colw_role(re.sub(r"<[^>]+>", "", h)) for h in header_cells]
-        for r in rows[1:]:
-            cells = cell_re.findall(r)
-            for i in range(min(ncol, len(cells))):
-                content[i] = max(content[i], _colw_cell_text(cells[i]))
         weights = []
         for i in range(ncol):
             lo, hi = _COLW_ROLE_BOUNDS.get(roles[i], (8, 22))
@@ -618,7 +642,7 @@ def _inject_table_colgroups(html: str) -> str:
         cols = "".join(f'<col style="width: {round(p)}%" />' for p in pcts)
         return f"{open_tag}\n<colgroup>{cols}</colgroup>{inner}</table>"
 
-    return re.sub(r"(<table[^>]*>)(.*?)</table>", _one, html, flags=re.DOTALL | re.IGNORECASE)
+    return table_re.sub(_one, html)
 
 
 # ---------------------------------------------------------------------------
@@ -893,6 +917,26 @@ def stage_relative_images(md_text: str, src_dir: Path, work: Path) -> int:
     return staged
 
 
+# The ID anchors print.css keeps on one line.
+_REPORT_LINK_RE = re.compile(
+    r'<a href="(#(?:f|t|m|c|a|as|tb|th|af|cc|act|ac|org-ac|repo-ac|ep|pt|cwe)-[^"]+)">(.*?)</a>', re.DOTALL
+)
+
+
+def mark_title_links(page: str) -> str:
+    """Mark links to a report item that show words instead of the bare ID.
+
+    print.css keeps links to report IDs on one line, so that ``M-001`` is not split at its hyphen.
+    A link that shows the item's title has to wrap, or it runs out of its table cell.
+    """
+
+    def mark(match: re.Match[str]) -> str:
+        text = re.sub(r"<[^>]+>", "", match[2]).strip()
+        return f'<a href="{match[1]}" class="title-link">{match[2]}</a>' if re.search(r"\s", text) else match[0]
+
+    return _REPORT_LINK_RE.sub(mark, page)
+
+
 def md_to_html(md_path: Path, html_path: Path, css_path: Path, title: str) -> None:
     """Write the standalone HTML page for a Markdown report (decision RE-1).
 
@@ -913,8 +957,9 @@ def md_to_html(md_path: Path, html_path: Path, css_path: Path, title: str) -> No
     #  - wrap the title block into a dedicated cover page
     #  - tag the TOC list so print CSS can add target-counter page numbers
     #  - keep a large Figure 1 and its introduction on an A3 page
+    #  - let links that show a title wrap inside their table cell
     try:
-        html_text = html_path.read_text(encoding="utf-8")
+        html_text = mark_title_links(html_path.read_text(encoding="utf-8"))
         html_text = _inject_table_colgroups(html_text)
         html_text = _wrap_cover_page(html_text)
         html_text = _wrap_toc(html_text)

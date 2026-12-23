@@ -709,7 +709,8 @@ def _overview_table(models: list[dict]) -> str:
         rows.append(
             [
                 f"[{m['id']}](#{m['id'].lower()}) · {plain_text(m['title'])}",
-                f'<span style="white-space:nowrap">{risk}</span>',
+                # The note for an unrated case is longer than its column and has to wrap.
+                f'<span style="white-space:nowrap">{risk}</span>' if m["combined_risk"] else risk,
                 f'<span style="white-space:nowrap">{icon} {label}</span>',
             ]
         )

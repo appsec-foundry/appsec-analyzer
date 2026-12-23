@@ -286,6 +286,14 @@ def add_navigation(page: str) -> str:
     return re.sub(r"<body[^>]*>", lambda m: m[0] + "\n" + panel, page, count=1)
 
 
+_FIGURE_RE = re.compile(r"<p>(\s*<img\b[^>]*>\s*)</p>")
+
+
+def frame_figures(page: str) -> str:
+    """Mark each paragraph that holds only an image, so all diagrams get the same frame (REQ-014 presentation only)."""
+    return _FIGURE_RE.sub(r'<p class="figure">\1</p>', page)
+
+
 def _add_page_policy(html_text: str, extra_css: str) -> str:
     """Add the content security policy and the report's extra styles to the head."""
     head = f'<meta http-equiv="Content-Security-Policy" content="{CONTENT_SECURITY_POLICY}" />'
@@ -459,7 +467,7 @@ def export_html(
         # same helper here so the standalone HTML gets the same sensible,
         # content-proportional distribution. Idempotent: the helper skips any
         # <table> that already carries a <colgroup>.
-        html_out = add_navigation(_inject_table_colgroups(html_tmp.read_text(encoding="utf-8")))
+        html_out = add_navigation(frame_figures(_inject_table_colgroups(html_tmp.read_text(encoding="utf-8"))))
         report_css = css_path.with_name("report-html.css")
         extra_css = report_css.read_text(encoding="utf-8") if report_css.is_file() else ""
         html_out = _add_page_policy(html_out, extra_css)
