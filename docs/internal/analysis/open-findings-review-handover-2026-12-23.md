@@ -1,66 +1,36 @@
-# Handover: second review of open findings (REQ-056 draft)
+# Handover: implement the follow-up on open findings (REQ-056)
 
-**Update, 2026-12-23:** The user approved REQ-056 in a revised form, and it is now in `requirements.md`. Nothing is implemented. The [proposal](../../../specs/changes/open-findings-follow-up/proposal.md) records the decisions and replaces the draft wording, the open decisions, and the placement described below. The evidence, trial result, and code locations still apply.
-
-This document lets a new session continue the work without the earlier conversation. The rest of it describes the state before that approval.
+As of 2026-12-23. This document lets a new session implement REQ-056 without the earlier conversation. Read it together with the requirement, its [acceptance section](../contracts/requirement-acceptance.md#req-056-follow-up-on-findings-the-evidence-review-left-open), and the [proposal](../../../specs/changes/open-findings-follow-up/proposal.md) with the decisions, risks, and stop criteria.
 
 ## Where the work stands
 
-The user asked whether the AppSec Verifier should also verify findings from code alone when no running application is available. The recommendation is to add a separate static verification step to AppSec Analyzer and to leave the Verifier as a runtime test tool. The user called a separate step sensible, even a purely static one, and asked for the trial below. The user has not approved the REQ-056 wording, the branch, or an implementation.
+- The user approved the wording and the form on 2026-12-23. The requirement is in `requirements.md` on `claude/trusting-fermat-cmmfdz`, which starts from `dev` at `68389648`. There is no pull request.
+- The user asked for the implementation in a fresh session on that branch. No code for it exists yet.
+- The binding is advisory and names no tests. The implementation has to change that.
+- No run with model calls is approved. The comparison run needs the user's request and a cost limit.
 
-The reasons for placing the step in Analyzer are:
+## Agreed form
 
-- Ratings, main concerns, and the summary build on the findings, so the step has to run before them.
-- The Verifier never changes Analyzer's rating (VER-039) and always needs a target (VER-001). A false positive would stay in Analyzer's report.
-- "Confirmed" in the Verifier means that the running application showed the weakness. A static result would weaken that meaning.
+The follow-up is a second round inside the existing evidence review. It is not a new phase and not a separate step before findings are merged.
 
-## Open decisions
+1. The first round decides a batch as it does today.
+2. If it leaves findings of the batch open, a second job decides only those. It receives each finding with the first round's reason as the question to answer, and may request more source.
+3. A new verdict replaces the open one only if it passes the existing citation checks. Otherwise the finding stays open, with the more specific reason if there is one.
+4. If the second job fails or does not fit the budget, the first round's decision stays.
 
-Ask the user these questions before editing `requirements.md`:
+`_assessment_evidence_review` is the one function to extend. Its three callers cover survey and scanner findings, verification findings, and injection findings from abuse cases. The job runs at `standard` and `thorough` depth only.
 
-1. Is the REQ-056 wording below approved?
-2. Should the work use a feature branch from `dev`? This is the recommendation, because an implementation takes several steps. This handover is on `claude/trusting-fermat-cmmfdz`, which starts from `dev` at `68389648`.
-3. Should results use the existing report labels? This is the recommendation, and the last question the user was asked.
-
-## Proposed requirement
-
-> **REQ-056:** **Settle findings the first review left open.** When the evidence review leaves a finding open, a separate verification step looks, within the budget, for the specific evidence that was missing and for evidence against the finding. The report then shows the finding as confirmed, contradicted, or still open. For a finding that is still open, it names what is missing or the condition under which the weakness could be exploited, such as a deployment setting, browser behavior, or the behavior of a library.
-
-Proposed acceptance points:
-
-1. Only open findings are reviewed again, the most severe first. Confirmed and refuted findings stay unchanged.
-2. A finding is confirmed or refuted only with source that answers its open question. It is refuted only if that holds for all its locations.
-3. If exploitation depends on a condition, the finding stays unconfirmed and unscored and names the condition. REQ-009 requires evidence that a weakness can be exploited where the system runs.
-4. The report shows how many findings were confirmed, refuted, left open, or not reviewed for budget reasons. Refuted findings remain readable with their reason.
-5. The step runs at `standard` and `thorough` depth, not at `quick`.
-
-Risks to record in the proposal:
-
-- **Model cost:** The estimate of USD 0.50 to 1.50 per Juice Shop run is not measured. The current evidence review cost USD 3.43 of USD 18.68 in run `20261222-214156_dev_7d708f1c`.
-- **Wrong refutations:** A real weakness could lose its rating.
-- **Data sent to models:** More source from the selected repositories reaches the model, but no other data.
-- **Comparability:** Finding counts and severities differ from earlier runs.
-
-A simpler variant raises the read rounds of the first review for all findings. It asks no targeted question and may add cost to findings that are not open. Measure it in the same comparison.
-
-## Report labels
-
-The recommendation is to add no label such as "code verified", because readers could mistake it for a Verifier result.
-
-| Result | Existing presentation to use |
-|---|---|
-| Confirmed, attack path shown in code | "confirmed by static analysis" on the **Exploitation** line |
-| Confirmed as an insecure practice only | Finding supported, exploitation not confirmed |
-| Refuted | Marked as contradicted, with the reason, and not counted in the rating |
-| Still open | Unconfirmed, with the specific reason or condition |
-
-A finding counts as confirmed exploitable only with the evidence tier `confirmed-exploitable` and an established basis. Changing only the basis is not enough. If Analyzer stores the result in the existing evidence fields, the Verifier can show "confirmed in code" (VER-081) without a change.
+The number of read rounds is a starting value to measure, not a decision: use the injection limits of the depth (`INJECTION_LIMITS`) for every finding of the follow-up. Use the existing `evidence_verifier` role, so its model setting applies. A separate model setting is not part of the requirement.
 
 ## Evidence for the need
 
 The stored full run of 2026-12-09 left 31 of 123 findings open. The six standard Juice Shop runs from 2026-12-20 to 2026-12-22 in `appsec-analyzer-test` left 14 to 24 open. The reasons mostly say that the deciding source was not served.
 
 Two open Critical findings are false positives. T-001 in the run of 2026-12-09 and T-012 in run `20261222-214156_dev_7d708f1c` claim that a client-supplied user ID is trusted. `appendUserId()` replaces that ID on every affected route. T-012 is the only finding cited for one of the main concerns in that report.
+
+In the latest of these runs, 23 of 123 findings were open and 17 of them named missing source. The Verifier confirmed one of about 117 open findings in the six runs and did not attempt 95, so runtime tests do not close the gap.
+
+T-012 was checked against the source: `server.ts:664` and `:665` of Juice Shop put `appendUserId()` in front of both wallet routes.
 
 A likely cause is the read limit. `exchange_limits` in `scripts/runtime/assessment_host.py` gives a review with preloaded source and no injection finding one read round. A standard review with an injection finding gets three. After that limit changed on 2026-12-16, the open share of injection findings was 17% (29 of 175) instead of 42% (8 of 19). The share of other findings was 17% (88 of 531) instead of 24% (23 of 97). Other changes happened in between, so this does not prove the cause.
 
@@ -92,23 +62,42 @@ Line numbers refer to `68389648`.
 
 | Subject | Location |
 |---|---|
-| Read limits | `scripts/runtime/assessment_host.py:36` |
-| Current evidence review | `scripts/orchestrator/orchestration_controller.py:3286` |
-| Batch size: 15 findings, 8 windows | `scripts/orchestrator/orchestration_controller.py:3581` |
-| Stored open question, `evidence_review_unproven` | `scripts/model/merge_threats.py:3938` and `:4250` |
-| Abuse cases that already settle open findings | `scripts/model/promote_verified_abuse_cases.py:394` |
+| Evidence review of one batch, the function to extend | `scripts/orchestrator/orchestration_controller.py:3286` |
+| Its callers | `scripts/orchestrator/orchestration_controller.py:2608`, `:3477`, `:3554` |
+| Replacement when a review fails | `_unreviewed_evidence` in `scripts/orchestrator/orchestration_controller.py` |
+| Reviews postponed for budget reasons | `_retry_deferred_reviews`, `scripts/orchestrator/orchestration_controller.py:2241` |
+| Console line with the review counts | `_evidence_line`, `scripts/orchestrator/orchestration_controller.py:2890`; `appsec_analyzer/assessment/console.py:2096` |
+| Read limits | `exchange_limits`, `scripts/runtime/assessment_host.py:36` |
+| Choice of the injection limits and the job identity | `scripts/runtime/assessment_jobs.py:770` |
+| Verdicts applied to survey and scanner findings | `merge_assessment`, `scripts/model/merge_threats.py:4117` |
+| Verdicts applied to verification findings, with the contradicted state | `_join_verification`, `scripts/model/merge_threats.py:3778` |
+| Verdict applied to a new abuse-case injection finding | `_review_injection` in `scripts/model/promote_verified_abuse_cases.py` |
 | Evidence state rules | `scripts/shared/_finding_state.py` |
-| **Exploitation** line | `scripts/renderers/compose_threat_model.py:16776` |
+| Reliability and **Exploitation** lines | `scripts/renderers/compose_threat_model.py:16750` and `:16783` |
+| Published fields | `evidence_review_unproven` and `evidence_review_contradicted` in `schemas/threat-model.output.schema.yaml` |
 
-Three design questions are open:
+## Points to watch
 
-- The step has to run after findings are merged and before ratings, abuse cases, and the summary. The exact place is not decided.
-- `is_refuted` removes a refuted finding from the delivered model. Acceptance point 4 needs it to stay readable, as contradicted verification-only findings do now.
-- The model for the step should be configurable separately, because the same model reading the same source is only partly independent.
+- **A contradiction must stay visible.** A survey or scanner finding that the first round refutes gets the basis `refuted` and leaves the delivered model. A finding the follow-up refutes must instead get `evidence_check: ambiguous`, no score, and `evidence_review_contradicted` with the reason, as `_join_verification` does. The merge therefore has to know which round refuted it.
+- **The review contract is closed.** `merge_assessment` validates each review against `multi-repo-evidence-review.schema.json`, which allows no additional fields. Carry the round beside the review, or extend the contract without letting the model set the field.
+- **Merging.** `merge_assessment` groups findings by `evidence_check` before it combines them. A contradicted and an open finding are both `ambiguous` there, so contradicted findings need their own group. A finding contradicted at one location says nothing about another.
+- **Read limits.** The limits for injection findings apply only if the batch holds one. The follow-up needs them for every finding, and they must be part of the job identity so that a resumed run does not reuse a job with other limits.
+- **Instructions.** The review tells the model to follow up only on unresolved injection paths when a batch holds an injection finding, and otherwise to request missing source in one read. The follow-up needs its own text that asks for the missing evidence and for counter-evidence.
+- **Failed first round.** `_unreviewed_evidence` marks every finding open with a fixed reason. That is not an open question, so do not follow up on it. A postponed review runs again later and then includes its follow-up.
+- **Budget.** Use a selector of its own for the follow-up. While components still await analysis, their reserve can block it although money is left later. Check whether it needs the same postponement as the first round. Count what the budget left out for acceptance point 4.
+- **Injection findings.** `_settle_input_source` removes a finding when every inserted value is a constant or fixed configuration, and lists it as an insecure practice instead. That rule of REQ-009 also applies to the follow-up's decision.
+- **Abuse cases.** `_review_injection` does not add a new finding that the review refutes. Such a finding was never in the register, so check with the user before changing that for acceptance point 3.
+- **Published counts.** The report needs the four numbers of acceptance point 4, also after a re-render from the saved model. Earlier results have none and must stay valid.
 
 ## Next steps
 
-1. Get the user's answers to the [open decisions](#open-decisions).
-2. Add REQ-056 with its acceptance section, binding, and proposal as `AGENTS.md` describes, and run `make check-specs BASE=<base-commit>`.
-3. Implement only if the user asks for it.
-4. Compare a run with the step against one without it. Measure settled findings, wrong refutations, and cost, and include already confirmed findings as a control. A run with model calls needs the user's request and a cost limit.
+1. Check that `dev` has not changed the functions above, and merge it if it has.
+2. Implement the second round with offline tests for every case in the acceptance section. Good starting points are `tests/test_injection_depth.py`, `tests/test_evidence_exploit_conditions.py`, and in `tests/test_multi_repo_assessment.py` the tests at lines 2569, 2706, and 4399.
+3. Apply the contradicted state in the merge, then add the counts to the report.
+4. Set the binding to partial and name the tests. Update `compatibility` and `verification` in the proposal, [docs/security-assessment.md](../../security-assessment.md), [orchestration actions](../contracts/orchestration-actions.md), and the changelog.
+5. Run the checks `AGENTS.md` names for these files and `make check-analyzer BASE=68389648` once at the end.
+6. Report to the user and propose the comparison run with a cost limit. It measures settled findings, wrong contradictions, and cost, and includes findings that are already confirmed as a control.
+
+## A separate defect
+
+The report contradicts itself on findings that are not confirmed. For T-012 in run `20261222-214156_dev_7d708f1c` the card says "not confirmed", while the walkthrough says "Exploit succeeds" and "is exploitable". `scripts/renderers/walkthrough_renderer.py:1282` and `:1592` do not check the evidence state. The fix is independent of REQ-056 and belongs on its own branch from `dev`. The user has not answered yet whether to make it.
