@@ -7647,14 +7647,11 @@ def test_the_register_counts_runtime_test_details_once_per_card(tmp_path: Path) 
     assert overview.count(line) == 1
     assert overview.count('<a href="#f-') == len(data["threats"]) == 4
     assert "not test results" in overview
-    # Cards list the context's own open questions as text, never the gap note.
+    # The planning notes stay in YAML: no card shows variants, unknowns or the gap note.
+    assert rendered.count("**Runtime-test details:**") == 1
     assert _GAP_NOTE not in rendered
-    assert (
-        "**Runtime-test details:** 2 request variants recorded · open questions: Deployed database driver" in rendered
-    )
-    assert "**Runtime-test details:** no request variant recorded · open questions: The route that renders" in rendered
-    assert rendered.count("**Runtime-test details:**") == 3
-    assert "[this](http://evil)" not in rendered and "<b>value</b>" not in rendered
+    assert "Deployed database driver" not in rendered
+    assert "The route that renders" not in rendered
     assert again == rendered
     assert (out / "threat-model.yaml").read_text() == before
 
