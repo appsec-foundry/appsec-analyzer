@@ -210,7 +210,6 @@
               "open_conditions": {
                 "type": "array",
                 "minItems": 1,
-                "maxItems": 8,
                 "items": {
                   "type": "object",
                   "additionalProperties": false,
@@ -221,7 +220,7 @@
                   }
                 }
               },
-              "evidence": {"type": "array", "minItems": 1, "maxItems": 24, "items": {"$ref": "#/$defs/mechanism_location"}}
+              "evidence": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/mechanism_location"}}
             },
             "if": {"properties": {"status": {"const": "open"}}},
             "then": {"required": ["open_conditions"]},

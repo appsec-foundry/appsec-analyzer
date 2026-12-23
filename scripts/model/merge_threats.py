@@ -63,6 +63,7 @@ from shared._finding_state import (
     POST_CHECK_BASIS,
     PROOF_NOT_REVIEWED,
     evidence_established,
+    is_discredited,
     is_refuted,
     is_review_contradicted,
     record_evidence,
@@ -3643,34 +3644,41 @@ def _record_code_proof(threat: dict, decision: dict) -> None:
         conditions.append(dict(PROOF_NOT_REVIEWED))
     for row in named if isinstance(named, list) else ():
         conditions.append({"kind": row["kind"], "reason": " ".join(row["reason"].split())[:300]})
-    trace = threat.get("mechanism_trace") or {}
-    evidence = [row for part in path.values() for row in part.get("evidence") or []]
-    evidence += [trace.get("input"), trace.get("sink"), (trace.get("control") or {}).get("location")]
-    threat["code_proof"] = _code_proof(conditions, evidence)
+    # Only what the review itself cited; the producer's trace stays in ``mechanism_trace``.
+    threat["code_proof"] = _code_proof(
+        conditions, [row for part in path.values() for row in part.get("evidence") or []]
+    )
 
 
 def _code_proof(conditions: list[dict], evidence: list) -> dict:
-    """One bounded proof record without repeated conditions or locations."""
+    """One proof record without repeated conditions or locations."""
     conditions = [row for i, row in enumerate(conditions) if row not in conditions[:i]]
-    evidence = [deepcopy(row) for i, row in enumerate(evidence) if row and row not in evidence[:i]]
+    evidence = [deepcopy(row) for i, row in enumerate(evidence) if row not in evidence[:i]]
     return {
         "status": "open" if conditions else "settled",
-        **({"open_conditions": conditions[:8]} if conditions else {}),
-        **({"evidence": evidence[:24]} if evidence else {}),
+        **({"open_conditions": conditions} if conditions else {}),
+        **({"evidence": evidence} if evidence else {}),
     }
 
 
 def _combined_code_proof(members: list[dict]) -> dict | None:
-    """A combined finding is settled only when each of its locations is, so one open part keeps it open."""
+    """A combined finding is settled only when each of its locations is, so one open part keeps it open.
+
+    A part without a record leaves its own locations open, and also a shared location when its own review
+    could not establish the finding there.
+    """
     proofs = [member["code_proof"] for member in members if member.get("code_proof")]
     if not proofs:
         return None
     conditions = [row for proof in proofs for row in proof.get("open_conditions") or []]
     reviewed = {spot for member in members if member.get("code_proof") for spot in _locations(member)}
-    if {spot for member in members for spot in _locations(member)} - reviewed:
-        conditions.append(
-            {"kind": "not-reviewed", "reason": "The complete attack path was not reviewed at every location."}
-        )
+    if any(
+        is_discredited(member) or not reviewed.issuperset(_locations(member))
+        for member in members
+        if not member.get("code_proof")
+    ):
+        reason = "The evidence review did not establish the attack path for every part of this finding."
+        conditions.append({"kind": "not-reviewed", "reason": reason})
     return _code_proof(conditions, [row for proof in proofs for row in proof.get("evidence") or []])
 
 

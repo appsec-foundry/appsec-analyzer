@@ -16795,22 +16795,33 @@ _OPEN_CONDITION = {
     "deployment": "the deployment",
     "unread-source": "code not reviewed",
     "not-shown": "attack path not fully shown",
-    "not-reviewed": "attack path not fully reviewed",
+    "not-reviewed": "not fully assessed by the review",
     "other": "another condition",
 }
+_MAX_OPEN_CONDITIONS = 3
 
 
 def _code_proof_text(t: dict, *, brief: bool = False) -> str:
-    """REQ-008: "settled in the code", or what stays open: its kind in the overview, its reason on the card."""
-    proof = _finding_state.code_proof(t)
-    if proof["status"] == "settled":
+    """REQ-008: "settled in the code", or what stays open: its kind in the overview, its reason on the card.
+
+    The card's path names each part it could not show, so the line gives no reason for those.
+    """
+    proof = _finding_state.code_proof(t) or {"open_conditions": [_finding_state.PROOF_NOT_REVIEWED]}
+    if proof.get("status") == "settled":
         return "settled in the code"
     conditions = proof["open_conditions"]
-    if brief:
-        kinds = dict.fromkeys(_OPEN_CONDITION.get(row.get("kind"), "another condition") for row in conditions)
-        return "open: " + ", ".join(kinds)
-    # The reasons are model text: they stay text and cannot create links or markup.
-    return "open: " + "; ".join(_safe_boundary_text(row.get("reason")).rstrip(".") for row in conditions)
+    texts = []
+    for row in conditions:
+        text = _OPEN_CONDITION.get(row.get("kind"), "another condition")
+        if not brief and row.get("kind") not in ("not-shown", "not-reviewed"):
+            # Model text: it stays text and cannot create links or markup.
+            text = _plain(row.get("reason")) or text
+        texts.append(text)
+    texts = list(dict.fromkeys(texts))
+    more = len(texts) - _MAX_OPEN_CONDITIONS
+    if brief or more <= 0:
+        return "open: " + (", " if brief else "; ").join(texts)
+    return "open: " + "; ".join(texts[:_MAX_OPEN_CONDITIONS]) + f"; and {more} more in the YAML result"
 
 
 def _code_proof_counts(threats: list[dict]) -> tuple[int, int]:
@@ -16821,13 +16832,14 @@ def _code_proof_counts(threats: list[dict]) -> tuple[int, int]:
 
 def _code_proof_summary(ctx: RenderContext) -> str:
     """REQ-008: one line of the Management Summary; "" when no finding is confirmed."""
-    settled, open_ = _code_proof_counts([t for t in ctx.yaml_data.get("threats") or [] if isinstance(t, dict)])
+    settled, open_ = _code_proof_counts(_register_threats(ctx))
     if not settled + open_:
         return ""
     return (
         f"**Evidence in the code.** Static analysis confirmed {settled + open_} "
         f"finding{'' if settled + open_ == 1 else 's'}: {settled} settled in the code, {open_} with an open condition "
-        "that a runtime test can check. See the [findings overview](#findings-overview)."
+        "that a runtime test can check. Both come from reading the code, not from a runtime test. "
+        "See the [findings overview](#findings-overview)."
     )
 
 
@@ -17816,15 +17828,18 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
         "**Findings overview.** One row per finding card below. *Threat* is the finding's row in the Top Threats "
         "table, *Fix* the priority of its fix or the decision its card asks for first, and *Reliability* how sure "
         "the report is that the finding is real. The analysis reads the code and runs no runtime tests, so "
-        "*confirmed* means the code shows that the weakness can be exploited, not that an attack was carried out. "
-        "*Settled in the code* means the review found the attacker's access, the effect and the missing or "
-        "ineffective protection in the code and left nothing open; *open* names what the code does not settle.",
+        "*confirmed* means the code shows that the weakness can be exploited, not that an attack was carried out.",
         "",
         _runtime_details_line(cards),
         "",
     ]
     if any(counts := _code_proof_counts(cards)):
-        lines += [f"**Confirmed findings:** {counts[0]} settled in the code · {counts[1]} with an open condition.", ""]
+        lines += [
+            f"**Confirmed findings:** {counts[0]} settled in the code · {counts[1]} with an open condition. *Settled* "
+            "means the review found the attacker's access, the effect and the missing or ineffective protection in "
+            "the code and left nothing open; *open* names what the code does not settle.",
+            "",
+        ]
     if follow_up := _follow_up_line((ctx.yaml_data.get("meta") or {}).get("evidence_follow_up")):
         lines += [follow_up, ""]
     for severity, mark, label in _OVERVIEW_GROUPS:

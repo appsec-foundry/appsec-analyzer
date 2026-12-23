@@ -126,6 +126,7 @@ PROOF_NOT_REVIEWED = {
     "kind": "not-reviewed",
     "reason": "The evidence review did not record whether the source settles the complete attack path.",
 }
+_PROOF_CONTRADICTED = {"kind": "other", "reason": "Verification evidenced a control at this location."}
 
 
 def code_proof(threat: dict | None) -> dict | None:
@@ -138,14 +139,15 @@ def code_proof(threat: dict | None) -> dict | None:
         return None
     recorded = threat.get("code_proof")
     proof = dict(recorded) if isinstance(recorded, dict) else {}
+    settled = proof.get("status") == "settled" and bool(proof.get("evidence"))
     conditions = [row for row in proof.get("open_conditions") or [] if isinstance(row, dict)]
-    if proof.get("status") != "settled" and not conditions:
+    if not settled and not conditions:
         conditions = [dict(PROOF_NOT_REVIEWED)]
-    if threat.get("verification_contradicted"):
-        conditions.append({"kind": "other", "reason": "Verification evidenced a control at this location."})
+    if threat.get("verification_contradicted") and _PROOF_CONTRADICTED not in conditions:
+        conditions.append(dict(_PROOF_CONTRADICTED))
     proof["status"] = "open" if conditions else "settled"
     if conditions:
-        proof["open_conditions"] = conditions[:8]
+        proof["open_conditions"] = conditions
     return proof
 
 

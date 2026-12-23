@@ -443,9 +443,24 @@ Every finding card has an **Exploitation** line. It says whether the evidence co
 
 These rules do not prove that a value is safe at runtime. A constant can still be changed in a later commit, so parameterized queries remain the better fix.
 
+### Does a confirmed finding still need a runtime test?
+
+For each confirmed finding, the **Exploitation** line and the findings overview also say how far the code settles it. The Management Summary counts both groups.
+
+| Shown in the report | Meaning |
+| --- | --- |
+| settled in the code | The evidence review found the attacker's access, the effect, and the missing or ineffective protection in the code at every location of the finding. It named nothing that remains open. |
+| open: … | Something the reviewed code does not settle can still decide whether the attack works, such as a setting, library behavior, generated code, the deployment, or code the review did not see. |
+
+Start runtime tests with the open findings and check the named condition. *Settled* is the judgment of a model that read the code, not a test result. If you skip the runtime test for such a finding, a wrong judgment can go unnoticed. The statement does not change the severity, score, or order of findings.
+
+"Not fully assessed by the review" means that the review did not say whether anything remains open. This applies to every confirmed finding in results from earlier versions.
+
+In the YAML result, `code_proof` holds `status` (`settled` or `open`), the cited code locations in `evidence`, and each open condition with its `kind` and `reason`. Unconfirmed findings do not have this field. Tools that read results from earlier versions should treat a confirmed finding without the field as open. SARIF does not contain it.
+
 ### How a finding could be exploited
 
-A finding without a traced data flow can have a **How it could be exploited** list. The evidence review fills it in after deciding the finding, in three parts: who can reach the weakness and how (access), what an attacker gains (effect), and which control should stop it and why it does not (controls). The entry points and parameters follow the access part, as on the **Data flow** card. A part the review could show cites its source lines. A part it could not show says *not shown in the reviewed source* and names what was missing, such as middleware whose registration the review did not see.
+A finding can have a **How it could be exploited** list. This includes confirmed findings with a traced data flow. The evidence review fills it in after deciding the finding, in three parts: who can reach the weakness and how (access), what an attacker gains (effect), and which control should stop it and why it does not (controls). The entry points and parameters follow the access part, as on the **Data flow** card. A part the review could show cites its source lines. A part it could not show says *not shown in the reviewed source* and names what was missing, such as middleware whose registration the review did not see.
 
 The list never changes the finding's reliability or verdict. It is only as complete as the source the review received, and it does not prove that the attack works in the running system. The YAML result holds the same path as `exploit_path`.
 

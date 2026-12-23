@@ -1083,6 +1083,11 @@ requirements:
 
   REQ-008:
     applies_to:
+      - scripts/shared/_finding_state.py
+      - scripts/model/build_threat_model_yaml.py
+      - scripts/model/promote_verified_abuse_cases.py
+      - schemas/threats-merged-v2.schema.json
+      - schemas/threat-model.output-v2.schema.yaml
       - scripts/exporters/export_html.py
       - data/model-profiles/claude.yaml
       - schemas/multi-repo-evidence-review.schema.json
@@ -1120,6 +1125,32 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_code_proof.py::test_a_complete_path_without_an_open_condition_is_settled_with_its_locations
+      - tests/test_code_proof.py::test_a_part_the_review_could_not_show_keeps_the_finding_open
+      - tests/test_code_proof.py::test_what_the_review_did_not_state_is_open
+      - tests/test_code_proof.py::test_a_named_condition_keeps_a_fully_shown_path_open
+      - tests/test_code_proof.py::test_a_producer_trace_is_no_evidence_of_the_review
+      - tests/test_code_proof.py::test_an_unconfirmed_verdict_records_no_proof
+      - tests/test_code_proof.py::test_a_finding_that_loses_its_confirmation_loses_its_proof
+      - tests/test_code_proof.py::test_two_settled_locations_stay_settled_and_keep_both_locations
+      - tests/test_code_proof.py::test_one_open_location_keeps_the_combined_finding_open
+      - tests/test_code_proof.py::test_a_location_without_a_review_keeps_the_combined_finding_open
+      - tests/test_code_proof.py::test_a_second_review_that_failed_at_the_same_location_keeps_it_open
+      - tests/test_code_proof.py::test_no_combined_condition_or_location_is_dropped
+      - tests/test_code_proof.py::test_a_finding_without_a_record_is_open_and_never_settled
+      - tests/test_code_proof.py::test_an_unconfirmed_finding_has_no_proof_even_with_a_saved_record
+      - tests/test_code_proof.py::test_a_control_verification_found_reopens_a_settled_finding_once
+      - tests/test_code_proof.py::test_the_review_may_leave_the_statement_out_and_gives_it_last
+      - tests/test_code_proof.py::test_the_instructions_keep_the_verdict_independent_of_open_conditions
+      - tests/test_code_proof.py::test_both_schemas_tie_the_status_to_its_fields
+      - tests/test_code_proof.py::test_the_published_model_states_the_proof_of_each_confirmed_finding
+      - tests/test_code_proof.py::test_an_insecure_practice_publishes_no_proof
+      - tests/test_code_proof.py::test_the_proof_changes_no_verdict_rating_or_order
+      - tests/test_code_proof.py::test_card_and_overview_word_each_state
+      - tests/test_code_proof.py::test_the_card_bounds_a_long_list_of_conditions_and_says_so
+      - tests/test_code_proof.py::test_a_condition_stays_text_on_the_card
+      - tests/test_code_proof.py::test_the_report_counts_both_groups_and_calls_them_a_code_review
+      - tests/test_code_proof.py::test_a_report_without_a_confirmed_finding_states_no_counts
       - tests/test_compose_threat_model.py::test_check_visible_before_opening
       - tests/test_compose_threat_model.py::test_confirmed_exploitation_names_its_static_origin_on_card_and_overview
       - tests/test_compose_threat_model.py::test_card_and_overview_agree_on_a_contradicted_finding
