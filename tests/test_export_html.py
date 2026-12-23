@@ -692,6 +692,48 @@ def test_every_diagram_gets_the_same_frame():
     assert inline in page
 
 
+def test_wide_tables_name_their_columns_for_phones():
+    page = export_html.label_table_cells(
+        '<table>\n<thead><tr><th>ID</th><th>Fix "now" &lt;b&gt;</th><th><em>Effort</em></th></tr></thead>'
+        '<tbody><tr><td style="x">F-001</td><td>Bind</td><td>Low</td></tr></tbody></table>'
+    )
+    assert page.startswith('<table class="stack">')
+    assert (
+        '<td style="x" data-label="ID">F-001</td><td data-label="Fix &quot;now&quot; &lt;b&gt;">Bind</td>'
+        '<td data-label="Effort">Low</td>'
+    ) in page
+
+
+def test_a_row_under_a_shared_cell_keeps_its_column_names():
+    header = "<tr><th>Cause</th><th>Fix</th><th>Effort</th></tr>"
+    page = export_html.label_table_cells(
+        f'<table>{header}<tr><td rowspan="2">W-001</td><td>M-001</td><td>Low</td></tr>'
+        "<tr><td>M-002</td><td>High</td></tr><tr><td>W-002</td><td>M-003</td><td>Low</td></tr></table>"
+    )
+    assert '<tr class="joined"><td data-label="Fix">M-002</td><td data-label="Effort">High</td></tr>' in page
+    assert '<tr><td data-label="Cause">W-002</td>' in page and page.count("joined") == 1
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>",
+        "<table><tr><td>1</td><td>2</td><td>3</td></tr></table>",
+        "<table><tr><th>A</th><th>B</th><th>C</th></tr><tr><td>1</td><td>2</td></tr></table>",
+        '<table><tr><th>A</th><th>B</th><th>C</th></tr><tr><td colspan="3">1</td></tr></table>',
+    ],
+    ids=["two columns", "no header", "missing cell", "spanning cell"],
+)
+def test_a_table_without_clear_columns_stays_as_it_is(table):
+    assert export_html.label_table_cells(table) == table
+
+
+def test_phone_rules_leave_wider_windows_and_print_alone():
+    css = (Path(export_html.__file__).parents[1] / "assets" / "report-html.css").read_text(encoding="utf-8")
+    phone = css.index("@media screen and (max-width:760px){")
+    assert "table.stack" in css[phone:] and "table.stack" not in css[:phone]
+
+
 def test_data_flow_in_html_and_print(tmp_path):
     from renderers.compose_threat_model import _data_flow_card
 
