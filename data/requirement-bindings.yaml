@@ -310,12 +310,15 @@ requirements:
       - specs/changes/deployment-check-finding/proposal.md
       - specs/changes/platform-deployment-appendix/proposal.md
       - specs/changes/platform-deployment-summary/proposal.md
+      - specs/changes/internal-http-finding/proposal.md
     coverage: partial
     guards:
       - tests/test_https_check_controller.py::test_the_observation_reaches_the_report_but_no_model_role
       - tests/test_https_check.py::test_open_protections_become_one_deployment_finding
       - tests/test_https_check.py::test_results_that_stay_observations_add_no_finding
       - tests/test_https_check.py::test_an_internal_http_address_counts_only_the_protections_of_its_finding
+      - tests/test_https_check.py::test_an_http_address_without_redirect_is_a_finding_for_every_exposure
+      - tests/test_https_check.py::test_a_saved_internal_report_keeps_the_redirect_as_an_observation
       - tests/test_https_check.py::test_the_deployment_finding_is_classified_as_a_misconfiguration
       - tests/test_https_check.py::test_the_scope_names_the_deployment_check
       - tests/test_https_check.py::test_the_summary_shows_what_is_in_place_next_to_what_is_open

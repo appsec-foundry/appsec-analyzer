@@ -38,7 +38,7 @@ _TITLES = {
 _ID = re.compile(r"\b([TM])-(\d{3,})\b")
 
 
-def open_protections(check: dict | None, exposure: str | None) -> list[dict]:
+def open_protections(check: dict | None) -> list[dict]:
     """The rows of a representative response that lack an expected browser or transport protection."""
     if not isinstance(check, dict) or check.get("outcome") != "completed":
         return []
@@ -51,8 +51,6 @@ def open_protections(check: dict | None, exposure: str | None) -> list[dict]:
             continue
         if key == "cors" and state != "weak":
             continue  # Browsers refuse the read, so nothing is exposed.
-        if key == "https-redirect" and exposure == "internal":
-            continue
         rows.append(row)
     return rows
 
@@ -83,7 +81,7 @@ def add(model: dict) -> str | None:
     remove(model)
     deployment = (model.get("meta") or {}).get("deployment") or {}
     check = deployment.get("https_check")
-    rows = open_protections(check, deployment.get("expected_exposure"))
+    rows = open_protections(check)
     if not rows:
         return None
     specs = [_PROTECTIONS[row["id"]] for row in rows]
