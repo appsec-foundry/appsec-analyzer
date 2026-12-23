@@ -98,7 +98,7 @@
             }
           },
           "open_conditions": {
-            "description": "REQ-008, for a verified finding: what its exploitation still depends on that the source does not settle. Empty when nothing specific to this finding stays open. It never decides the verdict. other-weakness: an attacker first needs another weakness or a position the source does not give them, so the finding is no attack of its own. setting: a setting or feature flag selects the vulnerable behavior. library: the behavior of a library or framework. generated-code: code generated at build or run time. deployment: how or where the system is deployed. unread-source: code that was not served.",
+            "description": "REQ-008, for a verified finding: what its exploitation still depends on that the source does not settle. Empty when nothing specific to this finding stays open. It never decides the verdict. other-weakness: an attacker first needs another weakness or a position the source does not give them, so the finding is no attack of its own; not a value or account the application itself supplies. setting: a setting or feature flag selects the vulnerable behavior. library: the behavior of a library or framework. generated-code: code generated at build or run time. deployment: how or where the system is deployed. unread-source: code that was not served.",
             "type": ["array", "null"],
             "maxItems": 4,
             "items": {

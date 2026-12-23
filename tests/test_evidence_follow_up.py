@@ -197,7 +197,29 @@ def test_what_more_source_cannot_settle_is_not_looked_at_again():
     assert question(unread) == "Attack path: lib/guard.js was not read."
     assert question() is None and question(dict(kind="setting", reason="The flag is unknown.")) is None
     other = dict(kind="other-weakness", reason="A copy of the database comes first.")
-    assert question(other, unread) is None and question(other, path=_path(access=UNREAD)) is None
+    # A complete path asks only whether the application supplies the need; with another gap it stays incomplete anyway.
+    assert question(other, unread) == "Attack path: Needed first: A copy of the database comes first."
+    assert question(other, path=_path(access=UNREAD)) is None
+
+
+NEEDS = dict(
+    GAP,
+    exploit_conditions=_path(),
+    open_conditions=[dict(kind="other-weakness", reason="The attacker needs the ID of the victim's record.")],
+)
+
+
+@pytest.mark.parametrize("case", ["supplied", "claimed without source", "upheld"])
+def test_a_need_the_application_supplies_itself_does_not_keep_an_attack_open(tmp_path, case):
+    """REQ-056: a listing that returns the ID completes the attack; only a new citation can show that."""
+    supplied = dict(NEEDS, evidence=[_cite("app.js", 2), _cite("server.js", 1)], open_conditions=[])
+    answer = {"supplied": supplied, "claimed without source": dict(NEEDS, open_conditions=[]), "upheld": NEEDS}[case]
+    replies = [[answer]] * (host.MAX_CORRECTIONS + 1) if case == "claimed without source" else [READ_ROUTES, [answer]]
+    review = Review(tmp_path, [[DECIDED, NEEDS]], replies)
+    kept, outcome = (NEEDS, "open") if case == "claimed without source" else (answer, "confirmed")
+    assert review.run()["decisions"][1] == {**kept, "follow_up": outcome}
+    (question,) = review.follow_ups()[0]["context"]["open_questions"]
+    assert question["question"] == "Attack path: Needed first: The attacker needs the ID of the victim's record."
 
 
 def test_the_most_severe_open_finding_comes_first(tmp_path):

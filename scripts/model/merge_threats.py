@@ -3607,14 +3607,11 @@ def _unscored(threat: dict) -> None:
     threat.pop("code_proof", None)
 
 
-def path_gaps(path: dict | None, *, finding: dict, source: dict | None, prerequisite: bool = False) -> list[str]:
+def path_gaps(path: dict | None, *, finding: dict, source: dict | None) -> list[str]:
     """What an attack path still lacks before it shows an exploitation; empty when nothing does (REQ-056).
 
-    ``path`` is an ``exploit_path``. A finding whose attack first needs another weakness (``prerequisite``) has no
-    open question: reading more source would not give it an attack of its own.
+    ``path`` is an ``exploit_path``. Whether an attacker first needs another weakness is not part of it.
     """
-    if prerequisite:
-        return []
     path = path or {}
     gaps = [
         f"{label}: {path[role]['reason']}" if role in path else f"{label}: the check has not stated this yet."
@@ -3683,6 +3680,27 @@ def _exploit_path(decision: dict, cite) -> dict | None:
     return path or None
 
 
+# REQ-008: that something in front of the application might filter requests is true of every application. A stated
+# header, encryption, network reach or middleware is a fact about this finding and stays a condition.
+_FRONT_RE = re.compile(
+    r"\b(?:prox(?:y|ies)|gateway|waf|(?:web application )?firewall|cdn|load balancer|in front of the app\w*)\b", re.I
+)
+_FRONT_SPECIFIC_RE = re.compile(
+    r"\bx-|forwarded|header|csp\b|content.security|overwrit|\b(?:strip|rewrit)|tls\b|https|\bhsts|certificate|encrypt"
+    r"|cleartext|plain|terminat|redirect|egress|outbound|internal|metadata|middleware|security group|trust",
+    re.I,
+)
+
+
+def _general_condition(row: dict) -> bool:
+    """Whether an open condition only says that a proxy, gateway or firewall might protect the application."""
+    return (
+        row["kind"] in ("deployment", "other")
+        and bool(_FRONT_RE.search(row["reason"]))
+        and not _FRONT_SPECIFIC_RE.search(row["reason"])
+    )
+
+
 def _record_code_proof(threat: dict, decision: dict) -> None:
     """Whether the review settled a confirmed exploitation from source alone, or what it left open (REQ-008).
 
@@ -3701,6 +3719,8 @@ def _record_code_proof(threat: dict, decision: dict) -> None:
     if len(path) < 3 or not isinstance(named, list):
         conditions.append(dict(PROOF_NOT_REVIEWED))
     for row in named if isinstance(named, list) else ():
+        if _general_condition(row):
+            continue
         conditions.append({"kind": row["kind"], "reason": " ".join(row["reason"].split())[:300]})
     # Only what the review itself cited; the producer's trace stays in ``mechanism_trace``.
     threat["code_proof"] = _code_proof(

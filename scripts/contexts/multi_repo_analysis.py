@@ -3037,6 +3037,9 @@ def validate_evidence_follow_up(
         known[finding["local_id"]].add(location(finding["evidence"]))
     first = {row["local_id"]: row for row in open_decisions}
 
+    def needs_first(row):
+        return any(condition["kind"] == "other-weakness" for condition in row.get("open_conditions") or [])
+
     def claims_answer(row):
         if row["verdict"] == "refuted" or (row.get("input_source") or {}).get("kind") in FIXED_KINDS:
             return True
@@ -3044,6 +3047,8 @@ def validate_evidence_follow_up(
             return row["verdict"] == "verified"
         # The weakness stands. Only a gap the first round named needs source beyond what that round cited.
         parts = (row.get("exploit_conditions") or {}).values()
+        if needs_first(first[row["local_id"]]):
+            return bool(parts) and not needs_first(row)
         named = first[row["local_id"]].get("exploit_conditions")
         return bool(named and parts) and all(part.get("shown", True) for part in parts)
 

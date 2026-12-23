@@ -376,6 +376,39 @@ def test_a_gap_or_another_needed_weakness_leaves_only_the_weakness(tier):
     assert "code_proof" not in gap and other["exploit_prerequisite"] == {"reason": OTHER["reason"]}
 
 
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "A reverse proxy might block these paths; none is shown in the source.",
+        "An upstream proxy might add authentication; this was not evidenced in the source.",
+        "A gateway or proxy in front of the app could throttle logins; its configuration is not in the source.",
+        "A web application firewall may filter such requests.",
+    ],
+)
+def test_a_proxy_that_might_exist_is_no_condition(reason):
+    general = {"kind": "deployment", "reason": reason}
+    assert code_check(_settled([general])) == "verified"
+    assert _kinds(_settled([general, SETTING])["code_proof"]) == ["setting"]
+    # It never hides that an attacker first needs another weakness.
+    assert code_check(_settled([general, OTHER])) == "weakness-only"
+
+
+@pytest.mark.parametrize(
+    "kind,reason",
+    [
+        ("deployment", "A front proxy that overwrites X-Forwarded-For would limit spoofing; deployment not shown."),
+        ("deployment", "Whether a load balancer terminates TLS is not in the source."),
+        ("deployment", "Rate limiting in earlier global middleware or a proxy was not read."),
+        ("deployment", "Network egress limits of the host decide which internal targets are reachable."),
+        ("deployment", "A CSP set by the server or proxy was not read."),
+        ("setting", "The proxy setting of the framework selects the vulnerable branch."),
+        ("library", "How the gateway library validates tokens was not read."),
+    ],
+)
+def test_a_specific_fact_about_the_deployment_stays_a_condition(kind, reason):
+    assert code_check(_settled([{"kind": kind, "reason": reason}])) == "verified-with-condition"
+
+
 def test_without_a_statement_or_path_the_first_judgment_stays():
     assert code_check(_settled(None)) == "weakness-only"
     assert code_check(_settled(path={})) == "weakness-only"

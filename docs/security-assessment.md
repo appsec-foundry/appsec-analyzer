@@ -309,7 +309,7 @@ Findings on neighboring lines stay separate, as do findings about different rout
 
 ### Follow-up on open findings
 
-The evidence review checks every finding in the code: whether the weakness is there, how an attacker reaches it, what they gain, and why no protection stops them. Sometimes the deciding source was not in front of it. At `standard` and `thorough` depth, a second round then looks for that source, both for and against the finding, most severe finding first. It covers weaknesses the review could not decide and weaknesses whose attack path has a gap. It gets the code that was missing, such as the route registration, the caller, or the data model, and can read further files of the same repository that the assessment analyzes, but no tests. It looks at up to five findings at a time and makes additional model calls within your budget. `quick` has no second round.
+The evidence review checks every finding in the code: whether the weakness is there, how an attacker reaches it, what they gain, and why no protection stops them. Sometimes the deciding source was not in front of it. At `standard` and `thorough` depth, a second round then looks for that source, both for and against the finding, most severe finding first. It covers weaknesses the review could not decide and weaknesses whose attack path has a gap. If only something the attacker needs first is missing, it checks whether the application itself supplies it. It gets the code that was missing, such as the route registration, the caller, or the data model, and can read further files of the same repository that the assessment analyzes, but no tests. It looks at up to five findings at a time and makes additional model calls within your budget. `quick` has no second round.
 
 | Result | What the report shows |
 | --- | --- |
@@ -451,7 +451,7 @@ The **Code check** line of each finding and the column of the same name in the f
 | --- | --- |
 | ✅ Verified in code | The code shows the attacker's access, the effect, and the missing or ineffective protection. The review named nothing specific that remains open. |
 | 🔶 Verified in code, depends on … | The same, but something the card names can still decide whether the attack works, such as a setting, library behavior, generated code, the deployment, or code the review did not read. |
-| ⚪ Weakness only | The weakness is in the code, but the review found no attack that works with it alone. If an attacker first needs something else, such as script execution in the page or a copy of the database, the card names it. |
+| ⚪ Weakness only | The weakness is in the code, but the review found no attack that works with it alone. If an attacker first needs something else, such as script execution in the page or a copy of the database, the card names it. Something the application itself reveals, such as an ID in a response, does not count. |
 | ❔ Not decided | The code the review read does not decide the finding. The card names what is missing. |
 | ❌ Contradicted | The code speaks against the finding. It counts toward no rating. |
 

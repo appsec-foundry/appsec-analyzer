@@ -3303,7 +3303,9 @@ _EXPLOITATION_INSTRUCTIONS = (
     "flag that selects the vulnerable branch, library behavior, generated code, a fact about this deployment, or "
     "code you did not read. Use kind other-weakness when an attacker first needs another weakness or a position "
     "this source does not give them, such as script execution in the page, the victim's password, a copy of the "
-    "database, intercepted traffic, or control of a dependency, registry or build account. Do not list what is true of any application: "
+    "database, intercepted traffic, or control of a dependency, registry or build account. A value or account an "
+    "attacker can get from the application itself is none of these, such as an ID that a response returns, a public "
+    "key, or an own registration: cite where it comes from, or use unread-source if you did not find out. Do not list what is true of any application: "
     "that a proxy or firewall in front might filter requests, or that the application is meant for training. Return an empty list if nothing "
     "specific stays open. An open condition is no reason to change the verdict. Omit test data, credentials and "
     "request details that a tester merely has to supply. Write each reason as one short sentence for a reader of "
@@ -3579,7 +3581,9 @@ _FOLLOW_UP_INSTRUCTIONS = (
     "for each finding, what the first round could not decide and the lines it cited. That is the question to "
     "answer. It is no evidence and may be wrong. A question that starts with Attack path concerns a weakness "
     "already established: settle how an attacker reaches it, what they gain and why no protection stops them. "
-    "If the source does not settle that, keep verified and mark the part as not shown. First name to yourself the source that "
+    "If the source does not settle that, keep verified and mark the part as not shown. Needed first names what an "
+    "attacker lacks: find out whether the application gives it to them, for example in a response, a public file or "
+    "a registration. If so, cite that source and leave the condition out; otherwise keep other-weakness. First name to yourself the source that "
     "would settle it, such as a caller, route registration, middleware, guard, helper, data model or "
     "configuration, then read it. source_slices already holds source the question names and places that use "
     "the affected code; other_readable_sources lists further files of the same application, such as the server "
@@ -3650,7 +3654,8 @@ def _follow_up_outcome(finding, decision) -> str:
 def _open_question(finding, decision) -> str | None:
     """What the second round has to settle about a finding the first round decided, or ``None`` (REQ-056).
 
-    An undecided weakness, or a verified one whose attack path has a gap or rests on code nobody read.
+    An undecided weakness, or a verified one whose attack path has a gap or rests on code nobody read. A complete
+    path that only waits for something the attacker needs first is checked for whether the application supplies it.
     """
     from model.merge_threats import path_gaps
 
@@ -3659,15 +3664,19 @@ def _open_question(finding, decision) -> str | None:
     if decision["verdict"] != "verified":
         return None
     conditions = decision.get("open_conditions") or []
-    gaps = path_gaps(
-        _shown_path(decision),
-        finding=finding,
-        source=decision.get("input_source"),
-        prerequisite=any(row["kind"] == "other-weakness" for row in conditions),
-    )
-    if not gaps and not any(row["kind"] == "other-weakness" for row in conditions):
+    gaps = path_gaps(_shown_path(decision), finding=finding, source=decision.get("input_source"))
+    if _needs_first(decision):
+        # With another part missing as well, the attack would stay incomplete whatever supplies the need.
+        needs = [row["reason"] for row in conditions if row["kind"] == "other-weakness"]
+        gaps = [] if gaps else ["Needed first: " + " ".join(needs)]
+    elif not gaps:
         gaps = [row["reason"] for row in conditions if row["kind"] == "unread-source"]
     return ("Attack path: " + " ".join(gaps))[:1500] if gaps else None
+
+
+def _needs_first(decision) -> bool:
+    """Whether the review says that an attacker first needs another weakness or position."""
+    return any(row["kind"] == "other-weakness" for row in decision.get("open_conditions") or [])
 
 
 def _shown_path(decision) -> dict:
@@ -3688,7 +3697,8 @@ def _second_decision(finding, first, answer) -> tuple[dict, str]:
         return answer, outcome
     if outcome == "open" or not _shown_path(answer):
         return first, "open"
-    return answer, "open" if _open_question(finding, answer) else "confirmed"
+    # A need that the second look upholds is its result: the finding stays a weakness only.
+    return answer, "open" if _open_question(finding, answer) and not _needs_first(answer) else "confirmed"
 
 
 def _assessment_evidence_review(
