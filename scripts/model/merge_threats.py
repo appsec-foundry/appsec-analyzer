@@ -3680,24 +3680,33 @@ def _exploit_path(decision: dict, cite) -> dict | None:
     return path or None
 
 
-# REQ-008: that something in front of the application might filter requests is true of every application. A stated
-# header, encryption, network reach or middleware is a fact about this finding and stays a condition.
-_FRONT_RE = re.compile(
-    r"\b(?:prox(?:y|ies)|gateway|waf|(?:web application )?firewall|cdn|load balancer|in front of the app\w*)\b", re.I
+# REQ-008: that something in front of the application might filter requests is true of every application. Dropping a
+# condition can turn a finding into a verified one, so only a reason that says nothing else is dropped: an unnamed
+# proxy, gateway or firewall that might act or is not shown, and at most a remark that the source does not show it.
+_CLAUSE = r"(?:[^.,;:]|[.,:](?=\S))*"
+_GENERAL_FRONT_RE = re.compile(
+    r"(?:an?|any|some)\s+(?:(?:front(?:ing|-end)?|upstream|reverse|external|edge|network|api|web[ -]application)\s+)*"
+    r"(?:prox(?:y|ies)|gateways?|wafs?|firewalls?|load balancers?)\b"
+    rf"{_CLAUSE}\b(?:might|may|could|(?:is|are|was|were) not (?:shown|visible|served|evidenced|read))\b{_CLAUSE}"
+    rf"(?:[.,;:]\s+(?:this|it|its|none|not)\b{_CLAUSE})?\.?",
+    re.I,
 )
+# A stated header, encryption, network reach or middleware, or a second open question, is about this finding.
 _FRONT_SPECIFIC_RE = re.compile(
     r"\bx-|forwarded|header|csp\b|content.security|overwrit|\b(?:strip|rewrit)|tls\b|https|\bhsts|certificate|encrypt"
-    r"|cleartext|plain|terminat|redirect|egress|outbound|internal|metadata|middleware|security group|trust",
+    r"|cleartext|plain|terminat|redirect|egress|outbound|internal|metadata|middleware|security group|trust"
+    r"|\b(?:whether|if|unless|setting|flag)\b|registration|\band (?:the|its?|no)\b",
     re.I,
 )
 
 
 def _general_condition(row: dict) -> bool:
     """Whether an open condition only says that a proxy, gateway or firewall might protect the application."""
+    reason = " ".join(row["reason"].split())
     return (
         row["kind"] in ("deployment", "other")
-        and bool(_FRONT_RE.search(row["reason"]))
-        and not _FRONT_SPECIFIC_RE.search(row["reason"])
+        and bool(_GENERAL_FRONT_RE.fullmatch(reason))
+        and not _FRONT_SPECIFIC_RE.search(reason)
     )
 
 

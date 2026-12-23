@@ -1,6 +1,6 @@
 # Handover: verify findings in the code (2026-12-23)
 
-Work on REQ-056 and the "Code check" result, on branch `claude/wonderful-knuth-ubqt23`. There is no pull request. Read this first, then [the proposal](../../../specs/changes/verify-findings-in-code/proposal.md), which holds the decisions and the reasons.
+Work on REQ-056 and the "Code check" result, on branch `claude/gallant-cannon-lpt5rw`, which contains `claude/wonderful-knuth-ubqt23` and `dev` up to pull request 112. There is no pull request. Read this first, then [the proposal](../../../specs/changes/verify-findings-in-code/proposal.md), which holds the decisions and the reasons.
 
 ## What the maintainer wants
 
@@ -34,7 +34,7 @@ The first column is recalculated with the later rules. Each state has one run, s
 ## The two errors of the third run
 
 - **A need the application supplies itself.** T-040 (passkey overwrite, `routes/passkey.ts:142`) became "weakness only" because the attacker needs the victim's credential ID. `POST /rest/passkey/login-options` returns it without a login. T-026 (public signing key) and T-119 (own registration) have the same cause. The second round now looks again at findings whose path is complete except for such a need (`_open_question`, `_needs_first`); dropping the need requires a new citation (`validate_evidence_follow_up`).
-- **General proxy conditions.** T-048, T-079, T-117, T-128 and T-141 depended only on a proxy that might exist, which REQ-008 excludes. `_general_condition` in `scripts/model/merge_threats.py` drops these. Against the saved results of both runs it removes exactly the general ones and keeps, for example, a proxy that overwrites `X-Forwarded-For`.
+- **General proxy conditions.** T-048, T-079, T-117, T-128 and T-141 depended only on a proxy that might exist, which REQ-008 excludes. `_general_condition` in `scripts/model/merge_threats.py` drops these. The first version matched single words and also dropped a named gateway, a payment gateway, and "Route registration and any auth or proxy in front are not shown" (T-030 of the first run). It now drops only a reason that says nothing else. Against the saved results of all three runs it removes only general ones and keeps, for example, a proxy that overwrites `X-Forwarded-For`; one general reason in other words stays (T-122 of the second run).
 
 ## Known weaknesses, not worked on
 

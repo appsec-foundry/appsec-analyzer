@@ -36,7 +36,7 @@ One Juice Shop run at standard depth (20261223-140921, commit d4466b76, USD 23.1
 The second Juice Shop run (20261223-161055, commit 857bd925, USD 22.93) verified 17 findings and contradicted 9; all of them hold against the source. The second round settled 49 of 112 findings. Two errors led to changes, which the user asked for on 2026-12-23. They are tested offline only.
 
 - **What the application supplies is no missing weakness.** Overwriting another user's passkey became "weakness only" because the attacker needs the victim's credential ID, which a public endpoint returns. The public signing key was treated the same way. The second round now checks this for findings with an otherwise complete path, five in that run.
-- **The code drops general proxy conditions.** Five findings depended only on a proxy that might exist, although the instructions exclude this. The filter keeps conditions that name a header, encryption, network reach, or middleware. A reason in unexpected words can still pass it.
+- **The code drops general proxy conditions.** Five findings depended only on a proxy that might exist, although the instructions exclude this. The filter drops a condition only if it says nothing but that an unnamed proxy, gateway, or firewall might act or is not shown. Everything else stays, such as a named gateway, a header, encryption, middleware, or a second open question, because a wrongly dropped condition would present a finding as verified. A general reason in unexpected words can therefore still appear.
 
 ## Open question
 

@@ -383,6 +383,8 @@ def test_a_gap_or_another_needed_weakness_leaves_only_the_weakness(tier):
         "An upstream proxy might add authentication; this was not evidenced in the source.",
         "A gateway or proxy in front of the app could throttle logins; its configuration is not in the source.",
         "A web application firewall may filter such requests.",
+        "Any upstream proxy or WAF filtering is not shown.",
+        "A reverse proxy restricting /api/v1.0/metrics is not visible in the source.",
     ],
 )
 def test_a_proxy_that_might_exist_is_no_condition(reason):
@@ -401,6 +403,14 @@ def test_a_proxy_that_might_exist_is_no_condition(reason):
         ("deployment", "Rate limiting in earlier global middleware or a proxy was not read."),
         ("deployment", "Network egress limits of the host decide which internal targets are reachable."),
         ("deployment", "A CSP set by the server or proxy was not read."),
+        # A gateway or proxy the review can name, or one that is no protection in front of the application.
+        ("deployment", "The API gateway authenticates this route according to the deployment guide; it was not read."),
+        ("other", "Whether the payment gateway verifies the order amount is not in the source."),
+        ("deployment", "The script comes from a CDN; who can change it there is unknown."),
+        # A second open question beside the general one.
+        ("deployment", "Route registration and any auth or proxy in front are not shown."),
+        ("deployment", "A proxy might block this, and it is open whether production enables the debug route."),
+        ("deployment", "A proxy might block this and the guard of the parent router was not read."),
         ("setting", "The proxy setting of the framework selects the vulnerable branch."),
         ("library", "How the gateway library validates tokens was not read."),
     ],
