@@ -2648,9 +2648,9 @@ def test_evidence_review_supplies_controls_and_trace_without_changing_verdict(tm
             fields = kwargs["schema"]["properties"]["decisions"]["items"]["properties"]
             assert "exploit_conditions" in fields
             if depth != "thorough":
-                # Below thorough the path is asked after the verdict: last in the decision, and after the
+                # Below thorough the path is asked after the verdict: after it in the decision, and after the
                 # verdict rules in the instructions, so describing it cannot reopen the verdict.
-                assert list(fields)[-1] == "exploit_conditions"
+                assert list(fields)[-2:] == ["exploit_conditions", "open_conditions"]
                 text = kwargs["instructions"]
                 assert (
                     text.index("Use ambiguous when")

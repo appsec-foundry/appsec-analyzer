@@ -61,7 +61,9 @@ from shared._artifact_stamp import carry_generated_at
 from shared._atomic_io import atomic_write_json, atomic_write_text
 from shared._finding_state import (
     POST_CHECK_BASIS,
+    PROOF_NOT_REVIEWED,
     evidence_established,
+    is_discredited,
     is_refuted,
     is_review_contradicted,
     record_evidence,
@@ -2511,6 +2513,9 @@ def _merge_member_metadata(survivor: dict, members: list[dict], *, systemic: boo
     if context := combined_verification_context(m.get("verification_context") for m in members):
         survivor["verification_context"] = context
 
+    if proof := _combined_code_proof(members):
+        survivor["code_proof"] = proof
+
     survivor["instances"] = instances
     survivor["affected_files"] = sorted(files)
     survivor["instance_count"] = len(instances)
@@ -3591,6 +3596,7 @@ def _unscored(threat: dict) -> None:
     """An ambiguous finding is labelled insecure practice and carries no score."""
     threat["evidence_tier"] = "insecure-practice"
     threat.pop("cvss_v4", None)
+    threat.pop("code_proof", None)
 
 
 def _exploit_path(decision: dict, cite) -> dict | None:
@@ -3617,6 +3623,63 @@ def _exploit_path(decision: dict, cite) -> dict | None:
             **({"evidence": [cite(evidence[i]) for i in dict.fromkeys(indices)]} if shown else {}),
         }
     return path or None
+
+
+def _record_code_proof(threat: dict, decision: dict) -> None:
+    """Whether the review settled a confirmed exploitation from source alone, or what it left open (REQ-008).
+
+    Settled needs the complete path, each part with its evidence, and the review's explicit statement that nothing
+    stays open. Everything the review did not say counts as open. The verdict and the rating never change.
+    """
+    if decision.get("verdict") != "verified" or threat.get("evidence_tier") != "confirmed-exploitable":
+        return
+    path = threat.get("exploit_path") or {}
+    conditions = [
+        {"kind": "not-shown", "reason": f"{label}: {path[role]['reason']}"[:300]}
+        for role, label in (("access", "Access"), ("effect", "Effect"), ("controls", "Controls"))
+        if role in path and not path[role]["shown"]
+    ]
+    named = decision.get("open_conditions")
+    if len(path) < 3 or not isinstance(named, list):
+        conditions.append(dict(PROOF_NOT_REVIEWED))
+    for row in named if isinstance(named, list) else ():
+        conditions.append({"kind": row["kind"], "reason": " ".join(row["reason"].split())[:300]})
+    # Only what the review itself cited; the producer's trace stays in ``mechanism_trace``.
+    threat["code_proof"] = _code_proof(
+        conditions, [row for part in path.values() for row in part.get("evidence") or []]
+    )
+
+
+def _code_proof(conditions: list[dict], evidence: list) -> dict:
+    """One proof record without repeated conditions or locations."""
+    conditions = [row for i, row in enumerate(conditions) if row not in conditions[:i]]
+    evidence = [deepcopy(row) for i, row in enumerate(evidence) if row not in evidence[:i]]
+    return {
+        "status": "open" if conditions else "settled",
+        **({"open_conditions": conditions} if conditions else {}),
+        **({"evidence": evidence} if evidence else {}),
+    }
+
+
+def _combined_code_proof(members: list[dict]) -> dict | None:
+    """A combined finding is settled only when each of its locations is, so one open part keeps it open.
+
+    A part without a record leaves its own locations open, and also a shared location when its own review
+    could not establish the finding there.
+    """
+    proofs = [member["code_proof"] for member in members if member.get("code_proof")]
+    if not proofs:
+        return None
+    conditions = [row for proof in proofs for row in proof.get("open_conditions") or []]
+    reviewed = {spot for member in members if member.get("code_proof") for spot in _locations(member)}
+    if any(
+        is_discredited(member) or not reviewed.issuperset(_locations(member))
+        for member in members
+        if not member.get("code_proof")
+    ):
+        reason = "The evidence review did not establish the attack path for every part of this finding."
+        conditions.append({"kind": "not-reviewed", "reason": reason})
+    return _code_proof(conditions, [row for proof in proofs for row in proof.get("evidence") or []])
 
 
 def _review_reason(decision: dict) -> str:
@@ -3957,6 +4020,7 @@ def _join_verification(
             continue
         if exploit_path := _exploit_path(decision, cite):
             finding["exploit_path"] = exploit_path
+        _record_code_proof(finding, decision)
         if decision.get("verdict") == "verified":
             record_evidence(finding, "verified", _REVIEW_BASIS["verified"])
             continue
@@ -4288,6 +4352,7 @@ def merge_assessment(
                 record_evidence(threat, decision["verdict"], _REVIEW_BASIS.get(decision["verdict"]))
             if exploit_path := _exploit_path(decision, cite):
                 threat["exploit_path"] = exploit_path
+            _record_code_proof(threat, decision)
             if decision["verdict"] == "ambiguous":
                 _unscored(threat)
                 threat["evidence_review_unproven"] = {"reason": _review_reason(decision)}

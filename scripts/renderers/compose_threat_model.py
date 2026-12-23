@@ -7387,6 +7387,8 @@ def _render_security_posture_at_a_glance(ctx: RenderContext, env: jinja2.Environ
     )
     if legend_md:
         parts += [legend_md.rstrip(), ""]
+    if proof_line := _code_proof_summary(ctx):
+        parts += ["", proof_line]
     abuse_line = _build_ms_abuse_chain_line(ctx)
     if abuse_line:
         parts += ["", abuse_line]
@@ -16786,6 +16788,61 @@ def _exploitation(t: dict) -> str:
     return "confirmed" if _finding_state.is_confirmed(t) else "practice"
 
 
+_OPEN_CONDITION = {
+    "setting": "a setting",
+    "library": "library behavior",
+    "generated-code": "generated code",
+    "deployment": "the deployment",
+    "unread-source": "code not reviewed",
+    "not-shown": "attack path not fully shown",
+    "not-reviewed": "not fully assessed by the review",
+    "other": "another condition",
+}
+_MAX_OPEN_CONDITIONS = 3
+
+
+def _code_proof_text(t: dict, *, brief: bool = False) -> str:
+    """REQ-008: "settled in the code", or what stays open: its kind in the overview, its reason on the card.
+
+    The card's path names each part it could not show, so the line gives no reason for those.
+    """
+    proof = _finding_state.code_proof(t) or {"open_conditions": [_finding_state.PROOF_NOT_REVIEWED]}
+    if proof.get("status") == "settled":
+        return "settled in the code"
+    conditions = proof["open_conditions"]
+    texts = []
+    for row in conditions:
+        text = _OPEN_CONDITION.get(row.get("kind"), "another condition")
+        if not brief and row.get("kind") not in ("not-shown", "not-reviewed"):
+            # Model text: it stays text and cannot create links or markup.
+            text = _plain(row.get("reason")) or text
+        texts.append(text)
+    texts = list(dict.fromkeys(texts))
+    more = len(texts) - _MAX_OPEN_CONDITIONS
+    if brief or more <= 0:
+        return "open: " + (", " if brief else "; ").join(texts)
+    return "open: " + "; ".join(texts[:_MAX_OPEN_CONDITIONS]) + f"; and {more} more in the YAML result"
+
+
+def _code_proof_counts(threats: list[dict]) -> tuple[int, int]:
+    """How many confirmed findings the code settles, and how many keep an open condition."""
+    states = [proof["status"] for t in threats if (proof := _finding_state.code_proof(t))]
+    return states.count("settled"), states.count("open")
+
+
+def _code_proof_summary(ctx: RenderContext) -> str:
+    """REQ-008: one line of the Management Summary; "" when no finding is confirmed."""
+    settled, open_ = _code_proof_counts(_register_threats(ctx))
+    if not settled + open_:
+        return ""
+    return (
+        f"**Evidence in the code.** Static analysis confirmed {settled + open_} "
+        f"finding{'' if settled + open_ == 1 else 's'}: {settled} settled in the code, {open_} with an open condition "
+        "that a runtime test can check. Both come from reading the code, not from a runtime test. "
+        "See the [findings overview](#findings-overview)."
+    )
+
+
 def _exploitation_card(t: dict) -> str:
     """REQ-008: whether the finding's exploitation is confirmed or only the insecure practice is shown.
 
@@ -16797,7 +16854,7 @@ def _exploitation_card(t: dict) -> str:
     if state == "contradicted":
         return "**Exploitation:** not confirmed · the evidence review contradicts this finding"
     if state == "confirmed":
-        return "**Exploitation:** confirmed by static analysis"
+        return f"**Exploitation:** confirmed by static analysis · {_code_proof_text(t)}"
     return "**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited"
 
 
@@ -17743,7 +17800,11 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
         if severity == "informational":
             severity = "info"
         confirmed = _exploitation(t) == "confirmed"
-        status = "Exploitation confirmed by static analysis" if confirmed else "Exploitation not confirmed"
+        status = (
+            f"Exploitation confirmed by static analysis · {_code_proof_text(t, brief=True)}"
+            if confirmed
+            else "Exploitation not confirmed"
+        )
         if (t.get("input_source") or {}).get("kind") == "unknown" or any(
             (m.get("kind") or "").strip().lower() in {"review", "investigate"} for m in plan.by_finding.get(key, [])
         ):
@@ -17772,6 +17833,13 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
         _runtime_details_line(cards),
         "",
     ]
+    if any(counts := _code_proof_counts(cards)):
+        lines += [
+            f"**Confirmed findings:** {counts[0]} settled in the code · {counts[1]} with an open condition. *Settled* "
+            "means the review found the attacker's access, the effect and the missing or ineffective protection in "
+            "the code and left nothing open; *open* names what the code does not settle.",
+            "",
+        ]
     if follow_up := _follow_up_line((ctx.yaml_data.get("meta") or {}).get("evidence_follow_up")):
         lines += [follow_up, ""]
     for severity, mark, label in _OVERVIEW_GROUPS:

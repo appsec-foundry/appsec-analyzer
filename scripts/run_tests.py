@@ -211,6 +211,7 @@ GROUPS = {
         assessment_stage2
         assessment_state
         evidence_exploit_conditions
+        code_proof
         evidence_follow_up
         injection_depth
         injection_paths
@@ -697,10 +698,10 @@ SOURCE_TESTS = {
         "assessment_sources multi_repo_analysis multi_repo_boundaries multi_repo_controller check_target_specificity finding_state gate_preconditions shared_paths stride_outputs multi_repo_builder multi_repo_figures multi_repo_exports portable_model_readers threat_fixture"
     ),
     "schemas/threat-model.output-v2.schema.yaml": _tests(
-        "evidence_follow_up assessment_sources multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas schema_integrity check_target_specificity multi_repo_builder multi_repo_figures multi_repo_exports"
+        "code_proof evidence_follow_up assessment_sources multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas schema_integrity check_target_specificity multi_repo_builder multi_repo_figures multi_repo_exports"
     ),
     "scripts/contexts/multi_repo_analysis.py": _tests(
-        "injection_paths injection_depth multi_repo_analysis evidence_exploit_conditions evidence_follow_up serving_units multi_repo_boundaries multi_repo_controller check_target_specificity finding_state gate_preconditions shared_paths stride_outputs multi_repo_builder multi_repo_exports threat_fixture"
+        "code_proof injection_paths injection_depth multi_repo_analysis evidence_exploit_conditions evidence_follow_up serving_units multi_repo_boundaries multi_repo_controller check_target_specificity finding_state gate_preconditions shared_paths stride_outputs multi_repo_builder multi_repo_exports threat_fixture"
     ),
     "schemas/multi-repo-architecture.schema.json": _tests(
         "multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
@@ -712,10 +713,10 @@ SOURCE_TESTS = {
         "multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
     ),
     "schemas/multi-repo-evidence-review.schema.json": _tests(
-        "multi_repo_analysis evidence_exploit_conditions evidence_follow_up multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
+        "code_proof multi_repo_analysis evidence_exploit_conditions evidence_follow_up multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
     ),
     "schemas/threats-merged-v2.schema.json": _tests(
-        "multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
+        "code_proof multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
     ),
     "schemas/fragments/trust-boundary-candidates-v2.schema.json": _tests(
         "multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas schema_integrity check_fragment_registry fragment_registry check_target_specificity multi_repo_builder multi_repo_exports"
@@ -2494,6 +2495,7 @@ SOURCE_TESTS = {
     """),
     "scripts/model/build_threat_model_yaml.py": _tests(
         """
+        code_proof
         evidence_follow_up
         injection_paths
         injection_depth
@@ -2869,6 +2871,7 @@ SOURCE_TESTS = {
         figure1b_svg
     """),
     "scripts/renderers/compose_threat_model.py": _tests("""
+        code_proof
         evidence_follow_up
         injection_paths
         injection_depth
@@ -3358,6 +3361,7 @@ SOURCE_TESTS = {
     """),
     "scripts/shared/_finding_state.py": _tests(
         """
+        code_proof
         evidence_follow_up
         architect_review
         build_architect_context
@@ -4797,6 +4801,7 @@ SOURCE_TESTS = {
     """),
     "scripts/model/merge_threats.py": _tests(
         """
+        code_proof
         evidence_follow_up
         injection_paths
         injection_depth
@@ -5012,6 +5017,7 @@ SOURCE_TESTS = {
         weakness_signals
     """),
     "scripts/model/promote_verified_abuse_cases.py": _tests("""
+        code_proof
         evidence_follow_up
         injection_paths
         injection_depth

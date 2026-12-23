@@ -36,7 +36,7 @@ Each requirement keeps its `REQ-NNN` ID when it moves or is reworded. Retired ID
 
 ## Decide what to fix
 
-- **REQ-008:** **Show the evidence behind each finding.** Every finding explains the problem and points to the affected code and supporting evidence. Grouping similar problems must preserve each affected location. Unproven claims are labelled and left unscored. Each finding states whether its exploitation is confirmed or only the insecure practice is shown. The overview shows whether exploitation is confirmed and flags findings that need manual checking before the reader opens them.
+- **REQ-008:** **Show the evidence behind each finding.** Every finding explains the problem and points to the affected code and supporting evidence. Grouping similar problems must preserve each affected location. Unproven claims are labelled and left unscored. Each finding states whether its exploitation is confirmed or only the insecure practice is shown. For a confirmed finding, the report and the structured result also state whether the code alone settles it or which condition remains open, such as a setting, a library, or generated code, so users and tools can decide whether a runtime test is still needed. The overview shows whether exploitation is confirmed, whether the code settles it, and flags findings that need manual checking before the reader opens them.
 
 - **REQ-047:** **Show how reliable a finding is.** Every finding states how sure the report is that the weakness is real and not a false positive, as high, medium, or low, and why. This is separate from its severity.
 

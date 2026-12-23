@@ -3284,6 +3284,17 @@ _INPUT_SOURCE_INSTRUCTIONS = (
     "Record access in exploit_conditions even for traced injection paths. "
 )
 
+# REQ-008: whether the source settles a confirmed finding. Asked last, so it cannot reopen a verdict.
+_OPEN_CONDITION_INSTRUCTIONS = (
+    "\n\nLast, for each finding you verified that is marked confirmed-exploitable, return open_conditions and, "
+    "also when it has mechanism_trace, exploit_conditions. open_conditions lists what the exploitation still "
+    "depends on that the served source does not settle: a setting or flag that selects the vulnerable branch, "
+    "library behavior, generated code, the deployment, or enforcement or handler code you were not served. Name "
+    "each concretely in one short sentence. Return an empty list only if the source you read settles access, "
+    "effect and controls. An open condition is no reason to change the verdict. Omit test data, credentials and "
+    "request details that a tester merely has to supply."
+)
+
 
 @contextmanager
 def _taint_progress(progress, name, findings):
@@ -3399,6 +3410,7 @@ def _evidence_review_round(
             "never decides it."
         )
     )
+    path_instructions += _OPEN_CONDITION_INSTRUCTIONS
     instructions = _assessment_role_instructions(
         "evidence_verifier",
         "Independently read and decide every supplied finding. Cite retrieved qualified evidence "
