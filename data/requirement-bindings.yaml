@@ -233,6 +233,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
       - docs/internal/contracts/platform-security-settings.md
       - specs/changes/platform-deployment-appendix/proposal.md
+      - specs/changes/platform-deployment-summary/proposal.md
     coverage: partial
     guards:
       - tests/test_platform_security_settings.py::test_force_push_uses_every_page
@@ -308,6 +309,7 @@ requirements:
       - specs/changes/deployment-response-context/proposal.md
       - specs/changes/deployment-check-finding/proposal.md
       - specs/changes/platform-deployment-appendix/proposal.md
+      - specs/changes/platform-deployment-summary/proposal.md
     coverage: partial
     guards:
       - tests/test_https_check_controller.py::test_the_observation_reaches_the_report_but_no_model_role
@@ -316,6 +318,8 @@ requirements:
       - tests/test_https_check.py::test_an_internal_http_address_counts_only_the_protections_of_its_finding
       - tests/test_https_check.py::test_the_deployment_finding_is_classified_as_a_misconfiguration
       - tests/test_https_check.py::test_the_scope_names_the_deployment_check
+      - tests/test_https_check.py::test_the_summary_shows_what_is_in_place_next_to_what_is_open
+      - tests/test_https_check.py::test_the_summary_never_shows_unknown_protections_as_in_place
       - tests/test_https_check.py::test_invalid_targets_are_rejected_before_any_network_access
       - tests/test_https_check.py::test_allow_list_and_assess_options_fail_before_the_run
       - tests/test_https_check.py::test_a_check_reports_tls_certificate_and_headers_from_one_request
@@ -353,7 +357,7 @@ requirements:
       - tests/test_https_check.py::test_the_evidence_keeps_only_evaluated_headers_masked_and_bounded
       - tests/test_https_check.py::test_a_check_returns_masked_evidence_from_its_one_request
       - tests/test_https_check.py::test_the_report_shows_evidence_and_older_records_stay_valid
-      - tests/test_https_check.py::test_open_check_results_link_to_findings_controls_and_the_summary
+      - tests/test_https_check.py::test_open_check_results_link_to_findings_and_controls
       - tests/test_https_check.py::test_the_report_links_never_change_ratings
       - tests/test_https_check.py::test_response_context_and_report_links
       - tests/test_https_check.py::test_json_cache_guidance_and_evidence

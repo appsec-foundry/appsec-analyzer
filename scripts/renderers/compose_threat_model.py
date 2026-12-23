@@ -9915,8 +9915,14 @@ def _render_management_summary(ctx: RenderContext, env: jinja2.Environment, sect
         # nothing when the LLM authored no ms-ai-exposure.json (no LLM/AI surface).
         "ai_exposure_ms",
         "requirements_compliance_ms",
+        # REQ-038, REQ-053: what the running deployment and the hosting platform show, next to what works.
+        "platform_deployment_ms",
         "operational_strengths",
     ):
+        if sid == "platform_deployment_ms":
+            if checks_ms := _platform_deployment.summary(ctx):
+                parts.append(checks_ms)
+            continue
         if sid == "requirements_compliance_ms":
             if ctx.eval_context.get("check_requirements"):
                 req_ms = _render_requirements_compliance_ms(ctx)
@@ -9963,9 +9969,6 @@ def _render_management_summary(ctx: RenderContext, env: jinja2.Environment, sect
         # AC-T-NNN) in the Security Posture section below.
         if body.strip():
             parts.append(body.rstrip())
-        # REQ-053: one line on the open deployment check results closes the posture section.
-        if sid == "security_posture_at_a_glance" and (line := _deployment_links.summary_line(ctx.yaml_data)):
-            parts.append(line)
     return "\n\n".join(parts) + "\n"
 
 
@@ -11886,6 +11889,11 @@ def _linkify_section_refs(md: str) -> str:
     # `[Walkthrough §3.3](#33-…)` had its `§3.3` re-linkified by this pass.
     # repairs/apply_repair_plan.py used to scrub the nested result post-hoc; the
     # cleaner fix is to never produce it.
+    def _sub_outside_html_links(line: str) -> str:
+        """Tables are raw HTML: a reference inside `<a>…</a>` is linked already."""
+        parts = re.split(r"(<a\b[^>]*>.*?</a>)", line)
+        return "".join(part if index % 2 else _sub_outside_link_labels(part) for index, part in enumerate(parts))
+
     def _sub_outside_link_labels(line: str) -> str:
         if "§" not in line:
             return line
@@ -11960,7 +11968,7 @@ def _linkify_section_refs(md: str) -> str:
             if re.match(r"^\s{0,3}#{1,6}\s", line):
                 # Heading line — never linkify §-refs in headings
                 continue
-            line = _sub_outside_link_labels(line)
+            line = _sub_outside_html_links(line)
             lines[i] = _PRELINKED_REF_RE.sub(_fix_prelinked, line)
         out_lines.append("\n".join(lines))
     return "".join(out_lines)

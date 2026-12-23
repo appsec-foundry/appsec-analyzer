@@ -1,8 +1,8 @@
-"""Appendix and scope lines for the checks beyond the source code (REQ-038, REQ-053).
+"""Summary table, appendix and scope lines for the checks beyond the source code (REQ-038, REQ-053).
 
 The deployment check reads one HTTP response, the platform check reads repository settings. Both
-stay observations: a gap of the deployment is a finding of its own, everything else is listed here
-with the reason why it is none. Only validated values of the model are rendered.
+stay observations: a gap of the deployment is a finding of its own, everything else is listed in the
+appendix with the reason why it is none. The summary table holds one row per area. Only validated values of the model are rendered.
 """
 
 from __future__ import annotations
@@ -15,11 +15,13 @@ from renderers import deployment_check_links as links
 from renderers.compact_tables import badge_of, fixed_table, id_list, plain_text
 
 HEADING = "## Appendix: Platform and Deployment Checks"
+SUMMARY_HEADING = "### Platform & Deployment Checks"
 # Status words of the tables; the symbols are the ones of Operational Strengths.
 _IN_PLACE, _UNKNOWN, _OBSERVATION, _NOTICE = "✅ In place", "❔ Not checkable", "Observation", "Notice"
 _OPEN_STATES = ("weak", "missing", "unusable")
 # `observed` only reports a value. For these rows the reported value is the protection.
 _OBSERVED_PROTECTS = frozenset({"hsts", "https-redirect", "cookies", "object-src", "base-uri", "form-action"})
+_STRICT_REFERRER = frozenset({"no-referrer", "same-origin", "strict-origin", "strict-origin-when-cross-origin"})
 # Why an open result is no finding (REQ-053). True: the advice of the check would contradict the reason.
 _NO_FINDING: dict[str, tuple[str, bool]] = {
     "https-redirect": ("No finding, because the operator declared this deployment internal.", True),
@@ -95,23 +97,40 @@ def _count(number: int, noun: str) -> str:
 # --- Deployment ---------------------------------------------------------------------------------------
 
 
+def _cors_public(row: dict) -> bool:
+    """`Access-Control-Allow-Origin: *` without credentials: only a reported value, but no restriction."""
+    return row.get("id") == "cors" and str(row.get("summary") or "").startswith("public access")
+
+
+def _protects(row: dict) -> bool:
+    """Whether the received response shows this protection in place."""
+    key, state = row.get("id"), row.get("state")
+    if key == "version-headers":
+        return state in ("observed", "not set")
+    if key == "referrer-policy":
+        return state == "observed" and row.get("summary") in _STRICT_REFERRER
+    if key == "cors":
+        return state == "observed" and not _cors_public(row)
+    return state == "restricted" or (state == "observed" and key in _OBSERVED_PROTECTS)
+
+
 def _status(row: dict, open_ids: set[str]) -> str | None:
     """The table status of one header row, or None when the row belongs to the folded details."""
     key, state = str(row.get("id") or ""), str(row.get("state") or "")
     if key in open_ids:
         return f"⚠️ {state.capitalize()}"
-    if state in _OPEN_STATES:
+    if state in _OPEN_STATES or _cors_public(row):
         return _OBSERVATION
     if state == "notice":
         return _NOTICE
     if state == "not checkable":
         return _UNKNOWN
-    if state == "restricted" or (state == "observed" and key in _OBSERVED_PROTECTS):
-        return _IN_PLACE
-    return None
+    return _IN_PLACE if _protects(row) else None
 
 
 def _status_rank(status: str) -> int:
+    if status.startswith("✅"):
+        status = _IN_PLACE
     order = (_OBSERVATION, _NOTICE, _UNKNOWN, _IN_PLACE)
     return order.index(status) + 1 if status in order else 0
 
@@ -154,6 +173,17 @@ def _result_cell(ctx: Any, row: dict, model: dict, status: str, sections: dict[s
             reason, replaces_advice = "", False
         parts += [plain_text(text) for text in (reason, "" if replaces_advice else advice) if text]
     return "<br/>".join(part for part in parts if part)
+
+
+def _tls_version(tls: dict) -> str:
+    """`TLSv1.3` as people write it."""
+    return plain_text(str(tls.get("version") or "TLS").replace("TLSv", "TLS "))
+
+
+def _tls_row(tls: dict) -> list[str]:
+    cipher = str(tls.get("cipher") or "").replace("`", "'")
+    text = _tls_version(tls) + (f" with `{cipher}`" if cipher else "")
+    return ["TLS version", _IN_PLACE, f"Negotiated {text}. Older versions the server may accept were not tested."]
 
 
 def _certificate(tls: dict) -> list[str]:
@@ -213,9 +243,7 @@ def _render_deployment(ctx: Any, model: dict, sections: dict[str, str]) -> list[
         way = f"directly to `{route['address']}`" if route.get("address") else "directly"
     tls, http = check.get("tls"), check.get("http")
     facts = [f"**Address:** `{check.get('target')}`", f"checked {_time(check.get('checked_at'))}, {way}"]
-    if isinstance(tls, dict):
-        facts.append("`" + f"{tls.get('version')}, {tls.get('cipher')}".replace("`", "'") + "`")
-    elif str(check.get("target") or "").startswith("http://"):
+    if not isinstance(tls, dict) and str(check.get("target") or "").startswith("http://"):
         facts.append("unencrypted HTTP, so no TLS and no certificate")
     facts.append(f"exposure declared by the operator: {plain_text(block.get('expected_exposure') or 'unknown')}")
     lines = ["### Deployment", "", " · ".join(facts), ""]
@@ -240,11 +268,12 @@ def _render_deployment(ctx: Any, model: dict, sections: dict[str, str]) -> list[
             other.append(f"- {name}: {plain_text(row.get('state'))}" + (f" ({plain_text(text)})" if text else ""))
         else:
             shown.append([name, status, _result_cell(ctx, row, model, status, sections)])
-    shown.sort(key=lambda cells: _status_rank(cells[1]))
+    # The deployment finding and its count cover the headers only, so a certificate to renew stands apart.
+    connection = [_tls_row(tls), _certificate(tls)] if isinstance(tls, dict) else []
+    counted = shown + [cells for cells in connection if cells[1].startswith("✅")]
     if shown:
-        lines += [_deployment_result(ctx, model, shown), ""]
-    if isinstance(tls, dict):
-        shown.append(_certificate(tls))
+        lines += [_deployment_result(ctx, model, counted), ""]
+    shown = sorted(connection + shown, key=lambda cells: _status_rank(cells[1]))
     if shown:
         lines += [fixed_table(("Protection", "Status", "Result and next step"), shown, (24, 17, 59)), ""]
 
@@ -259,7 +288,8 @@ def _render_deployment(ctx: Any, model: dict, sections: dict[str, str]) -> list[
 
 
 def _deployment_result(ctx: Any, model: dict, shown: list[list[str]]) -> str:
-    counts = Counter("open" if _status_rank(status) == 0 else status for _, status, _ in shown)
+    names = {0: "open", _status_rank(_IN_PLACE): _IN_PLACE}
+    counts = Counter(names.get(_status_rank(status), status) for _, status, _ in shown)
     parts = []
     if counts["open"]:
         own = links.finding_id(model)
@@ -348,6 +378,164 @@ def _render_platform(model: dict) -> list[str]:
         else:
             lines += [table, ""]
     return lines
+
+
+# --- Summary ------------------------------------------------------------------------------------------
+
+# Which header rows each area of the summary names. Rows without an area stand in the appendix only.
+_CONNECTION, _BROWSER, _SERVER = "Connection", "Browser protection", "Server"
+_AREAS = {
+    _CONNECTION: ("https-redirect", "hsts"),
+    _BROWSER: (
+        "csp",
+        "object-src",
+        "base-uri",
+        "form-action",
+        "framing",
+        "content-type-options",
+        "referrer-policy",
+        "cookies",
+        "cors",
+    ),
+    _SERVER: ("version-headers",),
+}
+# These failures prove a defect of the certificate; any other one leaves the deployment unknown.
+_CERTIFICATE_DEFECTS = frozenset({"certificate_expired", "certificate_not_yet_valid", "hostname_mismatch"})
+_IN_PLACE_NAMES = {
+    "hsts": "HSTS",
+    "cors": "CORS limited to one site",
+    "cookies": "cookie attributes",
+    "version-headers": "no software versions disclosed",
+}
+_POLICY_PARTS = frozenset({"object-src", "base-uri", "form-action"})
+
+
+def _note(row: dict, internal: bool) -> str:
+    """A result that is no finding, in the words of the summary."""
+    key, state = str(row.get("id")), plain_text(row.get("state"))
+    if key == "https-redirect":
+        return "No redirect to HTTPS (" + ("declared internal, " if internal else "") + "no finding)"
+    if key == "version-headers":
+        return "Software versions disclosed (no finding)"
+    if _cors_public(row):
+        return "CORS open to any site, without credentials (no finding)"
+    return f"{plain_text(row.get('header'))} {'to review' if state == 'notice' else state} (no finding)"
+
+
+def _summary_items(ctx: Any, model: dict, rows: list[dict], open_ids: set[str]) -> tuple[list[str], list[str]]:
+    """What the rows of one area show in place, and the lines on what they leave open or unknown."""
+    in_place, gaps, notes, unknown = [], [], [], []
+    internal = _deployment(model)[0].get("expected_exposure") == "internal"
+    whole_policy = any(row.get("id") == "csp" and _protects(row) for row in rows)
+    for row in rows:
+        key, name, status = str(row.get("id")), plain_text(row.get("header")), _status(row, open_ids)
+        if status == _IN_PLACE:
+            if not (whole_policy and key in _POLICY_PARTS):
+                in_place.append(_IN_PLACE_NAMES.get(key, name))
+        elif status == _UNKNOWN:
+            unknown.append("CORS" if key == "cors" else name)
+        elif status in (_NOTICE, _OBSERVATION):
+            if key != "referrer-policy":  # Without one, the browser default protects.
+                notes.append(_note(row, internal))
+        elif status and status.startswith("⚠️"):
+            gaps.append(f"{name} {plain_text(row.get('state'))}")
+    lines = []
+    if gaps:
+        own = links.finding_id(model)
+        lines.append("⚠️ " + ", ".join(gaps) + (f" → {ctx.linkify_with_label(own, compact=True)}" if own else ""))
+    lines += notes
+    if unknown:
+        lines.append(f"{_UNKNOWN}: {', '.join(unknown)}")
+    return in_place, lines
+
+
+def _summary_row(area: str, in_place: list[str], lines: list[str]) -> list[str]:
+    listed = ", ".join(in_place)
+    return [f"**{area}**", f"✅ {listed[0].upper()}{listed[1:]}" if listed else "–", "<br/>".join(lines) or "–"]
+
+
+def _deployment_summary(ctx: Any, model: dict) -> list[list[str]]:
+    _, check = _deployment(model)
+    if check is None:
+        return []
+    failure = check.get("failure")
+    if isinstance(failure, dict):
+        detail = plain_text(_sentence(failure.get("detail")))
+        mark = "⚠️" if failure.get("reason") in _CERTIFICATE_DEFECTS else "❔"
+        return [_summary_row(_CONNECTION, [], [f"{mark} Check failed: {detail} All other protections are unknown."])]
+    tls = check.get("tls")
+    in_place, lines = [], []
+    if isinstance(tls, dict):
+        in_place.append(_tls_version(tls))
+        days = tls.get("days_remaining")
+        left = f" ({_count(days, 'day')} left)" if isinstance(days, int) else ""
+        if (tls.get("renewal") or {}).get("state") == "warning":
+            lines.append(f"⚠️ Certificate: renew now{left}")
+        else:
+            in_place.append(f"valid certificate{left}")
+    elif str(check.get("target") or "").startswith("http://"):
+        lines.append("No TLS, because the checked address uses HTTP")
+    open_ids = {str(row["id"]) for row in links.open_rows(model)}
+    headers = [row for row in check.get("headers") or [] if isinstance(row, dict)]
+    table = []
+    for area, keys in _AREAS.items():
+        rows = [row for key in keys for row in headers if row.get("id") == key]
+        # Transport rules hold for any response of the address; the other headers belong to one document.
+        if area != _CONNECTION and links.check_of(model) is None:
+            reason = (check.get("http") or {}).get("limitation") or "The response was limited."
+            table.append(_summary_row(f"{_BROWSER} and server", [], [f"❔ Unknown. {plain_text(reason)}"]))
+            break
+        found = _summary_items(ctx, model, rows, open_ids)
+        if area == _CONNECTION:
+            found = (in_place + found[0], lines + found[1])
+        if found[0] or found[1]:
+            table.append(_summary_row(area, *found))
+    return table
+
+
+def _platform_summary(model: dict) -> list[list[str]]:
+    rows, table = _repositories(model), []
+    checked = [row for row in rows if row.get("status") == "checked"]
+    for row in checked:
+        checks = _checks(row)
+        titles = {
+            state: [plain_text(c.get("title")) for c in checks if c.get("state") == state] for state in _PLATFORM_STATES
+        }
+        lines = []
+        if titles["not set"]:
+            lines.append("⚠️ Not set: " + ", ".join(titles["not set"]))
+        if unknown := titles["not checkable"]:
+            text = f"{_UNKNOWN}: "
+            text += f"{len(unknown)} of {_count(len(checks), 'setting')}" if len(unknown) > 2 else ", ".join(unknown)
+            if row.get("access") == "anonymous" and any(c.get("reason") == "missing permission" for c in checks):
+                text += "; needs a read-only token"
+            lines.append(text)
+        area = f"{_PLATFORMS.get(row.get('platform'), 'Hosting platform')} repository"
+        if len(rows) > 1:
+            area += f" {plain_text(row.get('repository'))}"
+        table.append(_summary_row(area, titles["set"], lines))
+    if checked and len(checked) < len(rows):
+        text = f"❔ {len(rows) - len(checked)} of {len(rows)} repositories not checked"
+        table.append(_summary_row("Other repositories", [], [text]))
+    return table
+
+
+def summary(ctx: Any) -> str:
+    """The Management Summary table: what is in place, open and unknown per area, or '' without a check."""
+    model = ctx.yaml_data
+    if not present(model):
+        return ""
+    _, check = _deployment(model)
+    table = _deployment_summary(ctx, model) + _platform_summary(model)
+    way = "the check of" if check and check.get("failure") else "one anonymous request to"
+    sources = [f"{way} `{check.get('target')}`"] if check else []
+    if any(row.get("status") == "checked" for row in _repositories(model)):
+        sources.append("the settings of the hosting platform")
+    intro = f"Based on {' and '.join(sources)}, not on the source code. Values, reasons and limits: "
+    head, widths = ("Area", "In place", "Open or unknown"), (20, 36, 44)
+    return "\n".join(
+        [SUMMARY_HEADING, "", f"{intro}[{links.SECTION}]({links.ANCHOR}).", "", fixed_table(head, table, widths)]
+    )
 
 
 # --- Entry points -------------------------------------------------------------------------------------

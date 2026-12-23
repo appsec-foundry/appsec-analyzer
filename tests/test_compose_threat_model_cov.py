@@ -593,6 +593,12 @@ class TestLinkifySectionRefs:
         md = "See §6 here."
         assert compose._linkify_section_refs(md) == md
 
+    def test_a_reference_in_an_html_link_is_not_linked_twice(self):
+        # Raw HTML tables showed `[§6](#…)` as text inside their links.
+        row = '<tr><td>Controls: <a href="#6-security">§6</a> Security, see §6</td></tr>'
+        out = compose._linkify_section_refs(f"## 6 Security\n\n{row}\n")
+        assert '<a href="#6-security">§6</a> Security, see [§6](#6-security)' in out
+
     def test_heading_itself_not_linkified(self):
         md = "## 7 Security §6\n"
         out = compose._linkify_section_refs(md)
