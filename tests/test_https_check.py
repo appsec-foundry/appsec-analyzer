@@ -1122,7 +1122,9 @@ def test_the_report_section_renders_the_observation_and_is_absent_without_it(tmp
     assert out.startswith('<a id="appendix-platform-and-deployment-checks"></a>\n## Appendix: Platform and Deployment')
     assert "checked 2026-12-05 10:00 UTC" in out and "exposure declared by the operator: internal" in out
     assert "From this machine, the HTTPS endpoint answered with HTTP 302, a redirect to sso.test." in out
-    assert "`TLSv1.3, TLS_AES_128_GCM_SHA256`" in out
+    status, result = _cells(out, "TLS version")
+    assert status == "✅ In place" and "TLS 1.3 with <code>TLS_AES_128_GCM_SHA256</code>" in result
+    assert "were not tested" in result
     # A redirect is no representative response, so its gap is an observation, not an open protection.
     assert _cells(out, "Strict-Transport-Security")[0] == "Observation"
     assert "open protection" not in out
@@ -1505,7 +1507,7 @@ def _linked_model():
     return {"meta": {"deployment": block}, "threats": threats}
 
 
-def test_open_check_results_link_to_findings_controls_and_the_summary():
+def test_open_check_results_link_to_findings_and_controls():
     from renderers import deployment_check_links as links
 
     model = _linked_model()
@@ -1531,15 +1533,12 @@ def test_open_check_results_link_to_findings_controls_and_the_summary():
     assert "Set-Cookie attributes weak" in notes["Session and Token Controls"]
     assert "Content-Security-Policy missing" in notes["Browser and Cross-Origin Controls"]
     assert links.group_topics(["F-001", "F-003"], model) == ["Content Security Policy"]
-    line = links.summary_line(model)
-    assert line.startswith("**Deployment check.** One request to `https://app.test/`")
-    assert links.ANCHOR in line
     # No completed check, or nothing open: no notes anywhere.
     for empty in (
         {"threats": model["threats"]},
         {"meta": {"deployment": phase.deployment_block("https://app.test/", None, _failed())}, "threats": []},
     ):
-        assert links.open_rows(empty) == [] and links.summary_line(empty) == ""
+        assert links.open_rows(empty) == []
         assert links.finding_note(xss, empty) == "" and links.section_notes(empty) == {}
 
 
@@ -1609,7 +1608,8 @@ def test_response_context_and_report_links(tmp_path, status, media, extra, kind,
     model["meta"]["deployment"] = phase.deployment_block(url, None, doc)
     check = model["meta"]["deployment"]["https_check"]
     assert check["http"] == http
-    assert bool(links.summary_line(model)) is representative
+    summary = _summary(tmp_path, model)
+    assert ("⚠️" in summary) is representative and ("❔ Unknown." in summary) is not representative
     assert bool(links.finding_note(model["threats"][0], model)) is (kind == "html" and representative)
     assert bool(links.finding_note(model["threats"][1], model)) is representative
     assert bool(links.cluster_note("auth_session", model)) is representative
@@ -1774,6 +1774,90 @@ _PROTECTED = [
 ]
 
 
+def _summary(tmp_path, model):
+    """The Management Summary table on the checks beyond the source code."""
+    from renderers import platform_deployment_checks as checks_beyond
+
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    return checks_beyond.summary(_mk_ctx(tmp_path, yaml_data=model))
+
+
+def _summary_row(summary, area):
+    """What one area of the summary shows in place, and what it leaves open or unknown."""
+    row = next(line for line in summary.splitlines() if f"<strong>{area}</strong>" in line)
+    return re.findall(r"<td[^>]*>(.*?)</td>", row)[1:]
+
+
+def test_the_summary_shows_what_is_in_place_next_to_what_is_open(tmp_path):
+    headers = [
+        ("x-content-type-options", "nosniff"),
+        ("x-frame-options", "SAMEORIGIN"),
+        ("access-control-allow-origin", "*"),
+    ]
+    model = _deployment_model(headers, exposure="internal", url="http://app.test/")
+    _finding(model)
+    summary = _summary(tmp_path, model)
+    assert summary.startswith("### Platform & Deployment Checks\n") and "`http://app.test/`" in summary
+    assert "#appendix-platform-and-deployment-checks" in summary and summary.count("<tr><td") == 3
+    # Without HTTPS nothing about TLS is claimed; the declared exposure explains the missing redirect.
+    in_place, rest = _summary_row(summary, "Connection")
+    assert in_place == "–" and rest == (
+        "No TLS, because the checked address uses HTTP<br/>No redirect to HTTPS (declared internal, no finding)"
+    )
+    in_place, rest = _summary_row(summary, "Browser protection")
+    assert in_place == "✅ Framing protection, X-Content-Type-Options"
+    assert rest == (
+        '⚠️ Content-Security-Policy missing → <a href="#f-012">F-012</a>'
+        "<br/>CORS open to any site, without credentials (no finding)"
+    )
+    assert _summary_row(summary, "Server") == ["✅ No software versions disclosed", "–"]
+
+    protected = _deployment_model([*_PROTECTED, ("access-control-allow-origin", "https://shop.test")])
+    summary = _summary(tmp_path, protected)
+    assert _summary_row(summary, "Connection") == ["✅ TLS 1.3, valid certificate (26 days left), HSTS", "–"]
+    in_place, rest = _summary_row(summary, "Browser protection")
+    assert in_place == (
+        "✅ Content-Security-Policy, Framing protection, X-Content-Type-Options, Referrer-Policy, "
+        "CORS limited to one site"
+    )
+    assert rest == "–" and "⚠️" not in summary and "❔" not in summary
+
+    versions = _deployment_model([*_PROTECTED, ("server", "nginx/1.2")])
+    in_place, rest = _summary_row(_summary(tmp_path, versions), "Server")
+    assert (in_place, rest) == ("–", "Software versions disclosed (no finding)")
+    # A response without CORS headers does not show how the server answers another origin.
+    assert _summary_row(_summary(tmp_path, versions), "Browser protection")[1] == "❔ Not checkable: CORS"
+
+
+def test_the_summary_never_shows_unknown_protections_as_in_place(tmp_path):
+    def summary(document):
+        block = phase.deployment_block("https://app.test/login", None, document)
+        return _summary(tmp_path, {"meta": {"deployment": block}})
+
+    # A redirect says something about the connection, not about the pages behind it.
+    limited = summary(_completed())
+    assert _summary_row(limited, "Connection")[0] == "✅ TLS 1.3, valid certificate (26 days left)"
+    in_place, rest = _summary_row(limited, "Browser protection and server")
+    assert in_place == "–" and rest.startswith("❔ Unknown. Only the redirect was checked.")
+    assert "<strong>Server</strong>" not in limited
+
+    expired = summary(_failed())
+    assert _summary_row(expired, "Connection") == [
+        "–",
+        "⚠️ Check failed: The certificate has expired. All other protections are unknown.",
+    ]
+    unreachable = summary(_failed("dns", "resolution_failed", "the host could not be resolved"))
+    assert "❔ Check failed:" in unreachable
+    for failed in (expired, unreachable):
+        assert "✅" not in failed and failed.count("<tr><td") == 1 and "one anonymous request" not in failed
+
+    tls = {**_completed()["tls"], "days_remaining": 3}
+    in_place, rest = _summary_row(summary(_completed(tls=tls)), "Connection")
+    assert in_place == "✅ TLS 1.3" and "⚠️ Certificate: renew now (3 days left)" in rest
+    assert summary(None) == ""
+
+
 def test_an_internal_http_address_counts_only_the_protections_of_its_finding(tmp_path):
     """The Juice Shop case of 2026-12-22: the summary named three open protections, the finding one."""
     from renderers import compose_threat_model as compose
@@ -1786,7 +1870,6 @@ def test_an_internal_http_address_counts_only_the_protections_of_its_finding(tmp
     model["threats"].append({"id": "T-008", "cwe": "CWE-319", "title": "Listener without TLS", "source": "stride"})
     finding = _finding(model)
     assert finding["open_protections"] == ["csp"]
-    assert "found 1 open protection: Content-Security-Policy missing ([F-012](#f-012))." in links.summary_line(model)
     assert links.finding_note(model["threats"][1], model) == ""
     assert set(links.section_notes(model)) == {
         "Browser and Cross-Origin Controls",
@@ -1797,7 +1880,7 @@ def test_an_internal_http_address_counts_only_the_protections_of_its_finding(tmp
     section = compose._render_appendix_platform_deployment(ctx, None, {})
     assert (
         "**Result:** ⚠️ 1 open protection ([F-012](#f-012)) · 2 observations without a finding · 1 not checkable "
-        "· 2 protections in place" in section
+        "· 3 protections in place" in section
     )
     for name, reason in (
         ("Redirect to HTTPS", "the operator declared this deployment internal"),
@@ -1815,7 +1898,9 @@ def test_an_internal_http_address_counts_only_the_protections_of_its_finding(tmp
     # A public address without a redirect is a gap and named as one.
     public = _deployment_model(headers, exposure="public", url="http://app.test/")
     _finding(public)
-    assert "Redirect to HTTPS weak" in links.summary_line(public)
+    assert _summary_row(_summary(tmp_path, public), "Connection")[1].endswith(
+        '⚠️ Redirect to HTTPS weak → <a href="#f-012">F-012</a>'
+    )
 
 
 def test_the_deployment_finding_is_classified_as_a_misconfiguration(tmp_path):
@@ -1903,8 +1988,10 @@ def test_open_protections_become_one_deployment_finding(tmp_path):
     assert _cells(section, "Server and framework versions")[0] == "Observation"
     count = len(finding["open_protections"])
     assert f"⚠️ {count} open protections ([F-012](#f-012))" in section
-    assert f"found {count} open protections:" in links.summary_line(model)
-    assert "Referrer-Policy" not in links.summary_line(model)
+    summary = _summary(tmp_path, model)
+    named = [row["header"] for row in links.open_rows(model)]
+    assert len(named) == count and all(name in summary for name in named)
+    assert "Referrer-Policy" not in summary and "MARK" not in summary
     for marker in ("MARKQUERY", "MARKCOOKIE"):
         assert marker not in json.dumps(model) + section
 

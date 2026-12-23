@@ -352,6 +352,7 @@ sections:
       # (pregenerate_fragments.gen_ai_exposure), so it is never carried over.
       - { id: ai_exposure_ms,              condition: "has_llm_surface" }
       - { id: requirements_compliance_ms, condition: "check_requirements" }
+      - { id: platform_deployment_ms,     condition: "has_platform_or_deployment_checks" }
     forbidden_subsection_patterns:                  # regexes; match = QA-strip
       - "^\\d+\\.\\d+\\s+"                          # numbered prefixes "1.1 …"
       - "^\\d+\\.\\s+"                              # numbered prefixes "1. …"
@@ -453,6 +454,16 @@ sections:
     schema:   "ai-exposure.schema.json"
     template: "ai-exposure.md.j2"
     conditional: "has_llm_surface"
+
+  # REQ-038, REQ-053: one row per area with what the deployment and the hosting platform show in place,
+  # open or unknown. Values and reasons stand in appendix_platform_deployment. Rendered via the
+  # special-case path in `_render_management_summary`.
+  platform_deployment_ms:
+    heading: "### Platform & Deployment Checks"
+    heading_numbered: false
+    fragment_type: computed
+    data_source: "threat-model.yaml#meta.deployment + meta.platform_security_settings"
+    conditional: "has_platform_or_deployment_checks"
 
   # Security Principles — the P4 systemic posture verdict (Layer-2). Per
   # security principle, a deterministic VIOLATED / WEAK / ADEQUATE row fused

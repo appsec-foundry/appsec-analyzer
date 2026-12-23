@@ -1352,6 +1352,7 @@ _MS_CANONICAL_SUBSECTION_ORDER: tuple[str, ...] = (
     "Security Posture & Top Threats",
     "AI / LLM Exposure",
     "Requirements Compliance",
+    "Platform & Deployment Checks",
     "Operational Strengths",
 )
 

@@ -213,18 +213,3 @@ def finding_id(yaml_data: dict, row_id: str | None = None) -> str:
             if row_id is None or row_id in (finding.get("open_protections") or []):
                 return _finding_id(finding)
     return ""
-
-
-def summary_line(yaml_data: dict) -> str:
-    """The Management Summary line naming the open protections, or ''."""
-    rows = open_rows(yaml_data)
-    if not rows:
-        return ""
-    count = len(rows)
-    number = _number(finding_id(yaml_data))
-    return (
-        f"**Deployment check.** One request to `{target(yaml_data)}` found {count} open "
-        f"{'protection' if count == 1 else 'protections'}: {results_text(rows)}"
-        + (f" ([F-{number}](#f-{number}))" if number else "")
-        + f". See [{SECTION}]({ANCHOR})."
-    )

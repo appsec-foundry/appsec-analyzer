@@ -84,6 +84,11 @@ def test_the_observation_reaches_the_report_but_no_model_role(tmp_path, monkeypa
     assert "- [Appendix: Platform and Deployment Checks](#appendix-platform-and-deployment-checks)" in report
     overview = report[report.index("### Scope") : report.index("## 2.")]
     assert "**Deployment:** one request to `https://app.test/login` found 1 open protection" in overview
+    # The Management Summary shows the results in one table before the strengths, also what is in place.
+    start = report.index("### Platform & Deployment Checks")
+    assert report.index("### Security Posture") < start < report.index("### Operational Strengths")
+    table = report[start : report.index("### Operational Strengths")]
+    assert "TLS 1.3, valid certificate" in table and "<code>Strict-Transport-Security</code> missing" in table
     # The open protection is one finding with the recorded exchange, added after all model work.
     (finding,) = [t for t in model["threats"] if t["source"] == "deployment-check"]
     assert finding["open_protections"] == ["hsts"] and finding["risk"] == "Medium" and not finding["evidence"]
@@ -160,6 +165,6 @@ def test_failed_check_warns_and_publishes(tmp_path, monkeypatch, capsys, quiet):
     assert check["failure"]["stage"] == ("connect" if quiet else "dns")
     reports = [(out / f"appsec-assessment.{suffix}").read_text() for suffix in ("md", "html")]
     for report in reports:
-        assert "Check failed" in report and "Deployment check." not in report
+        assert "Check failed" in report and "All other protections are unknown." in report
     for marker in ("MARKQUERY", "MARKCONNECT", "MARKDNS"):
         assert marker not in err + issues + model + "".join(reports) + str(host.prompts)

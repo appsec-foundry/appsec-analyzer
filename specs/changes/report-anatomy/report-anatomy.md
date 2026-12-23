@@ -58,6 +58,8 @@ Covers the overall verdict, the systemic weaknesses, the most important threats,
     - Table, only when one component carries the AI risks: `| OWASP LLM risk | Meaning | Findings |`
     - Table, only when several components carry the AI risks: `| OWASP LLM risk | Meaning | Component | Findings |`
   - `### Requirements Compliance` — only when a requirements catalog was checked. The overall result: **Baseline**, **Overall status**, and **Result**. The per-requirement detail is in §7b.
+  - `### Platform & Deployment Checks` — only when the deployment or a repository's platform settings were checked. One row per area with what is in place, open, or unknown; an open protection links its finding. Values and reasons are in the appendix.
+    - Table: `| Area | In place | Open or unknown |`
   - `### Operational Strengths` — always, closing with a **Bottom line**.
     - Table, only when no strength has an open gap: `| Strength | What's in Place | Effectiveness |`
     - Table, only when a strength has open gaps: `| Strength | What's in Place | Effectiveness | Open gaps |`
@@ -289,7 +291,7 @@ Covers the outcome of each verification item, the checks of the deployment and t
     - Table: `| Verification item | Where | Result |`
   - `### Other items` — only when further items were not applicable or disabled.
 - `## Appendix: Platform and Deployment Checks` — only when the deployment or a repository's platform settings were checked. States what these checks change and that they describe the time of the check.
-  - `### Deployment` — only when an assessment with `--base-url` ran the HTTPS check. Address, response, and a result line that counts open protections as the deployment finding does; other headers, the recorded request and response, and the limits fold.
+  - `### Deployment` — only when an assessment with `--base-url` ran the HTTPS check. Address, response, a result line that counts open protections as the deployment finding does, and for HTTPS the TLS version and certificate; other headers, the recorded request and response, and the limits fold.
     - Table, only when a response or certificate was read: `| Protection | Status | Result and next step |`
   - `### Hosting Platform` — only when the settings of a selected repository were checked. The result per repository, and the next step when the access did not suffice.
     - Table, only when settings were recorded for the repository, folded when none could be read: `| Setting | Status | Reason |`
