@@ -684,6 +684,14 @@ def test_the_golden_report_converts_completely_without_pandoc(tmp_path):
     assert '<pre class="mermaid"' not in body and "<script" not in body.lower()
 
 
+def test_every_diagram_gets_the_same_frame():
+    figure = '<p><img src="data:image/svg+xml;base64,AA" alt="Diagram 1" /></p>'
+    inline = '<p>See <img src="data:image/svg+xml;base64,AA" alt="icon" /> here</p>'
+    page = export_html.frame_figures(figure + "\n" + inline + "\n" + figure)
+    assert page.count('<p class="figure"><img ') == 2
+    assert inline in page
+
+
 def test_data_flow_in_html_and_print(tmp_path):
     from renderers.compose_threat_model import _data_flow_card
 
