@@ -58,6 +58,8 @@ properties:
         $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/unanalysed_source
       undecided_targets:
         $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/undecided_targets
+      evidence_follow_up:
+        $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/evidence_follow_up
       unowned_source:
         $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/unowned_source
       mode:

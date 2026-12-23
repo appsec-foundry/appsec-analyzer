@@ -28,7 +28,7 @@
 {% if risk_distribution %}
 {{ risk_distribution }}
 {% endif %}
-<br/>
+{% if data.bullets %}<br/>
 
 **{{ data.bullets_intro or ("Residual risks worth reviewing:" if data.severity == "green" else "Security concerns behind this assessment:") }}**
 
@@ -39,7 +39,7 @@
 {% endfor %}
 </blockquote>
 
-<br/>
+{% endif %}<br/>
 
 {{ data.closing }}
 {% if intro_line %}

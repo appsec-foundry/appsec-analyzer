@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 
 from runtime.model_secrets import ModelSecretError, quoted_from
+from shared._finding_state import is_review_contradicted
 
 # Findings one job proposes changes for; the reply schema allows no more.
 FINDINGS_PER_JOB = 6
@@ -70,12 +71,15 @@ def findings_to_fix(model: dict, split, catalog=None) -> dict[str, list[dict]]:
     """Job requests for the register findings with a source location, by component id, in register order.
 
     `split` turns a workspace location into `(repository_id, path)`. A location it cannot resolve is left out;
-    a finding without any resolvable location gets no request and keeps its steps.
+    a finding without any resolvable location gets no request and keeps its steps. A finding the evidence review
+    contradicted gets no fix (REQ-040, REQ-056).
     """
     groups: dict[str, list[dict]] = {}
     for threat in model.get("threats") or []:
         key, component = str(threat.get("id") or ""), threat.get("component")
         if not re.fullmatch(r"T-\d{3,}", key) or not isinstance(component, str):
+            continue
+        if is_review_contradicted(threat):
             continue
         locations = []
         for file, line in _locations(threat):

@@ -17704,6 +17704,21 @@ def _runtime_details_line(cards: list[dict]) -> str:
     )
 
 
+def _follow_up_line(counts) -> str:
+    """REQ-056: what became of the findings the evidence review left open at first; "" without a record."""
+    if not isinstance(counts, dict) or not sum(counts.values()):
+        return ""
+    total, fixed = sum(counts.values()), counts.get("fixed_inputs")
+    return (
+        f"**Follow-up of open findings:** the evidence review first left {total} finding{'' if total == 1 else 's'} "
+        f"open and then looked for the missing evidence. {counts['confirmed']} confirmed · {counts['contradicted']} "
+        f"contradicted · {counts['open']} still open"
+        + (f" · {fixed} listed as insecure practice because only fixed values are inserted" if fixed else "")
+        + f" · {counts['not_followed_up']} not followed up for budget reasons. The counts are from before findings "
+        "were combined. The review reads code; it is not a runtime test."
+    )
+
+
 def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
     """§8's findings overview: one row per card, in card order, grouped by severity.
 
@@ -17763,6 +17778,8 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
         _runtime_details_line(cards),
         "",
     ]
+    if follow_up := _follow_up_line((ctx.yaml_data.get("meta") or {}).get("evidence_follow_up")):
+        lines += [follow_up, ""]
     for severity, mark, label in _OVERVIEW_GROUPS:
         rows = groups.get(severity)
         if not rows:

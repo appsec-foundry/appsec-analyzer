@@ -2693,7 +2693,10 @@ def test_evidence_review_supplies_controls_and_trace_without_changing_verdict(tm
         assert result["decisions"][0]["evidence"] == [anchor, evidence("entry.ts", 602), evidence("entry.ts", 1)]
         assert result["decisions"][0]["verdict"] == verdict
     else:
-        assert len(calls) == 1 and result["decisions"] == [decision]
+        # REQ-056: a finding left open is followed up once, except at quick depth.
+        followed = verdict == "ambiguous" and depth != "quick"
+        assert len(calls) == 1 + followed
+        assert result["decisions"] == [{**decision, "follow_up": "open"} if followed else decision]
     slices = calls[0]["source_slices"]
     expected_paths = {"routes/read.ts", "entry.ts"} if traced else {"routes/read.ts", "entry.ts", "lib/parser.ts"}
     assert {s["path"] for s in slices} == expected_paths

@@ -141,10 +141,12 @@ def review_before_fix(threat: dict | None, open_decision: dict | None) -> bool:
 
 
 def is_review_contradicted(threat: dict | None) -> bool:
-    """The evidence review refuted a finding that only verification reported (REQ-040).
+    """The evidence review refuted a finding that stays in the register (REQ-040, REQ-056).
 
-    Such a finding stays in the register with the review's reason, unlike a
-    refuted survey finding, because the review reads only bounded windows.
+    That holds for a finding that only verification reported and for one the
+    review's second round refuted after the first had left it open. Both keep
+    the review's reason, unlike a survey finding the first round refuted,
+    because the review reads only bounded windows.
     """
     return isinstance(threat, dict) and bool(threat.get("evidence_review_contradicted"))
 

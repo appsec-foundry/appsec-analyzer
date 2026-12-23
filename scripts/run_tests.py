@@ -211,6 +211,7 @@ GROUPS = {
         assessment_stage2
         assessment_state
         evidence_exploit_conditions
+        evidence_follow_up
         injection_depth
         injection_paths
         multi_repo_analysis
@@ -659,7 +660,7 @@ SOURCE_TESTS = {
         "multi_repo_assessment single_repo_controller assessment_context assessment_review assessment_posture check_target_specificity"
     ),
     "scripts/orchestrator/assessment_stage2.py": _tests(
-        "assessment_stage2 assessment_checkpoint check_target_specificity"
+        "evidence_follow_up assessment_stage2 assessment_checkpoint check_target_specificity"
     ),
     "scripts/orchestrator/assessment_checkpoint.py": _tests("assessment_checkpoint assessment_state assessment_stage2"),
     "scripts/orchestrator/assessment_review.py": _tests("injection_depth assessment_review check_target_specificity"),
@@ -672,7 +673,7 @@ SOURCE_TESTS = {
     "scripts/model/assessment_scanner_findings.py": _tests(
         "assessment_scanner_findings assessment_posture multi_repo_controller check_target_specificity"
     ),
-    "scripts/model/fix_proposals.py": _tests("fix_proposals multi_repo_assessment"),
+    "scripts/model/fix_proposals.py": _tests("evidence_follow_up fix_proposals multi_repo_assessment"),
     "scripts/model/assessment_posture.py": _tests(
         "assessment_posture assessment_declarations check_target_specificity"
     ),
@@ -687,7 +688,7 @@ SOURCE_TESTS = {
     ),
     "tests/e2e/fake_claude.py": _tests("controller_e2e"),
     "scripts/runtime/assessment_jobs.py": _tests(
-        "injection_depth assessment_jobs failure_debug multi_repo_controller check_target_specificity finding_state gate_preconditions shared_paths stride_outputs"
+        "evidence_follow_up injection_depth assessment_jobs failure_debug multi_repo_controller check_target_specificity finding_state gate_preconditions shared_paths stride_outputs"
     ),
     "schemas/assessment-job-receipt.schema.json": _tests(
         "assessment_jobs multi_repo_controller schemas check_target_specificity"
@@ -696,10 +697,10 @@ SOURCE_TESTS = {
         "assessment_sources multi_repo_analysis multi_repo_boundaries multi_repo_controller check_target_specificity finding_state gate_preconditions shared_paths stride_outputs multi_repo_builder multi_repo_figures multi_repo_exports portable_model_readers threat_fixture"
     ),
     "schemas/threat-model.output-v2.schema.yaml": _tests(
-        "assessment_sources multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas schema_integrity check_target_specificity multi_repo_builder multi_repo_figures multi_repo_exports"
+        "evidence_follow_up assessment_sources multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas schema_integrity check_target_specificity multi_repo_builder multi_repo_figures multi_repo_exports"
     ),
     "scripts/contexts/multi_repo_analysis.py": _tests(
-        "injection_paths injection_depth multi_repo_analysis evidence_exploit_conditions serving_units multi_repo_boundaries multi_repo_controller check_target_specificity finding_state gate_preconditions shared_paths stride_outputs multi_repo_builder multi_repo_exports threat_fixture"
+        "injection_paths injection_depth multi_repo_analysis evidence_exploit_conditions evidence_follow_up serving_units multi_repo_boundaries multi_repo_controller check_target_specificity finding_state gate_preconditions shared_paths stride_outputs multi_repo_builder multi_repo_exports threat_fixture"
     ),
     "schemas/multi-repo-architecture.schema.json": _tests(
         "multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
@@ -711,7 +712,7 @@ SOURCE_TESTS = {
         "multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
     ),
     "schemas/multi-repo-evidence-review.schema.json": _tests(
-        "multi_repo_analysis evidence_exploit_conditions multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
+        "multi_repo_analysis evidence_exploit_conditions evidence_follow_up multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
     ),
     "schemas/threats-merged-v2.schema.json": _tests(
         "multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
@@ -775,6 +776,7 @@ SOURCE_TESTS = {
         multi_repo_discovery check_target_specificity finding_state gate_preconditions shared_paths stride_outputs
     """),
     "scripts/runtime/assessment_host.py": _tests("""
+        evidence_follow_up
         injection_depth
         review_multi_repo_connections
         assessment_host multi_repo_discovery check_target_specificity finding_state gate_preconditions shared_paths stride_outputs
@@ -1377,6 +1379,7 @@ SOURCE_TESTS = {
     ),
     "schemas/threat-model.output.schema.yaml": _tests(
         """
+        evidence_follow_up
         actor_presentation
         build_threat_model_yaml
         check_target_specificity
@@ -2267,6 +2270,7 @@ SOURCE_TESTS = {
         stride_outputs
     """),
     "scripts/renderers/pregenerate_fragments.py": _tests("""
+        evidence_follow_up
         report_anatomy
         figure1b_compose
         script_layout
@@ -2490,6 +2494,7 @@ SOURCE_TESTS = {
     """),
     "scripts/model/build_threat_model_yaml.py": _tests(
         """
+        evidence_follow_up
         injection_paths
         injection_depth
         actor_presentation
@@ -2521,6 +2526,7 @@ SOURCE_TESTS = {
     """
     ),
     "scripts/orchestrator/orchestration_controller.py": _tests("""
+        evidence_follow_up
         injection_depth
         multi_repo_controller
         multi_repo_assessment
@@ -2774,6 +2780,7 @@ SOURCE_TESTS = {
         runtime_cleanup
     """),
     "schemas/fragments/verdict.schema.json": _tests("""
+        evidence_follow_up
         analysis_version_upgrade
         check_target_specificity
         compose_threat_model
@@ -2862,6 +2869,7 @@ SOURCE_TESTS = {
         figure1b_svg
     """),
     "scripts/renderers/compose_threat_model.py": _tests("""
+        evidence_follow_up
         injection_paths
         injection_depth
         multi_repo_assessment
@@ -2960,6 +2968,7 @@ SOURCE_TESTS = {
         triage_validate_ratings
     """),
     "scripts/validators/validate_fragment.py": _tests("""
+        evidence_follow_up
         validate_assessment_architecture review_multi_repo_connections
         script_layout
         architect_review_runtime
@@ -2999,6 +3008,7 @@ SOURCE_TESTS = {
         topology_workloads
     """),
     "templates/fragments/verdict.md.j2": _tests("""
+        evidence_follow_up
         analysis_version_upgrade
         compose_threat_model
         compose_threat_model_cov2
@@ -3348,6 +3358,7 @@ SOURCE_TESTS = {
     """),
     "scripts/shared/_finding_state.py": _tests(
         """
+        evidence_follow_up
         architect_review
         build_architect_context
         build_posture_verdict
@@ -4404,6 +4415,7 @@ SOURCE_TESTS = {
         stride_outputs
     """),
     "scripts/model/emit_review_mitigations.py": _tests("""
+        evidence_follow_up
         architect_review
         auto_emitter_pass
         check_target_specificity
@@ -4785,6 +4797,7 @@ SOURCE_TESTS = {
     """),
     "scripts/model/merge_threats.py": _tests(
         """
+        evidence_follow_up
         injection_paths
         injection_depth
         assessment_scanner_findings
@@ -4999,6 +5012,7 @@ SOURCE_TESTS = {
         weakness_signals
     """),
     "scripts/model/promote_verified_abuse_cases.py": _tests("""
+        evidence_follow_up
         injection_paths
         injection_depth
         check_target_specificity

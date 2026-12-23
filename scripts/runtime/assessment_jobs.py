@@ -768,7 +768,10 @@ class AssessmentJobs:
         from shared._injection import is_injection
 
         injection_depth = None
-        if role == "evidence_verifier" and any(is_injection(row) for row in context.get("findings", [])):
+        # REQ-056: the second review round reads as far for every finding as a review of injections does.
+        if role == "evidence_verifier" and (
+            "open_questions" in context or any(is_injection(row) for row in context.get("findings", []))
+        ):
             injection_depth = context.get("assessment_depth", "standard")
         limits = exchange_limits(injection_depth, preload)
         if injection_depth:

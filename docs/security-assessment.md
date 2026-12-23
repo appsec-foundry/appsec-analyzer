@@ -179,7 +179,7 @@ When the model provider or a gateway rejects a call and the run stops, the stop 
 
 Unlike the diagnostics, the debug file contains requests with source excerpts and model answers. Secrets are masked, and Analyzer sends the file nowhere. If you give it to a different model provider than the one that ran the assessment, that provider receives your source code. A job too large for the 16 MiB file moves complete into its own `failed-jobs.<job>.json` file next to it; requests and answers are never shortened. A cancelled job and a spent budget are not failures and write no debug file. Without private diagnostics there is no debug file either.
 
-An analysis job usually allows up to six exchanges with the model, including source requests, the result and corrections. At thorough depth, an evidence review that includes injection findings allows up to nine. A valid result ends the job at once. If no result passes validation, the job stops. The error message names the analysis role, the component, and the batch, and gives the number of exchanges, source-read rounds, and rejected results. A source-coverage failure says whether a source line was not read or a decision cited the wrong source. Each `Attempts` row names the Analyzer check that rejected the result, as file, line and function, and the correction that followed. A correction is either a full new result or a fix of only the cited lines. The diagnostics record the same under `attempt_trail`. Other stops name the Analyzer check in a `Check` row. A schema violation names the field, the rule and the schema rule path. A larger overall call budget does not raise the limit per job.
+An analysis job usually allows up to six exchanges with the model, including source requests, the result and corrections. At thorough depth, an evidence review that includes injection findings and every [follow-up on open findings](#follow-up-on-open-findings) allow up to nine. A valid result ends the job at once. If no result passes validation, the job stops. The error message names the analysis role, the component, and the batch, and gives the number of exchanges, source-read rounds, and rejected results. A source-coverage failure says whether a source line was not read or a decision cited the wrong source. Each `Attempts` row names the Analyzer check that rejected the result, as file, line and function, and the correction that followed. A correction is either a full new result or a fix of only the cited lines. The diagnostics record the same under `attempt_trail`. Other stops name the Analyzer check in a `Check` row. A schema violation names the field, the rule and the schema rule path. A larger overall call budget does not raise the limit per job.
 
 Accepted steps stay saved. With unchanged source and settings and enough time left, repeat the command with `--resume`, not `--rebuild`. If the same rejection repeats, find the cause before you try again.
 
@@ -193,7 +193,7 @@ In an interactive terminal outside CI, Analyzer asks before a budget shortfall s
 - Keys pressed before the question appears are discarded. They neither raise nor keep the limit.
 - Three invalid answers or the end of input keep the limit. After you decline, no further budget question appears in that process.
 - A run permits at most 16 approved increases. More budget does not guarantee completion, and the time spent waiting for your answer does not count toward the time limit.
-- An evidence review that does not fit while component analysis is still running is postponed without a question and retried afterwards. Analyzer first waits for running calls to finish and pauses new calls.
+- An evidence review or its [follow-up](#follow-up-on-open-findings) that does not fit while component analysis is still running is postponed without a question and retried afterwards. Analyzer first waits for running calls to finish and pauses new calls.
 
 There is no budget question without a terminal, in CI, with `--non-interactive`, or with `--quiet`. The approved limit is saved before more is spent. `--resume` with the original command restores it, also when it runs non-interactively. A new run uses its configured budget. Time and call limits are never raised by this question.
 
@@ -306,6 +306,22 @@ Repeated verification findings share one evidence review when they identify the 
 A separate merge-review call writes a combined title, scenario, and remediation from the findings and their locations. It receives no source files. If the call fails, does not fit the budget, or omits a location, Analyzer keeps the text of the most severe part and lists every part’s remediation.
 
 Findings on neighboring lines stay separate, as do findings about different routes registered on one line. The same weakness can therefore appear twice if methods cite different lines or unrelated CWE families. A refuted survey or scanner finding never absorbs a verification finding.
+
+### Follow-up on open findings
+
+The evidence review sometimes cannot decide a finding because the deciding source was not in front of it. At `standard` and `thorough` depth, a second round then looks for that source, both for and against the finding. It covers the findings of the survey, scanners, verification and abuse cases that go through this review, and it reads only source the review may read anyway. It makes additional model calls within your budget. `quick` has no follow-up.
+
+| Result | What the report shows |
+| --- | --- |
+| Confirmed | The finding is rated like any other confirmed finding. |
+| Contradicted | The finding stays in the register, marked "Contradicted by the evidence review" with the reason. It has no score and does not count toward the rating, main concerns, or fixes. It gets no proposed code change, only a manual review entry. Check the code before you close it. |
+| Still open | The finding stays unconfirmed and unscored. Its reliability line names the missing evidence or the condition it depends on, such as a deployment setting, browser behavior, or a library. |
+
+A new verdict must cite source beyond the lines that left the question open. If the follow-up fails or does not fit the budget, the finding stays open.
+
+The findings overview states how many findings were confirmed, contradicted, still open, or not followed up for budget reasons. These counts are from before findings were combined, so they can be higher than the number of cards. If the follow-up shows that an injection inserts only fixed values, the location is listed as an insecure practice and counted separately. An injection finding that only an abuse case reported and the review contradicts gets no card; its abuse case shows the reason.
+
+The follow-up reads code with the same model as the review. It is neither a runtime test nor a second opinion, and it can be wrong. If no finding counts toward the verdict any more, the report says that no High or Critical concerns were reported and lists no main concerns.
 
 ### What each depth verifies
 
@@ -440,7 +456,7 @@ With verification on:
 - Findings from scanner rules carry `rule_ids` and `test_case_ids` in `appsec-assessment.yaml`, and their details link the verification items and rules.
 - A configuration rule hit counts as an insecure practice, not as a confirmed exploitable weakness, because a setting alone does not show how it is exploited where the system runs. A hit in a file that serves only local development, such as `compose.dev.yaml`, is marked "Development only" when no build or deployment definition of the repository refers to the file. Such a finding stays in the findings register but does not raise the verdict.
 - `appsec-assessment.yaml` gains a `test_case_results` block, with `incomplete_aspects` when the budget ended verification early.
-- Every finding names the methods that found it in `found_by`: `survey`, `scanners`, or `verification`. Findings that hold verification findings carry `verification` with their `TCF-` IDs and verification items, and survey or scanner findings that verification contradicts carry `verification_contradicted`. A finding of verification alone that the evidence review refuted carries `evidence_review_contradicted` with the review's reason. It stays in the findings register, but the verdict, the risk distribution, weaknesses, and fix recommendations leave it out; only a manual review task names it.
+- Every finding names the methods that found it in `found_by`: `survey`, `scanners`, or `verification`. Findings that hold verification findings carry `verification` with their `TCF-` IDs and verification items, and survey or scanner findings that verification contradicts carry `verification_contradicted`. A finding of verification alone that the evidence review refuted, or any finding its [follow-up](#follow-up-on-open-findings) refuted, carries `evidence_review_contradicted` with the review's reason. `meta.evidence_follow_up` holds the follow-up's counts and is absent when there was none. It stays in the findings register, but the verdict, the risk distribution, weaknesses, and fix recommendations leave it out; only a manual review task names it.
 - The report gains the appendix Verification Items. It shows problems and partial protection first, followed by questions the source could not settle and the evidenced controls. Each result names the component and links its findings or explains what remains open. Mixed results keep the counts of protected, unresolved and unexamined locations. Other outcomes and checks that did not run are grouped by aspect. The appendix shows each result once, without repeating the catalog's inspection guidance. Full candidate counts, rule results and post-check data stay in `appsec-assessment.yaml`.
 - The completion summary shows a Verification row with the outcome counts.
 - In SARIF, a linked finding uses the verification item ID as `ruleId`. The finding ID moves to the result property `findingId`.

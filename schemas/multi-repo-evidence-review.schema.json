@@ -97,6 +97,10 @@
               "controls": {"$ref": "#/$defs/exploit_condition"}
             }
           },
+          "follow_up": {
+            "description": "REQ-056, set by the controller and absent from the model's contract: what the review's second round made of a finding the first round left open. confirmed, contradicted and open follow the verdict; a finding stays open also when that round failed. fixed_inputs: every inserted value has a fixed source, so the location leaves the findings. not_followed_up: the round did not fit the budget.",
+            "enum": ["confirmed", "contradicted", "open", "fixed_inputs", "not_followed_up"]
+          },
           "evidence": {
             "type": "array",
             "minItems": 1,

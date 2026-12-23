@@ -1282,6 +1282,8 @@ def verdict_floor_errors(output_dir: Path, verdict: Any) -> list[str]:
             "scenario it shares, or give it a bullet of its own"
         )
     known = _severity_rollup.verdict_basis(model)
+    if known and not bullets:
+        errors.append("bullets is empty although findings or design risks count toward the verdict — cite them")
     for i, bullet in enumerate(bullets):
         refs = _refs(bullet)
         unknown = sorted(set(refs) - known.keys())

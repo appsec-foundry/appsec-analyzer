@@ -6,6 +6,8 @@
   "type": "object",
   "required": ["severity", "opening", "bullets", "closing"],
   "additionalProperties": false,
+  "if": {"properties": {"severity": {"enum": ["yellow", "red"]}}},
+  "then": {"properties": {"bullets": {"minItems": 1}}},
   "properties": {
     "severity": {
       "type": "string",
@@ -28,9 +30,9 @@
     },
     "bullets": {
       "type": "array",
-      "minItems": 1,
+      "minItems": 0,
       "maxItems": 8,
-      "description": "One to eight evidence-supported scenarios or design concerns. Every red/yellow bullet cites a High or Critical priority finding or design risk. Cite design-risk weaknesses directly when no confirmed finding supports the concern; do not invent an attack.",
+      "description": "One to eight evidence-supported scenarios or design concerns; empty only when no finding or design risk counts toward the verdict. Every red/yellow bullet cites a High or Critical priority finding or design risk. Cite design-risk weaknesses directly when no confirmed finding supports the concern; do not invent an attack.",
       "items": {
         "type": "object",
         "required": ["title", "body", "refs"],

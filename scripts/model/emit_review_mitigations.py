@@ -60,7 +60,7 @@ from analyzers.architect_review_runtime import open_decisions  # noqa: E402
 from shared._atomic_io import atomic_write_text
 from shared._critical_findings_sync import resync_critical_findings  # noqa: E402
 from shared._finding_locator import is_code_locator, strip_trailing_locator  # noqa: E402
-from shared._finding_state import review_before_fix  # noqa: E402
+from shared._finding_state import is_review_contradicted, review_before_fix  # noqa: E402
 from shared._register_titles import HEADING_SOFT_MAX, clamp_mitigation_title  # noqa: E402
 from shared._shared_sources import ARCH_ALL_SOURCES  # noqa: E402
 
@@ -218,6 +218,13 @@ def _synthesize_evidence_review(data: dict, state: dict, threats_by_id: dict) ->
             "downgrade, or remove this finding."
         )
         reason = "evidence-verifier returned ambiguous"
+        if is_review_contradicted(t):
+            how = (
+                "The evidence review read further source and contradicts this finding; its card states the reason. "
+                "The review reads only parts of the source. Have a developer familiar with this code path check "
+                f"that reason at the cited location ({target}) and decide whether to keep or remove this finding."
+            )
+            reason = "evidence review contradicts the finding"
         new_cards.append(
             {
                 "id": mid,
