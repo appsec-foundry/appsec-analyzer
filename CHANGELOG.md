@@ -28,6 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Finding cards no longer list internal notes for later runtime tests, such as code that was “not served”. The YAML keeps these [test details](docs/security-assessment.md#run-an-assessment).
 - Remediation Priorities and the Weakness Register no longer rate a root cause below a confirmed finding that belongs to it, such as Low for a confirmed Critical mass assignment. These findings no longer appear under “No root cause linked”.
 - Attack walkthroughs no longer call a finding exploitable when its card says that exploitation is not confirmed. They mark the attack as assumed.
+- Terraform load balancers that serve an application over plain HTTP next to HTTPS are reported. A listener that redirects HTTP to HTTPS no longer counts as unencrypted.
 
 ## 0.2.3 (2026-12-20)
 
