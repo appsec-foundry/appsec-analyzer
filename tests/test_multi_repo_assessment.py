@@ -2563,6 +2563,12 @@ def _component(scope, path):
     }
 
 
+def _shown_path():
+    """A complete attack path, so that a verified finding leaves no question for a second round (REQ-056)."""
+    part = dict(shown=True, reason="The cited line shows it.", evidence_indices=[0])
+    return dict(exploit_conditions={role: part for role in ("access", "effect", "controls")}, open_conditions=[])
+
+
 @pytest.mark.parametrize("verdict", ["verified", "ambiguous", "refuted"])
 @pytest.mark.parametrize("traced", [False, True])
 @pytest.mark.parametrize("depth", ["quick", "standard", "thorough"])
@@ -2619,6 +2625,8 @@ def test_evidence_review_supplies_controls_and_trace_without_changing_verdict(tm
     decision = dict(
         local_id="issue-1", verdict=verdict, reason="The independent reviewer decides from source.", evidence=[anchor]
     )
+    if verdict == "verified":
+        decision.update(_shown_path())
 
     class Host:
         def invoke(self, system, prompt, schema, timeout_s, should_stop):
@@ -2755,7 +2763,7 @@ def test_verification_findings_of_their_own_get_their_components_evidence_review
                 return kwargs["on_failure"]("budget reserved for required completion work")
             reason = "The handler reads the record by its ID alone."
             decisions = [
-                dict(local_id=f["local_id"], verdict="verified", reason=reason, evidence=[anchor])
+                dict(local_id=f["local_id"], verdict="verified", reason=reason, evidence=[anchor], **_shown_path())
                 for f in kwargs["context"]["findings"]
             ]
             return dict(schema_version=2, **identity, decisions=decisions)

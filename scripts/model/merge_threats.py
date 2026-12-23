@@ -2513,8 +2513,7 @@ def _merge_member_metadata(survivor: dict, members: list[dict], *, systemic: boo
     if context := combined_verification_context(m.get("verification_context") for m in members):
         survivor["verification_context"] = context
 
-    if proof := _combined_code_proof(members):
-        survivor["code_proof"] = proof
+    proof = _combined_code_proof(members)
 
     survivor["instances"] = instances
     survivor["affected_files"] = sorted(files)
@@ -2536,6 +2535,15 @@ def _merge_member_metadata(survivor: dict, members: list[dict], *, systemic: boo
     _union_lens_ids(survivor, members)
     _union_violated_requirements(survivor, members)
     _union_methods(survivor, members)
+    # REQ-056: a part whose exploitation the review showed keeps it, whichever part's text survives.
+    if proof and evidence_established(survivor) and not is_review_contradicted(survivor):
+        if not is_injection(survivor) or supports_exploitation(survivor.get("input_source") or {}):
+            survivor["evidence_tier"] = "confirmed-exploitable"
+            survivor["code_proof"] = proof
+            proven = next(member for member in members if member.get("code_proof"))
+            if proven is not survivor and proven.get("exploit_path"):
+                survivor["exploit_path"] = deepcopy(proven["exploit_path"])
+            survivor.pop("exploit_prerequisite", None)
     # A folded scanner member carries the anchors the deterministic remediation
     # backfill keys off. Losing them to an LLM-authored survivor would downgrade
     # the fix card to generic prose for a finding a check catalog can answer.
@@ -3599,12 +3607,59 @@ def _unscored(threat: dict) -> None:
     threat.pop("code_proof", None)
 
 
+def path_gaps(path: dict | None, *, finding: dict, source: dict | None) -> list[str]:
+    """What an attack path still lacks before it shows an exploitation; empty when nothing does (REQ-056).
+
+    ``path`` is an ``exploit_path``. Whether an attacker first needs another weakness is not part of it.
+    """
+    path = path or {}
+    gaps = [
+        f"{label}: {path[role]['reason']}" if role in path else f"{label}: the check has not stated this yet."
+        for role, label in (("access", "Access"), ("effect", "Effect"), ("controls", "Controls"))
+        if not (path.get(role) or {}).get("shown")
+    ]
+    if not gaps and is_injection(finding) and not supports_exploitation(source or {}):
+        gaps.append("Input: no value from outside is shown to reach this use without effective protection.")
+    return gaps
+
+
+def _prerequisite(decision: dict) -> str | None:
+    """The other weakness or position the review says an attacker needs first."""
+    for row in decision.get("open_conditions") or []:
+        if row["kind"] == "other-weakness":
+            return " ".join(row["reason"].split())[:300]
+    return None
+
+
+def _settle_exploitation(threat: dict, decision: dict) -> None:
+    """Let the evidence review decide whether a finding it verified is exploitable (REQ-008, REQ-056).
+
+    The producer's tier is a first judgment. A complete path that needs no other weakness confirms the
+    exploitation, and a path with a gap takes a claimed one back. Raising needs the review's explicit statement of
+    what stays open; without a path the producer's tier stays, and ``code_proof`` says that it was not reviewed.
+    """
+    if decision.get("verdict") != "verified":
+        return
+    threat["evidence_tier"] = _instance_evidence_tier(threat)
+    reason = _prerequisite(decision)
+    if reason:
+        threat["exploit_prerequisite"] = {"reason": reason}
+    path = threat.get("exploit_path")
+    gaps = path_gaps(path, finding=threat, source=threat.get("input_source"))
+    if reason or (path and gaps):
+        _unscored(threat)
+    elif not gaps and isinstance(decision.get("open_conditions"), list):
+        threat["evidence_tier"] = "confirmed-exploitable"
+    _record_code_proof(threat, decision)
+
+
 def _exploit_path(decision: dict, cite) -> dict | None:
     """The exploitation path an evidence review recorded, kept with the finding for readers (REQ-054).
 
     Each of access, effect and controls is shown with the review's evidence rows it cites, or not shown with the
     gap as its reason. A part that claims to be shown but cites no valid row is kept as not shown. ``cite`` turns
-    one of the decision's evidence rows into a source location of the merge. The path never changes a verdict.
+    one of the decision's evidence rows into a source location of the merge. The path never changes the verdict
+    on the weakness; ``_settle_exploitation`` reads from it whether the weakness is exploitable.
     """
     conditions = decision.get("exploit_conditions")
     if not isinstance(conditions, dict):
@@ -3625,6 +3680,36 @@ def _exploit_path(decision: dict, cite) -> dict | None:
     return path or None
 
 
+# REQ-008: that something in front of the application might filter requests is true of every application. Dropping a
+# condition can turn a finding into a verified one, so only a reason that says nothing else is dropped: an unnamed
+# proxy, gateway or firewall that might act or is not shown, and at most a remark that the source does not show it.
+_CLAUSE = r"(?:[^.,;:]|[.,:](?=\S))*"
+_GENERAL_FRONT_RE = re.compile(
+    r"(?:an?|any|some)\s+(?:(?:front(?:ing|-end)?|upstream|reverse|external|edge|network|api|web[ -]application)\s+)*"
+    r"(?:prox(?:y|ies)|gateways?|wafs?|firewalls?|load balancers?)\b"
+    rf"{_CLAUSE}\b(?:might|may|could|(?:is|are|was|were) not (?:shown|visible|served|evidenced|read))\b{_CLAUSE}"
+    rf"(?:[.,;:]\s+(?:this|it|its|none|not)\b{_CLAUSE})?\.?",
+    re.I,
+)
+# A stated header, encryption, network reach or middleware, or a second open question, is about this finding.
+_FRONT_SPECIFIC_RE = re.compile(
+    r"\bx-|forwarded|header|csp\b|content.security|overwrit|\b(?:strip|rewrit)|tls\b|https|\bhsts|certificate|encrypt"
+    r"|cleartext|plain|terminat|redirect|egress|outbound|internal|metadata|middleware|security group|trust"
+    r"|\b(?:whether|if|unless|setting|flag)\b|registration|\band (?:the|its?|no)\b",
+    re.I,
+)
+
+
+def _general_condition(row: dict) -> bool:
+    """Whether an open condition only says that a proxy, gateway or firewall might protect the application."""
+    reason = " ".join(row["reason"].split())
+    return (
+        row["kind"] in ("deployment", "other")
+        and bool(_GENERAL_FRONT_RE.fullmatch(reason))
+        and not _FRONT_SPECIFIC_RE.search(reason)
+    )
+
+
 def _record_code_proof(threat: dict, decision: dict) -> None:
     """Whether the review settled a confirmed exploitation from source alone, or what it left open (REQ-008).
 
@@ -3643,6 +3728,8 @@ def _record_code_proof(threat: dict, decision: dict) -> None:
     if len(path) < 3 or not isinstance(named, list):
         conditions.append(dict(PROOF_NOT_REVIEWED))
     for row in named if isinstance(named, list) else ():
+        if _general_condition(row):
+            continue
         conditions.append({"kind": row["kind"], "reason": " ".join(row["reason"].split())[:300]})
     # Only what the review itself cited; the producer's trace stays in ``mechanism_trace``.
     threat["code_proof"] = _code_proof(
@@ -3672,14 +3759,29 @@ def _combined_code_proof(members: list[dict]) -> dict | None:
         return None
     conditions = [row for proof in proofs for row in proof.get("open_conditions") or []]
     reviewed = {spot for member in members if member.get("code_proof") for spot in _locations(member)}
-    if any(
-        is_discredited(member) or not reviewed.issuperset(_locations(member))
+    unproven = [
+        spot
         for member in members
         if not member.get("code_proof")
-    ):
-        reason = "The evidence review did not establish the attack path for every part of this finding."
-        conditions.append({"kind": "not-reviewed", "reason": reason})
+        for spot in _locations(member)
+        if is_discredited(member) or spot not in reviewed
+    ]
+    if unproven:
+        conditions.append({"kind": "not-reviewed", "reason": _unproven_places(unproven)})
     return _code_proof(conditions, [row for proof in proofs for row in proof.get("evidence") or []])
+
+
+def _unproven_places(spots: list[tuple]) -> str:
+    """Names the locations of a combined finding at which no attack path is shown."""
+    # Only the merge qualifies a file with its repository; a late finding already has the published path.
+    names = [f"{re.sub(r'^repo-[a-f0-9]{16}/', '', str(file))}:{line}" for file, line in dict.fromkeys(spots) if file]
+    text = "No attack path is shown at "
+    for count, name in enumerate(names):
+        more = f" and {len(names) - count} more"
+        if len(text) + len(name) + len(more) > 280:
+            return text.removesuffix(", ") + more + "."
+        text += name + ", "
+    return text.removesuffix(", ") + "." if names else "No attack path is shown for every part of this finding."
 
 
 def _review_reason(decision: dict) -> str:
@@ -3983,10 +4085,14 @@ def _join_verification(
             _settle_input_source(partner, {}, cite)
         if partner.get("input_source"):
             finding["input_source"] = deepcopy(partner["input_source"])
-            if partner.get("exploit_path"):
-                finding["exploit_path"] = deepcopy(partner["exploit_path"])
-            if partner.get("evidence_tier") == "insecure-practice":
-                _unscored(finding)
+        # The partner's review read this location, so its result also holds for the repeated finding.
+        for field in ("exploit_path", "exploit_prerequisite"):
+            if partner.get(field):
+                finding[field] = deepcopy(partner[field])
+        if partner.get("evidence_tier") == "insecure-practice" and (
+            partner.get("input_source") or partner.get("exploit_path") or partner.get("exploit_prerequisite")
+        ):
+            _unscored(finding)
         if finding["evidence_check"] == "ambiguous":
             _unscored(finding)
             if partner.get("evidence_review_unproven"):
@@ -4020,7 +4126,7 @@ def _join_verification(
             continue
         if exploit_path := _exploit_path(decision, cite):
             finding["exploit_path"] = exploit_path
-        _record_code_proof(finding, decision)
+        _settle_exploitation(finding, decision)
         if decision.get("verdict") == "verified":
             record_evidence(finding, "verified", _REVIEW_BASIS["verified"])
             continue
@@ -4352,7 +4458,7 @@ def merge_assessment(
                 record_evidence(threat, decision["verdict"], _REVIEW_BASIS.get(decision["verdict"]))
             if exploit_path := _exploit_path(decision, cite):
                 threat["exploit_path"] = exploit_path
-            _record_code_proof(threat, decision)
+            _settle_exploitation(threat, decision)
             if decision["verdict"] == "ambiguous":
                 _unscored(threat)
                 threat["evidence_review_unproven"] = {"reason": _review_reason(decision)}

@@ -226,8 +226,15 @@
             "then": {"required": ["open_conditions"]},
             "else": {"required": ["evidence"], "properties": {"open_conditions": false}}
           },
+          "exploit_prerequisite": {
+            "description": "REQ-056: the other weakness or position an attacker needs before this one is of use, as the evidence review named it.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reason"],
+            "properties": {"reason": {"type": "string", "minLength": 1, "maxLength": 300}}
+          },
           "exploit_path": {
-            "description": "The exploitation path the independent evidence review established in source (REQ-054): each part shown with its evidence, or not shown with the gap. It never decides the verdict.",
+            "description": "The exploitation path the independent evidence review established in source (REQ-054): each part shown with its evidence, or not shown with the gap. It never decides the verdict on the weakness.",
             "type": "object",
             "additionalProperties": false,
             "minProperties": 1,

@@ -2713,6 +2713,165 @@ def evidence_preload(
     return preload
 
 
+def follow_up_scope(findings, component_sources) -> frozenset:
+    """What the second review round may read beyond the first (REQ-056): analyzed files of the findings' repositories.
+
+    A component's neighborhood follows data flows, so it misses code of the same application that decides a
+    finding, such as the file that registers the route or the model a handler saves. Tests decide nothing.
+    """
+    repositories = {finding["evidence"]["repository_id"] for finding in findings}
+    return frozenset(key for key in component_sources if key[0] in repositories and not _TEST_SOURCE_RE.search(key[1]))
+
+
+def follow_up_listing(component: dict, others, size, budget: int) -> tuple[dict, list[dict]]:
+    """The component and the other readable files of a second review round, folded together to fit `budget`."""
+    grouped: dict[str, list[str]] = {}
+    for rid, path in sorted(others):
+        grouped.setdefault(rid, []).append(path)
+    rows = [*model_components([component]), *({"repository_id": rid, "paths": paths} for rid, paths in grouped.items())]
+    rows = _fold_paths(rows, lambda view: size(view[0], view[1:]), budget, frozenset(), rows=True)
+    return rows[0], rows[1:]
+
+
+MAX_QUESTION_BYTES = 24_576
+MAX_QUESTION_WINDOWS = 16
+_QUESTION_FILE_RE = re.compile(r"[\w@.-]+(?:/[\w@.-]+)*\.[A-Za-z]\w{0,5}\b")
+_QUESTION_NAME_RE = re.compile(r"\b(?:[a-z]+[A-Z]\w*|[A-Za-z]+_\w+|\w+(?=\(\)))")
+_IMPORT_LINE_RE = re.compile(r"^\s*(?:import|from|export\s.*\sfrom)\b|\brequire\s*\(")
+_IMPORT_WORDS = frozenset("import from as type const let var require export default ts js".split())
+_TEMPLATE_RE = re.compile(r"templateUrl\s*:\s*['\"]([^'\"]+)['\"]")
+
+
+def question_preload(scope, findings, open_decisions, preload, allowed_sources, *, room):
+    """Add the source that the first round named as missing, or that decides such a question by its place in the code.
+
+    Per finding, in this order: files and names the question mentions, the template of the finding's component, and
+    the places that use the routine around the anchor, such as its route registration or callers. The question is
+    model text: it only selects a read among `allowed_sources` and proves nothing. Findings take turns, so one
+    finding cannot use up the windows of the others.
+    """
+    import posixpath
+    from itertools import zip_longest
+
+    from analyzers import injection_flow as flow
+    from analyzers.handler_resolver import direct_imports
+
+    repos = {r.repository_id: r.files for r in scope.repositories}
+    questions = {row["local_id"]: row["question"] for row in open_decisions}
+    texts: dict[tuple, list[str]] = {}
+
+    def lines(rid, path):
+        if (rid, path) not in texts:
+            texts[rid, path] = repos[rid].get(path, b"").decode("utf-8", "ignore").splitlines()
+        return texts[rid, path]
+
+    def uses(rid, path, names, most):
+        """Windows around the lines of a file that use one of `names`, other than its imports."""
+        if not names:
+            return []
+        pattern = re.compile(r"(?<![\w$])(?:" + "|".join(map(re.escape, sorted(names))) + r")(?![\w$])")
+        found = []
+        for number, text in enumerate(lines(rid, path), 1):
+            if (not found or number > found[-1][3]) and pattern.search(text) and not _IMPORT_LINE_RE.search(text):
+                found.append((rid, path, max(1, number - 6), number + 14))
+                if len(found) == most:
+                    break
+        return found
+
+    def leads(finding):
+        anchor, question = finding["evidence"], questions.get(finding["local_id"], "")
+        rid, path = anchor["repository_id"], anchor["file"]
+        files = sorted(other for repo, other in allowed_sources if repo == rid and other in repos.get(rid, {}))
+        own = lines(rid, path) if path in repos.get(rid, {}) else []
+        line = min(anchor.get("line") or 1, len(own))
+        suffix = PurePosixPath(path).suffix.lower()
+        # The outermost routine around the anchor: other files call that one, not a helper nested in it.
+        routine, inside = None, None
+        for text in reversed(own[:line]):
+            indent = len(text) - len(text.lstrip())
+            if not text.strip() or (inside is not None and indent >= inside):
+                continue
+            inside = indent
+            bound = re.match(r"\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=.*(?:=>|\bfunction\b)", text)
+            routine = (bound[1] if bound else flow.routine(text, suffix)) or routine
+            if indent == 0:
+                break
+        names = set(_QUESTION_NAME_RE.findall(question))
+        result = []
+        for token in dict.fromkeys(_QUESTION_FILE_RE.findall(question)):
+            named = [other for other in files if other == token] or [o for o in files if o.endswith("/" + token)]
+            near = [other for other in named if posixpath.dirname(other) == posixpath.dirname(path)]
+            for other in (near or named)[:2]:
+                if other == path:
+                    continue
+                whole = len(lines(rid, other)) <= 128
+                wanted = names | ({routine} if routine else set())
+                result.extend(
+                    [(rid, other, 1, 128)] if whole else uses(rid, other, wanted, 2) or [(rid, other, 1, 120)]
+                )
+        for name in sorted(names - {routine}):
+            declared = re.compile(
+                rf"(?:\b(?:function|def|func|fun|class|const|let|var)\s+{re.escape(name)}\b|^\s*{re.escape(name)}\s*[:=(])"
+            )
+            spots = [
+                (rid, other, max(1, number - 2), number + 24)
+                for other in files
+                if name.encode() in repos[rid][other]
+                for number, text in enumerate(lines(rid, other), 1)
+                if declared.search(text)
+            ]
+            result.extend(spots[:1])
+        inserted = set(flow.references(own[line - 1])) if own else set()
+        for template in _TEMPLATE_RE.findall("\n".join(own)):
+            other = posixpath.normpath(posixpath.join(posixpath.dirname(path), template))
+            if (rid, other) in allowed_sources:
+                short = len(lines(rid, other)) <= 128
+                result.extend(uses(rid, other, inserted, 2) or ([(rid, other, 1, 128)] if short else []))
+        stem = PurePosixPath(path).name.split(".")[0]
+        callers, importers = [], []
+        for other in files:
+            data = repos[rid][other]
+            if other == path or stem.encode() not in data:
+                continue
+            if path not in direct_imports(other, data.decode("utf-8", "ignore"), repos[rid].__contains__):
+                continue
+            if called := uses(rid, other, {routine} if routine else set(), 1):
+                callers.extend(called)
+            else:
+                bound = {
+                    word
+                    for text in lines(rid, other)
+                    if _IMPORT_LINE_RE.search(text) and re.search(rf"[/'\"]{re.escape(stem)}\b", text)
+                    for word in flow.references(re.split(r"\bfrom\b|\brequire\b", text)[0])
+                }
+                importers.extend(uses(rid, other, bound - _IMPORT_WORDS, 1))
+        # Without a caller of the routine itself, a use of the file is the best lead to its registration.
+        result.extend(callers or importers)
+        return list(dict.fromkeys(result))[:5]
+
+    result = list(preload)
+    room = min(MAX_QUESTION_BYTES, max(0, room - served_bytes(scope, result)))
+    from runtime.assessment_host import MAX_PRELOAD_WINDOWS
+
+    slots = min(MAX_QUESTION_WINDOWS, MAX_PRELOAD_WINDOWS - len(result))
+    for span in dict.fromkeys(s for turn in zip_longest(*map(leads, findings)) for s in turn if s is not None):
+        if slots <= 0:
+            break
+        rid, path, start, end = span
+        if any(prior[:2] == (rid, path) and prior[2] <= start and end <= prior[3] for prior in result):
+            continue
+        try:
+            piece = read_slice(scope, rid, path, start, end)
+        except ScopeError:
+            continue
+        size = len(json.dumps(piece, ensure_ascii=False).encode())
+        if size <= room:
+            result.append((rid, path, start, piece["end_line"]))
+            room -= size
+            slots -= 1
+    return result
+
+
 def served_bytes(scope, keys) -> int:
     """Packet bytes the slices of `keys` occupy, measured as `evidence_preload` measures them."""
     return sum(len(json.dumps(read_slice(scope, *key), ensure_ascii=False).encode()) for key in keys)
@@ -2852,7 +3011,8 @@ def validate_evidence_follow_up(
 ):
     """REQ-056: the checks of the evidence review, and new verdicts cite source that answers the open question.
 
-    A decision may be missing: its finding then stays as the first round left it. Whether a line
+    A decision may be missing: its finding then stays as the first round left it. A verified weakness may stay
+    verified without new source if the answer does not claim to close a gap the first round named. Whether a line
     answers the question is the model's judgment; the code only rejects a new verdict that cites
     nothing beyond the anchor and the lines the first round cited, since those left it open.
     """
@@ -2875,12 +3035,28 @@ def validate_evidence_follow_up(
     known = {row["local_id"]: {location(cited) for cited in row["evidence"]} for row in open_decisions}
     for finding in findings:
         known[finding["local_id"]].add(location(finding["evidence"]))
+    first = {row["local_id"]: row for row in open_decisions}
+
+    def needs_first(row):
+        return any(condition["kind"] == "other-weakness" for condition in row.get("open_conditions") or [])
+
+    def claims_answer(row):
+        if row["verdict"] == "refuted" or (row.get("input_source") or {}).get("kind") in FIXED_KINDS:
+            return True
+        if row["verdict"] != "verified" or first[row["local_id"]]["verdict"] != "verified":
+            return row["verdict"] == "verified"
+        # The weakness stands. Only a gap the first round named needs source beyond what that round cited.
+        parts = (row.get("exploit_conditions") or {}).values()
+        if needs_first(first[row["local_id"]]):
+            return bool(parts) and not needs_first(row)
+        named = first[row["local_id"]].get("exploit_conditions")
+        return bool(named and parts) and all(part.get("shown", True) for part in parts)
+
     unanswered = [
         f"{row['local_id']}: cite the source that answers the open question, beyond the anchor and the lines "
-        "already cited for it, or use ambiguous and name what is missing"
+        "already cited for it, or leave it open and name what is missing"
         for row in artifact["decisions"]
-        if (row["verdict"] != "ambiguous" or (row.get("input_source") or {}).get("kind") in FIXED_KINDS)
-        and {location(cited) for cited in row["evidence"]} <= known[row["local_id"]]
+        if claims_answer(row) and {location(cited) for cited in row["evidence"]} <= known[row["local_id"]]
     ]
     if unanswered:
         raise Rejection("New verdict cites no source that answers the open question", unanswered)

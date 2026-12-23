@@ -200,7 +200,7 @@ def test_protected_llm_output_stays_unconfirmed(tmp_path):
     model = _scanned_reviews(tmp_path, text, source, lines=[3, 4], verdict="verified")
     (finding,) = [t for t in model["threats"] if t.get("input_source")]
     assert finding["evidence_tier"] == "insecure-practice" and "cvss_v4" not in finding
-    assert "not confirmed" in compose._exploitation_card(finding)
+    assert "Verified" not in compose._code_check_card(finding)
     (result,) = [r for r in build_sarif(model)["runs"][0]["results"] if "inputSource" in r["properties"]]
     assert result["properties"]["evidenceTier"] == "insecure-practice"
     assert len(result["codeFlows"][0]["threadFlows"][0]["locations"]) == 2

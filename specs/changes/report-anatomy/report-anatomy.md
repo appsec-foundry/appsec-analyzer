@@ -175,7 +175,7 @@ Covers, per requirement of the checked catalog, whether it is met, violated, or 
 Covers every finding with location, attack, evidence, and its fix. Each fix stands in full on one card only, the first in this order that it applies to; other cards name it and link there.
 
 - `## 8. Findings Register` — always. An intro, **Risk Distribution**, **STRIDE Coverage**, and the **Findings overview**, then the findings grouped by severity. The overview has one row per finding card with its threat number, fix priority, and reliability; Critical and High rows stay open, lighter ones fold under their count.
-  - Table, only when there are findings: `| ID | Finding | Location | Threat | Fix | Reliability |` One table per severity.
+  - Table, only when there are findings: `| ID | Finding | Location | Code check | Threat | Fix | Reliability |` One table per severity.
   - `### 🔴 Critical (n)` — only when there are Critical findings.
   - `### 🟠 High (n)` — only when there are High findings.
   - `### 🟡 Medium (n)` — only when there are Medium findings.
@@ -187,11 +187,10 @@ Each finding is a card `#### F-NNN · <title>`. The title names the weakness, no
 |---|---|---|
 | `**Severity:**` | Severity, component, and source location on one line. An unproven finding is marked as unproven. | always |
 | `**Development only:**` | The file serves only local development, so the finding does not raise the verdict. | only when no build or deployment definition refers to the file |
+| `**Code check:**` | What reading the code showed: verified in code, verified under a named condition, weakness only, not decided, or contradicted, and what the result rests on or lacks. | always |
 | `**Reliability:**` | High, Medium, or Low, and the reason; the analysis methods that found it when verification found it or more than one method did. | always |
-| `**Exploitation:**` | Whether the evidence confirms that the weakness can be exploited, or shows only the insecure practice. | always |
 | `**Check first:**` | A review or investigation to do before changing code, with its steps; for an undecided evidence review, the code to read and the choice to keep, downgrade, or remove the finding; for an injection whose values have an unknown source, that it is rated at most Medium and what to check. | only when the analysis recorded one for the finding or the source of an injection's values is unknown |
 | `**Risk decision:**` | A risk the team is asked to accept or fix, with its reasoning. | only when the analysis recorded one for the finding |
-| `**Input sources and safeguards:**` | For each inserted value: its name, whether it is externally influenced, constant, fixed configuration, or unknown, the safeguard outcome at its use, how it flows, and its locations. Without reviewed values: the source, a missing safeguard, and a reachability gap, each when the evidence leaves it open. | only when the finding is an injection or has a recorded input source, and the evidence review did not contradict a finding without one |
 | `**Contradicted by verification:**` | A control that verification evidenced at the finding's location. | only when verification evidenced one |
 | `**Contradicted by the evidence review:**` | Why the evidence review contradicts the finding. | only when the review contradicted it |
 | `**Violates:**` | The violated catalog requirements. | only when a checked requirement is violated |
@@ -199,8 +198,9 @@ Each finding is a card `#### F-NNN · <title>`. The title names the weakness, no
 | `**Deployment check:**` | The open protections of the deployment HTTPS check on the finding's topic, with a link to the check; the rating stays unchanged. | only when an assessment with `--base-url` found an open protection on the topic of the finding's CWE |
 | `**Instances (n):**` | Further locations, grouped by file. | only when there is more than one location |
 | `**Issue:**` | What the attacker does and achieves. | always |
-| `**Data flow:**` | Whether the evidence review checked the flow in the code, then the entry point with its login requirement, the request parameters, where the input is read and where it reaches the affected code and how, and which safeguard fails there, each with its location. A location shared by these steps is named once. | only when the finding has a traced data flow |
 | `**How it could be exploited:**` | Access, effect, and controls as the evidence review established them, each with its locations or the gap. The entry points and request parameters follow the access part. | only when the review recorded an exploitation path |
+| `**Data flow:**` | Whether the evidence review checked the flow in the code, then the entry point with its login requirement, the request parameters, where the input is read and where it reaches the affected code and how, and which safeguard fails there, each with its location. A location shared by these steps is named once. | only when the finding has a traced data flow |
+| `**Input sources and safeguards:**` | For each inserted value: its name, whether it is externally influenced, constant, fixed configuration, or unknown, the safeguard outcome at its use, how it flows, and its locations. Without reviewed values: the source, a missing safeguard, and a reachability gap, each when the evidence leaves it open. | only when the finding is an injection or has a recorded input source, the evidence review did not contradict a finding without one, and the data flow does not already show its only value |
 | `**Evidence review:**` | What the evidence review found in the code, or that the finding was carried over unverified. | only when the review wrote a reason or the finding was carried over |
 | `**Evidence:**` | What the code shows. | only when evidence was recorded and no code excerpt or proposed change shows it |
 | **code excerpt** | The source lines with line numbers, the flagged line marked, secrets redacted; up to three locations. | only when the finding has a source location whose lines are available and no proposed change shows them |

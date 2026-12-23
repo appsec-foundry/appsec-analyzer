@@ -1072,7 +1072,7 @@ def test_scanner_hint_cannot_replace_independent_review(tmp_path, depth, failed)
     from exporters.export_sarif import _build_result
     from model.assessment_scanner_findings import scan
     from orchestrator.orchestration_controller import _unreviewed_evidence
-    from renderers.compose_threat_model import _exploitation_card, _unknown_source_card
+    from renderers.compose_threat_model import _code_check_card, _unknown_source_card
 
     files = {"edge": {"app.py": 'TABLE = "users"\ncur.execute(f"SELECT * FROM {TABLE}")\n'}}
     scope, components, receipt, flows, _ = crossing_input(tmp_path, files=files)
@@ -1103,7 +1103,7 @@ def test_scanner_hint_cannot_replace_independent_review(tmp_path, depth, failed)
     assert validate_threat_model_output(document)[0]
     (finding,) = [t for t in document["threats"] if t.get("cwe") == "CWE-89"]
     assert finding["risk"] == "Medium" and "cvss_v4" not in finding
-    assert "not confirmed" in _exploitation_card(finding) and "Check first" in _unknown_source_card(finding)
+    assert "Verified" not in _code_check_card(finding) and "Check first" in _unknown_source_card(finding)
     properties = _build_result(finding, {}, {})["properties"]
     assert properties["inputSource"] == "unknown" and properties["evidenceTier"] == "insecure-practice"
 
@@ -1130,7 +1130,7 @@ def test_injection_review_does_not_cover_a_different_caller(tmp_path, monkeypatc
 
 def test_initially_critical_injection_with_unresolved_input_keeps_the_manual_check(tmp_path, monkeypatch):
     from exporters.export_sarif import build_sarif
-    from renderers.compose_threat_model import _exploitation_card, _unknown_source_card
+    from renderers.compose_threat_model import _code_check_card, _unknown_source_card
 
     _injection_reviews(
         monkeypatch, dict(kind="unknown", reason="The caller was not served.", evidence_indices=[]), risk="Critical"
@@ -1141,7 +1141,7 @@ def test_initially_critical_injection_with_unresolved_input_keeps_the_manual_che
     for finding in document["threats"]:
         assert finding["risk"] == "Medium" and "cvss_v4" not in finding
         assert "Check first" in _unknown_source_card(finding)
-        assert "not confirmed" in _exploitation_card(finding)
+        assert "Verified" not in _code_check_card(finding)
     results = build_sarif(document)["runs"][0]["results"]
     assert len(results) == 2
     assert all(r["level"] == "warning" and r["properties"]["inputSource"] == "unknown" for r in results)

@@ -269,8 +269,8 @@ properties:
       evidence_follow_up:
         type: object
         description: >-
-          REQ-056: findings the evidence review left open at first, counted before findings are combined, by what
-          its second round made of them. fixed_inputs counts locations that left the findings because every
+          REQ-056: findings the evidence review looked at a second time because the weakness or its attack path was
+          not settled, counted before findings are combined, by what that round made of them. fixed_inputs counts locations that left the findings because every
           inserted value has a fixed source. Absent when nothing was left open, at quick depth, and in earlier results.
         additionalProperties: false
         required: [confirmed, contradicted, open, not_followed_up]
@@ -1577,6 +1577,18 @@ properties:
             REQ-040, REQ-056: the evidence review refuted this finding, which only verification reported or which
             the review had left open before its follow-up. The threat
             stays in the report, unscored, so that a reader can check it; the reason is the review's.
+          type: object
+          additionalProperties: false
+          required: [reason]
+          properties:
+            reason: { type: string, minLength: 1, maxLength: 300 }
+        code_check:
+          description: >-
+            REQ-008: the result of checking this finding in the code. verified: access, effect and missing or ineffective protection are in the code. verified-with-condition: the same, and code_proof names what still decides. weakness-only: the weakness is in the code, but no attack of its own. not-decided: the code read does not decide it. contradicted: the code speaks against it. No runtime result.
+          enum: [verified, verified-with-condition, weakness-only, not-decided, contradicted]
+        exploit_prerequisite:
+          description: >-
+            REQ-056: the other weakness or position an attacker needs before this one is of use, as the evidence review named it.
           type: object
           additionalProperties: false
           required: [reason]

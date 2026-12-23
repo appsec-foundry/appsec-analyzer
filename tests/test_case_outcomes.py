@@ -1243,15 +1243,15 @@ def test_the_report_names_both_methods_a_contradiction_and_an_incomplete_aspect(
     [
         (
             {"evidence_basis": "llm-verified", "found_by": ["survey", "verification"]},
-            "**Reliability:** High · confirmed by a model review · found by survey and verification",
+            "**Reliability:** High · a model review found the weakness in the code · found by survey and verification",
         ),
         (
             {"evidence_basis": "llm-verified", "found_by": ["scanners", "survey"]},
-            "**Reliability:** Medium · confirmed by a model review · found by survey and scanners",
+            "**Reliability:** Medium · a model review found the weakness in the code · found by survey and scanners",
         ),
         (
             {"evidence_basis": "llm-verified", "found_by": ["survey"]},
-            "**Reliability:** Medium · confirmed by a model review; found by one method",
+            "**Reliability:** Medium · a model review found the weakness in the code; found by one method",
         ),
         (
             {"evidence_basis": "post-check", "found_by": ["verification"]},

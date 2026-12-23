@@ -1245,8 +1245,8 @@ def _assessment_runtime_warning(state, *, running: bool = False) -> str | None:
     return f"{changed} Run again with --rebuild for a result from one version."
 
 
-# MR-18: the evidence tier is the STRIDE job's judgement, never derived from the
-# evidence review alone; injection CWEs keep their mechanism-trace requirement.
+# MR-18: the evidence tier is the STRIDE job's first judgement. REQ-056 lets the evidence review replace it
+# when it states the attack path; injection CWEs keep their mechanism-trace requirement.
 _STRIDE_TIER_RULE = (
     "Set `evidence_tier` on every finding. Use `confirmed-exploitable` only when the source you read shows all "
     "three: the insecure code, an input or entry point an attacker can reach, and no control on that path that "
@@ -2251,8 +2251,13 @@ def _retry_deferred_reviews(jobs, results: list[_ComponentSurveyResult], progres
     )
     if not deferred:
         return
-    selectors = {item.selector for item in deferred}
-    jobs.gaps[:] = [gap for gap in jobs.gaps if not (gap.get("budget") and gap["selector"] in selectors)]
+    reviews = {item.selector for item in deferred if not item.follow_up}
+    rounds = {item.selector.removesuffix(FOLLOW_UP_SUFFIX) for item in deferred if item.follow_up}
+
+    def retried(selector):
+        return selector in reviews or any(_is_follow_up_of(selector, first) for first in rounds)
+
+    jobs.gaps[:] = [gap for gap in jobs.gaps if not (gap.get("budget") and retried(gap["selector"]))]
 
     def retry(_, item, view):
         send_event(progress, ComponentProgress("review", item.name))
@@ -2692,7 +2697,7 @@ def _assessment_stride(
                 deferred.append(
                     _DeferredReview(next(pending_order), position, index, selector, label(component), review_batch)
                 )
-            elif _budget_gap(jobs, selector + FOLLOW_UP_SUFFIX):
+            elif _follow_up_postponed(jobs, selector):
                 # The same reserve can block the second round alone; the first round's decisions stay its input.
                 deferred.append(
                     _DeferredReview(
@@ -2935,16 +2940,16 @@ def _evidence_line(documents, reviews) -> str:
     return (
         f"Evidence · {sum(verdicts.values())} checked · {verdicts['verified']} confirmed · "
         f"{verdicts['ambiguous']} unclear · {refuted}"
-        + (f" · follow-up of open findings: {_follow_up_summary(follow_up)}" if follow_up else "")
+        + (f" · second look: {_follow_up_summary(follow_up)}" if follow_up else "")
     )
 
 
 _FOLLOW_UP_WORDS = (
-    ("confirmed", "confirmed"),
+    ("confirmed", "settled"),
     ("contradicted", "contradicted"),
     ("open", "still open"),
     ("fixed_inputs", "with only fixed inputs"),
-    ("not_followed_up", "not followed up for budget reasons"),
+    ("not_followed_up", "not looked at again for budget reasons"),
 )
 
 
@@ -3284,15 +3289,27 @@ _INPUT_SOURCE_INSTRUCTIONS = (
     "Record access in exploit_conditions even for traced injection paths. "
 )
 
-# REQ-008: whether the source settles a confirmed finding. Asked last, so it cannot reopen a verdict.
-_OPEN_CONDITION_INSTRUCTIONS = (
-    "\n\nLast, for each finding you verified that is marked confirmed-exploitable, return open_conditions and, "
-    "also when it has mechanism_trace, exploit_conditions. open_conditions lists what the exploitation still "
-    "depends on that the served source does not settle: a setting or flag that selects the vulnerable branch, "
-    "library behavior, generated code, the deployment, or enforcement or handler code you were not served. Name "
-    "each concretely in one short sentence. Return an empty list only if the source you read settles access, "
-    "effect and controls. An open condition is no reason to change the verdict. Omit test data, credentials and "
-    "request details that a tester merely has to supply."
+# REQ-008, REQ-056: the report's result for a verified finding comes from this answer. Asked last, so it
+# cannot reopen a verdict.
+_EXPLOITATION_INSTRUCTIONS = (
+    "\n\nLast, for every finding you verified, return exploit_conditions and open_conditions, also when it has "
+    "mechanism_trace. Judge both from the source you read, whatever its evidence_tier claims: a finding with "
+    "access, effect and controls all shown is reported as exploitable. Mark a part shown only if cited source "
+    "establishes it; read the route registration, guard or handler that decides it while reads remain. "
+    "Before you mark controls shown because a protection is missing, such as authentication, a rate limit or a "
+    "validation, read where the route and its middleware are registered; if you did not, controls is not shown. "
+    "Effect is shown only if the attacker gains something beyond their own account and rights. "
+    "open_conditions lists what this exploitation still depends on and the source does not settle: a setting or "
+    "flag that selects the vulnerable branch, library behavior, generated code, a fact about this deployment, or "
+    "code you did not read. Use kind other-weakness when an attacker first needs another weakness or a position "
+    "this source does not give them, such as script execution in the page, the victim's password, a copy of the "
+    "database, intercepted traffic, or control of a dependency, registry or build account. A value or account an "
+    "attacker can get from the application itself is none of these, such as an ID that a response returns, a public "
+    "key, or an own registration: cite where it comes from, or use unread-source if you did not find out. Do not list what is true of any application: "
+    "that a proxy or firewall in front might filter requests, or that the application is meant for training. Return an empty list if nothing "
+    "specific stays open. An open condition is no reason to change the verdict. Omit test data, credentials and "
+    "request details that a tester merely has to supply. Write each reason as one short sentence for a reader of "
+    "the report: name the file, setting or library, say that code was not read, and never write served, slice or anchor."
 )
 
 
@@ -3359,8 +3376,8 @@ def _evidence_review_round(
 ):
     """Run one round of the independent evidence review over a batch of one component's findings.
 
-    ``open_decisions`` holds the first round's decisions on ``findings`` and makes this the second
-    round (REQ-056): each of their reasons is the question to answer.
+    ``open_decisions`` holds the first round's decisions on ``findings``, each with the ``question`` it left,
+    and makes this the second round (REQ-056).
     """
     from runtime.assessment_host import MAX_PRELOAD_WINDOWS, preload_room
     from shared._injection import is_injection
@@ -3400,8 +3417,8 @@ def _evidence_review_round(
         if depth == "thorough"
         else (
             "\n\nAfter each verdict: decide every verdict, its reason and its evidence first, by the rules "
-            "above alone, exactly as if no exploitation path were asked. Only then, for every finding without "
-            "mechanism_trace, return exploit_conditions with the path the served source shows: access (which "
+            "above alone, exactly as if no exploitation path were asked. Only then, for every finding, return "
+            "exploit_conditions with the path the served source shows: access (which "
             "attacker reaches it, through which entry point, with which prerequisites), effect (the concrete "
             "unauthorized disclosure, change or disruption) and controls (the enforcement that should stop it "
             "and why it does not). Each part has a reason and evidence_indices into this decision's evidence. "
@@ -3410,7 +3427,7 @@ def _evidence_review_round(
             "never decides it."
         )
     )
-    path_instructions += _OPEN_CONDITION_INSTRUCTIONS
+    path_instructions += _EXPLOITATION_INSTRUCTIONS
     instructions = _assessment_role_instructions(
         "evidence_verifier",
         "Independently read and decide every supplied finding. Cite retrieved qualified evidence "
@@ -3458,7 +3475,12 @@ def _evidence_review_round(
         **(
             {
                 "open_questions": [
-                    {"local_id": row["local_id"], "question": row["reason"], "cited": row["evidence"]}
+                    {
+                        "local_id": row["local_id"],
+                        "question": row["question"],
+                        "cited": row["evidence"],
+                        **({"same_place": row["same_place"]} if row.get("same_place") else {}),
+                    }
                     for row in open_decisions
                 ]
             }
@@ -3467,14 +3489,28 @@ def _evidence_review_round(
         ),
     }
 
-    def shown(rows):
-        return {**review_context, "component": rows[0]}
+    # The second round may need code of the same application outside this component's neighborhood (REQ-056).
+    # It lists those files once, because a model that does not know a path cannot ask for it.
+    others = frozenset()
+    if open_decisions:
+        others = analysis.follow_up_scope(findings, component_sources)
+        review_sources = frozenset(review_sources) | others
+        others -= {(row["repository_id"], row["path"]) for row in component["paths"]}
+
+    def shown(row, readable=()):
+        placed = {}
+        for key, value in review_context.items():
+            placed[key] = row if key == "component" else value
+            if key == "component" and readable:
+                placed["other_readable_sources"] = readable
+        return placed
 
     # As for controls, a component that owns a whole source tree lists its largest folders as counts.
     review_context = shown(
-        analysis.bounded_components(
-            [component],
-            lambda rows: len(json.dumps(shown(rows), ensure_ascii=False).encode()),
+        *analysis.follow_up_listing(
+            component,
+            others,
+            lambda row, readable: len(json.dumps(shown(row, readable), ensure_ascii=False).encode()),
             context_limit // 2,
         )
     )
@@ -3490,9 +3526,20 @@ def _evidence_review_round(
         room=preload_room(review_context, max_context_bytes=context_limit),
         max_windows=MAX_PRELOAD_WINDOWS,
     )
+    if open_decisions:
+        preload = analysis.question_preload(
+            scope,
+            findings,
+            open_decisions,
+            preload,
+            review_sources,
+            room=preload_room(review_context, max_context_bytes=context_limit),
+        )
     support = analysis.review_targets(findings, targets)
     support.extend({"evidence": row} for row in source_rows(findings))
-    support.extend({"evidence": row} for decision in open_decisions or () for row in decision["evidence"])
+    for decision in open_decisions or ():
+        support.extend({"evidence": row} for row in decision["evidence"])
+        support.extend({"evidence": row} for near in decision.get("same_place", ()) for row in near["evidence"])
     preload = analysis.supporting_preload(
         scope,
         support,
@@ -3526,12 +3573,22 @@ def _evidence_review_round(
 
 
 FOLLOW_UP_SUFFIX = ":follow-up"
+# A second-round job shares its read limits among its findings. In a Juice Shop run (2026-12-23) up to 15 shared
+# one job, and 46 findings stayed open over code of the repository that nobody had read.
+FOLLOW_UP_FINDINGS = 5
 _FOLLOW_UP_INSTRUCTIONS = (
     "This is the second round of the review, over findings the first round left open. open_questions gives, "
-    "for each finding, the reason why the first round could not decide it and the lines it cited. That reason "
-    "is the question to answer. It is no evidence and may be wrong. First name to yourself the source that "
-    "would settle it, such as a caller, route registration, middleware, guard, helper, data model or "
-    "configuration, then read it. Look for evidence against the finding as hard as for evidence for it, such "
+    "for each finding, what the first round could not decide and the lines it cited. That is the question to "
+    "answer. It is no evidence and may be wrong. A question that starts with Attack path concerns a weakness "
+    "already established: settle how an attacker reaches it, what they gain and why no protection stops them. "
+    "If the source does not settle that, keep verified and mark the part as not shown. Needed first names what an "
+    "attacker lacks: find out whether the application gives it to them, for example in a response, a public file or "
+    "a registration. If so, cite that source and leave the condition out; otherwise keep other-weakness. "
+    "First name to yourself the source that would settle it, such as a caller, route registration, middleware, "
+    "guard, helper, data model or configuration, then read it. source_slices already holds source the question names and places that use "
+    "the affected code; other_readable_sources lists further files of the same application, such as the server "
+    "code behind a page. Never call code unread while you can still read it. "
+    "Look for evidence against the finding as hard as for evidence for it, such "
     "as a guard that runs before the route or a request value the application overwrites before its use. "
     "Batch missing sources in each read while source_read_rounds_remaining and source_reads_remaining permit "
     "it. Complete as soon as the evidence settles the questions. Matching names are leads only. "
@@ -3539,7 +3596,9 @@ _FOLLOW_UP_INSTRUCTIONS = (
     "in cited did not settle it. Refute only when cited source rules out the claim at this anchor on every "
     "path; a protection on one path leaves the others open. When exploitation depends on a condition the "
     "source does not settle, such as a deployment setting, browser behavior or a library, stay ambiguous and "
-    "name that condition. Otherwise stay ambiguous and name the exact evidence that is missing. Begin the "
+    "name that condition. Otherwise stay ambiguous and name the exact evidence that is missing. "
+    "same_place holds results for other findings within a few lines: if one describes the same behavior, check "
+    "its cited source and decide alike, or name the difference in the reason. Begin the "
     "reason with that condition or evidence, keep it under 300 characters and do not refer to rounds or "
     "earlier reviews. "
 )
@@ -3547,6 +3606,38 @@ _FOLLOW_UP_INSTRUCTIONS = (
 
 def _budget_gap(jobs, selector) -> bool:
     return any(gap["selector"] == selector and gap.get("budget") for gap in getattr(jobs, "gaps", ()))
+
+
+def _is_follow_up_of(selector, first) -> bool:
+    """Whether ``selector`` names a second-round job of the review ``first``: its only one, or one of several."""
+    own = first + FOLLOW_UP_SUFFIX
+    return selector == own or selector.startswith(own + ":")
+
+
+def _follow_up_postponed(jobs, selector) -> bool:
+    return any(gap.get("budget") and _is_follow_up_of(gap["selector"], selector) for gap in getattr(jobs, "gaps", ()))
+
+
+# Findings whose results a reader compares: the same statement, or a route and the line of its guard.
+SAME_PLACE_LINES = 3
+
+
+def _same_place(finding, findings, decisions) -> list[dict]:
+    """What the first round decided about other findings within a few lines, which may be the same weakness."""
+    anchor = finding["evidence"]
+    rows = []
+    for other in findings:
+        spot = other["evidence"]
+        if other is finding or (spot["repository_id"], spot["file"]) != (anchor["repository_id"], anchor["file"]):
+            continue
+        if abs((spot.get("line") or 0) - (anchor.get("line") or 0)) > SAME_PLACE_LINES:
+            continue
+        decision = decisions[other["local_id"]]
+        if decision["verdict"] == "ambiguous":
+            continue
+        kept = ("verdict", "reason", "evidence", "exploit_conditions", "open_conditions")
+        rows.append({"title": other.get("title", ""), **{key: decision[key] for key in kept if key in decision}})
+    return rows[:3]
 
 
 def _follow_up_outcome(finding, decision) -> str:
@@ -3558,6 +3649,56 @@ def _follow_up_outcome(finding, decision) -> str:
     # REQ-009: such a location leaves the findings, so its question is settled.
     fixed = is_injection(finding) and (decision.get("input_source") or {}).get("kind") in FIXED_KINDS
     return "fixed_inputs" if fixed else "open"
+
+
+def _open_question(finding, decision) -> str | None:
+    """What the second round has to settle about a finding the first round decided, or ``None`` (REQ-056).
+
+    An undecided weakness, or a verified one whose attack path has a gap or rests on code nobody read. A complete
+    path that only waits for something the attacker needs first is checked for whether the application supplies it.
+    """
+    from model.merge_threats import path_gaps
+
+    if _follow_up_outcome(finding, decision) == "open":
+        return decision["reason"]
+    if decision["verdict"] != "verified":
+        return None
+    conditions = decision.get("open_conditions") or []
+    gaps = path_gaps(_shown_path(decision), finding=finding, source=decision.get("input_source"))
+    if _needs_first(decision):
+        # With another part missing as well, the attack would stay incomplete whatever supplies the need.
+        needs = [row["reason"] for row in conditions if row["kind"] == "other-weakness"]
+        gaps = [] if gaps else ["Needed first: " + " ".join(needs)]
+    elif not gaps:
+        gaps = [row["reason"] for row in conditions if row["kind"] == "unread-source"]
+    return ("Attack path: " + " ".join(gaps))[:1500] if gaps else None
+
+
+def _needs_first(decision) -> bool:
+    """Whether the review says that an attacker first needs another weakness or position."""
+    return any(row["kind"] == "other-weakness" for row in decision.get("open_conditions") or [])
+
+
+def _shown_path(decision) -> dict:
+    from model.merge_threats import _exploit_path
+
+    return _exploit_path(decision, dict) or {}
+
+
+def _second_decision(finding, first, answer) -> tuple[dict, str]:
+    """The decision that stands after the second round, and what that round settled.
+
+    A verified weakness never becomes undecided because a second reading was unsure.
+    """
+    if answer is None:
+        return first, "open"
+    outcome = _follow_up_outcome(finding, answer)
+    if first["verdict"] != "verified" or outcome in ("contradicted", "fixed_inputs"):
+        return answer, outcome
+    if outcome == "open" or not _shown_path(answer):
+        return first, "open"
+    # A need that the second look upholds is its result: the finding stays a weakness only.
+    return answer, "open" if _open_question(finding, answer) and not _needs_first(answer) else "confirmed"
 
 
 def _assessment_evidence_review(
@@ -3580,27 +3721,28 @@ def _assessment_evidence_review(
     component_label=None,
     first=None,
 ):
-    """Review a batch of one component's findings, then follow up on those the review left open (REQ-056).
+    """Review a batch of one component's findings, then settle what the review left open (REQ-056).
 
-    The second round runs at standard and thorough depth and decides only the open findings. Its
+    The second round runs at standard and thorough depth, most severe finding first. It takes the findings
+    the first could not decide and the verified ones whose attack path has a gap (``_open_question``). Its
     decision replaces the open one when it passes the checks; if the job fails or does not fit the
     budget, the first decision stays. ``follow_up`` on each of these decisions records the outcome;
     the controller sets it, never the model. A first round that did not run left no question, so
     nothing follows it up. ``first`` is an earlier result whose second round was postponed.
     """
+    from model.merge_threats import _risk_rank as risk_rank
+
     unreviewed = []
 
     def failed(reason):
         unreviewed.append(reason)
         return _unreviewed_evidence(identity, findings)
 
-    run_round = partial(
-        _evidence_review_round,
-        jobs,
-        analysis,
-        scope,
-        identity,
-        component,
+    shared = dict(
+        analysis=analysis,
+        scope=scope,
+        identity=identity,
+        component=component,
         incident=incident,
         context=context,
         fingerprint=fingerprint,
@@ -3609,39 +3751,63 @@ def _assessment_evidence_review(
         component_sources=component_sources,
         depth=depth,
     )
+    run_round = partial(_evidence_review_round, jobs, **shared)
     if first is not None:
         progress = None  # The first round already reported its injection candidates.
     with _taint_progress(progress, component_label or component.get("name", ""), findings) as reviewed:
         if first is None:
             review = run_round(findings=findings, selector=selector, on_failure=failed)
         else:
-            review = {
-                **first,
-                "decisions": [{k: v for k, v in row.items() if k != "follow_up"} for row in first["decisions"]],
-            }
+            review = first
         by_id = {finding["local_id"]: finding for finding in findings}
+        decided = {row["local_id"]: row for row in review["decisions"]}
+        # A postponed second round repeats only the findings the budget left out; the others keep their outcome.
         pending = {
-            row["local_id"]: row
+            row["local_id"]: {**row, "question": question}
             for row in review["decisions"]
-            if _follow_up_outcome(by_id[row["local_id"]], row) == "open"
+            if row.get("follow_up") in (None, "not_followed_up")
+            and (first is None or row.get("follow_up"))
+            and (question := _open_question(by_id[row["local_id"]], row))
         }
         if depth != "quick" and pending and not unreviewed:
-            answer = run_round(
-                findings=[finding for finding in findings if finding["local_id"] in pending],
-                selector=selector + FOLLOW_UP_SUFFIX,
-                on_failure=lambda reason: {"decisions": []},
-                open_decisions=list(pending.values()),
+            for key, row in pending.items():
+                row.pop("follow_up", None)
+                row["same_place"] = _same_place(by_id[key], findings, decided)
+            ordered = sorted(
+                (finding for finding in findings if finding["local_id"] in pending),
+                key=lambda finding: (
+                    risk_rank(finding.get("risk")),
+                    finding["evidence"]["file"],
+                    finding["evidence"].get("line") or 0,
+                ),
             )
-            skipped = _budget_gap(jobs, selector + FOLLOW_UP_SUFFIX)
-            answers = {row["local_id"]: row for row in answer["decisions"]}
-            decisions = []
-            for row in review["decisions"]:
-                if row["local_id"] in pending:
-                    row = answers.get(row["local_id"], row)
-                    outcome = "not_followed_up" if skipped else _follow_up_outcome(by_id[row["local_id"]], row)
-                    row = {**row, "follow_up": outcome}
-                decisions.append(row)
-            review = {**review, "decisions": decisions}
+            groups = [ordered[n : n + FOLLOW_UP_FINDINGS] for n in range(0, len(ordered), FOLLOW_UP_FINDINGS)]
+
+            def follow_up(group, number):
+                own = selector + FOLLOW_UP_SUFFIX + (f":{number}/{len(groups)}" if len(groups) > 1 else "")
+
+                def run(view):
+                    answer = _evidence_review_round(
+                        view,
+                        findings=group,
+                        selector=own,
+                        on_failure=lambda reason: {"decisions": []},
+                        open_decisions=[pending[finding["local_id"]] for finding in group],
+                        **shared,
+                    )
+                    return answer, _budget_gap(view, own)
+
+                return run
+
+            results = _assessment_review_batches(jobs, [follow_up(group, n) for n, group in enumerate(groups, 1)])
+            for group, (answer, skipped) in zip(groups, results, strict=True):
+                answers = {row["local_id"]: row for row in answer["decisions"]}
+                for finding in group:
+                    key = finding["local_id"]
+                    before = {name: value for name, value in decided[key].items() if name != "follow_up"}
+                    row, outcome = _second_decision(finding, before, answers.get(key))
+                    decided[key] = {**row, "follow_up": "not_followed_up" if skipped else outcome}
+            review = {**review, "decisions": [decided[row["local_id"]] for row in review["decisions"]]}
         reviewed(review)
         return review
 
