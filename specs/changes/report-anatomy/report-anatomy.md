@@ -73,13 +73,12 @@ Covers which weakness each Critical finding traces back to and which structural 
 Covers what the system is, what was analyzed and what was not, who interacts with it, and where trust changes.
 
 - `## 1. System Overview` — always.
-  - `### Scope` — always. Number of components, how many were analyzed, what is out of scope, and the basis of the assessment.
+  - `### Scope` — always. Number of components, how many were analyzed, what was checked beyond the source code (one line each for the deployment and the platform settings, only when requested), what is out of scope, and the basis of the assessment.
   - `### Identified Actors` — only when actors were identified.
     - Table, only when actor roles were resolved: `| Actor | Type | Access | Findings |`
     - Table, only when no actor role was resolved: `| Actor | Role | Reach | Findings | Components |`
   - `### Trust Boundaries` — only when trust boundaries were derived.
     - Table: `| Crossing | Required condition | Control | Status and findings |`
-  - `### Platform Security Settings` — only when the hosting platform's settings were checked, or skipped, for a selected repository.
 
 ## §2 Architecture Diagrams
 
@@ -195,7 +194,7 @@ Each finding is a card `#### F-NNN · <title>`. The title names the weakness, no
 | `**Contradicted by the evidence review:**` | Why the evidence review contradicts the finding. | only when the review contradicted it |
 | `**Violates:**` | The violated catalog requirements. | only when a checked requirement is violated |
 | `**Trust boundary gap:**` | The trust boundary whose assumption fails. | only when one applies |
-| `**Deployment check:**` | The open results of the deployment HTTPS check on the finding's topic, with a link to the check; the rating stays unchanged. | only when an assessment with `--base-url` found an open result on the topic of the finding's CWE |
+| `**Deployment check:**` | The open protections of the deployment HTTPS check on the finding's topic, with a link to the check; the rating stays unchanged. | only when an assessment with `--base-url` found an open protection on the topic of the finding's CWE |
 | `**Instances (n):**` | Further locations, grouped by file. | only when there is more than one location |
 | `**Issue:**` | What the attacker does and achieves. | always |
 | `**Data flow:**` | Whether the evidence review checked the flow in the code, then the entry point with its login requirement, the request parameters, where the input is read and where it reaches the affected code and how, and which safeguard fails there, each with its location. A location shared by these steps is named once. | only when the finding has a traced data flow |
@@ -279,7 +278,7 @@ Covers the findings that verification reported but the survey did not report at 
 
 ## Appendices
 
-Covers the outcome of each verification item, how the run went, and the attack-vector vocabulary used in the findings.
+Covers the outcome of each verification item, the checks of the deployment and the hosting platform, how the run went, and the attack-vector vocabulary used in the findings.
 
 - `## Appendix: Verification Items` — only when verification ran.
   - `### Results that need attention` — always. Items that failed or partly failed, by risk; results without Critical or High findings fold into a second table of the same form.
@@ -289,6 +288,11 @@ Covers the outcome of each verification item, how the run went, and the attack-v
   - `### Controls evidenced` — only when verification evidenced a control.
     - Table: `| Verification item | Where | Result |`
   - `### Other items` — only when further items were not applicable or disabled.
+- `## Appendix: Platform and Deployment Checks` — only when the deployment or a repository's platform settings were checked. States what these checks change and that they describe the time of the check.
+  - `### Deployment` — only when an assessment with `--base-url` ran the HTTPS check. Address, response, and a result line that counts open protections as the deployment finding does; other headers, the recorded request and response, and the limits fold.
+    - Table, only when a response or certificate was read: `| Protection | Status | Result and next step |`
+  - `### Hosting Platform` — only when the settings of a selected repository were checked. The result per repository, and the next step when the access did not suffice.
+    - Table, only when settings were recorded for the repository, folded when none could be read: `| Setting | Status | Reason |`
 - `## Appendix: Run Statistics` — always.
   - Table: `| Field | Value |`
   - `### Per-Stage Breakdown` — only when stage statistics were recorded. A column whose values were not recorded is left out.

@@ -154,6 +154,7 @@ import renderers.inline_code_formatter as _inline_code_formatter
 import renderers.team_questions as _team_questions
 from renderers import deployment_check_links as _deployment_links
 from renderers import finding_flow
+from renderers import platform_deployment_checks as _platform_deployment
 from renderers.actor_presentation import attacker_display, inventory_actors
 from renderers.compact_tables import (
     MAX_TABLE_WIDTH,
@@ -2153,8 +2154,7 @@ def _compute_toc_entries(ctx: RenderContext) -> list[dict[str, Any]]:
         # Computed §1 subsections fold below System Overview. Either may be
         # absent, so this is an explicit parent rule rather than adjacency.
         if (
-            sid
-            in {"identified_actors", "trust_boundary_catalog", "platform_security_settings", "deployment_https_check"}
+            sid in {"identified_actors", "trust_boundary_catalog"}
             and entries
             and entries[-1].get("_sid") == "system_overview"
         ):
@@ -15079,6 +15079,9 @@ def _build_threat_card(
     # unchanged.
     cat_id = t.get("_category", "") or ""
     cat_meta = taxonomy.get(cat_id, {})
+    if _deployment_links.is_deployment_finding(t):
+        # Its CWE-693 also covers availability gaps, which the taxonomy files under Denial of Service.
+        cat_id, cat_meta = "deployment", {"title": "Security Misconfiguration", "owasp_top10_2025": "A02"}
     cat_title = cat_meta.get("title") or ""
     refs_parts: list[str] = []
     # Item 7 (2026-05-28): the TH-NN identifier + anchor link were noisy
@@ -16352,182 +16355,18 @@ def _boundary_assumption_verdict(row: dict, ctx: RenderContext) -> str:
     return _BOUNDARY_VERDICT_TEXT[state]
 
 
-_PLATFORM_SKIP_TEXT = {
-    "local_repository": "skipped (local repository; supply a GitHub or GitLab URL to check its platform settings)",
-    "unsupported_platform": (
-        "skipped (not a github.com or gitlab.com repository URL; set GITLAB_HOST for a self-hosted GitLab)"
-    ),
-    "check_failed": "could not be checked; treated as unknown",
-}
-_PLATFORM_ID = re.compile(r"PLATSEC-\d{3}")
+def _render_appendix_platform_deployment(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
+    """REQ-038, REQ-053: what was checked beyond the source code. Only validated values are rendered."""
 
+    def section_links() -> dict[str, str]:
+        if not ctx.eval_context.get("render_security_architecture", True):
+            return {}
+        return {
+            title: f"[§{heading.split()[0]}](#{_anchor_from_heading('### ' + heading)}) {title}"
+            for title, heading in _section6_headings(ctx).items()
+        }
 
-def _render_platform_security_settings(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
-    """Platform settings per selected repository. Only validated fixed values are rendered."""
-    block = (ctx.yaml_data.get("meta") or {}).get("platform_security_settings")
-    rows = block.get("repositories") if isinstance(block, dict) else None
-    if not isinstance(rows, list) or not rows:
-        return ""
-    lines = [
-        "### Platform Security Settings",
-        "",
-        "Settings of the hosting platform at check time, not of the examined source revision. `set` means "
-        "configured, not effective. `not checkable` means unknown, not missing protection.",
-        "",
-    ]
-    for row in rows:
-        if not isinstance(row, dict) or not isinstance(row.get("selection"), int):
-            continue
-        if row.get("status") != "checked":
-            text = _PLATFORM_SKIP_TEXT.get(row.get("reason"), _PLATFORM_SKIP_TEXT["check_failed"])
-            lines += [f"Repository selection {row['selection']}: {text}.", ""]
-            continue
-        lines += [
-            f"**{row['platform']}/{row['repository']}** ({row['visibility']}), {row['access']} access, "
-            f"checked {row['checked_at']}",
-            "",
-        ]
-        checks = [c for c in row.get("checks") or [] if _PLATFORM_ID.fullmatch(str(c.get("id", "")))]
-        results = {(c["state"], c.get("reason") or "") for c in checks}
-        if len(checks) > 1 and len(results) == 1:
-            # One result for every check reads as one sentence; a table of equal rows adds nothing.
-            state, reason = next(iter(results))
-            lines += [
-                f"All {len(checks)} checks are `{state}`{f' ({reason})' if reason else ''}: "
-                + "; ".join(f"{c['id']} {c['title']}" for c in checks)
-                + ".",
-                "",
-            ]
-            continue
-        lines += ["| ID | Check | State | Reason |", "|---|---|---|---|"]
-        lines += [f"| {c['id']} | {c['title']} | {c['state']} | {c.get('reason') or ''} |" for c in checks]
-        lines.append("")
-    return "\n".join(lines).rstrip() + "\n"
-
-
-def _cell(value: object) -> str:
-    return str(value or "").replace("|", "\\|").replace("\n", " ")
-
-
-# Optional settings whose absence needs no explanation; other `not set` rows carry advice and keep their row.
-_FOLDED_WHEN_NOT_SET = frozenset(
-    {
-        "permissions-policy",
-        "coop",
-        "coep",
-        "corp",
-        "version-headers",
-        "cookies",
-        "connect-src",
-        "upgrade-insecure-requests",
-    }
-)
-
-
-def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
-    """REQ-053: one HTTPS observation of the deployment. Only the validated block values are rendered."""
-    block = (ctx.yaml_data.get("meta") or {}).get("deployment")
-    check = block.get("https_check") if isinstance(block, dict) else None
-    if not isinstance(check, dict):
-        return ""
-    route = check.get("route") or {}
-    if route.get("kind") == "proxy":
-        way = f"through the proxy {route.get('proxy') or ''}".rstrip()
-    else:
-        way = f"directly to {route['address']}" if route.get("address") else "directly"
-    lines = [
-        "### HTTPS Check of the Deployment",
-        "",
-        f"`{check.get('target')}` at {check.get('checked_at')}, {way}. " + _deployment_links.effect_text(ctx.yaml_data),
-        "",
-        f"Expected exposure according to the operator: {block.get('expected_exposure')}. {check.get('answer') or ''}".rstrip(),
-        "",
-        "| Check | Result | Details |",
-        "|---|---|---|",
-    ]
-    failure = check.get("failure")
-    if isinstance(failure, dict):
-        lines.append(f"| Check failed | {_cell(failure.get('stage'))} | {_cell(failure.get('detail'))} |")
-    http = check.get("http")
-    if isinstance(http, dict):
-        lines.append(
-            f"| Response | HTTP {http.get('status')} | {_cell(http.get('content_type') or 'no content type')} |"
-        )
-        if kind := http.get("response_kind"):
-            label = kind.upper() if kind in ("html", "json") else kind.replace("_", " ")
-            if http.get("representative") and not http.get("limitation"):
-                # The usual case needs no row of its own.
-                lines[-1] = lines[-1][:-2] + f", {_cell(label)} response; representative of this request only |"
-            else:
-                detail = http.get("limitation") or "Representative of this request only."
-                if not http.get("representative"):
-                    detail = f"Limited. {detail} Observations stay in this section."
-                lines.append(f"| Response context | {_cell(label)} | {_cell(detail)} |")
-        elif http.get("notice"):
-            lines.append(f"| Response context | Notice | {_cell(http['notice'])} |")
-    tls = check.get("tls")
-    if isinstance(tls, dict):
-        lines.append(f"| TLS | {_cell(tls.get('version'))} | {_cell(tls.get('cipher'))} |")
-        certificate = f"valid for {tls.get('host')}"
-        if tls.get("issuer"):
-            certificate += f", issued by {tls['issuer']}"
-        if tls.get("not_after"):
-            certificate += f", expires {tls['not_after']}"
-            days = tls.get("days_remaining")
-            if days is not None:
-                certificate += " (less than one day)" if days == 0 else f" ({days} {'day' if days == 1 else 'days'})"
-        lines.append(f"| Certificate | valid | {_cell(certificate)} |")
-        renewal = tls.get("renewal")
-        if isinstance(renewal, dict):
-            lines.append(f"| Renewal | {_cell(renewal.get('state'))} | {_cell(renewal.get('summary'))} |")
-    elif str(check.get("target") or "").startswith("http://"):
-        lines.append("| TLS | not used | this address uses unencrypted HTTP |")
-    advice = []
-    # Absent optional settings and rows that do not apply follow the table as one line each.
-    folded: dict[str, list[str]] = {"not set": [], "not applicable": []}
-    related = _deployment_links.related_findings(ctx.yaml_data)
-    for row in check.get("headers") or []:
-        if isinstance(row, dict):
-            state, summary = str(row.get("state") or ""), str(row.get("summary") or "")
-            if state in folded and (state == "not applicable" or row.get("id") in _FOLDED_WHEN_NOT_SET):
-                name = _cell(row.get("header"))
-                # Why a row does not apply differs per row; an absent optional setting needs no reason.
-                folded[state].append(f"{name} ({_cell(summary)})" if state == "not applicable" and summary else name)
-                continue
-            # The state column already says it.
-            summary = summary.removeprefix(f"{state}: ")
-            lines.append(f"| {_cell(row.get('header'))} | {_cell(state)} | {_cell(summary)} |")
-            if row.get("recommendation"):
-                text = f"- **{_cell(row.get('header'))}** — {_cell(row['recommendation'])}"
-                links = _deployment_check_related(ctx, row, related)
-                advice.append(f"{text} {links}" if links else text)
-    if folded["not set"]:
-        lines += ["", "Optional and not set in this response: " + ", ".join(folded["not set"]) + "."]
-    if folded["not applicable"]:
-        lines += ["", "Not applicable to this response: " + "; ".join(folded["not applicable"]) + "."]
-    if advice:
-        lines += ["", "**Recommendations**", "", *advice]
-    evidence = check.get("evidence")
-    if isinstance(evidence, dict) and evidence.get("status_line"):
-        request = [str(line) for line in evidence.get("request") or []]
-        response = [*request, *([""] if request else []), str(evidence["status_line"])]
-        response += [
-            f"{line.get('name')}: {line.get('value')}"
-            for line in evidence.get("headers") or []
-            if isinstance(line, dict)
-        ]
-        lines += [
-            "",
-            "**Evidence** — the request as sent, the status and the evaluated headers of the response. "
-            "Other headers, cookies, and the "
-            "body are not shown; CSP nonces and hashes and URL query values are masked with …",
-            "",
-            "```text",
-            *(value.replace("`", "'") for value in response),
-            "```",
-        ]
-    lines += ["", _cell(check.get("limits"))]
-    return "\n".join(lines).rstrip() + "\n"
+    return _platform_deployment.render(ctx, section_links)
 
 
 def _section6_headings(ctx: RenderContext) -> dict[str, str]:
@@ -16535,24 +16374,6 @@ def _section6_headings(ctx: RenderContext) -> dict[str, str]:
     security_arch = (ctx.contract.get("sections") or {}).get("security_architecture") or {}
     routing = (security_arch.get("schema_v2") or {}).get("finding_routing") or {}
     return {re.sub(r"^6\.\d+\s+", "", heading): heading for heading in routing}
-
-
-def _deployment_check_related(ctx: RenderContext, row: dict, related: dict[str, list[str]]) -> str:
-    """REQ-053: the findings and §6 control categories on the topic of an open check row."""
-    parts = []
-    ids = related.get(str(row.get("id") or "")) or []
-    if ids:
-        shown = [ctx.linkify_with_label(i, compact=True) for i in ids[:8]]
-        more = f" and {len(ids) - 8} more" if len(ids) > 8 else ""
-        parts.append("findings on this topic: " + ", ".join(shown) + more)
-    if row.get("id") in related and ctx.eval_context.get("render_security_architecture", True):
-        headings = _section6_headings(ctx)
-        sections = [
-            headings.get(title, title) for title in _deployment_links.related_sections(str(row.get("id") or ""))
-        ]
-        if sections:
-            parts.append("controls: " + ", ".join(f"§{heading}" for heading in sections))
-    return f"_Related: {'; '.join(parts)}._" if parts else ""
 
 
 # Only `control` may read like a control; partial and no-finding labels say they are none.
@@ -19422,6 +19243,12 @@ def _resolve_phantom_component(threat: dict, components: list) -> str:
     return _rc_primary_component_id(components)
 
 
+def _render_system_overview(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
+    """§1 with one line per check beyond the source code. The deployment result joins the model after the
+    fragment was written, so the lines are added here."""
+    return _platform_deployment.add_scope_lines(ctx, _render_markdown_fragment(ctx, "system_overview", section))
+
+
 def _render_assets(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
     """§4 Assets — LLM-authored fragment passthrough with the stray ``ID``
     column stripped deterministically (see :func:`_drop_asset_id_column`)."""
@@ -19440,10 +19267,9 @@ def _render_by_id(ctx: RenderContext, env: jinja2.Environment, section_id: str, 
         # `critical_count >= 2` via sections-contract.yaml conditional.
         "critical_attack_tree": _render_critical_attack_tree,
         "verdict": _render_verdict,
+        "system_overview": _render_system_overview,
         "identified_actors": _render_identified_actors,
         "trust_boundary_catalog": _render_trust_boundary_catalog,
-        "platform_security_settings": _render_platform_security_settings,
-        "deployment_https_check": _render_deployment_https_check,
         "assets": _render_assets,
         "security_posture_at_a_glance": _render_security_posture_at_a_glance,
         "skipped_sections_placeholder": _render_skipped_sections_placeholder,
@@ -19457,6 +19283,7 @@ def _render_by_id(ctx: RenderContext, env: jinja2.Environment, section_id: str, 
         "requirements_compliance": _render_requirements_compliance,
         "test_case_findings": _render_test_case_findings,
         "appendix_test_cases": _render_appendix_test_cases,
+        "appendix_platform_deployment": _render_appendix_platform_deployment,
         "appendix_run_statistics": _render_appendix_run_statistics,
         "composition_notes": _render_composition_notes,
         # M3.3 — `run_issues` no longer rendered into threat-model.md.
@@ -19817,8 +19644,7 @@ def render(
             "has_resolved_actors": bool(inventory_actors(yaml_data))
             or any((t.get("vektor") or "").strip() for t in (yaml_data.get("threats") or []) if isinstance(t, dict)),
             "has_trust_boundaries": bool(yaml_data.get("trust_boundaries")),
-            "has_platform_settings": bool((yaml_data.get("meta") or {}).get("platform_security_settings")),
-            "has_https_check": bool(((yaml_data.get("meta") or {}).get("deployment") or {}).get("https_check")),
+            "has_platform_or_deployment_checks": _platform_deployment.present(yaml_data),
             "has_test_case_results": bool((yaml_data.get("test_case_results") or {}).get("results")),
             "has_test_case_findings": bool(yaml_data.get("test_case_findings")),
             # Quick-mode §7 gate. False suppresses §7 in both TOC and body

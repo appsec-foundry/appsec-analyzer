@@ -37,7 +37,7 @@ The optional `meta.report_attributes` field contains at most 32 operator-supplie
 
 ## Platform security settings
 
-The optional `meta.platform_security_settings` field lists, per repository selection in order, a `checked`, `skipped`, or `failed` entry. A checked entry holds platform, repository name, visibility, access level, check time, and per check an ID, title, state, and reason, all from fixed value lists or validated patterns. A skipped or failed entry holds only a reason code. The field never holds local paths, URLs, credentials, or text returned by the platform. States describe the platform at check time; `not checkable` is unknown. The field changes no finding, severity, or control, and models without it remain valid. The composer renders it as the unnumbered `### Platform Security Settings` section below Trust Boundaries only when the field is present.
+The optional `meta.platform_security_settings` field lists, per repository selection in order, a `checked`, `skipped`, or `failed` entry. A checked entry holds platform, repository name, visibility, access level, check time, and per check an ID, title, state, and reason, all from fixed value lists or validated patterns. A skipped or failed entry holds only a reason code. The field never holds local paths, URLs, credentials, or text returned by the platform. States describe the platform at check time; `not checkable` is unknown. The field changes no finding, severity, or control, and models without it remain valid. The composer names the outcome under Scope when the field is present and lists the settings in `## Appendix: Platform and Deployment Checks` when at least one repository was checked.
 
 ## Actor registration evidence
 

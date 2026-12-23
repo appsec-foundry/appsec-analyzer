@@ -220,6 +220,7 @@ requirements:
       - appsec_analyzer/platform_settings/**
       - scripts/orchestrator/orchestration_controller.py
       - scripts/renderers/compose_threat_model.py
+      - scripts/renderers/platform_deployment_checks.py
       - scripts/runtime/remote_repositories.py
       - schemas/threat-model.output.schema.yaml
       - data/sections-contract.yaml
@@ -231,6 +232,7 @@ requirements:
       - skills/appsec-analyzer/SKILL.md
       - docs/internal/contracts/requirement-acceptance.md
       - docs/internal/contracts/platform-security-settings.md
+      - specs/changes/platform-deployment-appendix/proposal.md
     coverage: partial
     guards:
       - tests/test_platform_security_settings.py::test_force_push_uses_every_page
@@ -287,6 +289,7 @@ requirements:
       - scripts/orchestrator/orchestration_controller.py
       - scripts/renderers/compose_threat_model.py
       - scripts/renderers/deployment_check_links.py
+      - scripts/renderers/platform_deployment_checks.py
       - scripts/exporters/export_sarif.py
       - templates/fragments/operational-strengths.md.j2
       - schemas/threat-model.output.schema.yaml
@@ -304,11 +307,15 @@ requirements:
       - specs/changes/https-check-response-evidence/proposal.md
       - specs/changes/deployment-response-context/proposal.md
       - specs/changes/deployment-check-finding/proposal.md
+      - specs/changes/platform-deployment-appendix/proposal.md
     coverage: partial
     guards:
       - tests/test_https_check_controller.py::test_the_observation_reaches_the_report_but_no_model_role
       - tests/test_https_check.py::test_open_protections_become_one_deployment_finding
       - tests/test_https_check.py::test_results_that_stay_observations_add_no_finding
+      - tests/test_https_check.py::test_an_internal_http_address_counts_only_the_protections_of_its_finding
+      - tests/test_https_check.py::test_the_deployment_finding_is_classified_as_a_misconfiguration
+      - tests/test_https_check.py::test_the_scope_names_the_deployment_check
       - tests/test_https_check.py::test_invalid_targets_are_rejected_before_any_network_access
       - tests/test_https_check.py::test_allow_list_and_assess_options_fail_before_the_run
       - tests/test_https_check.py::test_a_check_reports_tls_certificate_and_headers_from_one_request

@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 
 - `assess --base-url` reports missing browser and HTTPS protections of the deployment as [one finding](docs/security-assessment.md#check-the-deployments-https-settings) with the recorded request and response. Finding totals and SARIF results can rise by one compared with earlier runs.
+- Reports show platform settings and the deployment check in one [appendix](docs/security-assessment.md#check-the-deployments-https-settings), with a line for each under Scope. The summary and notes name only the protections the deployment finding lists. Links to the former section `HTTPS Check of the Deployment` no longer work.
 - Abuse-case SVG names carry the findings of their steps, such as `abuse-case-AC-T-002_F-005_F-013.svg`. Tools that read the case ID from the file name must cut at the first underscore; the export JSON lists all findings under `abuse_case_findings`. See [SVG diagrams](docs/security-assessment.md#export-individual-svg-diagrams).
 - `export --svg` draws a data flow for every injection finding. Where the review could not establish the input or path, the diagram shows the affected code and marks the missing steps as gaps.
 
