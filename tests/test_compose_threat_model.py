@@ -7835,5 +7835,5 @@ def test_check_visible_before_opening(tmp_path):
     md.write_text(report[report.index("#### F-001 ") :].split("_**Reliability** says")[0])
     page = out / "card.html"
     assert export_html(md, page, use_mermaid=False, css_path=REPO_ROOT / "scripts/assets/print.css") == 0
-    summary = page.read_text().split('<details class="card medium">')[1].split("</summary>")[0]
+    summary = page.read_text().split('<details class="card medium" open>')[1].split("</summary>")[0]
     assert "Check first" in summary

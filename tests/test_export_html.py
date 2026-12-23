@@ -165,17 +165,17 @@ def _card(number: int, severity: str) -> str:
     )
 
 
-def test_medium_and_low_cards_fold_while_critical_and_high_stay_open():
+def test_medium_and_low_cards_can_be_folded_but_start_open():
     md = "## 8. Findings Register\n\n" + "\n".join(
         _card(n, s) for n, s in ((1, "Critical"), (2, "High"), (3, "Medium"), (4, "Low"))
     )
     md += "\n_**Reliability** says how sure this report is._\n\n## 9. Abuse Cases\n"
     out = export_html.fold_minor_findings(md)
     assert out.count("<details") == 2
-    assert '<details class="card medium">\n<summary>\n\n#### F-003 · Finding 3\n\n</summary>' in out
-    assert '<details class="card low">' in out
+    assert '<details class="card medium" open>\n<summary>\n\n#### F-003 · Finding 3\n\n</summary>' in out
+    assert '<details class="card low" open>' in out
     # Anchors stay outside the fold so links land on the card's title.
-    assert out.index('<a id="f-003"></a>') < out.index('<details class="card medium">')
+    assert out.index('<a id="f-003"></a>') < out.index('<details class="card medium" open>')
     for kept in ("#### F-001", "#### F-002"):
         assert "<summary>\n\n" + kept not in out
     # The register's closing note and the next chapter stay outside every card.
@@ -285,7 +285,7 @@ def test_standalone_report_embeds_its_figures_and_requests_nothing(tmp_path):
     assert "<script" not in html.lower()
     assert not re.search(r"""(?:src|href)=["'](?:https?:)?//""", html.split("<body", 1)[0])
     assert not re.search(r"""src=["'](?:https?:)?//""", html)
-    assert '<details class="card medium">' in html and '<tr class="vuln">' in html
+    assert '<details class="card medium" open>' in html and '<tr class="vuln">' in html
     assert '<nav class="report-nav"' in html and 'class="heading-link"' in html
 
 
