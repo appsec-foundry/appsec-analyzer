@@ -1102,6 +1102,7 @@ requirements:
       - scripts/renderers/_severity_rollup.py
       - scripts/model/build_posture_verdict.py
       - scripts/renderers/compose_threat_model.py
+      - scripts/renderers/walkthrough_renderer.py
       - scripts/renderers/render_completion_summary.py
       - scripts/exporters/export_sarif.py
       - schemas/stride.schema.yaml
@@ -1118,6 +1119,8 @@ requirements:
       - tests/test_compose_threat_model.py::test_check_visible_before_opening
       - tests/test_compose_threat_model.py::test_confirmed_exploitation_names_its_static_origin_on_card_and_overview
       - tests/test_compose_threat_model.py::test_card_and_overview_agree_on_a_contradicted_finding
+      - tests/test_walkthrough_renderer.py::test_walkthrough_of_an_unconfirmed_finding_claims_no_exploitation
+      - tests/test_walkthrough_renderer.py::test_walkthrough_of_a_confirmed_finding_keeps_its_claim_beside_an_unconfirmed_one
       - tests/test_export_sarif.py::test_sarif_result_carries_the_evidence_tier
       - tests/test_compose_threat_model.py::test_verdict_bullet_names_a_cited_finding_the_evidence_review_left_open
       - tests/test_compose_threat_model.py::test_verdict_names_findings_and_risks_when_folding_changes_the_tally

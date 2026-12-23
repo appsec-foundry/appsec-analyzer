@@ -219,6 +219,8 @@ class TestKeyTakeawayTitle:
                     "component": "express-backend",
                     "cwe": "CWE-639",
                     "risk": "critical",
+                    "evidence_check": "verified",
+                    "evidence_tier": "confirmed-exploitable",
                     "evidence": [{"file": "routes/address.ts", "line": 11}],
                 }
             ],
@@ -1142,3 +1144,64 @@ def test_generic_diagram_names_the_finding_instead_of_boilerplate():
     diagram = renderer.render_sequence_diagram(threat, renderer._template_for("CWE-99999", templates, threat), "M-001")
     assert "Vulnerable branch executes" not in diagram
     assert "App->>App: Mass assignment on user update role field" in diagram
+
+
+_PRACTICE = {"evidence_tier": "insecure-practice"}
+
+
+@pytest.mark.parametrize("cwe", ["CWE-89", "CWE-639"])
+@pytest.mark.parametrize(
+    ("evidence", "reason"),
+    [
+        ({**_PRACTICE, "evidence_check": "ambiguous"}, "the code shows the insecure practice"),
+        # The practice itself is verified; that it can be exploited is not.
+        (
+            {**_PRACTICE, "evidence_check": "verified", "evidence_basis": "llm-verified"},
+            "the code shows the insecure practice",
+        ),
+        (
+            {
+                **_PRACTICE,
+                "evidence_check": "ambiguous",
+                "evidence_review_contradicted": {"reason": "The ID is reset."},
+            },
+            "the evidence review contradicts this finding",
+        ),
+    ],
+)
+def test_walkthrough_of_an_unconfirmed_finding_claims_no_exploitation(cwe, evidence, reason):
+    """REQ-008: the finding's card reads "not confirmed", so its walkthrough must not call it exploitable."""
+    threat = {**_make_threat("Attacker sends another user's ID."), **evidence, "cwe": cwe, "risk": "Critical"}
+    mitigation = {"id": "M-001", "title": "Check the owner", "priority": "P1", "threat_ids": ["T-001"]}
+    md = renderer.render_attack_walkthroughs_md({"threats": [threat], "mitigations": [mitigation]})
+
+    assert f"**Exploitation:** not confirmed · {reason}" in md
+    assert "highest-risk findings could be exploited" in md
+    assert "Not confirmed - assumed attack flow" in md
+    assert "Assumed outcome - exploit succeeds" in md
+    assert "**Key takeaway:** It is not confirmed that F-001 can be exploited at `lib/insecurity.ts:54`" in md
+    for claim in ("Exploit succeeds", "is exploitable", "are exploited", "response confirming the weakness"):
+        assert claim not in md
+    # The section contract still finds both branches of the diagram.
+    assert "alt Current state — F-001" in md and "else After M-001" in md
+
+
+def test_walkthrough_of_a_confirmed_finding_keeps_its_claim_beside_an_unconfirmed_one():
+    confirmed = {
+        **_make_threat("Attacker forges a token."),
+        "risk": "Critical",
+        "evidence_check": "verified",
+        "evidence_basis": "llm-verified",
+        "evidence_tier": "confirmed-exploitable",
+    }
+    alone = renderer.render_attack_walkthroughs_md({"threats": [confirmed]})
+    assert "highest-risk findings are exploited" in alone
+    assert "Exploit succeeds" in alone and "F-001 is exploitable at" in alone
+    assert "response confirming the weakness" in alone
+    assert "not confirmed" not in alone.lower()
+
+    open_finding = {**confirmed, "id": "T-002", "evidence_check": "ambiguous", "evidence_basis": "ambiguous"}
+    both = renderer.render_attack_walkthroughs_md({"threats": [confirmed, open_finding]})
+    assert "highest-risk findings could be exploited" in both
+    assert both.count("**Exploitation:** not confirmed") == 1
+    assert "F-001 is exploitable at" in both and "F-002 is exploitable at" not in both

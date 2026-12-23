@@ -41,6 +41,7 @@ from pathlib import Path
 
 import yaml
 from repairs.apply_prose_fixes import format_inline_code
+from shared import _finding_state
 from shared._finding_locator import title_without_locator
 
 from renderers._severity_rollup import has_root_cause_section, register_severity
@@ -1246,7 +1247,18 @@ def _diagram_actors(diagram: str) -> tuple[str, str]:
     return attacker, target
 
 
-def _ensure_alt_else_block(diagram: str, tid: str, mid: str, mit_title: str) -> str:
+def _note_unconfirmed(diagram: str) -> str:
+    """Say in the diagram itself that its flow is assumed, whatever the CWE template narrates."""
+    _, target = _diagram_actors(diagram)
+    lines = diagram.splitlines()
+    first = next((i for i, line in enumerate(lines) if "->>" in line), None)
+    if first is None:
+        return diagram
+    lines.insert(first, f"    Note over {target}: Not confirmed - assumed attack flow")
+    return "\n".join(lines) + ("\n" if diagram.endswith("\n") else "")
+
+
+def _ensure_alt_else_block(diagram: str, tid: str, mid: str, mit_title: str, *, confirmed: bool = True) -> str:
     """Guarantee a QA-Check-8e alt/else/end block labelled
     ``alt Current state — T-NNN`` / ``else After M-NNN — <mitigation>``.
 
@@ -1279,7 +1291,8 @@ def _ensure_alt_else_block(diagram: str, tid: str, mid: str, mit_title: str) -> 
     block_lines = [
         f"    {alt_label}",
         f"        {attacker}->>{target}: The attacker sends the exploit for {tid or 'the weakness'}",
-        f"        {target}-->>{attacker}: Exploit succeeds",
+        f"        {target}-->>{attacker}: "
+        + ("Exploit succeeds" if confirmed else "Assumed outcome - exploit succeeds"),
         f"    {else_label}",
         f"        {attacker}->>{target}: The attacker retries the same request after the fix",
         f"        {target}-->>{attacker}: Request rejected",
@@ -1315,7 +1328,7 @@ def render_sequence_diagram(
             "    Note over App: {component} — {file}:{line}\n"
             "    alt Current state\n"
             "        Attacker->>App: Crafted request exploits the weakness at {file} line {line}\n"
-            "        App-->>Attacker: Response confirms exploitation\n"
+            "        App-->>Attacker: Response {confirming}\n"
             "    else After {mitigation_primary}\n"
             "        Attacker->>App: Same request\n"
             "        App-->>Attacker: Request rejected\n"
@@ -1323,7 +1336,9 @@ def render_sequence_diagram(
             "```\n"
         )
     evidence = (threat.get("evidence") or [{}])[0] or {}
+    confirmed = _finding_state.is_confirmed(threat)
     mapping = {
+        "confirming": "confirming the weakness" if confirmed else "that would confirm the weakness",
         "tid": _to_fid(str(threat.get("id") or "")),
         "title": _short_title(threat.get("title") or "", 120),
         # Finding title as a Mermaid message: no locator, no `;`/`#` (message
@@ -1344,8 +1359,9 @@ def render_sequence_diagram(
         str(threat.get("id") or ""),
         mitigation_primary_id,
         mitigation_primary_title,
+        confirmed=confirmed,
     )
-    return diagram
+    return diagram if confirmed else _note_unconfirmed(diagram)
 
 
 def render_business_impact(threat: dict, asset_ids: list[str]) -> str:
@@ -1565,6 +1581,19 @@ def _render_walkthrough_block(
     )
     lines.append("")
 
+    # REQ-008: the finding's card says whether exploitation is confirmed; the walkthrough must not say otherwise.
+    confirmed = _finding_state.is_confirmed(threat)
+    if not confirmed:
+        reason = (
+            "the evidence review contradicts this finding"
+            if _finding_state.is_review_contradicted(threat)
+            else "the code shows the insecure practice, not that it can be exploited"
+        )
+        lines.append(
+            f"**Exploitation:** not confirmed · {reason}. The steps and the diagram below show an assumed attack."
+        )
+        lines.append("")
+
     lines.append("**Attack Steps**")
     lines.append("")
     lines.extend(steps)
@@ -1588,10 +1617,13 @@ def _render_walkthrough_block(
         _kt_mit = f"[{primary_mit_id}](#{primary_mit_id.lower()})"
     else:
         _kt_mit = "a defined mitigation"
+    _kt_place = f"`{file_hint or '<unknown>'}:{evidence.get('line') or '?'}`"
+    _kt_rating = f"({(threat.get('risk') or 'High').strip()}-severity, {cwe or 'CWE-?'})"
     lines.append(
-        f"**Key takeaway:** Until {_kt_mit} lands, {fid} is exploitable at "
-        f"`{file_hint or '<unknown>'}:{evidence.get('line') or '?'}` "
-        f"({(threat.get('risk') or 'High').strip()}-severity, {cwe or 'CWE-?'})."
+        f"**Key takeaway:** Until {_kt_mit} lands, {fid} is exploitable at {_kt_place} {_kt_rating}."
+        if confirmed
+        else f"**Key takeaway:** It is not confirmed that {fid} can be exploited at {_kt_place} {_kt_rating}. "
+        f"If it can, that stays possible until {_kt_mit} lands."
     )
     lines.append("")
 
@@ -1659,10 +1691,11 @@ def render_attack_walkthroughs_md(
     def _register_sentence(text: str) -> str:
         return root_causes + text if root_causes else text[:1].upper() + text[1:]
 
+    _exploited = "are" if all(_finding_state.is_confirmed(t) for t in picks) else "could be"
     if _capped:
         out.append(
             f"This section walks through how the **{_n_walked} highest-priority "
-            f"of {_n_critical_total} Critical findings** are exploited — selected "
+            f"of {_n_critical_total} Critical findings** {_exploited} exploited — selected "
             f"by severity, chain relevance, and threat-category diversity, with "
             f"Access Control and LLM Abuse represented when present. Each walkthrough "
             f"has attack steps, a focused sequence diagram, and the primary "
@@ -1674,7 +1707,7 @@ def render_attack_walkthroughs_md(
         )
     else:
         out.append(
-            "This section walks through how the highest-risk findings are "
+            f"This section walks through how the highest-risk findings {_exploited} "
             "exploited — one short walkthrough per Critical, each with attack "
             "steps, a focused sequence diagram, and the primary mitigation. "
             + _register_sentence(
