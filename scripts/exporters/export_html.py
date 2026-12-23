@@ -294,6 +294,59 @@ def frame_figures(page: str) -> str:
     return _FIGURE_RE.sub(r'<p class="figure">\1</p>', page)
 
 
+_TABLE_RE = re.compile(r"(?P<open><table\b[^>]*)>(?P<inner>.*?)</table>", re.DOTALL | re.IGNORECASE)
+_ROW_RE = re.compile(r"<tr\b(?P<attrs>[^>]*)>(?P<cells>.*?)</tr>", re.DOTALL | re.IGNORECASE)
+_HEADER_CELL_RE = re.compile(r"<th\b[^>]*>(.*?)</th>", re.DOTALL | re.IGNORECASE)
+_DATA_CELL_RE = re.compile(r"<td\b(?P<attrs>[^>]*)>", re.IGNORECASE)
+_ROWSPAN_RE = re.compile(r'\browspan="(\d+)"', re.IGNORECASE)
+
+
+def label_table_cells(page: str) -> str:
+    """Name the column in each cell of a table with three or more columns (REQ-014 presentation only).
+
+    On a phone these tables show each row as a block, and the stylesheet writes the column's name before
+    the value. A row that shares a cell of the row above it is marked "joined", so both stay one block.
+    Wider windows show no difference. A table whose rows do not match its header stays as it is.
+    """
+
+    def label(match: re.Match[str]) -> str:
+        inner = match["inner"]
+        header = _ROW_RE.search(inner)
+        names = [_heading_text(cell) for cell in _HEADER_CELL_RE.findall(header[0])] if header else []
+        if len(names) < 3 or "<table" in inner.lower() or "colspan" in inner.lower() or "class=" in match["open"]:
+            return match[0]
+        spanned = [0] * len(names)  # how many further rows the cell above covers, per column
+        complete = True
+
+        def row(match: re.Match[str]) -> str:
+            nonlocal complete
+            cells = _DATA_CELL_RE.findall(match["cells"])
+            if not cells:
+                return match[0]
+            free = [column for column, rows in enumerate(spanned) if not rows]
+            joined = len(free) < len(names)
+            if len(cells) != len(free) or (joined and "class=" in match["attrs"]):
+                complete = False
+                return match[0]
+            for column, rows in enumerate(spanned):
+                spanned[column] = max(0, rows - 1)
+            columns = iter(free)
+
+            def cell(match: re.Match[str]) -> str:
+                column = next(columns)
+                if span := _ROWSPAN_RE.search(match["attrs"]):
+                    spanned[column] = int(span[1]) - 1
+                return f'<td{match["attrs"]} data-label="{html.escape(names[column])}">'
+
+            mark = ' class="joined"' if joined else ""
+            return f"<tr{match['attrs']}{mark}>{_DATA_CELL_RE.sub(cell, match['cells'])}</tr>"
+
+        labelled = _ROW_RE.sub(row, inner)
+        return f'{match["open"]} class="stack">{labelled}</table>' if complete else match[0]
+
+    return _TABLE_RE.sub(label, page)
+
+
 def _add_page_policy(html_text: str, extra_css: str) -> str:
     """Add the content security policy and the report's extra styles to the head."""
     head = f'<meta http-equiv="Content-Security-Policy" content="{CONTENT_SECURITY_POLICY}" />'
@@ -467,7 +520,8 @@ def export_html(
         # same helper here so the standalone HTML gets the same sensible,
         # content-proportional distribution. Idempotent: the helper skips any
         # <table> that already carries a <colgroup>.
-        html_out = add_navigation(frame_figures(_inject_table_colgroups(html_tmp.read_text(encoding="utf-8"))))
+        html_out = _inject_table_colgroups(html_tmp.read_text(encoding="utf-8"))
+        html_out = add_navigation(frame_figures(label_table_cells(html_out)))
         report_css = css_path.with_name("report-html.css")
         extra_css = report_css.read_text(encoding="utf-8") if report_css.is_file() else ""
         html_out = _add_page_policy(html_out, extra_css)
