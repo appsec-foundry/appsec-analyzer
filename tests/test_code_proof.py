@@ -1,4 +1,4 @@
-"""REQ-008: a confirmed finding states whether the code alone settles it or which condition stays open."""
+"""REQ-008, REQ-056: each finding states what checking it in the code found, and what a verified one rests on."""
 
 import copy
 import hashlib
@@ -16,13 +16,14 @@ from model.build_threat_model_yaml import build_assessment_model
 from model.merge_threats import _combined_code_proof, _record_code_proof, _unscored
 from orchestrator import orchestration_controller as controller
 from renderers import compose_threat_model as compose
-from shared._finding_state import PROOF_NOT_REVIEWED, code_proof, is_confirmed
+from shared._finding_state import PROOF_NOT_REVIEWED, code_check, code_proof, is_confirmed
 from validators.validate_intermediate import validate_threat_model_output
 
 from tests import test_multi_repo_builder as builder
 
 ROOT = Path(__file__).resolve().parents[1]
 ROLES = ("access", "effect", "controls")
+OTHER = {"kind": "other-weakness", "reason": "Script execution in the page comes first."}
 SETTING = {"kind": "setting", "reason": "The flag that enables external entities is set at deployment."}
 
 
@@ -188,8 +189,9 @@ def test_the_review_may_leave_the_statement_out_and_gives_it_last(depth):
 
 
 def test_the_instructions_keep_the_verdict_independent_of_open_conditions():
-    text = controller._OPEN_CONDITION_INSTRUCTIONS
+    text = controller._EXPLOITATION_INSTRUCTIONS
     assert "no reason to change the verdict" in text and "also when it has mechanism_trace" in text
+    assert "whatever its evidence_tier claims" in text and "Do not list what is true of any application" in text
 
 
 # --- schemas and the published model
@@ -254,11 +256,14 @@ def test_the_published_model_states_the_proof_of_each_confirmed_finding(tmp_path
             assert threat["code_proof"]["evidence"] == [threat["evidence"][0]]
 
 
-def test_an_insecure_practice_publishes_no_proof(tmp_path, monkeypatch):
-    assert all("code_proof" not in t for t in _published(tmp_path, monkeypatch, tier="insecure-practice"))
+@pytest.mark.parametrize(("named", "result"), [((), "verified"), ([OTHER], "weakness-only"), (None, "weakness-only")])
+def test_the_published_model_states_the_result_of_each_claimed_practice(tmp_path, monkeypatch, named, result):
+    threats = _published(tmp_path, monkeypatch, tier="insecure-practice", named=named)
+    assert threats and {t["code_check"] for t in threats} == {result}
+    assert all(("code_proof" in t) is (result == "verified") for t in threats)
 
 
-def test_the_proof_changes_no_verdict_rating_or_order(tmp_path, monkeypatch):
+def test_an_open_condition_changes_no_verdict_rating_or_order(tmp_path, monkeypatch):
     def rest(name, named):
         with monkeypatch.context() as patch:
             threats = _published(tmp_path / name, patch, named=named)
@@ -275,57 +280,136 @@ def test_the_proof_changes_no_verdict_rating_or_order(tmp_path, monkeypatch):
 # --- the report
 
 
-def test_card_and_overview_word_each_state():
+def test_card_and_overview_word_each_result():
     settled, opened, older = _reviewed(), _reviewed(open_conditions=[SETTING]), _finding()
-    assert compose._exploitation_card(settled).endswith("confirmed by static analysis · settled in the code")
-    assert compose._exploitation_card(opened).endswith("· open: " + SETTING["reason"].rstrip("."))
-    assert compose._code_proof_text(opened, brief=True) == "open: a setting"
-    assert compose._exploitation_card(older).endswith("· open: not fully assessed by the review")
-    practice = _finding(evidence_tier="insecure-practice")
-    assert "open:" not in compose._exploitation_card(practice) and "settled" not in compose._exploitation_card(practice)
+    assert compose._code_check_card(settled).startswith("**Code check:** ✅ Verified in code · ")
+    assert compose._code_check_card(opened).endswith("· depends on a setting: " + SETTING["reason"].rstrip("."))
+    assert compose._code_check_cell(opened) == "🔶 Verified,<br>depends on a setting"
+    assert compose._code_check_card(older).endswith("🔶 Verified in code · conditions not recorded")
+    practice = _finding(evidence_tier="insecure-practice", exploit_prerequisite={"reason": "Script runs in the page."})
+    assert compose._code_check_card(practice).startswith("**Code check:** ⚪ Weakness only · ")
+    assert compose._code_check_card(practice).endswith("An attacker first needs more: Script runs in the page")
+    undecided = _finding(evidence_check="ambiguous", evidence_basis="ambiguous", evidence_tier="insecure-practice")
+    undecided["evidence_review_unproven"] = {"reason": "The login handler was not read."}
+    assert (
+        compose._code_check_card(undecided)
+        == "**Code check:** ❔ Not decided · missing: The login handler was not read"
+    )
+    contradicted = {**undecided, "evidence_review_contradicted": {"reason": "A guard runs first."}}
+    assert compose._code_check_cell(contradicted) == "❌ Contradicted"
+    assert compose._code_check_cell({"source": "deployment-check"}) == "—"
 
 
 def test_the_card_bounds_a_long_list_of_conditions_and_says_so():
     named = [{"kind": "setting", "reason": f"The flag number {i} is unknown."} for i in range(5)]
-    text = compose._code_proof_text(_reviewed(open_conditions=named))
+    text = compose._code_check_card(_reviewed(open_conditions=named))
     assert text.count("The flag number") == 3 and text.endswith("; and 2 more in the YAML result")
 
 
 def test_a_condition_stays_text_on_the_card():
     named = [{"kind": "other", "reason": "See [this](http://evil) <b>flag</b> before\n\n# testing."}]
-    text = compose._exploitation_card(_reviewed(open_conditions=named))
+    text = compose._code_check_card(_reviewed(open_conditions=named))
     assert "\\[this\\]" in text and "&lt;b&gt;" in text and "\n" not in text
 
 
-def test_the_report_counts_both_groups_and_calls_them_a_code_review(tmp_path):
+def test_a_combined_finding_shows_each_checked_value_once():
+    value = dict(name="q", kind="outside", safeguard="absent", flow="First text.", evidence=[_site()])
+    values = [value, {**value, "flow": "Same place, other words."}, {**value, "evidence": [_site(2)]}]
+    card = compose._injection_card(_finding(cwe="CWE-89", input_source={"kind": "outside", "values": values}))
+    assert card.count("First text.") == 2 and "other words" not in card
+
+
+def test_a_data_flow_that_shows_the_only_value_is_not_repeated():
+    value = dict(name="q", kind="outside", safeguard="absent", flow="The value reaches the call.", evidence=[_site()])
+    trace = {"input": _site(), "sink": _site(), "connection": "One line.", "control": {"status": "absent"}}
+    finding = _finding(cwe="CWE-89", mechanism_trace=trace, input_source={"kind": "outside", "values": [value]})
+    assert compose._injection_card(finding) == ""
+    # A second value, or one used elsewhere, is not on the data flow card.
+    second = {**value, "name": "sort", "evidence": [_site(2)]}
+    for values in ([value, second], [second]):
+        assert "sort" in compose._injection_card({**finding, "input_source": {"kind": "outside", "values": values}})
+
+
+def test_the_report_counts_each_result_and_calls_them_a_code_review(tmp_path):
     from tests.test_compose_threat_model import CONTRACT, _prepare_output_dir, _with_model
 
     out = _prepare_output_dir(tmp_path)
     threats = yaml.safe_load((out / "threat-model.yaml").read_text("utf-8"))["threats"]
-    for threat in threats:
-        threat.update(evidence_tier="insecure-practice")
     base = {k: v for k, v in _finding().items() if k != "evidence"}
+    for threat in threats:
+        threat.update(base, evidence_tier="insecure-practice")
     threats[0].update(base, code_proof=_reviewed()["code_proof"])
     threats[1].update(base, code_proof=_reviewed(open_conditions=[SETTING])["code_proof"])
-    threats[2].update(base)
     _with_model(out, threats=threats)
     rendered, _ = compose.render(CONTRACT, out)
-    summary = rendered.split("**Evidence in the code.**", 1)[1].split("\n", 1)[0]
-    assert "confirmed 3 findings: 1 settled in the code, 2 with an open condition" in summary
-    assert "not from a runtime test" in summary
+    counts = f"✅ 1 verified in code · 🔶 1 verified with an open condition · ⚪ {len(threats) - 2} weakness only"
+    summary = rendered.split("**Checked in the code.**", 1)[1].split("\n", 1)[0]
+    assert counts in summary and "not from a runtime test" in summary
     overview = rendered.split('id="findings-overview"', 1)[1].split("### ", 1)[0]
-    assert "**Confirmed findings:** 1 settled in the code · 2 with an open condition." in overview
-    assert overview.count("confirmed by static analysis · settled in the code") == 1
-    assert overview.count("confirmed by static analysis · open: ") == 2
+    assert f"**Code check:** {counts}" in overview and "❔" not in overview
+    assert overview.count("✅ Verified in code<") == 1 and "depends on a setting" in overview
 
 
-def test_a_report_without_a_confirmed_finding_states_no_counts(tmp_path):
-    from tests.test_compose_threat_model import CONTRACT, _prepare_output_dir, _with_model
+# --- the review decides the result
 
-    out = _prepare_output_dir(tmp_path)
-    threats = yaml.safe_load((out / "threat-model.yaml").read_text("utf-8"))["threats"]
-    for threat in threats:
-        threat.update(evidence_tier="insecure-practice")
-    _with_model(out, threats=threats)
-    rendered, _ = compose.render(CONTRACT, out)
-    assert "**Evidence in the code.**" not in rendered and "**Confirmed findings:**" not in rendered
+
+def _settled(named=(), *, tier="insecure-practice", path=None, **fields):
+    threat = _finding(evidence_tier=tier, exploit_path=_path() if path is None else path, **fields)
+    if not threat["exploit_path"]:
+        del threat["exploit_path"]
+    merge_threats._settle_exploitation(
+        threat, {"verdict": "verified", **({} if named is None else {"open_conditions": list(named)})}
+    )
+    return threat
+
+
+def test_a_complete_path_verifies_what_the_first_analysis_called_a_practice():
+    assert code_check(_settled()) == "verified"
+    assert code_check(_settled([SETTING])) == "verified-with-condition"
+
+
+@pytest.mark.parametrize("tier", ["insecure-practice", "confirmed-exploitable"])
+def test_a_gap_or_another_needed_weakness_leaves_only_the_weakness(tier):
+    gap = _settled(tier=tier, path=_path(access="The route was not read."))
+    other = _settled([OTHER], tier=tier)
+    assert code_check(gap) == code_check(other) == "weakness-only"
+    assert "code_proof" not in gap and other["exploit_prerequisite"] == {"reason": OTHER["reason"]}
+
+
+def test_without_a_statement_or_path_the_first_judgment_stays():
+    assert code_check(_settled(None)) == "weakness-only"
+    assert code_check(_settled(path={})) == "weakness-only"
+    assert code_check(_settled(tier="confirmed-exploitable", path={})) == "verified-with-condition"
+
+
+def test_an_injection_is_verified_only_with_an_unprotected_outside_value():
+    def source(kind, safeguard):
+        return dict(kind=kind, values=[dict(kind=kind, safeguard=safeguard)])
+
+    assert code_check(_settled(cwe="CWE-89", input_source=source("outside", "absent"))) == "verified"
+    assert code_check(_settled(cwe="CWE-89", input_source=source("unknown", "unknown"))) == "weakness-only"
+    assert code_check(_settled(cwe="CWE-89", input_source=source("outside", "effective"))) == "weakness-only"
+
+
+def test_a_combined_finding_keeps_the_verified_part_and_names_the_others():
+    """A scanner's part gives the text; the survey's part was verified (F-006 of the Juice Shop run of 2026-12-23)."""
+    proven = _reviewed(1)
+    scanner = _finding(1, evidence_tier="insecure-practice")
+    merge_threats._merge_member_metadata(scanner, [proven, scanner], systemic=False)
+    assert code_check(scanner) == "verified"
+    elsewhere = _finding(7, evidence_tier="insecure-practice")
+    merge_threats._merge_member_metadata(elsewhere, [_reviewed(1), elsewhere], systemic=True)
+    assert code_check(elsewhere) == "verified-with-condition"
+    assert elsewhere["code_proof"]["open_conditions"][0]["reason"] == "No attack path is shown at app.py:7."
+    # A producer's claim nobody reviewed raises nothing.
+    claimed, practice = _finding(1), _finding(1, evidence_tier="insecure-practice")
+    merge_threats._merge_member_metadata(practice, [claimed, practice], systemic=False)
+    assert code_check(practice) == "weakness-only"
+
+
+def test_a_case_step_does_not_overrule_a_gap_the_review_named():
+    from model.promote_verified_abuse_cases import _confirm_reviewed_finding
+
+    finding = _settled([OTHER], tier="confirmed-exploitable", claimed_tier="confirmed-exploitable", cwe="CWE-922")
+    _confirm_reviewed_finding(finding)
+    assert code_check(finding) == "weakness-only"

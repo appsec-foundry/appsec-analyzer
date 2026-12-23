@@ -2852,7 +2852,8 @@ def validate_evidence_follow_up(
 ):
     """REQ-056: the checks of the evidence review, and new verdicts cite source that answers the open question.
 
-    A decision may be missing: its finding then stays as the first round left it. Whether a line
+    A decision may be missing: its finding then stays as the first round left it. A verified weakness may stay
+    verified without new source if the answer does not claim to close a gap the first round named. Whether a line
     answers the question is the model's judgment; the code only rejects a new verdict that cites
     nothing beyond the anchor and the lines the first round cited, since those left it open.
     """
@@ -2875,12 +2876,23 @@ def validate_evidence_follow_up(
     known = {row["local_id"]: {location(cited) for cited in row["evidence"]} for row in open_decisions}
     for finding in findings:
         known[finding["local_id"]].add(location(finding["evidence"]))
+    first = {row["local_id"]: row for row in open_decisions}
+
+    def claims_answer(row):
+        if row["verdict"] == "refuted" or (row.get("input_source") or {}).get("kind") in FIXED_KINDS:
+            return True
+        if row["verdict"] != "verified" or first[row["local_id"]]["verdict"] != "verified":
+            return row["verdict"] == "verified"
+        # The weakness stands. Only a gap the first round named needs source beyond what that round cited.
+        parts = (row.get("exploit_conditions") or {}).values()
+        named = first[row["local_id"]].get("exploit_conditions")
+        return bool(named and parts) and all(part.get("shown", True) for part in parts)
+
     unanswered = [
         f"{row['local_id']}: cite the source that answers the open question, beyond the anchor and the lines "
-        "already cited for it, or use ambiguous and name what is missing"
+        "already cited for it, or leave it open and name what is missing"
         for row in artifact["decisions"]
-        if (row["verdict"] != "ambiguous" or (row.get("input_source") or {}).get("kind") in FIXED_KINDS)
-        and {location(cited) for cited in row["evidence"]} <= known[row["local_id"]]
+        if claims_answer(row) and {location(cited) for cited in row["evidence"]} <= known[row["local_id"]]
     ]
     if unanswered:
         raise Rejection("New verdict cites no source that answers the open question", unanswered)

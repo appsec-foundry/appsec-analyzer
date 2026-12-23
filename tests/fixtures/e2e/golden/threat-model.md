@@ -120,6 +120,9 @@ Each route: one example finding, the access it needs, its weakness (W-ID) and th
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="figure2-dark.svg"><img src="figure2.svg" alt="Figure 2 - Actors, attack routes, weaknesses and impact"></picture>
 
+
+**Checked in the code.** ❔ 4 not decided. *Verified* means the code shows how an attacker reaches the weakness, what they gain, and why no protection stops them. This comes from reading the code, not from a runtime test. See the [findings overview](#findings-overview).
+
 ### Operational Strengths
 
 Controls rated Adequate or Partial, by cluster. Per-control detail in [§6](#6-security-architecture).
@@ -652,29 +655,33 @@ Grouped by severity, then by attack vector (Repo-Read → Internet-Anon → Inte
 
 <a id="findings-overview"></a>
 
-**Findings overview.** One row per finding card below. *Threat* is the finding's row in the Top Threats table, *Fix* the priority of its fix or the decision its card asks for first, and *Reliability* how sure the report is that the finding is real. The analysis reads the code and runs no runtime tests, so *confirmed* means the code shows that the weakness can be exploited, not that an attack was carried out.
+**Findings overview.** One row per finding card below. *Threat* is the finding's row in the Top Threats table, *Fix* the priority of its fix or the decision its card asks for first, and *Reliability* how sure the report is that the weakness is real. *Code check* says what reading the code showed about an attack; no attack was carried out.
 
 **Runtime-test details:** 4 findings · 0 with variants · 0 without a variant · 4 without details. These counts describe the test plans the analysis recorded for a later runtime check, not test results.
+
+**Code check:** ❔ 4 not decided
+
+- ❔ *Not decided*: the code read does not decide it. The card names what is missing.
 
 **🔴 Critical**
 
 <table style="table-layout:fixed;width:100%;max-width:1240px">
-<colgroup><col width="8%" style="width:8%"><col width="36%" style="width:36%"><col width="26%" style="width:26%"><col width="9%" style="width:9%"><col width="10%" style="width:10%"><col width="11%" style="width:11%"></colgroup>
-<thead><tr><th>ID</th><th>Finding</th><th>Location</th><th>Threat</th><th>Fix</th><th>Reliability</th></tr></thead>
+<colgroup><col width="7%" style="width:7%"><col width="29%" style="width:29%"><col width="23%" style="width:23%"><col width="16%" style="width:16%"><col width="7%" style="width:7%"><col width="8%" style="width:8%"><col width="10%" style="width:10%"></colgroup>
+<thead><tr><th>ID</th><th>Finding</th><th>Location</th><th>Code check</th><th>Threat</th><th>Fix</th><th>Reliability</th></tr></thead>
 <tbody>
-<tr><td style="overflow-wrap:break-word"><a href="#f-003">F-003</a></td><td style="overflow-wrap:break-word">Hardcoded RSA private key<br>Exploitation not confirmed</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
-<tr><td style="overflow-wrap:break-word"><a href="#f-001">F-001</a></td><td style="overflow-wrap:break-word">SQL injection in product search<br>Exploitation not confirmed</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
-<tr><td style="overflow-wrap:break-word"><a href="#f-002">F-002</a></td><td style="overflow-wrap:break-word">SQL injection in login<br>Exploitation not confirmed</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-003">F-003</a></td><td style="overflow-wrap:break-word">Hardcoded RSA private key</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">❔ Not decided</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-001">F-001</a></td><td style="overflow-wrap:break-word">SQL injection in product search</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">❔ Not decided</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-002">F-002</a></td><td style="overflow-wrap:break-word">SQL injection in login</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">❔ Not decided</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">● P1</td><td style="overflow-wrap:break-word">Low</td></tr>
 </tbody>
 </table>
 
 **🟠 High**
 
 <table style="table-layout:fixed;width:100%;max-width:1240px">
-<colgroup><col width="8%" style="width:8%"><col width="36%" style="width:36%"><col width="26%" style="width:26%"><col width="9%" style="width:9%"><col width="10%" style="width:10%"><col width="11%" style="width:11%"></colgroup>
-<thead><tr><th>ID</th><th>Finding</th><th>Location</th><th>Threat</th><th>Fix</th><th>Reliability</th></tr></thead>
+<colgroup><col width="7%" style="width:7%"><col width="29%" style="width:29%"><col width="23%" style="width:23%"><col width="16%" style="width:16%"><col width="7%" style="width:7%"><col width="8%" style="width:8%"><col width="10%" style="width:10%"></colgroup>
+<thead><tr><th>ID</th><th>Finding</th><th>Location</th><th>Code check</th><th>Threat</th><th>Fix</th><th>Reliability</th></tr></thead>
 <tbody>
-<tr><td style="overflow-wrap:break-word"><a href="#f-010">F-010</a></td><td style="overflow-wrap:break-word">Persistent XSS via <code>bypassSecurityTrustHtml</code><br>Exploitation not confirmed</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">◕ P2</td><td style="overflow-wrap:break-word">Low</td></tr>
+<tr><td style="overflow-wrap:break-word"><a href="#f-010">F-010</a></td><td style="overflow-wrap:break-word">Persistent XSS via <code>bypassSecurityTrustHtml</code></td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">❔ Not decided</td><td style="overflow-wrap:break-word">-</td><td style="overflow-wrap:break-word">◕ P2</td><td style="overflow-wrap:break-word">Low</td></tr>
 </tbody>
 </table>
 
@@ -687,9 +694,9 @@ Grouped by severity, then by attack vector (Repo-Read → Internet-Anon → Inte
 
 **Severity:** 🔴 Critical  ·  **Component:** [C-02](#c-02) - Auth Service  ·  **Location:** -
 
-**Reliability:** Low · not confirmed, this may be a false positive
+**Code check:** ❔ Not decided · no review of the code decided this finding
 
-**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
+**Reliability:** Low · not confirmed, this may be a false positive
 
 **Issue:** RSA private key committed to public repo allows offline admin JWT forgery.
 
@@ -708,9 +715,9 @@ Load from env var at startup.
 
 **Severity:** 🔴 Critical  ·  **Component:** [C-01](#c-01) - REST API  ·  **Location:** -
 
-**Reliability:** Low · not confirmed, this may be a false positive
+**Code check:** ❔ Not decided · no review of the code decided this finding
 
-**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
+**Reliability:** Low · not confirmed, this may be a false positive
 
 **Issue:** Product search builds raw SQL via template literal, enabling UNION dump.
 
@@ -729,9 +736,9 @@ Use Sequelize replacements.
 
 **Severity:** 🔴 Critical  ·  **Component:** [C-01](#c-01) - REST API  ·  **Location:** -
 
-**Reliability:** Low · not confirmed, this may be a false positive
+**Code check:** ❔ Not decided · no review of the code decided this finding
 
-**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
+**Reliability:** Low · not confirmed, this may be a false positive
 
 **Issue:** Login concatenates email/password into SQL; `--` comments bypass the password check.
 
@@ -746,9 +753,9 @@ Use Sequelize replacements.
 
 **Severity:** 🟠 High  ·  **Component:** [C-01](#c-01) - REST API  ·  **Location:** -
 
-**Reliability:** Low · not confirmed, this may be a false positive
+**Code check:** ❔ Not decided · no review of the code decided this finding
 
-**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
+**Reliability:** Low · not confirmed, this may be a false positive
 
 **Issue:** Angular component bypasses DomSanitizer, enabling stored XSS in reviews.
 

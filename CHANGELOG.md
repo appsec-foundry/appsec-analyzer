@@ -10,9 +10,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
-- At `standard` and `thorough` depth, the assessment [follows up on findings](docs/security-assessment.md#follow-up-on-open-findings) its evidence review could not decide. The report shows each as confirmed, contradicted or still open. This adds model calls and can change finding counts and ratings.
+- At `standard` and `thorough` depth, the assessment [looks again](docs/security-assessment.md#follow-up-on-open-findings) at findings its evidence review could not decide or whose attack path has a gap. This adds model calls and can change finding counts and ratings.
 - When an assessment completes, the terminal names up to five [key security concerns](docs/security-assessment.md#progress-and-diagnostics) with their finding IDs. CI logs that record the output then contain them too.
-- For each confirmed finding, the report and YAML say whether the code alone settles it or [what remains open](docs/security-assessment.md#does-a-confirmed-finding-still-need-a-runtime-test), such as a setting or a library. Use this to decide where a runtime test is still needed. Results from earlier versions show these findings as open.
+- Each finding shows the result of [checking it in the code](docs/security-assessment.md#does-a-confirmed-finding-still-need-a-runtime-test): verified, verified with a named condition, weakness only, not decided, or contradicted. The review now decides this instead of the first analysis, so more findings can be verified and have a CVSS score. The YAML holds the result as `code_check`.
 - `score` shows the [tech stack](docs/security-score.md#tech-stack) the repository declares, such as Angular, Spring Boot, databases and security libraries, and says which languages and frameworks its checks cover. Each area also shows what its checks observed. Scores do not change; if you validate results against a saved copy of the score schema, update it.
 
 ### Changed
@@ -27,7 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Finding cards no longer list internal notes for later runtime tests, such as code that was “not served”. The YAML keeps these [test details](docs/security-assessment.md#run-an-assessment).
 - Remediation Priorities and the Weakness Register no longer rate a root cause below a confirmed finding that belongs to it, such as Low for a confirmed Critical mass assignment. These findings no longer appear under “No root cause linked”.
-- Attack walkthroughs no longer call a finding exploitable when its card says that exploitation is not confirmed. They mark the attack as assumed.
+- Attack walkthroughs no longer call a finding exploitable when its card shows no verified attack. They mark the attack as assumed.
 - Terraform load balancers that serve an application over plain HTTP next to HTTPS are reported. A listener that redirects HTTP to HTTPS no longer counts as unencrypted.
 
 ## 0.2.3 (2026-12-20)

@@ -7387,7 +7387,7 @@ def _render_security_posture_at_a_glance(ctx: RenderContext, env: jinja2.Environ
     )
     if legend_md:
         parts += [legend_md.rstrip(), ""]
-    if proof_line := _code_proof_summary(ctx):
+    if proof_line := _code_check_summary(ctx):
         parts += ["", proof_line]
     abuse_line = _build_ms_abuse_chain_line(ctx)
     if abuse_line:
@@ -15438,13 +15438,11 @@ def _build_threat_card(
             "definition of the repository refers to it. The finding does not raise the verdict; check it if this "
             "file is used beyond development."
         )
+    fields.append(_code_check_card(t))
     fields.append(_reliability_card(t))
-    fields.append(_exploitation_card(t))
     if source_card := _unknown_source_card(t):
         fields.append(source_card)
     fields.extend(check_first_fields)
-    if inputs := _injection_card(t):
-        fields.append(inputs)
     if contradiction_card := _contradiction_cards(t):
         fields.append(contradiction_card)
     if violated_card:
@@ -15458,10 +15456,10 @@ def _build_threat_card(
     if issue_card:
         fields.append(issue_card)
     surface = ctx.yaml_data.get("attack_surface")
-    if data_flow_card := _data_flow_card(t, surface):
-        fields.append(data_flow_card)
-    if exploit_path_card := _exploit_path_card(t, surface):
-        fields.append(exploit_path_card)
+    # REQ-008: what the code check rests on follows the issue; the details of the inserted values come after it.
+    for card in (_exploit_path_card(t, surface), _data_flow_card(t, surface), _injection_card(t)):
+        if card:
+            fields.append(card)
     if on_deployment:
         fields.extend(_deployment_links.exchange_fields(ctx.yaml_data))
     if evidence_card:
@@ -16765,12 +16763,12 @@ def _reliability_card(t: dict) -> str:
     level = _finding_state.reliability(t)
     found = _found_by(t)
     if level == "high":
-        reason = "confirmed by a model review"
+        reason = "a model review found the weakness in the code"
     elif level == "medium":
         if _finding_state.evidence_basis(t) == _finding_state.POST_CHECK_BASIS:
             reason = "an automatic check confirmed part of the claim"
         else:
-            reason = "confirmed by a model review" + ("" if found else "; found by one method")
+            reason = "a model review found the weakness in the code" + ("" if found else "; found by one method")
     elif _finding_state.is_review_contradicted(t) or t.get("verification_contradicted"):
         reason = "this may be a false positive: a review or check contradicts it"
     elif isinstance(unproven := t.get("evidence_review_unproven"), dict) and unproven.get("reason"):
@@ -16781,81 +16779,102 @@ def _reliability_card(t: dict) -> str:
     return f"**Reliability:** {level.capitalize()} · {reason}" + (f" · found by {found}" if found else "")
 
 
-def _exploitation(t: dict) -> str:
-    """REQ-008: ``contradicted``, ``confirmed`` or ``practice``, the one decision behind card and overview."""
-    if _finding_state.is_review_contradicted(t):
-        return "contradicted"
-    return "confirmed" if _finding_state.is_confirmed(t) else "practice"
-
-
 _OPEN_CONDITION = {
     "setting": "a setting",
     "library": "library behavior",
     "generated-code": "generated code",
     "deployment": "the deployment",
-    "unread-source": "code not reviewed",
-    "not-shown": "attack path not fully shown",
-    "not-reviewed": "not fully assessed by the review",
-    "other": "another condition",
+    "unread-source": "code not read",
+    "other": "a named condition",
 }
 _MAX_OPEN_CONDITIONS = 3
+_CODE_CHECK = {
+    _finding_state.CHECK_VERIFIED: ("✅", "Verified in code"),
+    _finding_state.CHECK_CONDITIONAL: ("🔶", "Verified in code"),
+    _finding_state.CHECK_WEAKNESS: ("⚪", "Weakness only"),
+    _finding_state.CHECK_UNDECIDED: ("❔", "Not decided"),
+    _finding_state.CHECK_CONTRADICTED: ("❌", "Contradicted"),
+}
 
 
-def _code_proof_text(t: dict, *, brief: bool = False) -> str:
-    """REQ-008: "settled in the code", or what stays open: its kind in the overview, its reason on the card.
-
-    The card's path names each part it could not show, so the line gives no reason for those.
-    """
-    proof = _finding_state.code_proof(t) or {"open_conditions": [_finding_state.PROOF_NOT_REVIEWED]}
-    if proof.get("status") == "settled":
-        return "settled in the code"
-    conditions = proof["open_conditions"]
-    texts = []
-    for row in conditions:
-        text = _OPEN_CONDITION.get(row.get("kind"), "another condition")
-        if not brief and row.get("kind") not in ("not-shown", "not-reviewed"):
-            # Model text: it stays text and cannot create links or markup.
-            text = _plain(row.get("reason")) or text
-        texts.append(text)
-    texts = list(dict.fromkeys(texts))
-    more = len(texts) - _MAX_OPEN_CONDITIONS
-    if brief or more <= 0:
-        return "open: " + (", " if brief else "; ").join(texts)
-    return "open: " + "; ".join(texts[:_MAX_OPEN_CONDITIONS]) + f"; and {more} more in the YAML result"
+def _open_conditions(t: dict, kinds: int = 2) -> tuple[str, list[str]]:
+    """What a verified finding still rests on: the words for its kinds, and each reason as text (REQ-008)."""
+    rows = (_finding_state.code_proof(t) or {}).get("open_conditions") or []
+    named = [_OPEN_CONDITION[row["kind"]] for row in rows if row.get("kind") in _OPEN_CONDITION]
+    if named:
+        words = "depends on " + " and ".join(list(dict.fromkeys(named))[:kinds])
+    elif all(row == _finding_state.PROOF_NOT_REVIEWED for row in rows):
+        words = "conditions not recorded"
+    else:
+        words = "not at every location"
+    # Model text: it stays text and cannot create links or markup.
+    reasons = [_plain(row.get("reason")) for row in rows if row != _finding_state.PROOF_NOT_REVIEWED]
+    return words, list(dict.fromkeys(filter(None, reasons)))
 
 
-def _code_proof_counts(threats: list[dict]) -> tuple[int, int]:
-    """How many confirmed findings the code settles, and how many keep an open condition."""
-    states = [proof["status"] for t in threats if (proof := _finding_state.code_proof(t))]
-    return states.count("settled"), states.count("open")
+def _code_check_cell(t: dict) -> str:
+    """REQ-008: the overview's cell for the result of checking a finding in the code."""
+    result = _finding_state.code_check(t)
+    if result is None:
+        return "—"
+    mark, label = _CODE_CHECK[result]
+    if result == _finding_state.CHECK_CONDITIONAL:
+        return f"{mark} Verified,<br>{_open_conditions(t, kinds=1)[0]}"
+    return f"{mark} {label}"
 
 
-def _code_proof_summary(ctx: RenderContext) -> str:
-    """REQ-008: one line of the Management Summary; "" when no finding is confirmed."""
-    settled, open_ = _code_proof_counts(_register_threats(ctx))
-    if not settled + open_:
+def _code_check_counts(threats: list[dict]) -> Counter:
+    """How many findings have each result of the code check."""
+    return Counter(filter(None, map(_finding_state.code_check, threats)))
+
+
+def _code_check_words(counts: Counter) -> str:
+    """The non-empty results as one line, in the order of the legend."""
+    labels = {
+        _finding_state.CHECK_VERIFIED: "verified in code",
+        _finding_state.CHECK_CONDITIONAL: "verified with an open condition",
+        _finding_state.CHECK_WEAKNESS: "weakness only",
+        _finding_state.CHECK_UNDECIDED: "not decided",
+        _finding_state.CHECK_CONTRADICTED: "contradicted",
+    }
+    return " · ".join(f"{_CODE_CHECK[key][0]} {counts[key]} {label}" for key, label in labels.items() if counts[key])
+
+
+def _code_check_summary(ctx: RenderContext) -> str:
+    """REQ-008: one line of the Management Summary; "" when no finding was checked."""
+    counts = _code_check_counts(_register_threats(ctx))
+    if not counts:
         return ""
     return (
-        f"**Evidence in the code.** Static analysis confirmed {settled + open_} "
-        f"finding{'' if settled + open_ == 1 else 's'}: {settled} settled in the code, {open_} with an open condition "
-        "that a runtime test can check. Both come from reading the code, not from a runtime test. "
-        "See the [findings overview](#findings-overview)."
+        f"**Checked in the code.** {_code_check_words(counts)}. *Verified* means the code shows how an attacker "
+        "reaches the weakness, what they gain, and why no protection stops them. This comes from reading the code, "
+        "not from a runtime test. See the [findings overview](#findings-overview)."
     )
 
 
-def _exploitation_card(t: dict) -> str:
-    """REQ-008: whether the finding's exploitation is confirmed or only the insecure practice is shown.
-
-    The analysis reads code and runs nothing, so a confirmation names its static origin.
-    """
+def _code_check_card(t: dict) -> str:
+    """REQ-008: the result of checking this finding in the code, and what it rests on or lacks."""
     if _deployment_links.is_deployment_finding(t):
-        return "**Exploitation:** not confirmed · the response shows the open protections, not an attack that uses them"
-    state = _exploitation(t)
-    if state == "contradicted":
-        return "**Exploitation:** not confirmed · the evidence review contradicts this finding"
-    if state == "confirmed":
-        return f"**Exploitation:** confirmed by static analysis · {_code_proof_text(t)}"
-    return "**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited"
+        return "**Code check:** not applicable · the response shows the open protections, not an attack that uses them"
+    result = _finding_state.code_check(t)
+    mark, label = _CODE_CHECK[result]
+    if result == _finding_state.CHECK_VERIFIED:
+        detail = "the code shows how an attacker reaches it, what they gain, and why no protection stops them"
+    elif result == _finding_state.CHECK_CONDITIONAL:
+        words, reasons = _open_conditions(t)
+        more = len(reasons) - _MAX_OPEN_CONDITIONS
+        detail = words + (": " + "; ".join(reasons[:_MAX_OPEN_CONDITIONS]) if reasons else "")
+        detail += f"; and {more} more in the YAML result" if more > 0 else ""
+    elif result == _finding_state.CHECK_CONTRADICTED:
+        detail = "the evidence review contradicts this finding"
+    elif result == _finding_state.CHECK_UNDECIDED:
+        reason = _plain((t.get("evidence_review_unproven") or {}).get("reason"))
+        detail = "missing: " + reason if reason else "no review of the code decided this finding"
+    else:
+        needed = _plain((t.get("exploit_prerequisite") or {}).get("reason"))
+        detail = "the code shows the weakness, but not an attack that works with it alone"
+        detail += f". An attacker first needs more: {needed}" if needed else ""
+    return f"**Code check:** {mark} {label} · {detail}"
 
 
 def _injection_card(t: dict) -> str:
@@ -16867,7 +16886,22 @@ def _injection_card(t: dict) -> str:
         return ""
     labels = {"outside": "externally influenced", "constant": "constant", "configuration": "fixed configuration"}
     lines = ["**Input sources and safeguards:**", ""]
-    paths = source.get("values") or []
+    # A combined finding repeats the same value once per part; the first description stands for all.
+    seen = set()
+    paths = []
+    for path in source.get("values") or []:
+        spots = frozenset((row.get("file"), row.get("line")) for row in path.get("evidence") or [] if row.get("file"))
+        same = (path.get("name"), path.get("kind"), path.get("safeguard"), spots)
+        if not spots or same not in seen:
+            paths.append(path)
+        seen.add(same)
+    # The data flow card already shows the only value, where it is used and why its safeguard fails.
+    trace = t.get("mechanism_trace")
+    if len(paths) == 1 and isinstance(trace, dict) and trace.get("control") and paths[0].get("kind") == "outside":
+        used = {(row.get("file"), row.get("line")) for row in paths[0].get("evidence") or []}
+        sink = trace.get("sink") or {}
+        if (sink.get("file"), sink.get("line")) in used:
+            return ""
     rows = []
     for path in paths:
         spots = [row for row in path.get("evidence") or [] if isinstance(row, dict) and row.get("file")]
@@ -17012,7 +17046,8 @@ def _exploit_path_card(t: dict, surface: Any = None) -> str:
 
     A shown part names its cited locations; a part not shown names the gap the review left open. The entry
     points and parameters follow the access part, from the same sources as on the data flow card. The reasons
-    and paths are model and repository text, so they stay plain text. The path never changes the verdict.
+    and paths are model and repository text, so they stay plain text. The path never changes the verdict
+    on the weakness; the code check states what follows from it.
     """
     path = t.get("exploit_path")
     if not isinstance(path, dict):
@@ -17704,8 +17739,8 @@ _OVERVIEW_GROUPS = (
     ("low", "🟢", "Low"),
     ("info", "⚪", "Info"),
 )
-_OVERVIEW_HEAD = ("ID", "Finding", "Location", "Threat", "Fix", "Reliability")
-_OVERVIEW_WIDTHS = (8, 36, 26, 9, 10, 11)
+_OVERVIEW_HEAD = ("ID", "Finding", "Location", "Code check", "Threat", "Fix", "Reliability")
+_OVERVIEW_WIDTHS = (7, 29, 23, 16, 7, 8, 10)
 
 
 def _overview_fix(plan: _FixPlan, key: str) -> str:
@@ -17755,17 +17790,36 @@ def _runtime_details_line(cards: list[dict]) -> str:
     )
 
 
+def _code_check_legend(counts: Counter) -> list[str]:
+    """One line for each result this overview uses."""
+    meaning = {
+        _finding_state.CHECK_VERIFIED: "the code shows the attacker's access, the effect, and the missing or "
+        "ineffective protection, and nothing specific stays open.",
+        _finding_state.CHECK_CONDITIONAL: "the same, but something the card names still decides, such as a setting "
+        "or a library. A runtime test can settle it.",
+        _finding_state.CHECK_WEAKNESS: "the weakness is in the code, but no attack that works with it alone.",
+        _finding_state.CHECK_UNDECIDED: "the code read does not decide it. The card names what is missing.",
+        _finding_state.CHECK_CONTRADICTED: "the code speaks against the finding. It counts toward no rating.",
+    }
+    conditional = {_finding_state.CHECK_CONDITIONAL: ", depends on …"}
+    return [
+        f"- {_CODE_CHECK[key][0]} *{_CODE_CHECK[key][1]}{conditional.get(key, '')}*: {text}"
+        for key, text in meaning.items()
+        if counts[key]
+    ]
+
+
 def _follow_up_line(counts) -> str:
-    """REQ-056: what became of the findings the evidence review left open at first; "" without a record."""
+    """REQ-056: what the second look at findings the first had not settled brought; "" without a record."""
     if not isinstance(counts, dict) or not sum(counts.values()):
         return ""
     total, fixed = sum(counts.values()), counts.get("fixed_inputs")
     return (
-        f"**Follow-up of open findings:** the evidence review first left {total} finding{'' if total == 1 else 's'} "
-        f"open and then looked for the missing evidence. {counts['confirmed']} confirmed · {counts['contradicted']} "
+        f"**Second look:** the evidence review first left {total} finding{'' if total == 1 else 's'} open, or the attack "
+        f"path of a verified weakness, and then read more code. {counts['confirmed']} settled · {counts['contradicted']} "
         f"contradicted · {counts['open']} still open"
         + (f" · {fixed} listed as insecure practice because only fixed values are inserted" if fixed else "")
-        + f" · {counts['not_followed_up']} not followed up for budget reasons. The counts are from before findings "
+        + f" · {counts['not_followed_up']} not looked at again for budget reasons. The counts are from before findings "
         "were combined. The review reads code; it is not a runtime test."
     )
 
@@ -17799,22 +17853,18 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
         severity = (t.get("risk") or t.get("severity") or "").strip().lower()
         if severity == "informational":
             severity = "info"
-        confirmed = _exploitation(t) == "confirmed"
-        status = (
-            f"Exploitation confirmed by static analysis · {_code_proof_text(t, brief=True)}"
-            if confirmed
-            else "Exploitation not confirmed"
-        )
+        status = ""
         if (t.get("input_source") or {}).get("kind") == "unknown" or any(
             (m.get("kind") or "").strip().lower() in {"review", "investigate"} for m in plan.by_finding.get(key, [])
         ):
-            status += " · Check first"
+            status = "<br>Check first"
             pending.setdefault(severity, []).append(plain_text(visible))
         groups.setdefault(severity, []).append(
             [
                 f"[{visible}](#{visible.lower()})" if re.fullmatch(r"[\w-]+", visible) else plain_text(visible),
-                f"{plain_text(title)}<br>{status}",
+                f"{plain_text(title)}{status}",
                 where,
+                _code_check_cell(t),
                 threat or "—",
                 _overview_fix(plan, key),
                 _finding_state.reliability(t).capitalize() or "—",
@@ -17827,19 +17877,14 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
         "",
         "**Findings overview.** One row per finding card below. *Threat* is the finding's row in the Top Threats "
         "table, *Fix* the priority of its fix or the decision its card asks for first, and *Reliability* how sure "
-        "the report is that the finding is real. The analysis reads the code and runs no runtime tests, so "
-        "*confirmed* means the code shows that the weakness can be exploited, not that an attack was carried out.",
+        "the report is that the weakness is real. *Code check* says what reading the code showed about an attack; "
+        "no attack was carried out.",
         "",
         _runtime_details_line(cards),
         "",
     ]
-    if any(counts := _code_proof_counts(cards)):
-        lines += [
-            f"**Confirmed findings:** {counts[0]} settled in the code · {counts[1]} with an open condition. *Settled* "
-            "means the review found the attacker's access, the effect and the missing or ineffective protection in "
-            "the code and left nothing open; *open* names what the code does not settle.",
-            "",
-        ]
+    if counts := _code_check_counts(cards):
+        lines += [f"**Code check:** {_code_check_words(counts)}", "", *_code_check_legend(counts), ""]
     if follow_up := _follow_up_line((ctx.yaml_data.get("meta") or {}).get("evidence_follow_up")):
         lines += [follow_up, ""]
     for severity, mark, label in _OVERVIEW_GROUPS:

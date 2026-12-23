@@ -126,6 +126,12 @@ PROOF_NOT_REVIEWED = {
     "kind": "not-reviewed",
     "reason": "The evidence review did not record whether the source settles the complete attack path.",
 }
+CHECK_VERIFIED = "verified"
+CHECK_CONDITIONAL = "verified-with-condition"
+CHECK_WEAKNESS = "weakness-only"
+CHECK_UNDECIDED = "not-decided"
+CHECK_CONTRADICTED = "contradicted"
+CODE_CHECKS = (CHECK_VERIFIED, CHECK_CONDITIONAL, CHECK_WEAKNESS, CHECK_UNDECIDED, CHECK_CONTRADICTED)
 _PROOF_CONTRADICTED = {"kind": "other", "reason": "Verification evidenced a control at this location."}
 
 
@@ -149,6 +155,23 @@ def code_proof(threat: dict | None) -> dict | None:
     if conditions:
         proof["open_conditions"] = conditions
     return proof
+
+
+def code_check(threat: dict | None) -> str | None:
+    """The one result of checking a finding in the code (REQ-008, REQ-056), or ``None`` where no code was checked.
+
+    ``verified``: access, effect and missing or ineffective protection are in the code. ``verified-with-condition``:
+    the same, and something named in ``code_proof`` still decides. ``weakness-only``: the weakness is in the code,
+    but no attack of its own. ``not-decided``: the code read so far does not decide it. ``contradicted``: the code
+    speaks against it.
+    """
+    if not isinstance(threat, dict) or threat.get("source") == "deployment-check":
+        return None
+    if is_review_contradicted(threat) or is_refuted(threat):
+        return CHECK_CONTRADICTED
+    if proof := code_proof(threat):
+        return CHECK_VERIFIED if proof["status"] == "settled" else CHECK_CONDITIONAL
+    return CHECK_WEAKNESS if evidence_established(threat) else CHECK_UNDECIDED
 
 
 def is_carried_from_prior(threat: dict | None) -> bool:

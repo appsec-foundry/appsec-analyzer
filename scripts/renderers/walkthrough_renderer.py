@@ -1587,10 +1587,12 @@ def _render_walkthrough_block(
         reason = (
             "the evidence review contradicts this finding"
             if _finding_state.is_review_contradicted(threat)
-            else "the code shows the insecure practice, not that it can be exploited"
+            else "the code shows the weakness, but not an attack that works with it alone"
+            if _finding_state.evidence_established(threat)
+            else "the code read so far does not decide this finding"
         )
         lines.append(
-            f"**Exploitation:** not confirmed · {reason}. The steps and the diagram below show an assumed attack."
+            f"**Code check:** attack not verified · {reason}. The steps and the diagram below show an assumed attack."
         )
         lines.append("")
 

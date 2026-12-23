@@ -101,7 +101,24 @@ class Review:
         return [packet for packet in self.packets if "open_questions" in packet["context"]]
 
 
-DECIDED = _decision("issue-1", "verified", _cite("app.js", 1), reason="The handler reads the record by its ID alone.")
+def _path(index=0, **gaps):
+    """The answer to the three questions of an attack path; ``gaps`` names the parts not shown and why."""
+    return {
+        role: dict(shown=False, reason=gaps[role], evidence_indices=[])
+        if role in gaps
+        else dict(shown=True, reason=f"The code shows the {role}.", evidence_indices=[index])
+        for role in ("access", "effect", "controls")
+    }
+
+
+DECIDED = _decision(
+    "issue-1",
+    "verified",
+    _cite("app.js", 1),
+    reason="The handler reads the record by its ID alone.",
+    exploit_conditions=_path(),
+    open_conditions=[],
+)
 OPEN = _decision("issue-2", "ambiguous", _cite("app.js", 2))
 READ_ROUTES = dict(
     action="read", reads=[dict(repository_id=RID, path="server.js", start_line=1, end_line=2)], artifact=None
@@ -119,7 +136,8 @@ NAMED = "Exploitation depends on whether the proxy strips the user header."
     ],
 )
 def test_only_the_open_finding_is_followed_up_and_takes_the_new_decision(tmp_path, depth, verdict, reason, outcome):
-    answer = _decision("issue-2", verdict, _cite("app.js", 2), _cite("server.js", 2), reason=reason)
+    shown = dict(exploit_conditions=_path(1), open_conditions=[]) if verdict == "verified" else {}
+    answer = _decision("issue-2", verdict, _cite("app.js", 2), _cite("server.js", 2), reason=reason, **shown)
     review = Review(tmp_path, [[DECIDED, OPEN]], [READ_ROUTES, [answer]])
     decided, followed = review.run(depth)["decisions"]
     assert decided == DECIDED
@@ -131,6 +149,62 @@ def test_only_the_open_finding_is_followed_up_and_takes_the_new_decision(tmp_pat
     ]
     # The second round has its own instructions; the first round's stay as they were.
     assert "evidence against the finding" in review.systems[-1] and "second round" not in review.systems[0]
+
+
+UNREAD = "Who may call the handler: its route registration was not read."
+GAP = _decision(
+    "issue-2",
+    "verified",
+    _cite("app.js", 2),
+    reason="The handler saves the record by its ID alone.",
+    exploit_conditions=_path(access=UNREAD),
+    open_conditions=[],
+)
+
+
+@pytest.mark.parametrize("case", ["settled", "still open", "refuted", "unsure"])
+def test_a_verified_weakness_with_a_gap_in_its_attack_path_is_looked_at_again(tmp_path, case):
+    """REQ-056: more source can complete or disprove the attack; an unsure second look takes nothing back."""
+    cited = [_cite("app.js", 2), _cite("server.js", 2)]
+    answer = {
+        "settled": dict(GAP, evidence=cited, exploit_conditions=_path(1)),
+        "still open": dict(GAP, exploit_conditions=_path(access="The caller of the route is not in the repository.")),
+        "refuted": _decision("issue-2", "refuted", *cited, reason="bindUser() replaces the ID first."),
+        "unsure": _decision("issue-2", "ambiguous", _cite("app.js", 2), reason="The guard is unclear."),
+    }[case]
+    review = Review(tmp_path, [[DECIDED, GAP]], [READ_ROUTES, [answer]])
+    result = review.run()["decisions"][1]
+    kept = GAP if case == "unsure" else answer
+    outcome = {"settled": "confirmed", "refuted": "contradicted"}.get(case, "open")
+    assert result == {**kept, "follow_up": outcome}
+    (question,) = review.follow_ups()[0]["context"]["open_questions"]
+    assert question["question"] == f"Attack path: Access: {UNREAD}"
+
+
+def test_a_gap_is_closed_only_with_source_the_first_round_did_not_cite(tmp_path):
+    claim = dict(GAP, exploit_conditions=_path())
+    review = Review(tmp_path, [[DECIDED, GAP]], [[claim]] * (host.MAX_CORRECTIONS + 1))
+    assert review.run()["decisions"][1] == {**GAP, "follow_up": "open"}
+
+
+def test_what_more_source_cannot_settle_is_not_looked_at_again():
+    def question(*conditions, path=None):
+        decision = dict(GAP, exploit_conditions=path or _path(), open_conditions=list(conditions))
+        return controller._open_question({"cwe": "CWE-862"}, decision)
+
+    unread = dict(kind="unread-source", reason="lib/guard.js was not read.")
+    assert question(unread) == "Attack path: lib/guard.js was not read."
+    assert question() is None and question(dict(kind="setting", reason="The flag is unknown.")) is None
+    other = dict(kind="other-weakness", reason="A copy of the database comes first.")
+    assert question(other, unread) is None and question(other, path=_path(access=UNREAD)) is None
+
+
+def test_the_most_severe_open_finding_comes_first(tmp_path):
+    first = [dict(OPEN, local_id="issue-1", evidence=[_cite("app.js", 1)]), OPEN]
+    review = Review(tmp_path, [first], [[]])
+    review.findings[0]["risk"], review.findings[1]["risk"] = "Low", "Critical"
+    review.run()
+    assert [row["local_id"] for row in review.follow_ups()[0]["context"]["findings"]] == ["issue-2", "issue-1"]
 
 
 def test_every_finding_of_the_follow_up_gets_the_injection_read_limits(tmp_path):
@@ -296,8 +370,8 @@ def test_the_console_line_separates_contradicted_from_refuted_findings():
         dict(local_id="s-5", verdict="verified"),
     ]
     assert controller._evidence_line(documents, [{"decisions": rows}]) == (
-        "Evidence · 6 checked · 2 confirmed · 2 unclear · 1 refuted (1 survey finding) · follow-up of open findings: "
-        "1 confirmed, 1 contradicted, 1 still open, 1 not followed up for budget reasons"
+        "Evidence · 6 checked · 2 confirmed · 2 unclear · 1 refuted (1 survey finding) · second look: "
+        "1 settled, 1 contradicted, 1 still open, 1 not looked at again for budget reasons"
     )
 
 
@@ -361,7 +435,7 @@ def test_a_finding_the_follow_up_refutes_stays_visible_and_stops_counting(tmp_pa
     assert validate_threat_model_output(document)[0]
     assert document["meta"]["evidence_follow_up"] == dict(confirmed=0, contradicted=1, open=0, not_followed_up=0)
     (published,) = [row for row in document["threats"] if row.get("evidence_review_contradicted")]
-    assert "the evidence review contradicts this finding" in compose._exploitation_card(published)
+    assert "the evidence review contradicts this finding" in compose._code_check_card(published)
 
 
 def test_a_finding_the_first_round_refutes_still_leaves_the_register(tmp_path):
@@ -492,7 +566,7 @@ def test_the_report_states_the_four_counts_and_an_earlier_result_states_nothing(
     counts = dict(confirmed=6, contradicted=2, open=5, not_followed_up=3)
     line = compose._follow_up_line(counts)
     assert "first left 16 findings open" in line and "not a runtime test" in line
-    assert "6 confirmed · 2 contradicted · 5 still open · 3 not followed up for budget reasons" in line
+    assert "6 settled · 2 contradicted · 5 still open · 3 not looked at again for budget reasons" in line
     assert "1 listed as insecure practice" in compose._follow_up_line({**counts, "fixed_inputs": 1})
     assert compose._follow_up_line(None) == ""
     card = {"t_id": "T-001", "id": "T-001", "title": "Missing check", "risk": "High", "evidence": {}}

@@ -309,17 +309,17 @@ Findings on neighboring lines stay separate, as do findings about different rout
 
 ### Follow-up on open findings
 
-The evidence review sometimes cannot decide a finding because the deciding source was not in front of it. At `standard` and `thorough` depth, a second round then looks for that source, both for and against the finding. It covers the findings of the survey, scanners, verification and abuse cases that go through this review, and it reads only source the review may read anyway. It makes additional model calls within your budget. `quick` has no follow-up.
+The evidence review checks every finding in the code: whether the weakness is there, how an attacker reaches it, what they gain, and why no protection stops them. Sometimes the deciding source was not in front of it. At `standard` and `thorough` depth, a second round then looks for that source, both for and against the finding, most severe finding first. It covers weaknesses the review could not decide and weaknesses whose attack path has a gap. It reads only source the review may read anyway. It makes additional model calls within your budget. `quick` has no second round.
 
 | Result | What the report shows |
 | --- | --- |
-| Confirmed | The finding is rated like any other confirmed finding. |
+| Settled | The finding shows the result of the second round in its **Code check** line. |
 | Contradicted | The finding stays in the register, marked "Contradicted by the evidence review" with the reason. It has no score and does not count toward the rating, main concerns, or fixes. It gets no proposed code change, only a manual review entry. Check the code before you close it. |
-| Still open | The finding stays unconfirmed and unscored. Its reliability line names the missing evidence or the condition it depends on, such as a deployment setting, browser behavior, or a library. |
+| Still open | The finding keeps the result of the first round. Its card names the missing evidence. |
 
 A new verdict must cite source beyond the lines that left the question open. If the follow-up fails or does not fit the budget, the finding stays open.
 
-The findings overview states how many findings were confirmed, contradicted, still open, or not followed up for budget reasons. These counts are from before findings were combined, so they can be higher than the number of cards. If the follow-up shows that an injection inserts only fixed values, the location is listed as an insecure practice and counted separately. An injection finding that only an abuse case reported and the review contradicts gets no card; its abuse case shows the reason.
+The findings overview states how many findings were settled, contradicted, still open, or not looked at again for budget reasons. These counts are from before findings were combined, so they can be higher than the number of cards. If the follow-up shows that an injection inserts only fixed values, the location is listed as an insecure practice and counted separately. An injection finding that only an abuse case reported and the review contradicts gets no card; its abuse case shows the reason.
 
 The follow-up reads code with the same model as the review. It is neither a runtime test nor a second opinion, and it can be wrong. If no finding counts toward the verdict any more, the report says that no High or Critical concerns were reported and lists no main concerns.
 
@@ -420,7 +420,7 @@ In **Threat analysis**, progress shows the taint review, which traces where a va
 
 At the end of **Consolidation**, the console shows **Injection** when there are injection findings or excluded sites. It counts each finding once. **Check first** flags unknown sources. External input alone does not confirm exploitation. The summary also counts distinct locations excluded because all inserted values were fixed.
 
-The overview shows whether exploitation is confirmed. **Check first** identifies findings that need manual review even when the cards are closed. Injection cards separate each reviewed input and its safeguards from who can reach the operation. For example, binding a customer ID protects that value. A sort field in the same query needs its own check. The injection summary counts findings separately from locations excluded for fixed inputs. When several registrations share a method and URL, the card shows the login requirement and location for the linked registration. Earlier results can lack registration or source details. The report distinguishes missing details from a review that left an input unresolved.
+The overview shows the result of the code check. **Check first** identifies findings that need manual review even when the cards are closed. Injection cards separate each reviewed input and its safeguards from who can reach the operation. For example, binding a customer ID protects that value. A sort field in the same query needs its own check. The injection summary counts findings separately from locations excluded for fixed inputs. When several registrations share a method and URL, the card shows the login requirement and location for the linked registration. Earlier results can lack registration or source details. The report distinguishes missing details from a review that left an input unresolved.
 
 The SARIF export keeps one code flow per reviewed input path with cited locations. Each step retains the order of the citations and, in combined assessments, the repository it belongs to. A single citation can show just one step. Exporting a saved assessment does not repeat the review or reconstruct missing steps.
 
@@ -434,7 +434,7 @@ Each review starts with the affected code and can follow leads only in the files
 
 These are upper limits shared by the findings in a job. The reviewer requests more code only for open questions. A complete answer ends the review. Deeper reviews can send more source to the selected model, take longer and use more of the authorized budget. Missing code or an exhausted budget can leave paths unresolved. The same source and severity rules apply at every depth, including when an abuse case first identifies the finding.
 
-Every finding card has an **Exploitation** line. It says whether the evidence confirms that the weakness can be exploited, or only shows the insecure practice. A confirmation reads "confirmed by static analysis": the code shows the weakness can be exploited, but no attack was carried out. If exploitation is not confirmed, the attack walkthrough of the finding says so and marks its steps and diagram as assumed. When the finding has a traced data flow, the card also shows it under **Data flow**. The first line says whether the evidence review checked the flow in the code. Analyzer reads code and never tests the running system, so the card says that too. In HTML and PDF, follow the arrows from the entry point to the affected code. Alternative entry points appear together. The highlighted note explains the failed safeguard. Markdown lists the same details.
+Every finding card has a [**Code check** line](#does-a-confirmed-finding-still-need-a-runtime-test) with the result of reading the code. No attack was carried out. If the attack is not verified, the attack walkthrough of the finding says so and marks its steps and diagram as assumed. When the finding has a traced data flow, the card also shows it under **Data flow**. The first line says whether the evidence review checked the flow in the code. Analyzer reads code and never tests the running system, so the card says that too. In HTML and PDF, follow the arrows from the entry point to the affected code. Alternative entry points appear together. The highlighted note explains the failed safeguard. Markdown lists the same details.
 
 - **Entry:** the HTTP method and path from the route inventory, whether a login is required, and where the route is registered. A route without a login is reachable from the internet only if the application is exposed there, which the repository does not show. If no route matches, the card says so.
 - **Parameter:** the request fields that carry the input, as the finding and its verification plan name them. These names come from the model.
@@ -445,24 +445,27 @@ These rules do not prove that a value is safe at runtime. A constant can still b
 
 ### Does a confirmed finding still need a runtime test?
 
-For each confirmed finding, the **Exploitation** line and the findings overview also say how far the code settles it. The Management Summary counts both groups.
+The **Code check** line of each finding and the column of the same name in the findings overview show what reading the code found. The Management Summary counts each result.
 
 | Shown in the report | Meaning |
 | --- | --- |
-| settled in the code | The evidence review found the attacker's access, the effect, and the missing or ineffective protection in the code at every location of the finding. It named nothing that remains open. |
-| open: … | Something the reviewed code does not settle can still decide whether the attack works, such as a setting, library behavior, generated code, the deployment, or code the review did not see. |
+| ✅ Verified in code | The code shows the attacker's access, the effect, and the missing or ineffective protection. The review named nothing specific that remains open. |
+| 🔶 Verified in code, depends on … | The same, but something the card names can still decide whether the attack works, such as a setting, library behavior, generated code, the deployment, or code the review did not read. |
+| ⚪ Weakness only | The weakness is in the code, but the review found no attack that works with it alone. If an attacker first needs something else, such as script execution in the page or a copy of the database, the card names it. |
+| ❔ Not decided | The code the review read does not decide the finding. The card names what is missing. |
+| ❌ Contradicted | The code speaks against the finding. It counts toward no rating. |
 
-Start runtime tests with the open findings and check the named condition. *Settled* is the judgment of a model that read the code, not a test result. If you skip the runtime test for such a finding, a wrong judgment can go unnoticed. The statement does not change the severity, score, or order of findings.
+Start runtime tests with 🔶 findings and check the named condition. All results are the judgment of a model that read the code, not a test result. If you skip the runtime test for a verified finding, a wrong judgment can go unnoticed. The result does not change the severity or order of findings, but only verified findings can have a CVSS score.
 
-"Not fully assessed by the review" means that the review did not say whether anything remains open. This applies to every confirmed finding in results from earlier versions.
+"Conditions not recorded" means that the review did not say whether anything remains open. This applies to verified findings in results from earlier versions. "Not at every location" means that a combined finding also holds locations without a shown attack; the card names them.
 
-In the YAML result, `code_proof` holds `status` (`settled` or `open`), the cited code locations in `evidence`, and each open condition with its `kind` and `reason`. Unconfirmed findings do not have this field. Tools that read results from earlier versions should treat a confirmed finding without the field as open. SARIF does not contain it.
+In the YAML result, `code_check` holds the result as `verified`, `verified-with-condition`, `weakness-only`, `not-decided` or `contradicted`. For verified findings, `code_proof` holds `status` (`settled` or `open`), the cited code locations in `evidence`, and each condition with its `kind` and `reason`. `exploit_prerequisite` names what an attacker needs first. Results from earlier versions do not have `code_check`. SARIF does not contain these fields.
 
 ### How a finding could be exploited
 
 A finding can have a **How it could be exploited** list. This includes confirmed findings with a traced data flow. The evidence review fills it in after deciding the finding, in three parts: who can reach the weakness and how (access), what an attacker gains (effect), and which control should stop it and why it does not (controls). The entry points and parameters follow the access part, as on the **Data flow** card. A part the review could show cites its source lines. A part it could not show says *not shown in the reviewed source* and names what was missing, such as middleware whose registration the review did not see.
 
-The list never changes the finding's reliability or verdict. It is only as complete as the source the review received, and it does not prove that the attack works in the running system. The YAML result holds the same path as `exploit_path`.
+The list never changes the finding's reliability. If it shows all three parts and the attacker needs no other weakness, the finding counts as verified in code. It is only as complete as the source the review received, and it does not prove that the attack works in the running system. The YAML result holds the same path as `exploit_path`.
 
 ### Where to find the results
 
