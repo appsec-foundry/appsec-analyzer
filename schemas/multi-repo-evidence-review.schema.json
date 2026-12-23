@@ -87,7 +87,7 @@
             }
           },
           "exploit_conditions": {
-            "description": "The exploitation path the review could establish in served source: access by the relevant attacker, the concrete unauthorized effect, and the relevant controls and why they do not prevent it. A part the source does not establish has shown false, its reason names the gap, and it needs no evidence. Required by the controller at thorough depth when verifying a confirmed-exploitable finding without mechanism_trace; otherwise optional and never decides the verdict. Indices refer to this decision's evidence array, starting at zero.",
+            "description": "The exploitation path the review could establish in served source: access by the relevant attacker, the concrete unauthorized effect, and the relevant controls and why they do not prevent it. A part the source does not establish has shown false, its reason names the gap, and it needs no evidence. Required by the controller at thorough depth when verifying a confirmed-exploitable finding without mechanism_trace; otherwise optional. It never decides the verdict on the weakness; a verified finding with every part shown is reported as exploitable. Indices refer to this decision's evidence array, starting at zero.",
             "type": ["object", "null"],
             "additionalProperties": false,
             "required": ["access", "effect", "controls"],
@@ -98,7 +98,7 @@
             }
           },
           "open_conditions": {
-            "description": "REQ-008, for a verified finding marked confirmed-exploitable: what its exploitation still depends on that the served source does not settle. Empty when the served source settles access, effect and controls. It never decides the verdict. setting: a setting or feature flag selects the vulnerable behavior. library: the behavior of a library or framework. generated-code: code generated at build or run time. deployment: how or where the system is deployed. unread-source: code that was not served.",
+            "description": "REQ-008, for a verified finding: what its exploitation still depends on that the source does not settle. Empty when nothing specific to this finding stays open. It never decides the verdict. other-weakness: an attacker first needs another weakness or a position the source does not give them, so the finding is no attack of its own; not a value or account the application itself supplies. setting: a setting or feature flag selects the vulnerable behavior. library: the behavior of a library or framework. generated-code: code generated at build or run time. deployment: how or where the system is deployed. unread-source: code that was not served.",
             "type": ["array", "null"],
             "maxItems": 4,
             "items": {
@@ -106,7 +106,7 @@
               "additionalProperties": false,
               "required": ["kind", "reason"],
               "properties": {
-                "kind": {"enum": ["setting", "library", "generated-code", "deployment", "unread-source", "other"]},
+                "kind": {"enum": ["setting", "library", "generated-code", "deployment", "unread-source", "other-weakness", "other"]},
                 "reason": {"type": "string", "minLength": 10, "maxLength": 300, "pattern": "\\S"}
               }
             }

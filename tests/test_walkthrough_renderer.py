@@ -1153,11 +1153,11 @@ _PRACTICE = {"evidence_tier": "insecure-practice"}
 @pytest.mark.parametrize(
     ("evidence", "reason"),
     [
-        ({**_PRACTICE, "evidence_check": "ambiguous"}, "the code shows the insecure practice"),
+        ({**_PRACTICE, "evidence_check": "ambiguous"}, "the code read so far does not decide this finding"),
         # The practice itself is verified; that it can be exploited is not.
         (
             {**_PRACTICE, "evidence_check": "verified", "evidence_basis": "llm-verified"},
-            "the code shows the insecure practice",
+            "the code shows the weakness",
         ),
         (
             {
@@ -1170,12 +1170,12 @@ _PRACTICE = {"evidence_tier": "insecure-practice"}
     ],
 )
 def test_walkthrough_of_an_unconfirmed_finding_claims_no_exploitation(cwe, evidence, reason):
-    """REQ-008: the finding's card reads "not confirmed", so its walkthrough must not call it exploitable."""
+    """REQ-008: the finding's card names no verified attack, so its walkthrough must not call it exploitable."""
     threat = {**_make_threat("Attacker sends another user's ID."), **evidence, "cwe": cwe, "risk": "Critical"}
     mitigation = {"id": "M-001", "title": "Check the owner", "priority": "P1", "threat_ids": ["T-001"]}
     md = renderer.render_attack_walkthroughs_md({"threats": [threat], "mitigations": [mitigation]})
 
-    assert f"**Exploitation:** not confirmed · {reason}" in md
+    assert f"**Code check:** attack not verified · {reason}" in md
     assert "highest-risk findings could be exploited" in md
     assert "Not confirmed - assumed attack flow" in md
     assert "Assumed outcome - exploit succeeds" in md
@@ -1198,10 +1198,10 @@ def test_walkthrough_of_a_confirmed_finding_keeps_its_claim_beside_an_unconfirme
     assert "highest-risk findings are exploited" in alone
     assert "Exploit succeeds" in alone and "F-001 is exploitable at" in alone
     assert "response confirming the weakness" in alone
-    assert "not confirmed" not in alone.lower()
+    assert "not confirmed" not in alone.lower() and "not verified" not in alone.lower()
 
     open_finding = {**confirmed, "id": "T-002", "evidence_check": "ambiguous", "evidence_basis": "ambiguous"}
     both = renderer.render_attack_walkthroughs_md({"threats": [confirmed, open_finding]})
     assert "highest-risk findings could be exploited" in both
-    assert both.count("**Exploitation:** not confirmed") == 1
+    assert both.count("**Code check:** attack not verified") == 1
     assert "F-001 is exploitable at" in both and "F-002 is exploitable at" not in both

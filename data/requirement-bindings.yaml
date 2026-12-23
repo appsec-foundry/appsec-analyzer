@@ -1147,13 +1147,14 @@ requirements:
       - tests/test_code_proof.py::test_the_instructions_keep_the_verdict_independent_of_open_conditions
       - tests/test_code_proof.py::test_both_schemas_tie_the_status_to_its_fields
       - tests/test_code_proof.py::test_the_published_model_states_the_proof_of_each_confirmed_finding
-      - tests/test_code_proof.py::test_an_insecure_practice_publishes_no_proof
-      - tests/test_code_proof.py::test_the_proof_changes_no_verdict_rating_or_order
-      - tests/test_code_proof.py::test_card_and_overview_word_each_state
+      - tests/test_code_proof.py::test_the_published_model_states_the_result_of_each_claimed_practice
+      - tests/test_code_proof.py::test_an_open_condition_changes_no_verdict_rating_or_order
+      - tests/test_code_proof.py::test_card_and_overview_word_each_result
       - tests/test_code_proof.py::test_the_card_bounds_a_long_list_of_conditions_and_says_so
       - tests/test_code_proof.py::test_a_condition_stays_text_on_the_card
-      - tests/test_code_proof.py::test_the_report_counts_both_groups_and_calls_them_a_code_review
-      - tests/test_code_proof.py::test_a_report_without_a_confirmed_finding_states_no_counts
+      - tests/test_code_proof.py::test_the_report_counts_each_result_and_calls_them_a_code_review
+      - tests/test_code_proof.py::test_a_combined_finding_shows_each_checked_value_once
+      - tests/test_code_proof.py::test_a_data_flow_that_shows_the_only_value_is_not_repeated
       - tests/test_compose_threat_model.py::test_check_visible_before_opening
       - tests/test_compose_threat_model.py::test_confirmed_exploitation_names_its_static_origin_on_card_and_overview
       - tests/test_compose_threat_model.py::test_card_and_overview_agree_on_a_contradicted_finding
@@ -3500,9 +3501,20 @@ requirements:
       - docs/security-assessment.md
       - docs/internal/contracts/orchestration-actions.md
       - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/verify-findings-in-code/proposal.md
       - specs/changes/open-findings-follow-up/proposal.md
     coverage: partial
     guards:
+      - tests/test_code_proof.py::test_a_complete_path_verifies_what_the_first_analysis_called_a_practice
+      - tests/test_code_proof.py::test_a_gap_or_another_needed_weakness_leaves_only_the_weakness
+      - tests/test_code_proof.py::test_without_a_statement_or_path_the_first_judgment_stays
+      - tests/test_code_proof.py::test_an_injection_is_verified_only_with_an_unprotected_outside_value
+      - tests/test_code_proof.py::test_a_combined_finding_keeps_the_verified_part_and_names_the_others
+      - tests/test_code_proof.py::test_a_case_step_does_not_overrule_a_gap_the_review_named
+      - tests/test_evidence_follow_up.py::test_a_verified_weakness_with_a_gap_in_its_attack_path_is_looked_at_again
+      - tests/test_evidence_follow_up.py::test_a_gap_is_closed_only_with_source_the_first_round_did_not_cite
+      - tests/test_evidence_follow_up.py::test_what_more_source_cannot_settle_is_not_looked_at_again
+      - tests/test_evidence_follow_up.py::test_the_most_severe_open_finding_comes_first
       - tests/test_evidence_follow_up.py::test_only_the_open_finding_is_followed_up_and_takes_the_new_decision
       - tests/test_evidence_follow_up.py::test_every_finding_of_the_follow_up_gets_the_injection_read_limits
       - tests/test_evidence_follow_up.py::test_other_read_limits_never_reuse_a_follow_up

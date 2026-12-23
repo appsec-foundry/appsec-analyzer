@@ -7572,8 +7572,8 @@ def test_a_finding_card_shows_its_traced_data_flow_as_plain_text(tmp_path: Path)
     assert "- Affected code at `routes/search.ts:23`:" in rendered
     assert "- Safeguard: ineffective at `routes/search.ts:22`: Only truncates the term to 200 characters" in rendered
     assert "[query](http://evil)" not in rendered and "<b>raw</b>" not in rendered
-    assert rendered.count("**Exploitation:** confirmed by static analysis") == 1
-    assert "**Exploitation:** not confirmed" in rendered
+    assert rendered.count("**Code check:** 🔶 Verified in code") == 1
+    assert "**Code check:** ❔ Not decided" in rendered
 
 
 def test_confirmed_exploitation_names_its_static_origin_on_card_and_overview(tmp_path: Path) -> None:
@@ -7598,11 +7598,11 @@ def test_confirmed_exploitation_names_its_static_origin_on_card_and_overview(tmp
     before = copy.deepcopy(data["threats"][0])
     rendered, _ = compose.render(CONTRACT, out)
     overview = rendered.split('id="findings-overview"', 1)[1].split("### ", 1)[0]
-    assert rendered.count("**Exploitation:** confirmed by static analysis") == 1
-    assert overview.count("Exploitation confirmed by static analysis") == 1
+    assert rendered.count("**Code check:** 🔶 Verified in code") == 1
+    assert overview.count("🔶 Verified,<") == 1
     assert "confirmed by the evidence" not in rendered
     # The analysis runs nothing: said once for every finding, not on each card.
-    assert rendered.count("runs no runtime tests") == 1
+    assert rendered.count("no attack was carried out") == 1
     assert "runtime-test applicability" not in rendered
     assert yaml.safe_load((out / "threat-model.yaml").read_text())["threats"][0] == before
 
@@ -7675,8 +7675,8 @@ def test_card_and_overview_agree_on_a_contradicted_finding(tmp_path: Path) -> No
     _with_model(out, threats=data["threats"])
     rendered, _ = compose.render(CONTRACT, out)
     overview = rendered.split('id="findings-overview"', 1)[1].split("### ", 1)[0]
-    assert "**Exploitation:** not confirmed · the evidence review contradicts this finding" in rendered
-    assert "Exploitation confirmed" not in overview
+    assert "**Code check:** ❌ Contradicted · the evidence review contradicts this finding" in rendered
+    assert "❌ Contradicted" in overview and "🔶" not in overview
 
 
 _LOGIN_TRACE = {
@@ -7829,7 +7829,7 @@ def test_check_visible_before_opening(tmp_path):
     _with_model(out, threats=threats)
     report, _ = compose.render(CONTRACT, out)
     overview = report.split('id="findings-overview"', 1)[1].split("</details>", 1)[0]
-    assert "Exploitation not confirmed" in overview
+    assert "Not decided<" in overview or "Weakness only<" in overview
     assert "Check first:** 🟡 [F-001](#f-001)" in overview.split("<details>", 1)[0]
     md = out / "card.md"
     md.write_text(report[report.index("#### F-001 ") :].split("_**Reliability** says")[0])

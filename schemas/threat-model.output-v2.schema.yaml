@@ -884,8 +884,20 @@ properties:
           if: {properties: {status: {const: open}}}
           then: {required: [open_conditions]}
           else: {required: [evidence], properties: {open_conditions: false}}
+        code_check:
+          description: >-
+            REQ-008: the result of checking this finding in the code. verified: access, effect and missing or ineffective protection are in the code. verified-with-condition: the same, and code_proof names what still decides. weakness-only: the weakness is in the code, but no attack of its own. not-decided: the code read does not decide it. contradicted: the code speaks against it. No runtime result.
+          enum: [verified, verified-with-condition, weakness-only, not-decided, contradicted]
+        exploit_prerequisite:
+          description: >-
+            REQ-056: the other weakness or position an attacker needs before this one is of use, as the evidence review named it.
+          type: object
+          additionalProperties: false
+          required: [reason]
+          properties:
+            reason: {type: string, minLength: 1, maxLength: 300}
         exploit_path:
-          description: The exploitation path the independent evidence review established in source (REQ-054); each part shown with its evidence or not shown with the gap. It never decides the verdict.
+          description: The exploitation path the independent evidence review established in source (REQ-054); each part shown with its evidence or not shown with the gap. It never decides the verdict on the weakness; code_check says what follows from it.
           type: object
           additionalProperties: false
           minProperties: 1

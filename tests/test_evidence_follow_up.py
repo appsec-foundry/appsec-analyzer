@@ -101,7 +101,25 @@ class Review:
         return [packet for packet in self.packets if "open_questions" in packet["context"]]
 
 
-DECIDED = _decision("issue-1", "verified", _cite("app.js", 1), reason="The handler reads the record by its ID alone.")
+def _path(index=0, **gaps):
+    """The answer to the three questions of an attack path; ``gaps`` names the parts not shown and why."""
+    return {
+        role: dict(shown=False, reason=gaps[role], evidence_indices=[])
+        if role in gaps
+        else dict(shown=True, reason=f"The code shows the {role}.", evidence_indices=[index])
+        for role in ("access", "effect", "controls")
+    }
+
+
+DECIDED = _decision(
+    "issue-1",
+    "verified",
+    _cite("app.js", 1),
+    reason="The handler reads the record by its ID alone.",
+    exploit_conditions=_path(),
+    open_conditions=[],
+)
+NEIGHBOR = {"title": "Any record can be read", **{k: v for k, v in DECIDED.items() if k != "local_id"}}
 OPEN = _decision("issue-2", "ambiguous", _cite("app.js", 2))
 READ_ROUTES = dict(
     action="read", reads=[dict(repository_id=RID, path="server.js", start_line=1, end_line=2)], artifact=None
@@ -119,7 +137,8 @@ NAMED = "Exploitation depends on whether the proxy strips the user header."
     ],
 )
 def test_only_the_open_finding_is_followed_up_and_takes_the_new_decision(tmp_path, depth, verdict, reason, outcome):
-    answer = _decision("issue-2", verdict, _cite("app.js", 2), _cite("server.js", 2), reason=reason)
+    shown = dict(exploit_conditions=_path(1), open_conditions=[]) if verdict == "verified" else {}
+    answer = _decision("issue-2", verdict, _cite("app.js", 2), _cite("server.js", 2), reason=reason, **shown)
     review = Review(tmp_path, [[DECIDED, OPEN]], [READ_ROUTES, [answer]])
     decided, followed = review.run(depth)["decisions"]
     assert decided == DECIDED
@@ -127,10 +146,88 @@ def test_only_the_open_finding_is_followed_up_and_takes_the_new_decision(tmp_pat
     packet = review.follow_ups()[0]
     assert [finding["local_id"] for finding in packet["context"]["findings"]] == ["issue-2"]
     assert packet["context"]["open_questions"] == [
-        dict(local_id="issue-2", question=QUESTION, cited=[_cite("app.js", 2)])
+        dict(local_id="issue-2", question=QUESTION, cited=[_cite("app.js", 2)], same_place=[NEIGHBOR])
     ]
     # The second round has its own instructions; the first round's stay as they were.
     assert "evidence against the finding" in review.systems[-1] and "second round" not in review.systems[0]
+
+
+UNREAD = "Who may call the handler: its route registration was not read."
+GAP = _decision(
+    "issue-2",
+    "verified",
+    _cite("app.js", 2),
+    reason="The handler saves the record by its ID alone.",
+    exploit_conditions=_path(access=UNREAD),
+    open_conditions=[],
+)
+
+
+@pytest.mark.parametrize("case", ["settled", "still open", "refuted", "unsure"])
+def test_a_verified_weakness_with_a_gap_in_its_attack_path_is_looked_at_again(tmp_path, case):
+    """REQ-056: more source can complete or disprove the attack; an unsure second look takes nothing back."""
+    cited = [_cite("app.js", 2), _cite("server.js", 2)]
+    answer = {
+        "settled": dict(GAP, evidence=cited, exploit_conditions=_path(1)),
+        "still open": dict(GAP, exploit_conditions=_path(access="The caller of the route is not in the repository.")),
+        "refuted": _decision("issue-2", "refuted", *cited, reason="bindUser() replaces the ID first."),
+        "unsure": _decision("issue-2", "ambiguous", _cite("app.js", 2), reason="The guard is unclear."),
+    }[case]
+    review = Review(tmp_path, [[DECIDED, GAP]], [READ_ROUTES, [answer]])
+    result = review.run()["decisions"][1]
+    kept = GAP if case == "unsure" else answer
+    outcome = {"settled": "confirmed", "refuted": "contradicted"}.get(case, "open")
+    assert result == {**kept, "follow_up": outcome}
+    (question,) = review.follow_ups()[0]["context"]["open_questions"]
+    assert question["question"] == f"Attack path: Access: {UNREAD}"
+
+
+def test_a_gap_is_closed_only_with_source_the_first_round_did_not_cite(tmp_path):
+    claim = dict(GAP, exploit_conditions=_path())
+    review = Review(tmp_path, [[DECIDED, GAP]], [[claim]] * (host.MAX_CORRECTIONS + 1))
+    assert review.run()["decisions"][1] == {**GAP, "follow_up": "open"}
+
+
+def test_what_more_source_cannot_settle_is_not_looked_at_again():
+    def question(*conditions, path=None):
+        decision = dict(GAP, exploit_conditions=path or _path(), open_conditions=list(conditions))
+        return controller._open_question({"cwe": "CWE-862"}, decision)
+
+    unread = dict(kind="unread-source", reason="lib/guard.js was not read.")
+    assert question(unread) == "Attack path: lib/guard.js was not read."
+    assert question() is None and question(dict(kind="setting", reason="The flag is unknown.")) is None
+    other = dict(kind="other-weakness", reason="A copy of the database comes first.")
+    # A complete path asks only whether the application supplies the need; with another gap it stays incomplete anyway.
+    assert question(other, unread) == "Attack path: Needed first: A copy of the database comes first."
+    assert question(other, path=_path(access=UNREAD)) is None
+
+
+NEEDS = dict(
+    GAP,
+    exploit_conditions=_path(),
+    open_conditions=[dict(kind="other-weakness", reason="The attacker needs the ID of the victim's record.")],
+)
+
+
+@pytest.mark.parametrize("case", ["supplied", "claimed without source", "upheld"])
+def test_a_need_the_application_supplies_itself_does_not_keep_an_attack_open(tmp_path, case):
+    """REQ-056: a listing that returns the ID completes the attack; only a new citation can show that."""
+    supplied = dict(NEEDS, evidence=[_cite("app.js", 2), _cite("server.js", 1)], open_conditions=[])
+    answer = {"supplied": supplied, "claimed without source": dict(NEEDS, open_conditions=[]), "upheld": NEEDS}[case]
+    replies = [[answer]] * (host.MAX_CORRECTIONS + 1) if case == "claimed without source" else [READ_ROUTES, [answer]]
+    review = Review(tmp_path, [[DECIDED, NEEDS]], replies)
+    kept, outcome = (NEEDS, "open") if case == "claimed without source" else (answer, "confirmed")
+    assert review.run()["decisions"][1] == {**kept, "follow_up": outcome}
+    (question,) = review.follow_ups()[0]["context"]["open_questions"]
+    assert question["question"] == "Attack path: Needed first: The attacker needs the ID of the victim's record."
+
+
+def test_the_most_severe_open_finding_comes_first(tmp_path):
+    first = [dict(OPEN, local_id="issue-1", evidence=[_cite("app.js", 1)]), OPEN]
+    review = Review(tmp_path, [first], [[]])
+    review.findings[0]["risk"], review.findings[1]["risk"] = "Low", "Critical"
+    review.run()
+    assert [row["local_id"] for row in review.follow_ups()[0]["context"]["findings"]] == ["issue-2", "issue-1"]
 
 
 def test_every_finding_of_the_follow_up_gets_the_injection_read_limits(tmp_path):
@@ -174,6 +271,136 @@ def test_source_outside_the_review_settles_nothing(tmp_path, monkeypatch):
     assert review.run()["decisions"][1] == {**OPEN, "follow_up": "open"}
     assert "outside this job's sources" in json.dumps(review.packets[-1]["rejected_result"])
     assert [gap["selector"] for gap in review.jobs.gaps] == [SELECTOR + controller.FOLLOW_UP_SUFFIX]
+
+
+def _keys(packet):
+    return {(row["path"], row["start_line"], row["end_line"]) for row in packet["source_slices"]}
+
+
+def _outside(review, *names):
+    """Move files out of the component; another analyzed component owns them."""
+    review.component["paths"] = [row for row in review.component["paths"] if row["path"] not in names]
+    return frozenset((RID, name) for name in FILES)
+
+
+def test_the_second_round_gets_the_missing_source_of_another_component(tmp_path, monkeypatch):
+    """REQ-056: the registration that decides the finding is served up front, may be cited, and more can be read."""
+    monkeypatch.setitem(
+        FILES, "server.js", b"const { write } = require('./app')\napp.post('/records', bindUser(), write)\n"
+    )
+    monkeypatch.setitem(FILES, "lib/session.js", b"module.exports = { ttl: 60 }\n")
+    monkeypatch.setitem(FILES, "test/server.spec.js", b"const { write } = require('../app')\nwrite()\n")
+    answer = _decision("issue-2", "refuted", _cite("server.js", 2), reason="bindUser() replaces the ID first.")
+    review = Review(tmp_path, [[DECIDED, OPEN]], [[answer]])
+    sources = _outside(review, "server.js", "lib/session.js", "test/server.spec.js")
+    assert review.run(component_sources=sources)["decisions"][1] == {**answer, "follow_up": "contradicted"}
+    first, second = review.packets
+    assert "other_readable_sources" not in first["context"]
+    assert second["context"]["other_readable_sources"] == [
+        {"repository_id": RID, "paths": ["lib/session.js", "server.js"]}
+    ]
+    assert "server.js" not in {key[0] for key in _keys(first)}
+    assert ("server.js", 1, 2) in _keys(second)
+
+
+def test_the_second_round_stays_in_the_repositories_of_its_findings():
+    other = "repo-" + "2" * 16
+    sources = {(RID, "server.js"), (RID, "tests/server.js"), (other, "server.js")}
+    assert analysis.follow_up_scope([{"evidence": _cite("app.js", 1)}], sources) == {(RID, "server.js")}
+
+
+def _question_windows(tmp_path, files, anchor, question, allowed=None, **room):
+    scope = AssessmentScope((RepositoryView(RID, tmp_path, "a" * 40, "b" * 64, files),), tmp_path / "out")
+    finding = dict(local_id="f", evidence=dict(repository_id=RID, file=anchor[0], line=anchor[1]))
+    allowed = frozenset((RID, name) for name in allowed or files)
+    question = [dict(local_id="f", question=question)]
+    found = analysis.question_preload(scope, [finding], question, [], allowed, **{"room": 60_000, **room})
+    return [key[1:] for key in found]
+
+
+def test_question_source_is_found_by_name_and_by_use_in_any_language(tmp_path):
+    long = b"# filler\n" * 200
+    files = {
+        "shop/views.py": b"from .guards import owner\n\n\ndef update(id):\n    def helper():\n        pass\n    return save(id)\n",
+        "shop/urls.py": long + b"from .views import update\nroute('/items', update)\n",
+        "shop/guards.py": long + b"def check_owner(user):\n    return True\n",
+        "shop/models.py": b"class Item:\n    owner = None\n",
+        "docs/models.py": b"class Doc:\n    pass\n",
+        "shop/other.py": b"update = 1\n",
+    }
+    windows = _question_windows(tmp_path, files, ("shop/views.py", 7), "models.py and check_owner() were not read.")
+    # The model beside the handler, the named guard and the registration; no file that only shares a word.
+    assert windows == [("shop/models.py", 1, 2), ("shop/guards.py", 199, 202), ("shop/urls.py", 196, 202)]
+    # A name in the question grants no access, and nothing exceeds the room of the packet.
+    hidden = _question_windows(
+        tmp_path, files, ("shop/views.py", 7), "models.py was not read.", allowed=["shop/views.py"]
+    )
+    assert hidden == [] == _question_windows(tmp_path, files, ("shop/views.py", 7), "models.py", room=10)
+
+
+def test_question_source_includes_the_binding_in_the_template(tmp_path):
+    page = b"<p></p>\n" * 150 + b'<div [innerHTML]="caption"></div>\n'
+    files = {
+        "app/about.ts": b"@Component({ templateUrl: './about.html' })\nclass About {\n  show () { this.caption = trust(text) }\n}\n",
+        "app/about.html": page,
+    }
+    windows = _question_windows(tmp_path, files, ("app/about.ts", 3), "The template binding was not read.")
+    assert windows == [("app/about.html", 145, 151)]
+
+
+def _many(tmp_path, count, second):
+    """A review of ``count`` findings on one handler that the first round all left open."""
+    first = [dict(OPEN, local_id=f"issue-{n}") for n in range(1, count + 1)]
+    review = Review(tmp_path, [first], second)
+    review.findings = [
+        dict(local_id=f"issue-{n}", title=f"Issue {n}", cwe="CWE-862", evidence=_cite("app.js", 2), risk="Medium")
+        for n in range(1, count + 1)
+    ]
+    review.findings[-1]["risk"] = "Critical"
+    return review
+
+
+def test_many_open_findings_are_split_so_that_each_can_be_read_up_on(tmp_path):
+    size = controller.FOLLOW_UP_FINDINGS
+    review = _many(tmp_path, size + 2, [[], []])
+    decisions = review.run()["decisions"]
+    groups = [[row["local_id"] for row in packet["context"]["findings"]] for packet in review.follow_ups()]
+    assert sorted(map(len, groups)) == [2, size]
+    assert max(groups, key=len)[0] == f"issue-{size + 2}"
+    assert [row["local_id"] for row in decisions] == [f"issue-{n}" for n in range(1, size + 3)]
+    assert {row["follow_up"] for row in decisions} == {"open"}
+
+
+def test_only_the_group_the_budget_left_out_is_looked_at_later(tmp_path, monkeypatch):
+    size = controller.FOLLOW_UP_FINDINGS
+    original, refuse = AssessmentBudget.available_usd, [True]
+
+    def available(self):
+        group, _role, _optional = getattr(self._local, "job", (None, None, False))
+        return 0.0 if refuse[0] and str(group).endswith(":follow-up:2/2") else original(self)
+
+    monkeypatch.setattr(AssessmentBudget, "available_usd", available)
+    review = _many(tmp_path, size + 2, [[], []])
+    part = review.run()
+    assert [row["follow_up"] for row in part["decisions"]].count("not_followed_up") == 2
+    assert controller._follow_up_postponed(review.jobs, SELECTOR)
+    assert not controller._follow_up_postponed(review.jobs, SELECTOR[:-1])
+    refuse[0] = False
+    postponed = controller._DeferredReview(
+        0,
+        1,
+        0,
+        SELECTOR + controller.FOLLOW_UP_SUFFIX,
+        "API",
+        lambda view: review.run(first=part),
+        follow_up=True,
+    )
+    result = SimpleNamespace(deferred=(postponed,), evidence_parts=(part,), review=dict(part))
+    controller._retry_deferred_reviews(review.jobs, [result], lambda event: None)
+    assert {row["follow_up"] for row in result.review["decisions"]} == {"open"}
+    first, second = ({row["local_id"] for row in packet["context"]["findings"]} for packet in review.follow_ups())
+    assert len(first) == size and len(second) == 2 and not first & second
+    assert not review.jobs.gaps
 
 
 def test_a_failed_follow_up_keeps_the_first_decision(tmp_path):
@@ -296,8 +523,8 @@ def test_the_console_line_separates_contradicted_from_refuted_findings():
         dict(local_id="s-5", verdict="verified"),
     ]
     assert controller._evidence_line(documents, [{"decisions": rows}]) == (
-        "Evidence · 6 checked · 2 confirmed · 2 unclear · 1 refuted (1 survey finding) · follow-up of open findings: "
-        "1 confirmed, 1 contradicted, 1 still open, 1 not followed up for budget reasons"
+        "Evidence · 6 checked · 2 confirmed · 2 unclear · 1 refuted (1 survey finding) · second look: "
+        "1 settled, 1 contradicted, 1 still open, 1 not looked at again for budget reasons"
     )
 
 
@@ -361,7 +588,7 @@ def test_a_finding_the_follow_up_refutes_stays_visible_and_stops_counting(tmp_pa
     assert validate_threat_model_output(document)[0]
     assert document["meta"]["evidence_follow_up"] == dict(confirmed=0, contradicted=1, open=0, not_followed_up=0)
     (published,) = [row for row in document["threats"] if row.get("evidence_review_contradicted")]
-    assert "the evidence review contradicts this finding" in compose._exploitation_card(published)
+    assert "the evidence review contradicts this finding" in compose._code_check_card(published)
 
 
 def test_a_finding_the_first_round_refutes_still_leaves_the_register(tmp_path):
@@ -492,7 +719,7 @@ def test_the_report_states_the_four_counts_and_an_earlier_result_states_nothing(
     counts = dict(confirmed=6, contradicted=2, open=5, not_followed_up=3)
     line = compose._follow_up_line(counts)
     assert "first left 16 findings open" in line and "not a runtime test" in line
-    assert "6 confirmed · 2 contradicted · 5 still open · 3 not followed up for budget reasons" in line
+    assert "6 settled · 2 contradicted · 5 still open · 3 not looked at again for budget reasons" in line
     assert "1 listed as insecure practice" in compose._follow_up_line({**counts, "fixed_inputs": 1})
     assert compose._follow_up_line(None) == ""
     card = {"t_id": "T-001", "id": "T-001", "title": "Missing check", "risk": "High", "evidence": {}}

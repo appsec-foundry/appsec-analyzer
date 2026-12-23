@@ -448,6 +448,7 @@ def test_an_architecture_hit_is_reviewed_with_its_component_and_kept_only_when_c
     from runtime.multi_repo_scope import admit
     from shared._finding_state import is_refuted
 
+    from tests.test_multi_repo_assessment import _shown_path
     from tests.test_multi_repo_controller import Host, checkout, controller
 
     class Reviewer(Host):
@@ -457,6 +458,8 @@ def test_an_architecture_hit_is_reviewed_with_its_component_and_kept_only_when_c
                 for decision in reply.payload["artifact"]["decisions"]:
                     if decision["evidence"][0]["file"] == "src/server.js":
                         decision["verdict"] = verdict
+                        if verdict == "verified":
+                            decision.update(_shown_path())  # nothing left for a second round (REQ-056)
             return reply
 
     roots = [tmp_path / name for name in ("caller", "receiver")]

@@ -79,7 +79,7 @@ from shared._atomic_io import atomic_write_text  # noqa: E402
 from shared._boundary_criticality import exposure_of as _boundary_exposure_of  # noqa: E402
 from shared._boundary_criticality import tier_of as _boundary_tier_of  # noqa: E402
 from shared._critical_findings_sync import build_critical_findings  # noqa: E402
-from shared._finding_state import code_proof, is_refuted  # noqa: E402
+from shared._finding_state import code_check, code_proof, is_refuted  # noqa: E402
 from shared._paths import strip_dot_slash  # noqa: E402
 from shared._severity_policy import normalize_risks  # noqa: E402
 
@@ -1486,13 +1486,14 @@ def _include_excluded_sites(doc: dict, merged: dict) -> None:
         doc["untainted_injection_sites"] = copy.deepcopy(merged["untainted_injection_sites"])
 
 
-def _state_code_proof(threats: list[dict]) -> None:
-    """REQ-008: every confirmed finding, and no other, states whether the code alone settles it."""
+def _state_code_check(threats: list[dict]) -> None:
+    """REQ-008: every finding states what checking it in the code found; a verified one also what it rests on."""
     for threat in threats:
-        proof = code_proof(threat)
-        threat.pop("code_proof", None)
-        if proof:
-            threat["code_proof"] = proof
+        proof, result = code_proof(threat), code_check(threat)
+        for field, value in (("code_proof", proof), ("code_check", result)):
+            threat.pop(field, None)
+            if value:
+                threat[field] = value
 
 
 def _include_follow_up(doc: dict, merged: dict) -> None:
@@ -3110,7 +3111,7 @@ def build_assessment_model(
             validate_source(scope, evidence, path_key="file")
 
     threats, warnings = build_threats(copy.deepcopy(merged), skill_cfg.get("register_severity_floor") or "medium")
-    _state_code_proof(threats)
+    _state_code_check(threats)
     if any(set(t.get("violated_requirements") or ()) - catalog_ids for t in threats):
         raise ValueError("Combined finding carries a requirement link outside the captured catalog")
     mitigations = build_mitigations(threats)
@@ -3281,6 +3282,7 @@ def main() -> int:
             meta["opt_in_actors_not_enabled"] = not_enabled
 
     threats, threat_warnings = build_threats(merged, register_floor=skill_cfg.get("register_severity_floor", "medium"))
+    _state_code_check(threats)
     for w in threat_warnings:
         sys.stderr.write(f"  {w}\n")
 

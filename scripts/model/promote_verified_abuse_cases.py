@@ -48,12 +48,13 @@ from model.merge_threats import (
     _exploit_path,
     _locations,
     _primary_evidence,
-    _record_code_proof,
     _review_identity,
     _review_reason,
+    _settle_exploitation,
     _settle_input_source,
     _unscored,
     count_follow_up,
+    path_gaps,
 )
 from model.reclassify_components import resolve_owner  # canonical registry resolver
 
@@ -208,8 +209,16 @@ def _confirm_reviewed_finding(finding: dict) -> None:
     ):
         finding["evidence_tier"] = _UNPROVEN_TIER
         finding.pop("cvss_v4", None)
-    elif finding.get("claimed_tier") == _CONFIRMED_TIER:
+    elif finding.get("claimed_tier") == _CONFIRMED_TIER and not _path_open(finding):
         finding["evidence_tier"] = _CONFIRMED_TIER
+
+
+def _path_open(finding: dict) -> bool:
+    """The evidence review already showed what this finding's attack lacks; a case step does not settle that."""
+    path = finding.get("exploit_path")
+    return bool(finding.get("exploit_prerequisite")) or bool(
+        path and path_gaps(path, finding=finding, source=finding.get("input_source"))
+    )
 
 
 def _apply_case_reviews(matches, verdict_by_case, threats, repo_root):
@@ -386,7 +395,7 @@ def _review_injection(threat, decision, merged, step, case_match, verdict):
     site = _settle_input_source(threat, decision, dict)
     if path := _exploit_path(decision, dict):
         threat["exploit_path"] = path
-    _record_code_proof(threat, decision)
+    _settle_exploitation(threat, decision)
     if site:
         merged.setdefault("untainted_injection_sites", []).append({**site, "component_id": threat["component_id"]})
     reason = _review_reason(decision) or "The independent review could not establish the input source."
