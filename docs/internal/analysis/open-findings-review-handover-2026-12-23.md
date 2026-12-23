@@ -1,6 +1,8 @@
 # Handover: second review of open findings (REQ-056 draft)
 
-As of 2026-12-23. This document lets a new session continue the work without the earlier conversation. REQ-056 is a draft: it is not in `requirements.md`, and nothing is implemented.
+**Update, 2026-12-23:** The user approved REQ-056 in a revised form, and it is now in `requirements.md`. Nothing is implemented. The [proposal](../../../specs/changes/open-findings-follow-up/proposal.md) records the decisions and replaces the draft wording, the open decisions, and the placement described below. The evidence, trial result, and code locations still apply.
+
+This document lets a new session continue the work without the earlier conversation. The rest of it describes the state before that approval.
 
 ## Where the work stands
 

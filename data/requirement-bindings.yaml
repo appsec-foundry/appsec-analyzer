@@ -3434,6 +3434,22 @@ requirements:
       - tests/test_evidence_exploit_conditions.py::test_a_part_shown_at_thorough_depth_cites_evidence
       - tests/test_multi_repo_assessment.py::test_evidence_review_supplies_controls_and_trace_without_changing_verdict
 
+  REQ-056:
+    applies_to:
+      - scripts/orchestrator/orchestration_controller.py
+      - scripts/contexts/multi_repo_analysis.py
+      - scripts/runtime/assessment_host.py
+      - scripts/runtime/assessment_jobs.py
+      - scripts/model/merge_threats.py
+      - scripts/shared/_finding_state.py
+      - scripts/renderers/compose_threat_model.py
+    decisions: []
+    documents:
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/open-findings-follow-up/proposal.md
+    coverage: advisory
+    guards: []
+
   REQ-055:
     applies_to:
       - scripts/renderers/render_result_guide.py

@@ -238,6 +238,22 @@ Publish the path with its finding in the structured result as `exploit_path`, wi
 
 Intended and negative cases cover a path with all parts shown, a part not shown with its gap, a part that claims to be shown without a valid citation, a finding with a mechanism trace, a review without a path below thorough that keeps its verdict, a thorough confirmation with a part not shown that stays ambiguous, the order of verdict and path in the review contract below thorough, the published schema with and without the path, and a comparison of verdicts between runs with and without the path on the same source.
 
+## REQ-056: Follow up on findings the evidence review left open
+
+1. Only open findings are followed up. Decided findings stay unchanged.
+2. Every new verdict cites source that answers the open question.
+3. A contradicted finding stays in the register with its reason, but no longer counts toward the rating, main concerns, or fixes.
+4. The report states how many findings were confirmed, contradicted, left open, or not followed up for budget reasons.
+5. This happens at `standard` and `thorough` depth, not at `quick`.
+
+The follow-up is a second round of the evidence review and covers every finding that review decides, whichever method reported it. It asks for the evidence the first round named as missing and looks for evidence against the finding as well. It reads only source the review may already read, and the verdict rules of REQ-009 and the citation rules of REQ-008 apply unchanged. Without source that answers the open question, the finding stays open.
+
+A finding whose exploitation depends on a condition the source does not settle stays open and unscored and names that condition. Do not combine a finding the follow-up contradicts with one that is still open. A finding contradicted at one location says nothing about its other locations.
+
+Use the existing report labels: a confirmed exploitable finding reads as confirmed by static analysis, a contradicted finding as contradicted by the evidence review. Do not present a follow-up result as a runtime test.
+
+Intended and negative cases cover a finding confirmed, one contradicted, and one still open with its condition; a new verdict without source that answers the question; a decided finding that stays unchanged; a contradicted finding beside an open one with the same weakness; an exhausted budget; a failed follow-up that keeps the finding open; and quick depth without a follow-up.
+
 ## REQ-009: Explain severity
 
 Use bounded language-specific checks for callers, assignments and writes within the existing source and depth limits. Document the patterns and gaps by language. A name match selects code to review and cannot prove a path. Before excluding an injection, require evidence of the affected operation and account for each recognizable inserted value. If evidence is incomplete, keep the finding open. Reuse an injection source decision only for the same operation, normalized CWE, component, routes and mechanism. Test direct and indirect inputs, partial protection, multiple callers and missing evidence across languages.
