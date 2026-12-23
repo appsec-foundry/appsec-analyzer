@@ -3434,6 +3434,60 @@ requirements:
       - tests/test_evidence_exploit_conditions.py::test_a_part_shown_at_thorough_depth_cites_evidence
       - tests/test_multi_repo_assessment.py::test_evidence_review_supplies_controls_and_trace_without_changing_verdict
 
+  REQ-056:
+    applies_to:
+      - scripts/orchestrator/orchestration_controller.py
+      - scripts/contexts/multi_repo_analysis.py
+      - scripts/runtime/assessment_host.py
+      - scripts/runtime/assessment_jobs.py
+      - scripts/model/merge_threats.py
+      - scripts/model/promote_verified_abuse_cases.py
+      - scripts/model/build_threat_model_yaml.py
+      - scripts/model/fix_proposals.py
+      - scripts/model/emit_review_mitigations.py
+      - scripts/orchestrator/assessment_stage2.py
+      - scripts/renderers/pregenerate_fragments.py
+      - scripts/validators/validate_fragment.py
+      - scripts/shared/_finding_state.py
+      - scripts/renderers/compose_threat_model.py
+      - schemas/multi-repo-evidence-review.schema.json
+      - schemas/fragments/verdict.schema.json
+      - schemas/threat-model.output.schema.yaml
+      - schemas/threat-model.output-v2.schema.yaml
+    decisions: []
+    documents:
+      - docs/security-assessment.md
+      - docs/internal/contracts/orchestration-actions.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/open-findings-follow-up/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_evidence_follow_up.py::test_only_the_open_finding_is_followed_up_and_takes_the_new_decision
+      - tests/test_evidence_follow_up.py::test_every_finding_of_the_follow_up_gets_the_injection_read_limits
+      - tests/test_evidence_follow_up.py::test_other_read_limits_never_reuse_a_follow_up
+      - tests/test_evidence_follow_up.py::test_a_new_verdict_without_source_that_answers_the_question_leaves_the_finding_open
+      - tests/test_evidence_follow_up.py::test_source_outside_the_review_settles_nothing
+      - tests/test_evidence_follow_up.py::test_a_failed_follow_up_keeps_the_first_decision
+      - tests/test_evidence_follow_up.py::test_the_model_cannot_record_a_follow_up_itself
+      - tests/test_evidence_follow_up.py::test_no_follow_up_without_an_open_question_or_at_quick_depth
+      - tests/test_evidence_follow_up.py::test_an_injection_whose_values_are_fixed_is_settled_and_not_followed_up
+      - tests/test_evidence_follow_up.py::test_a_follow_up_the_budget_does_not_cover_is_recorded_and_keeps_the_decision
+      - tests/test_evidence_follow_up.py::test_a_postponed_follow_up_runs_later_without_repeating_the_first_round
+      - tests/test_evidence_follow_up.py::test_reviews_that_never_ran_are_retried_before_follow_ups
+      - tests/test_evidence_follow_up.py::test_the_console_line_separates_contradicted_from_refuted_findings
+      - tests/test_evidence_follow_up.py::test_a_finding_the_follow_up_refutes_stays_visible_and_stops_counting
+      - tests/test_evidence_follow_up.py::test_a_finding_the_first_round_refutes_still_leaves_the_register
+      - tests/test_evidence_follow_up.py::test_a_follow_up_that_finds_only_fixed_values_takes_the_location_out_of_the_findings
+      - tests/test_evidence_follow_up.py::test_a_confirmed_and_a_still_open_follow_up_read_like_any_reviewed_finding
+      - tests/test_evidence_follow_up.py::test_a_contradicted_finding_is_combined_neither_with_an_open_one_nor_across_locations
+      - tests/test_evidence_follow_up.py::test_a_late_finding_never_joins_a_contradicted_one
+      - tests/test_evidence_follow_up.py::test_a_contradicted_survey_finding_never_absorbs_a_verification_finding
+      - tests/test_evidence_follow_up.py::test_the_follow_up_of_an_abuse_case_finding_joins_the_counts
+      - tests/test_evidence_follow_up.py::test_the_report_states_the_four_counts_and_an_earlier_result_states_nothing
+      - tests/test_evidence_follow_up.py::test_both_model_contracts_know_the_counts_without_requiring_them
+      - tests/test_evidence_follow_up.py::test_a_whole_run_keeps_the_contradicted_finding_and_states_the_counts
+      - tests/test_evidence_follow_up.py::test_a_contradicted_finding_never_supports_the_deterministic_verdict
+
   REQ-055:
     applies_to:
       - scripts/renderers/render_result_guide.py

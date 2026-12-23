@@ -29,6 +29,7 @@ MAX_PRELOAD_WINDOWS = 36
 # the exchange limit; each correction is a further, budgeted call.
 MAX_CORRECTIONS = 2
 # REQ-018: additional read rounds and total requested slices. MAX_READS still bounds a single request.
+# REQ-056: the evidence review's second round has these limits for every finding.
 INJECTION_LIMITS = {"quick": (1, 12), "standard": (3, 24), "thorough": (6, 48)}
 MAX_JOB_EXCHANGES = max(MAX_EXCHANGES, max(rounds for rounds, _ in INJECTION_LIMITS.values()) + 1 + MAX_CORRECTIONS)
 

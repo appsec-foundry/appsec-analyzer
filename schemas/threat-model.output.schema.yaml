@@ -266,6 +266,20 @@ properties:
           properties:
             component: {type: string, minLength: 1}
             target: {type: string, minLength: 1, maxLength: 300}
+      evidence_follow_up:
+        type: object
+        description: >-
+          REQ-056: findings the evidence review left open at first, counted before findings are combined, by what
+          its second round made of them. fixed_inputs counts locations that left the findings because every
+          inserted value has a fixed source. Absent when nothing was left open, at quick depth, and in earlier results.
+        additionalProperties: false
+        required: [confirmed, contradicted, open, not_followed_up]
+        properties:
+          confirmed: {type: integer, minimum: 0}
+          contradicted: {type: integer, minimum: 0}
+          open: {type: integer, minimum: 0}
+          fixed_inputs: {type: integer, minimum: 1}
+          not_followed_up: {type: integer, minimum: 0}
       unowned_source:
         type: object
         description: >-
@@ -1560,7 +1574,8 @@ properties:
               line: { type: integer, minimum: 1 }
         evidence_review_contradicted:
           description: >-
-            REQ-040: the evidence review refuted this finding, which only verification reported. The threat
+            REQ-040, REQ-056: the evidence review refuted this finding, which only verification reported or which
+            the review had left open before its follow-up. The threat
             stays in the report, unscored, so that a reader can check it; the reason is the review's.
           type: object
           additionalProperties: false

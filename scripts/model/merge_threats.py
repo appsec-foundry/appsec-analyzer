@@ -59,7 +59,13 @@ from runtime.stride_outputs import component_id as _stride_component_id
 from runtime.stride_outputs import stride_output_files
 from shared._artifact_stamp import carry_generated_at
 from shared._atomic_io import atomic_write_json, atomic_write_text
-from shared._finding_state import POST_CHECK_BASIS, is_refuted, is_review_contradicted, record_evidence
+from shared._finding_state import (
+    POST_CHECK_BASIS,
+    evidence_established,
+    is_refuted,
+    is_review_contradicted,
+    record_evidence,
+)
 from shared._injection import FIXED_KINDS, finding_cwes, is_injection, supports_exploitation
 from shared._severity_policy import normalize_risks
 from shared._shared_sources import CODE_LEVEL_SOURCES, DESIGN_LEVEL_SOURCES
@@ -3615,6 +3621,27 @@ def _review_reason(decision: dict) -> str:
     return " ".join(str(decision.get("reason") or "").split())[:300]
 
 
+def _contradict(threat: dict, decision: dict) -> None:
+    """Keep a finding the review refuted in the register, unscored and with the review's reason."""
+    record_evidence(threat, "ambiguous")
+    _unscored(threat)
+    threat["evidence_review_contradicted"] = {
+        "reason": _review_reason(decision) or "The source contradicts the finding."
+    }
+
+
+FOLLOW_UP_OUTCOMES = ("confirmed", "contradicted", "open", "not_followed_up")
+
+
+def count_follow_up(counts: dict, decisions) -> None:
+    """Add what the evidence review's second round made of each open finding, before findings are combined (REQ-056)."""
+    for decision in decisions:
+        if outcome := decision.get("follow_up"):
+            for key in FOLLOW_UP_OUTCOMES:
+                counts.setdefault(key, 0)
+            counts[outcome] = counts.get(outcome, 0) + 1
+
+
 def _locations(threat: dict) -> list[tuple]:
     """The file and line of a finding's evidence and of each of its instances."""
     rows = [_primary_evidence(threat), *(row for row in threat.get("instances") or [] if isinstance(row, dict))]
@@ -3783,7 +3810,7 @@ def _join_verification(
     A verification finding repeats a finding when one of that finding's
     locations is the same weakness by the merge's evidence identity: the same
     file and line and a CWE of the same family. Threat categories need not
-    match, a refuted finding never absorbs one, and findings whose routes
+    match, a refuted or contradicted finding never absorbs one, and findings whose routes
     differ stay apart, because one line can register several routes. The
     riskier finding stays, on equal risk the reviewed one; a systemic finding
     always stays and takes the riskier rating. The finding takes the reviewed
@@ -3813,7 +3840,8 @@ def _join_verification(
     index: dict[tuple, list[tuple[int, frozenset]]] = {}
     operations: dict[tuple, list[tuple[int, frozenset]]] = {}
     for position, threat in enumerate(threats):
-        if is_refuted(threat):
+        # REQ-056: like a refuted finding, a contradicted one takes in no finding; the other gets its own review.
+        if is_refuted(threat) or is_review_contradicted(threat):
             continue
         # The primary location counts even when instances[] lists only the other locations.
         # A group's source review cannot stand in for another operation.
@@ -3929,17 +3957,21 @@ def _join_verification(
         if decision.get("verdict") == "verified":
             record_evidence(finding, "verified", _REVIEW_BASIS["verified"])
             continue
+        if decision.get("verdict") == "refuted":
+            _contradict(finding, decision)
+            continue
         record_evidence(finding, "ambiguous")
         _unscored(finding)
-        reason = _review_reason(decision)
-        if decision.get("verdict") == "refuted":
-            finding["evidence_review_contradicted"] = {"reason": reason or "The source contradicts the finding."}
-        elif reason:
+        if reason := _review_reason(decision):
             finding["evidence_review_unproven"] = {"reason": reason}
     for finding, position in repeated:
         if _verification_id(finding) in excluded:
             continue
         partner = threats[position]
+        if is_review_contradicted(finding) and not evidence_established(partner):
+            # REQ-056: the open finding keeps its own question.
+            alone.append(finding)
+            continue
         agree = finding["evidence_check"] == partner.get("evidence_check")
         riskier = _risk_rank(finding.get("risk")) < _risk_rank(partner.get("risk"))
         if partner.get("systemic"):
@@ -4001,7 +4033,7 @@ def merge_late_findings(
         return threats, folded
     by_verdict: dict[str, list[dict]] = {}
     for threat in threats:
-        if not is_refuted(threat):
+        if not is_refuted(threat) and not is_review_contradicted(threat):
             if threat.get("t_id") in late:
                 # The merge backfills a category before grouping; a promoted finding has none of its own.
                 backfill_threat_category_id(threat)
@@ -4135,7 +4167,9 @@ def merge_assessment(
     handoff checks inventory coverage and provenance again, then runs the same
     steps as ``collect`` and ``finalize`` (see ``ASSESSMENT_TAIL``) within each
     evidence verdict, so a refuted or unproven finding never absorbs one with a
-    different verdict. Equal source names in different roots remain distinct
+    different verdict. A finding the review's second round refuted stays in the
+    register as contradicted, is combined only with contradicted findings at its
+    own location, and never reaches the merge review (REQ-056). Equal source names in different roots remain distinct
     because file keys stay root-qualified until the end; a model-authored
     shared-control name never authorizes cross-repository consolidation.
     ``scanner_threats`` holds deterministic scanner findings per component; the
@@ -4187,6 +4221,7 @@ def merge_assessment(
     if not set(verification_threats) <= expected:
         raise ValueError("Assessment merge received verification findings for an unknown component")
     pairs, scanned_threats, locations, untainted = [], [], {}, []
+    follow_up: dict[str, int] = {}
 
     def cite(row: dict) -> dict:
         """A review's evidence row as a qualified source location of this merge."""
@@ -4213,6 +4248,7 @@ def merge_assessment(
         if not Draft202012Validator(component_evidence_review_contract()).is_valid(review):
             raise ValueError("Assessment merge received an invalid evidence review")
         decisions = {row["local_id"]: row for row in review["decisions"]}
+        count_follow_up(follow_up, review["decisions"])
         scanned = copy.deepcopy(scanner_threats.get(document["component_id"], []))
         if any(threat["component_id"] != document["component_id"] for threat in scanned):
             raise ValueError("Assessment merge received a scanner finding under another component")
@@ -4241,8 +4277,12 @@ def merge_assessment(
                 untainted.append({**site, "component_id": document["component_id"]})
                 untainted_ids.add(threat["local_id"])
                 continue
-            # An independent review is the basis of a verified verdict.
-            record_evidence(threat, decision["verdict"], _REVIEW_BASIS.get(decision["verdict"]))
+            if decision["verdict"] == "refuted" and "follow_up" in decision:
+                # REQ-056: what only the second round refuted stays visible with its reason.
+                _contradict(threat, decision)
+            else:
+                # An independent review is the basis of a verified verdict.
+                record_evidence(threat, decision["verdict"], _REVIEW_BASIS.get(decision["verdict"]))
             if exploit_path := _exploit_path(decision, cite):
                 threat["exploit_path"] = exploit_path
             if decision["verdict"] == "ambiguous":
@@ -4298,12 +4338,18 @@ def merge_assessment(
     # finding with a different verdict.
     by_verdict: dict[str, list[dict]] = {}
     for threat in flat:
-        by_verdict.setdefault(threat["evidence_check"], []).append(threat)
+        # REQ-056: a contradiction holds for its own location only, and never for an open finding beside it.
+        ev = _primary_evidence(threat)
+        partition = f"contradicted {ev.get('file')}:{ev.get('line')}" if is_review_contradicted(threat) else None
+        by_verdict.setdefault(partition or threat["evidence_check"], []).append(threat)
     threats = []
     combining = _COMBINING.set(True)
     try:
         for verdict, rows in sorted(by_verdict.items()):
             rows = consolidate_findings(rows)
+            if is_review_contradicted(rows[0]):
+                threats += rows
+                continue
             # Group IDs hash the group key, so two verdicts can share one: each
             # partition is grouped, reviewed and decided on its own.
             pending, decisions = _split_auto_decisions(_group_candidates(rows))
@@ -4313,10 +4359,16 @@ def merge_assessment(
                 decisions += review_groups(verdict, pending)
             normalize_risks(rows)
             threats += _apply_decisions(rows, decisions)
+
+        def reviewed_verification(ids):
+            decisions = review_verification(ids)
+            count_follow_up(follow_up, decisions.values())
+            return decisions
+
         threats = _join_verification(
             threats,
             verified,
-            review_verification,
+            reviewed_verification if review_verification is not None else None,
             cite=cite,
             untainted=untainted,
             excluded_verification=excluded_verification,
@@ -4365,6 +4417,7 @@ def merge_assessment(
         **({"weaknesses": weaknesses} if weaknesses else {}),
         **({"boundary_traceability_gaps": traceability_gaps} if traceability_gaps else {}),
         **({"untainted_injection_sites": untainted} if untainted else {}),
+        **({"evidence_follow_up": dict(follow_up)} if follow_up else {}),
     }
     if not Draft202012Validator(contract("threats-merged-v2.schema.json")).is_valid(payload):
         raise ValueError("Assessment merge violates its versioned output contract")

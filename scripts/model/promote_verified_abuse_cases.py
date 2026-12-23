@@ -52,6 +52,7 @@ from model.merge_threats import (
     _review_reason,
     _settle_input_source,
     _unscored,
+    count_follow_up,
 )
 from model.reclassify_components import resolve_owner  # canonical registry resolver
 
@@ -379,6 +380,8 @@ def _find_step(case_match: dict, step_number: object) -> dict | None:
 
 def _review_injection(threat, decision, merged, step, case_match, verdict):
     """Apply the independent source decision before assigning a binding to the new finding."""
+    if decision.get("follow_up"):
+        count_follow_up(merged.setdefault("evidence_follow_up", {}), [decision])
     site = _settle_input_source(threat, decision, dict)
     if path := _exploit_path(decision, dict):
         threat["exploit_path"] = path

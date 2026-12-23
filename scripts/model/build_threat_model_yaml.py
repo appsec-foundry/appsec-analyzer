@@ -1486,6 +1486,12 @@ def _include_excluded_sites(doc: dict, merged: dict) -> None:
         doc["untainted_injection_sites"] = copy.deepcopy(merged["untainted_injection_sites"])
 
 
+def _include_follow_up(doc: dict, merged: dict) -> None:
+    """REQ-056: the counts travel with the model, so a later rendering states them as well."""
+    if merged.get("evidence_follow_up"):
+        doc["meta"]["evidence_follow_up"] = dict(merged["evidence_follow_up"])
+
+
 def below_register_floor(threat: dict, register_floor: str | None) -> bool:
     """The finding ranks below ``register_severity_floor`` and leaves the register."""
     # Manual checks and contradictory review evidence must stay visible (REQ-009/040).
@@ -3159,6 +3165,7 @@ def build_assessment_model(
         )
         warnings.extend(pruning_warnings)
     _include_excluded_sites(doc, merged)
+    _include_follow_up(doc, merged)
     doc, _ = renumber_trust_boundaries(doc)
     doc, masked_patterns = secret_scan.mask_structure(doc)
     if masked_patterns:
@@ -3521,6 +3528,7 @@ def main() -> int:
     # Instances reference the same T-NNN ids as threats[]. Absent on legacy/first
     # runs → key omitted.
     _include_excluded_sites(doc, merged)
+    _include_follow_up(doc, merged)
     weaknesses = merged.get("weaknesses") or []
     if weaknesses:
         # Re-apply build_threats' exclusions to the register. It is built from the

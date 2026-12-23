@@ -5632,6 +5632,9 @@ _VERDICT_CLOSING = {
     level: "Review the cited evidence for access requirements, affected assets and proposed fixes before making a deployment decision."
     for level in ("red", "yellow", "green")
 }
+_VERDICT_CLOSING_NOTHING_COUNTS = (
+    "No listed finding counts toward this verdict; read the details of each one before you dismiss it."
+)
 
 # A STRIDE category establishes a concern, not a concrete exploit or its scope.
 # The fallback names that concern and explicitly defers prerequisites and impact
@@ -5694,14 +5697,25 @@ def gen_verdict(yaml_data: dict, triage: dict | None = None):
     prioritisation severity of the finding that first surfaced the class (so the
     highest-rated concerns lead). The floor meets the verdict gate the LLM
     version must pass (RA-23): every required Critical is cited, and on red or
-    yellow no bullet rests on Medium or Low concerns alone. Returns ``None`` only when no citable concern exists (a
-    degenerate model where the verdict has nothing to reference); compose's own
-    empty-model handling then applies.
+    yellow no bullet rests on Medium or Low concerns alone. When the register holds
+    findings but none of them counts, for example because the evidence review
+    contradicts them all (REQ-056), the verdict has no bullets. Returns ``None``
+    for a model without findings and design risks, which has nothing to reference.
     """
-    threats = [t for t in register_threats(yaml_data) if t.get("id")]
+    registered = [t for t in register_threats(yaml_data) if t.get("id")]
     basis = verdict_basis(yaml_data)
     if not basis:
-        return None
+        if not registered:
+            return None
+        payload = {
+            "severity": "green",
+            "opening": _VERDICT_OPENING["green"],
+            "bullets": [],
+            "closing": _VERDICT_CLOSING_NOTHING_COUNTS,
+        }
+        return json.dumps(payload, indent=2) + "\n"
+    # A finding that cannot support the verdict is no reference for it either.
+    threats = [t for t in registered if display_id(str(t["id"])) in basis]
     severity = verdict_severity(yaml_data)
     ranked_ids = verdict_ranked_ids(triage)
     triage_rank = {display_id(tid): i for i, tid in enumerate(ranked_ids)}

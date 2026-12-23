@@ -1468,8 +1468,10 @@ def evidence_review_contract(depth: str = "standard") -> dict:
     if depth not in ("quick", "standard", "thorough"):
         raise ExchangeError("Unsupported evidence review depth")
     schema = contract("multi-repo-evidence-review.schema.json")
+    fields = schema["properties"]["decisions"]["items"]["properties"]
+    # REQ-056: the controller records the follow-up; a model answer that sets it breaks its contract.
+    fields.pop("follow_up")
     if depth != "thorough":
-        fields = schema["properties"]["decisions"]["items"]["properties"]
         fields["exploit_conditions"] = fields.pop("exploit_conditions")
     return schema
 
@@ -2842,6 +2844,57 @@ def validate_evidence_review(
         "Review evidence does not cite an executable implementation",
         absence_findings={f["local_id"] for f in findings if set(_cwes(f.get("cwe"))) & _MISSING_CONTROL_CWES},
     )
+
+
+def validate_evidence_follow_up(
+    scope, findings, open_decisions, component_fingerprint, artifact, ranges, allowed_sources, *, depth="standard"
+):
+    """REQ-056: the checks of the evidence review, and new verdicts cite source that answers the open question.
+
+    A decision may be missing: its finding then stays as the first round left it. Whether a line
+    answers the question is the model's judgment; the code only rejects a new verdict that cites
+    nothing beyond the anchor and the lines the first round cited, since those left it open.
+    """
+    from shared._injection import FIXED_KINDS
+
+    supplied = {row["local_id"] for row in artifact["decisions"]}
+    validate_evidence_review(
+        scope,
+        [finding for finding in findings if finding["local_id"] in supplied],
+        component_fingerprint,
+        artifact,
+        ranges,
+        allowed_sources,
+        depth=depth,
+    )
+
+    def location(row):
+        return row["repository_id"], row["file"], row.get("line")
+
+    known = {row["local_id"]: {location(cited) for cited in row["evidence"]} for row in open_decisions}
+    for finding in findings:
+        known[finding["local_id"]].add(location(finding["evidence"]))
+    unanswered = [
+        f"{row['local_id']}: cite the source that answers the open question, beyond the anchor and the lines "
+        "already cited for it, or use ambiguous and name what is missing"
+        for row in artifact["decisions"]
+        if (row["verdict"] != "ambiguous" or (row.get("input_source") or {}).get("kind") in FIXED_KINDS)
+        and {location(cited) for cited in row["evidence"]} <= known[row["local_id"]]
+    ]
+    if unanswered:
+        raise Rejection("New verdict cites no source that answers the open question", unanswered)
+
+
+def follow_up_salvage(artifact, exc):
+    """A follow-up still rejected after the last correction, without the decisions the rejection names, or None."""
+    named = {error.split(":", 1)[0] for error in getattr(exc, "errors", ())}
+    kept = [row for row in artifact.get("decisions") or [] if row.get("local_id") not in named]
+    if len(kept) == len(artifact.get("decisions") or []):
+        return None
+    return {**artifact, "decisions": kept}
+
+
+follow_up_salvage.version = "follow-up-salvage-1"
 
 
 def _value_path_error(source, decision, exploit):

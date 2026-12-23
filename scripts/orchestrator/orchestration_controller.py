@@ -54,6 +54,7 @@ from collections import Counter
 from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -2221,6 +2222,8 @@ class _DeferredReview(NamedTuple):
     selector: str
     name: str
     run: Callable[[Any], dict]
+    # REQ-056: only the second round is postponed; its first round is decided.
+    follow_up: bool = False
 
 
 class _RemainingSurvey(NamedTuple):
@@ -2239,8 +2242,13 @@ class _ComponentSurveyResult(NamedTuple):
 
 
 def _retry_deferred_reviews(jobs, results: list[_ComponentSurveyResult], progress) -> None:
-    """Retry in deferral order, then apply replacements in each component's batch order."""
-    deferred = sorted((item for result in results for item in result.deferred), key=lambda item: item.order)
+    """Retry in deferral order, then apply replacements in each component's batch order.
+
+    A finding no review has read yet comes before a second round over findings one left open.
+    """
+    deferred = sorted(
+        (item for result in results for item in result.deferred), key=lambda item: (item.follow_up, item.order)
+    )
     if not deferred:
         return
     selectors = {item.selector for item in deferred}
@@ -2604,7 +2612,7 @@ def _assessment_stride(
             for number, batch in enumerate(batches, 1):
                 selector = stem + component["id"] + (f":{number}/{len(batches)}" if len(batches) > 1 else "")
 
-                def review_batch(view, batch=batch, selector=selector):
+                def review_batch(view, first=None, batch=batch, selector=selector):
                     return _assessment_evidence_review(
                         view,
                         analysis,
@@ -2622,6 +2630,7 @@ def _assessment_stride(
                         targets=row_targets,
                         component_sources=analysis.source_selection(components["components"]),
                         depth=depth,
+                        first=first,
                     )
 
                 reviewers.append((selector, review_batch))
@@ -2679,9 +2688,22 @@ def _assessment_stride(
         for index, (selector, review_batch) in enumerate(reviewers):
             # The reserve for components not yet analyzed blocked this review;
             # it is retried once their STRIDE work has released that reserve.
-            if any(gap["selector"] == selector and gap.get("budget") for gap in jobs.gaps):
+            if _budget_gap(jobs, selector):
                 deferred.append(
                     _DeferredReview(next(pending_order), position, index, selector, label(component), review_batch)
+                )
+            elif _budget_gap(jobs, selector + FOLLOW_UP_SUFFIX):
+                # The same reserve can block the second round alone; the first round's decisions stay its input.
+                deferred.append(
+                    _DeferredReview(
+                        next(pending_order),
+                        position,
+                        index,
+                        selector + FOLLOW_UP_SUFFIX,
+                        label(component),
+                        partial(review_batch, first=parts[index]),
+                        follow_up=True,
+                    )
                 )
         if parts:
             review = {**parts[0], "decisions": [row for part in parts for row in part["decisions"]]}
@@ -2888,11 +2910,19 @@ def _assessment_stride(
 
 
 def _evidence_line(documents, reviews) -> str:
-    """What the evidence review decided on survey findings and scanner hits; "" when it decided nothing."""
-    verdicts, scanner, survey = Counter(), 0, 0
+    """What the evidence review decided on survey findings and scanner hits; "" when it decided nothing.
+
+    A finding its second round refuted stays in the register, so it counts as contradicted, not as refuted (REQ-056).
+    """
+    verdicts, follow_up, scanner, survey = Counter(), Counter(), 0, 0
     for document, review in zip(documents, reviews, strict=True):
         surveyed = {threat.get("local_id") for threat in document["threats"]}
         for row in review["decisions"]:
+            if "follow_up" in row:
+                follow_up[row["follow_up"]] += 1
+            if row["verdict"] == "refuted" and "follow_up" in row:
+                verdicts["contradicted"] += 1
+                continue
             verdicts[row["verdict"]] += 1
             if row["verdict"] == "refuted":
                 survey += row["local_id"] in surveyed
@@ -2905,7 +2935,21 @@ def _evidence_line(documents, reviews) -> str:
     return (
         f"Evidence · {sum(verdicts.values())} checked · {verdicts['verified']} confirmed · "
         f"{verdicts['ambiguous']} unclear · {refuted}"
+        + (f" · follow-up of open findings: {_follow_up_summary(follow_up)}" if follow_up else "")
     )
+
+
+_FOLLOW_UP_WORDS = (
+    ("confirmed", "confirmed"),
+    ("contradicted", "contradicted"),
+    ("open", "still open"),
+    ("fixed_inputs", "with only fixed inputs"),
+    ("not_followed_up", "not followed up for budget reasons"),
+)
+
+
+def _follow_up_summary(counts) -> str:
+    return ", ".join(f"{counts[key]} {words}" for key, words in _FOLLOW_UP_WORDS if counts[key])
 
 
 def _merge_detail(before: int, threats: list[dict], review: Counter, *, verified: bool) -> str:
@@ -3283,7 +3327,7 @@ def _taint_outcome(candidates, review) -> tuple[tuple[str, int], ...]:
     return tuple((key, counts[key]) for key in TAINT_OUTCOMES if counts[key])
 
 
-def _assessment_evidence_review(
+def _evidence_review_round(
     jobs,
     analysis,
     scope,
@@ -3299,10 +3343,14 @@ def _assessment_evidence_review(
     targets=(),
     component_sources=frozenset(),
     depth="standard",
-    progress=None,
-    component_label=None,
+    on_failure,
+    open_decisions=None,
 ):
-    """Run one independent evidence review over a batch of one component's findings."""
+    """Run one round of the independent evidence review over a batch of one component's findings.
+
+    ``open_decisions`` holds the first round's decisions on ``findings`` and makes this the second
+    round (REQ-056): each of their reasons is the question to answer.
+    """
     from runtime.assessment_host import MAX_PRELOAD_WINDOWS, preload_room
     from shared._injection import is_injection
 
@@ -3366,7 +3414,9 @@ def _assessment_evidence_review(
         "helpers in source_slices. A supplied slice proves only what its code shows; check the complete "
         "mechanism before deciding that the evidence is ambiguous. "
         + (
-            "Batch missing sources in each read. Follow up only on unresolved injection paths while "
+            _FOLLOW_UP_INSTRUCTIONS
+            if open_decisions
+            else "Batch missing sources in each read. Follow up only on unresolved injection paths while "
             "source_read_rounds_remaining and source_reads_remaining permit it. Complete as soon as the "
             "evidence settles the questions. Matching caller and field names are leads only. "
             if injection
@@ -3392,6 +3442,17 @@ def _assessment_evidence_review(
         "findings": findings,
         "incident_flows": incident,
         **({"declared_context": context["declared_context"]} if "declared_context" in context else {}),
+        # This key also gives the job the read limits of an injection review (AssessmentJobs).
+        **(
+            {
+                "open_questions": [
+                    {"local_id": row["local_id"], "question": row["reason"], "cited": row["evidence"]}
+                    for row in open_decisions
+                ]
+            }
+            if open_decisions
+            else {}
+        ),
     }
 
     def shown(rows):
@@ -3419,6 +3480,7 @@ def _assessment_evidence_review(
     )
     support = analysis.review_targets(findings, targets)
     support.extend({"evidence": row} for row in source_rows(findings))
+    support.extend({"evidence": row} for decision in open_decisions or () for row in decision["evidence"])
     preload = analysis.supporting_preload(
         scope,
         support,
@@ -3428,25 +3490,146 @@ def _assessment_evidence_review(
         component_sources=component_sources,
         max_context_bytes=context_limit,
     )
+    if open_decisions:
+        validate = partial(analysis.validate_evidence_follow_up, scope, findings, open_decisions, fingerprint)
+    else:
+        validate = partial(analysis.validate_evidence_review, scope, findings, fingerprint)
+    return jobs.execute(
+        role="evidence_verifier",
+        selector=selector,
+        instructions=instructions,
+        context=review_context,
+        # The identity, depth and component precede the batch's findings.
+        shared_context_keys=tuple(review_context).index("findings"),
+        schema=schema,
+        normalize=analysis.identity_normalizer(identity),
+        allowed_sources=review_sources,
+        # The anchors are fixed before the review; serving them saves the call
+        # that would only request them. The bytes are the same either way.
+        preload=preload,
+        validate=lambda artifact, ranges: validate(artifact, ranges, review_sources, depth=depth),
+        on_failure=on_failure,
+        **({"salvage": analysis.follow_up_salvage} if open_decisions else {}),
+    )
+
+
+FOLLOW_UP_SUFFIX = ":follow-up"
+_FOLLOW_UP_INSTRUCTIONS = (
+    "This is the second round of the review, over findings the first round left open. open_questions gives, "
+    "for each finding, the reason why the first round could not decide it and the lines it cited. That reason "
+    "is the question to answer. It is no evidence and may be wrong. First name to yourself the source that "
+    "would settle it, such as a caller, route registration, middleware, guard, helper, data model or "
+    "configuration, then read it. Look for evidence against the finding as hard as for evidence for it, such "
+    "as a guard that runs before the route or a request value the application overwrites before its use. "
+    "Batch missing sources in each read while source_read_rounds_remaining and source_reads_remaining permit "
+    "it. Complete as soon as the evidence settles the questions. Matching names are leads only. "
+    "A verified or refuted decision must cite the source that answers the question; the anchor and the lines "
+    "in cited did not settle it. Refute only when cited source rules out the claim at this anchor on every "
+    "path; a protection on one path leaves the others open. When exploitation depends on a condition the "
+    "source does not settle, such as a deployment setting, browser behavior or a library, stay ambiguous and "
+    "name that condition. Otherwise stay ambiguous and name the exact evidence that is missing. Begin the "
+    "reason with that condition or evidence, keep it under 300 characters and do not refer to rounds or "
+    "earlier reviews. "
+)
+
+
+def _budget_gap(jobs, selector) -> bool:
+    return any(gap["selector"] == selector and gap.get("budget") for gap in getattr(jobs, "gaps", ()))
+
+
+def _follow_up_outcome(finding, decision) -> str:
+    """What the second round made of an open finding; "open" also says that the first round left it open."""
+    from shared._injection import FIXED_KINDS, is_injection
+
+    if decision["verdict"] != "ambiguous":
+        return "confirmed" if decision["verdict"] == "verified" else "contradicted"
+    # REQ-009: such a location leaves the findings, so its question is settled.
+    fixed = is_injection(finding) and (decision.get("input_source") or {}).get("kind") in FIXED_KINDS
+    return "fixed_inputs" if fixed else "open"
+
+
+def _assessment_evidence_review(
+    jobs,
+    analysis,
+    scope,
+    identity,
+    component,
+    findings,
+    incident,
+    context,
+    fingerprint,
+    review_sources,
+    selector,
+    *,
+    targets=(),
+    component_sources=frozenset(),
+    depth="standard",
+    progress=None,
+    component_label=None,
+    first=None,
+):
+    """Review a batch of one component's findings, then follow up on those the review left open (REQ-056).
+
+    The second round runs at standard and thorough depth and decides only the open findings. Its
+    decision replaces the open one when it passes the checks; if the job fails or does not fit the
+    budget, the first decision stays. ``follow_up`` on each of these decisions records the outcome;
+    the controller sets it, never the model. A first round that did not run left no question, so
+    nothing follows it up. ``first`` is an earlier result whose second round was postponed.
+    """
+    unreviewed = []
+
+    def failed(reason):
+        unreviewed.append(reason)
+        return _unreviewed_evidence(identity, findings)
+
+    run_round = partial(
+        _evidence_review_round,
+        jobs,
+        analysis,
+        scope,
+        identity,
+        component,
+        incident=incident,
+        context=context,
+        fingerprint=fingerprint,
+        review_sources=review_sources,
+        targets=targets,
+        component_sources=component_sources,
+        depth=depth,
+    )
+    if first is not None:
+        progress = None  # The first round already reported its injection candidates.
     with _taint_progress(progress, component_label or component.get("name", ""), findings) as reviewed:
-        review = jobs.execute(
-            role="evidence_verifier",
-            selector=selector,
-            instructions=instructions,
-            context=review_context,
-            # The identity, depth and component precede the batch's findings.
-            shared_context_keys=tuple(review_context).index("findings"),
-            schema=schema,
-            normalize=analysis.identity_normalizer(identity),
-            allowed_sources=review_sources,
-            # The anchors are fixed before the review; serving them saves the call
-            # that would only request them. The bytes are the same either way.
-            preload=preload,
-            validate=lambda artifact, ranges: analysis.validate_evidence_review(
-                scope, findings, fingerprint, artifact, ranges, review_sources, depth=depth
-            ),
-            on_failure=lambda reason: _unreviewed_evidence(identity, findings),
-        )
+        if first is None:
+            review = run_round(findings=findings, selector=selector, on_failure=failed)
+        else:
+            review = {
+                **first,
+                "decisions": [{k: v for k, v in row.items() if k != "follow_up"} for row in first["decisions"]],
+            }
+        by_id = {finding["local_id"]: finding for finding in findings}
+        pending = {
+            row["local_id"]: row
+            for row in review["decisions"]
+            if _follow_up_outcome(by_id[row["local_id"]], row) == "open"
+        }
+        if depth != "quick" and pending and not unreviewed:
+            answer = run_round(
+                findings=[finding for finding in findings if finding["local_id"] in pending],
+                selector=selector + FOLLOW_UP_SUFFIX,
+                on_failure=lambda reason: {"decisions": []},
+                open_decisions=list(pending.values()),
+            )
+            skipped = _budget_gap(jobs, selector + FOLLOW_UP_SUFFIX)
+            answers = {row["local_id"]: row for row in answer["decisions"]}
+            decisions = []
+            for row in review["decisions"]:
+                if row["local_id"] in pending:
+                    row = answers.get(row["local_id"], row)
+                    outcome = "not_followed_up" if skipped else _follow_up_outcome(by_id[row["local_id"]], row)
+                    row = {**row, "follow_up": outcome}
+                decisions.append(row)
+            review = {**review, "decisions": decisions}
         reviewed(review)
         return review
 
