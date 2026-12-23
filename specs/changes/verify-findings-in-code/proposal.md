@@ -2,7 +2,7 @@
 reason: The evidence review reads the code for every finding, but the report took "confirmed" from the first analysis. In the Juice Shop run 20261223-113350_dev_b2b974ef, 89 of 130 findings read "not confirmed", although the review had shown access, effect and missing protection with citations for 32 of them.
 affected_ids: [REQ-008, REQ-054, REQ-056]
 compatibility: More findings can count as confirmed and carry a CVSS score, and a claimed confirmation with a gap loses it. Standard and thorough assessments look at more findings a second time, within the existing budget. The structured result gains the optional fields code_check and exploit_prerequisite; evidence_tier, evidence_basis and code_proof keep their meaning. Saved results stay valid and are shown from their saved fields.
-verification: Offline tests with scripted model answers cover the cases in the acceptance section, and the saved run was rendered again. The bindings stay partial, because no run with a real model has measured how many findings the check settles, how often it is wrong, or what it costs. That comparison needs the user's request and a cost limit.
+verification: Offline tests with scripted model answers cover the cases in the acceptance section, and the saved run was rendered again. The bindings stay partial. One run with a real model measured the first version; the changes to the second round since then are tested offline only. Another run needs the user's request and a cost limit.
 ---
 
 # Verify findings in the code
@@ -20,6 +20,16 @@ Changes REQ-056 from following up on undecided findings to verifying every findi
 ## Check against the source
 
 The 32 findings with a complete path were compared with the Juice Shop source at the commit of the run. 26 hold. Six do not, and each led to a rule in the review's instructions: a rate limit registered elsewhere was missed (T-019), three first need script execution or the victim's password (T-044, T-072, T-073), and two reach only the attacker's own account (T-083, T-096). Whether a model follows these rules is not measured.
+
+## Changes after the first measured run
+
+One Juice Shop run at standard depth (20261223-140921, commit d4466b76, USD 23.14) verified 11 findings, and all 11 hold against the source. It left 74 findings undecided or as a weakness only. 46 of them named code that nobody had read, and the second round settled 26 of 115 findings.
+
+- **The second round reads across components of one repository.** A component's review follows data flows, so the authentication code could not see the route registration, and the registration could not see the user model. The user asked on 2026-12-23 for the missing code to be supplied. The files belong to the same analyzed application and other jobs of the run already send them to the same model provider. Other repositories, tests, and files outside the analysis stay closed.
+- **Missing source is supplied up front.** For 43 of 50 open findings of that run, the search finds code that the question names or that uses the affected code. Whether the model then settles them is not measured.
+- **Small groups.** Up to 15 findings shared 24 reads; a job now takes five. This makes more model calls. The added cost is not measured.
+- **Neighboring results.** The unprotected product update appeared three times with two different results. A finding near a decided one now sees that result. This does not merge the findings, and it has no effect when the first round decides both.
+- **No condition from the purpose of the application.** One finding stayed open only because the application is meant for training.
 
 ## Open question
 

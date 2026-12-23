@@ -309,7 +309,7 @@ Findings on neighboring lines stay separate, as do findings about different rout
 
 ### Follow-up on open findings
 
-The evidence review checks every finding in the code: whether the weakness is there, how an attacker reaches it, what they gain, and why no protection stops them. Sometimes the deciding source was not in front of it. At `standard` and `thorough` depth, a second round then looks for that source, both for and against the finding, most severe finding first. It covers weaknesses the review could not decide and weaknesses whose attack path has a gap. It reads only source the review may read anyway. It makes additional model calls within your budget. `quick` has no second round.
+The evidence review checks every finding in the code: whether the weakness is there, how an attacker reaches it, what they gain, and why no protection stops them. Sometimes the deciding source was not in front of it. At `standard` and `thorough` depth, a second round then looks for that source, both for and against the finding, most severe finding first. It covers weaknesses the review could not decide and weaknesses whose attack path has a gap. It gets the code that was missing, such as the route registration, the caller, or the data model, and can read further files of the same repository that the assessment analyzes, but no tests. It looks at up to five findings at a time and makes additional model calls within your budget. `quick` has no second round.
 
 | Result | What the report shows |
 | --- | --- |
