@@ -989,7 +989,7 @@ checks:
 
   - id: IAC-094
     stride: Information Disclosure
-    name: "Terraform load balancers serve HTTPS"
+    name: "Terraform load balancers serve HTTPS and redirect HTTP to it"
     violation_title: "Load Balancer Serving Plain HTTP"
     iac_type: terraform
     file_pattern: "*.tf"
@@ -998,8 +998,8 @@ checks:
     severity_if_violated: Medium
     cwe: CWE-319
     finding_type: FT-053
-    rationale: "A load balancer whose listeners in this file speak only HTTP carries credentials and session tokens unencrypted between clients and the service."
-    remediation: "Add an HTTPS listener with an ACM certificate and turn the HTTP listener into a redirect to HTTPS"
+    rationale: "An HTTP listener that does not redirect to HTTPS carries credentials and session tokens unencrypted between clients and the service, even if the load balancer also offers HTTPS."
+    remediation: "Turn the HTTP listener into a redirect to HTTPS, and add an HTTPS listener with an ACM certificate if the load balancer has none"
 
   - id: IAC-095
     stride: Information Disclosure

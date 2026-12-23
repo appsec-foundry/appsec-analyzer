@@ -1800,10 +1800,10 @@ def test_the_summary_shows_what_is_in_place_next_to_what_is_open(tmp_path):
     summary = _summary(tmp_path, model)
     assert summary.startswith("### Platform & Deployment Checks\n") and "`http://app.test/`" in summary
     assert "#appendix-platform-and-deployment-checks" in summary and summary.count("<tr><td") == 3
-    # Without HTTPS nothing about TLS is claimed; the declared exposure explains the missing redirect.
+    # Without HTTPS nothing about TLS is claimed, and a missing redirect is open on an internal address too.
     in_place, rest = _summary_row(summary, "Connection")
     assert in_place == "–" and rest == (
-        "No TLS, because the checked address uses HTTP<br/>No redirect to HTTPS (declared internal, no finding)"
+        'No TLS, because the checked address uses HTTP<br/>⚠️ Redirect to HTTPS weak → <a href="#f-012">F-012</a>'
     )
     in_place, rest = _summary_row(summary, "Browser protection")
     assert in_place == "✅ Framing protection, X-Content-Type-Options"
@@ -1869,9 +1869,9 @@ def test_an_internal_http_address_counts_only_the_protections_of_its_finding(tmp
     model = _deployment_model(headers, exposure="internal", url="http://app.test/")
     model["threats"].append({"id": "T-008", "cwe": "CWE-319", "title": "Listener without TLS", "source": "stride"})
     finding = _finding(model)
-    assert finding["open_protections"] == ["csp"]
-    assert links.finding_note(model["threats"][1], model) == ""
-    assert set(links.section_notes(model)) == {
+    assert finding["open_protections"] == ["https-redirect", "csp"]
+    assert "Redirect to HTTPS weak" in links.finding_note(model["threats"][1], model)
+    assert set(links.section_notes(model)) >= {
         "Browser and Cross-Origin Controls",
         "Output Encoding and Rendering Controls",
     }
@@ -1879,20 +1879,16 @@ def test_an_internal_http_address_counts_only_the_protections_of_its_finding(tmp
     ctx = _mk_ctx(tmp_path, yaml_data=model)
     section = compose._render_appendix_platform_deployment(ctx, None, {})
     assert (
-        "**Result:** ⚠️ 1 open protection ([F-012](#f-012)) · 2 observations without a finding · 1 not checkable "
+        "**Result:** ⚠️ 2 open protections ([F-012](#f-012)) · 1 observation without a finding · 1 not checkable "
         "· 3 protections in place" in section
     )
-    for name, reason in (
-        ("Redirect to HTTPS", "the operator declared this deployment internal"),
-        ("Referrer-Policy", "this default limits what other sites receive"),
-    ):
-        status, result = _cells(section, name)
-        assert status == "Observation" and f"No finding, because {reason}." in result
-    assert "Redirect this path directly" not in section and "Set Referrer-Policy" not in section
+    status, result = _cells(section, "Referrer-Policy")
+    assert status == "Observation" and "No finding, because this default limits what other sites receive." in result
+    assert _cells(section, "Redirect to HTTPS")[0] == "⚠️ Weak"
+    assert "declared this deployment internal" not in section and "Set Referrer-Policy" not in section
     # Open protections come first, protections in place last.
     order = [
-        section.index(f">{name}</td>")
-        for name in ("Content-Security-Policy", "Redirect to HTTPS", "Framing protection")
+        section.index(f">{name}</td>") for name in ("Content-Security-Policy", "Referrer-Policy", "Framing protection")
     ]
     assert order == sorted(order)
     # A public address without a redirect is a gap and named as one.
@@ -2016,15 +2012,32 @@ def test_one_open_protection_sets_class_and_rating(missing, extra, row, cwe, ris
     assert (finding["open_protections"], finding["cwe"], finding["risk"]) == ([row], cwe, risk)
 
 
-def test_an_http_address_without_redirect_is_a_finding_unless_declared_internal():
+def test_an_http_address_without_redirect_is_a_finding_for_every_exposure():
     headers = _without("strict-transport-security")
-    for exposure in ("public", "unknown"):
+    for exposure in ("public", "internal", "unknown"):
         finding = _finding(_deployment_model(headers, exposure=exposure, url="http://app.test/"))
-        assert finding["open_protections"] == ["https-redirect"] and finding["cwe"] == "CWE-319"
-    assert _finding(_deployment_model(headers, exposure="internal", url="http://app.test/")) is None
-    # Only the redirect depends on the exposure.
-    bare = _finding(_deployment_model([], exposure="internal", url="http://app.test/"))
-    assert "csp" in bare["open_protections"] and "https-redirect" not in bare["open_protections"]
+        assert finding["open_protections"] == ["https-redirect"]
+        assert (finding["cwe"], finding["risk"]) == ("CWE-319", "Medium")
+
+
+@pytest.mark.parametrize("other_gap", [True, False])
+def test_a_saved_internal_report_keeps_the_redirect_as_an_observation(tmp_path, other_gap):
+    """Until 2026-12-23 an internal address was exempt; rendering such a report again must match its findings."""
+    from renderers import compose_threat_model as compose
+
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    headers = [] if other_gap else _without("strict-transport-security")
+    model = _deployment_model(headers, exposure="internal", url="http://app.test/")
+    finding = _finding(model)
+    if other_gap:
+        finding["open_protections"].remove("https-redirect")
+    else:
+        model["threats"].remove(finding)
+    section = compose._render_appendix_platform_deployment(_mk_ctx(tmp_path, yaml_data=model), None, {})
+    status, result = _cells(section, "Redirect to HTTPS")
+    assert status == "Observation" and "the operator declared this deployment internal" in result
+    assert _summary_row(_summary(tmp_path, model), "Connection")[1].endswith("(declared internal, no finding)")
 
 
 @pytest.mark.parametrize(

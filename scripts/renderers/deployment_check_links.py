@@ -83,8 +83,13 @@ def open_rows(yaml_data: dict) -> list[dict]:
     check = check_of(yaml_data)
     if check is None:
         return []
-    exposure = yaml_data["meta"]["deployment"].get("expected_exposure")
-    return [row for row in deployment_finding.open_protections(check, exposure) if row["id"] in _TOPIC_OF_ROW]
+    rows = [row for row in deployment_finding.open_protections(check) if row["id"] in _TOPIC_OF_ROW]
+    # Reports saved while an internal address was exempt keep the redirect as an observation.
+    if yaml_data["meta"]["deployment"].get("expected_exposure") == "internal" and not finding_id(
+        yaml_data, "https-redirect"
+    ):
+        rows = [row for row in rows if row["id"] != "https-redirect"]
+    return rows
 
 
 def _rows_by_topic(yaml_data: dict) -> dict[str, list[dict]]:

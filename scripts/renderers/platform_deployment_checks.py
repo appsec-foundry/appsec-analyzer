@@ -24,6 +24,7 @@ _OBSERVED_PROTECTS = frozenset({"hsts", "https-redirect", "cookies", "object-src
 _STRICT_REFERRER = frozenset({"no-referrer", "same-origin", "strict-origin", "strict-origin-when-cross-origin"})
 # Why an open result is no finding (REQ-053). True: the advice of the check would contradict the reason.
 _NO_FINDING: dict[str, tuple[str, bool]] = {
+    # Only in reports saved while an internal address was exempt.
     "https-redirect": ("No finding, because the operator declared this deployment internal.", True),
     "referrer-policy": ("No finding, because this default limits what other sites receive.", True),
     "cors": ("No finding, because browsers refuse reads with credentials.", False),

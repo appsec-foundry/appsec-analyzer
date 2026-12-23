@@ -514,6 +514,61 @@ def test_terraform_plaintext_load_balancer(text, violates):
     assert (irc.terraform_plaintext_load_balancer(text, P) is not None) is violates
 
 
+_HTTPS_LISTENER = """
+resource "aws_lb_listener" "https" {
+  load_balancer_arn = aws_lb.web.arn
+  protocol          = "HTTPS"
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.web.arn
+  }
+}
+"""
+
+
+def _redirect(*lines: str) -> str:
+    return 'type = "redirect"\n    redirect {\n' + "".join(f"      {line}\n" for line in lines) + "    }"
+
+
+@pytest.mark.parametrize("https", ["", _HTTPS_LISTENER], ids=["http-only", "with-https"])
+@pytest.mark.parametrize("rtype", ["aws_lb_listener", "aws_alb_listener"])
+@pytest.mark.parametrize(
+    "action,violates",
+    [
+        ('type = "forward"\n    target_group_arn = aws_lb_target_group.web.arn', True),
+        (_redirect('port = "443"', 'protocol = "HTTPS"', 'status_code = "HTTP_301"'), False),
+        (_redirect('protocol = "HTTP"', 'status_code = "HTTP_301"'), True),
+        (_redirect('protocol = "#{protocol}"', 'status_code = "HTTP_301"'), True),
+        (_redirect('host = "www.example.com"', 'status_code = "HTTP_301"'), True),
+    ],
+    ids=["forward", "redirect-https", "redirect-http", "redirect-same-protocol", "redirect-default-protocol"],
+)
+def test_terraform_http_listener_needs_a_redirect_to_https(action, violates, rtype, https):
+    text = (
+        f'resource "{rtype}" "http" {{\n  load_balancer_arn = aws_lb.web.arn\n  protocol = "HTTP"\n\n'
+        f"  default_action {{\n    {action}\n  }}\n}}\n{https}"
+    )
+    hit = irc.terraform_plaintext_load_balancer(text, P)
+    assert (hit is not None) is violates
+    if hit:
+        assert hit[0] == 3
+        assert hit[1].endswith("without a redirect to HTTPS" if https else "without an HTTPS listener")
+
+
+@pytest.mark.parametrize(
+    "action",
+    ['type = "fixed-response"', "type = var.action", _redirect("protocol = var.protocol", 'status_code = "HTTP_301"')],
+)
+def test_terraform_http_listener_with_unclear_action_counts_only_without_https(action):
+    http = (
+        'resource "aws_lb_listener" "http" {\n  load_balancer_arn = aws_lb.web.arn\n  protocol = "HTTP"\n'
+        f"  default_action {{\n    {action}\n  }}\n}}\n"
+    )
+    assert irc.terraform_plaintext_load_balancer(http, P) is not None
+    assert irc.terraform_plaintext_load_balancer(http + _HTTPS_LISTENER, P) is None
+
+
 @pytest.mark.parametrize(
     "text,violates",
     [
