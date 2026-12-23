@@ -21,6 +21,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Abuse-case SVG names carry the findings of their steps, such as `abuse-case-AC-T-002_F-005_F-013.svg`. Tools that read the case ID from the file name must cut at the first underscore; the export JSON lists all findings under `abuse_case_findings`. See [SVG diagrams](docs/security-assessment.md#export-individual-svg-diagrams).
 - `export --svg` draws a data flow for every injection finding. Where the review could not establish the input or path, the diagram shows the affected code and marks the missing steps as gaps.
 
+### Fixed
+
+- Attack walkthroughs no longer call a finding exploitable when its card says that exploitation is not confirmed. They mark the attack as assumed.
+
 ## 0.2.3 (2026-12-20)
 
 ### Added
