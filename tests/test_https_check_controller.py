@@ -76,9 +76,14 @@ def test_the_observation_reaches_the_report_but_no_model_role(tmp_path, monkeypa
     assert "positive max-age" in advice
     assert all(advice not in prompt for prompts in host.prompts.values() for prompt in prompts)
     report = (out / "appsec-assessment.md").read_text()
-    assert "### HTTPS Check of the Deployment" in report and "MARKISSUER CA" in report
-    assert advice in report and "| Renewal | notice |" in report
-    assert "CSP base-uri" in report and "restricted" in report
+    appendix = report[report.index("## Appendix: Platform and Deployment Checks") :]
+    assert "MARKISSUER CA" in appendix and block["https_check"]["tls"]["renewal"]["summary"] in appendix
+    assert "CSP base-uri" in appendix and "✅ In place" in appendix
+    # The advice stands with the finding; the appendix and the scope point to it.
+    assert advice in report and advice not in appendix
+    assert "- [Appendix: Platform and Deployment Checks](#appendix-platform-and-deployment-checks)" in report
+    overview = report[report.index("### Scope") : report.index("## 2.")]
+    assert "**Deployment:** one request to `https://app.test/login` found 1 open protection" in overview
     # The open protection is one finding with the recorded exchange, added after all model work.
     (finding,) = [t for t in model["threats"] if t["source"] == "deployment-check"]
     assert finding["open_protections"] == ["hsts"] and finding["risk"] == "Medium" and not finding["evidence"]
@@ -89,7 +94,7 @@ def test_the_observation_reaches_the_report_but_no_model_role(tmp_path, monkeypa
         "TLSv1.3, TLS_AES_128_GCM_SHA256\n\nGET /login HTTP/1.1\nHost: app.test\n\nHTTP 200\nContent-Type: text/html"
     )
     assert f"```text\n{exchange}\n```" in card
-    assert f"Open protections: [F-{number}](#f-{number})" in report.replace(" 🟡", "")
+    assert f"1 open protection (🟡 [F-{number}](#f-{number}))" in appendix
     assert not outcome["gate_violations"]
 
     from exporters.export_html import export_html

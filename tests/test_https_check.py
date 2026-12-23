@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import socket
 import ssl
@@ -925,7 +926,7 @@ def test_guidance_is_consistent_in_the_command_and_report(tmp_path, net):
     assert observation["headers"] == document["headers"]
     assert observation["http"] == document["http"]
     assert observation["tls"] == document["tls"]
-    report = compose._render_deployment_https_check(
+    report = compose._render_appendix_platform_deployment(
         _mk_ctx(tmp_path, yaml_data={"meta": {"deployment": block}}), None, {}
     )
     assert len(server.requests) == 1
@@ -943,7 +944,9 @@ def test_guidance_is_consistent_in_the_command_and_report(tmp_path, net):
         document["tls"]["renewal"]["summary"],
         *(row["recommendation"] for row in actionable),
     ]:
-        assert guidance and guidance in text and guidance in report
+        assert guidance and guidance in text
+        # The browser default is what this advice asks for, so the report gives the reason for no finding instead.
+        assert (guidance in report) is not guidance.startswith("Set Referrer-Policy")
     assert "frame-ancestors" in text and "nosniff" in text
     assert all(mark not in text + report + json.dumps(block) for mark in MARKS)
     # Rebuild advice from fixed values, even if the private record was edited.
@@ -1101,30 +1104,34 @@ def test_the_report_block_validates_against_both_schemas():
     )
 
 
+def _cells(report, name):
+    """The status and the result of one row of the appendix table."""
+    row = next(line for line in report.splitlines() if line.startswith("<tr><td") and f">{name}</td>" in line)
+    return re.findall(r"<td[^>]*>(.*?)</td>", row)[1:]
+
+
 def test_the_report_section_renders_the_observation_and_is_absent_without_it(tmp_path):
     from renderers import compose_threat_model as compose
 
     from tests.test_compose_threat_model_cov import _mk_ctx
 
     def render(meta):
-        return compose._render_deployment_https_check(_mk_ctx(tmp_path, yaml_data={"meta": meta}), None, {})
+        return compose._render_appendix_platform_deployment(_mk_ctx(tmp_path, yaml_data={"meta": meta}), None, {})
 
     out = render({"deployment": phase.deployment_block("https://app.test/login", "internal", _completed())})
-    assert out.startswith("### HTTPS Check of the Deployment")
-    assert (
-        "Expected exposure according to the operator: internal. From this machine, the HTTPS endpoint answered "
-        "with HTTP 302, a redirect to sso.test." in out
-    )
-    assert "| TLS | TLSv1.3 | TLS_AES_128_GCM_SHA256 |" in out
-    # The state is not repeated in the details.
-    assert "| Strict-Transport-Security | missing | x |" in out
-    assert "It does not change any finding, severity, or score." in out
+    assert out.startswith('<a id="appendix-platform-and-deployment-checks"></a>\n## Appendix: Platform and Deployment')
+    assert "checked 2026-12-05 10:00 UTC" in out and "exposure declared by the operator: internal" in out
+    assert "From this machine, the HTTPS endpoint answered with HTTP 302, a redirect to sso.test." in out
+    assert "`TLSv1.3, TLS_AES_128_GCM_SHA256`" in out
+    # A redirect is no representative response, so its gap is an observation, not an open protection.
+    assert _cells(out, "Strict-Transport-Security")[0] == "Observation"
+    assert "open protection" not in out
+    assert "They change no finding, severity, or score." in out
     legacy = phase.deployment_block("https://app.test/login", "internal", _completed())
     legacy["https_check"]["tls"].pop("renewal")
     legacy["https_check"]["headers"][0].pop("recommendation")
     old_out = render({"deployment": legacy})
-    assert "| Certificate | valid |" in old_out and "Strict-Transport-Security" in old_out
-    assert "Renewal" not in old_out and "Recommendations" not in old_out
+    assert _cells(old_out, "Certificate")[0] == "✅ Valid" and "Strict-Transport-Security" in old_out
     assert render({"deployment": phase.deployment_block("https://app.test/", None, None)}) == ""
     assert render({}) == ""
 
@@ -1310,7 +1317,7 @@ def test_browser_policy_projection(tmp_path):
     schema = yaml.safe_load((resource_root() / "schemas/threat-model.output.schema.yaml").read_text())
     validator = Draft202012Validator(schema["properties"]["meta"]["properties"]["deployment"])
     validator.validate(block)
-    report = compose._render_deployment_https_check(
+    report = compose._render_appendix_platform_deployment(
         _mk_ctx(tmp_path, yaml_data={"meta": {"deployment": block}}), None, {}
     )
     text = " ".join(render_text(doc, width=120).split())
@@ -1321,7 +1328,9 @@ def test_browser_policy_projection(tmp_path):
         "CSP object-src",
         "restricted",
     ):
-        assert item in report and item in text
+        # The report starts a result with a capital letter, and "restricted" is a protection in place.
+        shown = {"restricted": "✅ In place"}.get(item, item).lower()
+        assert shown in report.lower() and item in text
     assert all(mark not in json.dumps(block) + report + text for mark in MARKS)
     assert "Content-Security-Policy" in start_check(doc)[1]
 
@@ -1460,7 +1469,7 @@ def test_the_report_shows_evidence_and_older_records_stay_valid(tmp_path):
     document = _completed(http=http, headers=rows, evidence=excerpt(200, headers))
     block = phase.deployment_block("https://app.test/", None, document)
     validator.validate(block)
-    report = compose._render_deployment_https_check(
+    report = compose._render_appendix_platform_deployment(
         _mk_ctx(tmp_path, yaml_data={"meta": {"deployment": block}}), None, {}
     )
     fenced = report.split("```text\n", 1)[1].split("\n```", 1)[0].splitlines()
@@ -1473,10 +1482,10 @@ def test_the_report_shows_evidence_and_older_records_stay_valid(tmp_path):
         old_block = phase.deployment_block("https://app.test/", None, previous)
         validator.validate(old_block)
         assert "evidence" not in old_block["https_check"]
-        rendered = compose._render_deployment_https_check(
+        rendered = compose._render_appendix_platform_deployment(
             _mk_ctx(tmp_path, yaml_data={"meta": {"deployment": old_block}}), None, {}
         )
-        assert "**Evidence**" not in rendered
+        assert "Recorded request and response" not in rendered and "```" not in rendered
 
 
 def _linked_model():
@@ -1508,7 +1517,9 @@ def test_open_check_results_link_to_findings_controls_and_the_summary():
     assert "CORS" not in links.finding_note(xss, model) and links.finding_note(sql, model) == ""
     assert "Access-Control-Allow-Origin weak" in links.finding_note(cors, model)
     # The note names the result and links to the check; the check section says once that ratings are unchanged.
-    assert links.finding_note(xss, model).endswith("([HTTPS Check of the Deployment](#https-check-of-the-deployment)).")
+    assert links.finding_note(xss, model).endswith(
+        "([Platform and Deployment Checks](#appendix-platform-and-deployment-checks))."
+    )
     # CWE-311 also names unencrypted stored data, so it is not on the transport topic.
     assert links.finding_note({"id": "T-009", "cwe": "CWE-311"}, model) == ""
     assert "Strict-Transport-Security" in links.finding_note({"id": "T-009", "cwe": "CWE-319"}, model)
@@ -1522,7 +1533,7 @@ def test_open_check_results_link_to_findings_controls_and_the_summary():
     assert links.group_topics(["F-001", "F-003"], model) == ["Content Security Policy"]
     line = links.summary_line(model)
     assert line.startswith("**Deployment check.** One request to `https://app.test/`")
-    assert links.ANCHOR in line and "does not change any finding, severity, or score" in line
+    assert links.ANCHOR in line
     # No completed check, or nothing open: no notes anywhere.
     for empty in (
         {"threats": model["threats"]},
@@ -1540,25 +1551,17 @@ def test_the_report_links_never_change_ratings(tmp_path):
     model = _linked_model()
     before = json.dumps(model["threats"], sort_keys=True)
     ctx = _mk_ctx(tmp_path, yaml_data=model)
-    report = compose._render_deployment_https_check(ctx, None, {})
-    assert "_Related: findings on this topic:" in report and "[F-001](#f-001)" in report
-    assert "controls: §Browser and Cross-Origin Controls" in report
+    report = compose._render_appendix_platform_deployment(ctx, None, {})
+    status, result = _cells(report, "Content-Security-Policy")
+    assert status == "⚠️ Missing" and "Related findings:" in result and '<a href="#f-001">F-001</a>' in result
     assert "MARKCOOKIE" not in report
-    md = compose._inject_security_architecture_links(
-        _mk_ctx(
-            tmp_path,
-            yaml_data=model,
-            contract={
-                "sections": {
-                    "security_architecture": {
-                        "schema_v2": {"finding_routing": {"6.3 Session and Token Controls": {"cwes": []}}}
-                    }
-                }
-            },
-        ),
-        "### 6.3 Session and Token Controls\n\nBody.\n",
-    )
-    note = "**Deployment check:** Set-Cookie attributes weak ([HTTPS Check of the Deployment]"
+    routing = {"6.3 Session and Token Controls": {"cwes": []}}
+    contract = {"sections": {"security_architecture": {"schema_v2": {"finding_routing": routing}}}}
+    ctx = _mk_ctx(tmp_path, yaml_data=model, contract=contract)
+    controls = 'Controls: <a href="#63-session-and-token-controls">§6.3</a> Session and Token Controls'
+    assert controls in _cells(compose._render_appendix_platform_deployment(ctx, None, {}), "Set-Cookie attributes")[1]
+    md = compose._inject_security_architecture_links(ctx, "### 6.3 Session and Token Controls\n\nBody.\n")
+    note = "**Deployment check:** Set-Cookie attributes weak ([Platform and Deployment Checks]"
     assert note in md and md.index("### 6.3 Session and Token Controls") < md.index(note) < md.index("Body.")
     assert json.dumps(model["threats"], sort_keys=True) == before
 
@@ -1612,9 +1615,12 @@ def test_response_context_and_report_links(tmp_path, status, media, extra, kind,
     assert bool(links.cluster_note("auth_session", model)) is representative
     assert bool(links.group_topics(["F-002"], model)) is representative
     assert bool(links.section_notes(model)) is representative
-    section = compose._render_deployment_https_check(_mk_ctx(tmp_path, yaml_data=model), None, {})
-    assert ("_Related:" in section) is representative
-    assert "Set-Cookie attributes" in section and "Recommendations" in section
+    section = compose._render_appendix_platform_deployment(_mk_ctx(tmp_path, yaml_data=model), None, {})
+    assert ("Related findings:" in section) is representative
+    # A limited response keeps its observations and their advice, without an open protection.
+    status, result = _cells(section, "Set-Cookie attributes")
+    assert status == ("⚠️ Weak" if representative else "Observation")
+    assert "Set Secure on every cookie" in result and ("open protection" in section) is representative
     if not representative:
         assert http["limitation"] in section and "limited" in start_check(doc)[1]
         assert http["limitation"] in " ".join(render_text(doc).split())
@@ -1659,7 +1665,7 @@ def test_json_cache_guidance_and_evidence(net, capsys, tmp_path, cache, expected
     assert block["https_check"]["headers"] == doc["headers"]
     schema = yaml.safe_load((resource_root() / "schemas/threat-model.output.schema.yaml").read_text())
     Draft202012Validator(schema["properties"]["meta"]["properties"]["deployment"]).validate(block)
-    report = compose._render_deployment_https_check(
+    report = compose._render_appendix_platform_deployment(
         _mk_ctx(tmp_path, yaml_data={"meta": {"deployment": block}}), None, {}
     )
     assert expected in report and expected in " ".join(render_text(doc).split())
@@ -1693,7 +1699,7 @@ def test_no_unnamed_cookie_or_query_values_reach_results(tmp_path, net):
     block = phase.deployment_block(url, None, doc)
     assert phase.deployment_block(url, None, run()) == block
     assert len(server.requests) == 1
-    section = compose._render_deployment_https_check(
+    section = compose._render_appendix_platform_deployment(
         _mk_ctx(tmp_path, yaml_data={"meta": {"deployment": block}}), None, {}
     )
     output = section + saved + render_text(doc) + json.dumps([doc, messages, block])
@@ -1732,8 +1738,8 @@ def test_quick_check_omits_absent_controls(tmp_path):
     from tests.test_compose_threat_model_cov import _mk_ctx
 
     ctx = _mk_ctx(tmp_path, yaml_data=_linked_model(), eval_context={"render_security_architecture": False})
-    check = compose._render_deployment_https_check(ctx, None, {})
-    assert "controls: §" not in check and "[F-001](#f-001)" in check
+    check = compose._render_appendix_platform_deployment(ctx, None, {})
+    assert "Controls:" not in check and '<a href="#f-001">F-001</a>' in check
 
 
 def _deployment_model(headers, *, exposure="public", url="https://app.test/", status=200, media="text/html"):
@@ -1768,6 +1774,88 @@ _PROTECTED = [
 ]
 
 
+def test_an_internal_http_address_counts_only_the_protections_of_its_finding(tmp_path):
+    """The Juice Shop case of 2026-12-22: the summary named three open protections, the finding one."""
+    from renderers import compose_threat_model as compose
+    from renderers import deployment_check_links as links
+
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    headers = [("x-content-type-options", "nosniff"), ("x-frame-options", "SAMEORIGIN")]
+    model = _deployment_model(headers, exposure="internal", url="http://app.test/")
+    model["threats"].append({"id": "T-008", "cwe": "CWE-319", "title": "Listener without TLS", "source": "stride"})
+    finding = _finding(model)
+    assert finding["open_protections"] == ["csp"]
+    assert "found 1 open protection: Content-Security-Policy missing ([F-012](#f-012))." in links.summary_line(model)
+    assert links.finding_note(model["threats"][1], model) == ""
+    assert set(links.section_notes(model)) == {
+        "Browser and Cross-Origin Controls",
+        "Output Encoding and Rendering Controls",
+    }
+    assert links.cluster_note("http_stack", model).count("missing") == 1
+    ctx = _mk_ctx(tmp_path, yaml_data=model)
+    section = compose._render_appendix_platform_deployment(ctx, None, {})
+    assert (
+        "**Result:** ⚠️ 1 open protection ([F-012](#f-012)) · 2 observations without a finding · 1 not checkable "
+        "· 2 protections in place" in section
+    )
+    for name, reason in (
+        ("Redirect to HTTPS", "the operator declared this deployment internal"),
+        ("Referrer-Policy", "this default limits what other sites receive"),
+    ):
+        status, result = _cells(section, name)
+        assert status == "Observation" and f"No finding, because {reason}." in result
+    assert "Redirect this path directly" not in section and "Set Referrer-Policy" not in section
+    # Open protections come first, protections in place last.
+    order = [
+        section.index(f">{name}</td>")
+        for name in ("Content-Security-Policy", "Redirect to HTTPS", "Framing protection")
+    ]
+    assert order == sorted(order)
+    # A public address without a redirect is a gap and named as one.
+    public = _deployment_model(headers, exposure="public", url="http://app.test/")
+    _finding(public)
+    assert "Redirect to HTTPS weak" in links.summary_line(public)
+
+
+def test_the_deployment_finding_is_classified_as_a_misconfiguration(tmp_path):
+    from renderers import compose_threat_model as compose
+
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    model = _deployment_model(_without("content-security-policy"))
+    finding = _finding(model)
+    taxonomy = {"TH-12": {"title": "Denial of Service", "owasp_top10_2025": "A06"}}
+    finding["_category"] = "TH-12"
+    card = compose._build_threat_card(finding, "Medium", taxonomy, {}, None, _mk_ctx(tmp_path, yaml_data=model))
+    assert "**Classification:** Security Misconfiguration · STRIDE: Tampering" in card and "OWASP A02:2025" in card
+    assert "Denial of Service" not in card
+
+
+@pytest.mark.parametrize(
+    ("document", "expected"),
+    [
+        (_completed(), "got a limited response, so its protections are unknown"),
+        (_failed(), "**Deployment:** the check of `https://app.test/login` failed, so its protections are unknown"),
+    ],
+)
+def test_the_scope_names_the_deployment_check(tmp_path, document, expected):
+    from renderers import platform_deployment_checks as checks_beyond
+
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    def scope(model):
+        md = "## 1. System Overview\n\n### Scope\n\nCovers.\n\n**Basis:** Source.\n"
+        return checks_beyond.add_scope_lines(_mk_ctx(tmp_path, yaml_data=model), md)
+
+    text = scope({"meta": {"deployment": phase.deployment_block("https://app.test/login", None, document)}})
+    assert expected in text and text.index("Covers.") < text.index(expected) < text.index("**Basis:**")
+    assert "#appendix-platform-and-deployment-checks" in text
+    protected = _deployment_model(_PROTECTED)
+    assert "found no open protection; see" in scope(protected)
+    assert scope({"meta": {}}).count("**") == 2
+
+
 def _without(*names):
     return [(name, value) for name, value in _PROTECTED if name not in names]
 
@@ -1785,6 +1873,7 @@ def test_open_protections_become_one_deployment_finding(tmp_path):
     from exporters.export_sarif import build_sarif
     from model import deployment_finding
     from renderers import compose_threat_model as compose
+    from renderers import deployment_check_links as links
 
     from tests.test_compose_threat_model_cov import _mk_ctx
 
@@ -1806,8 +1895,16 @@ def test_open_protections_become_one_deployment_finding(tmp_path):
     text = deployment_finding.exchange_text(model["meta"]["deployment"]["https_check"])
     assert text.startswith("TLSv1.3, TLS_AES_128_GCM_SHA256\n\nGET /login?… HTTP/1.1\nHost: app.test\n")
     assert "\n\nHTTP 200\nContent-Type: text/html" in text
-    section = compose._render_deployment_https_check(_mk_ctx(tmp_path, yaml_data=model), None, {})
-    assert "changes no other finding, severity, or score. Open protections: [F-012](#f-012)." in section
+    section = compose._render_appendix_platform_deployment(_mk_ctx(tmp_path, yaml_data=model), None, {})
+    assert "They add [F-012](#f-012) and change no other finding, severity, or score." in section
+    # The fix stands with the finding; the table points to it instead of repeating the advice.
+    assert "Fix: <a" in _cells(section, "Content-Security-Policy")[1] and "enforce a script-src policy" not in section
+    # What the finding does not list is an observation, and the summary counts only the finding's protections.
+    assert _cells(section, "Server and framework versions")[0] == "Observation"
+    count = len(finding["open_protections"])
+    assert f"⚠️ {count} open protections ([F-012](#f-012))" in section
+    assert f"found {count} open protections:" in links.summary_line(model)
+    assert "Referrer-Policy" not in links.summary_line(model)
     for marker in ("MARKQUERY", "MARKCOOKIE"):
         assert marker not in json.dumps(model) + section
 

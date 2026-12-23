@@ -52,7 +52,7 @@ Before the first request, the phase prints the platform host. It saves results i
 
 Control analysis and the survey receive only fixed fields: check ID, state, reason, repository, access level, and check time. Platform free text does not reach a model. These roles must treat unreadable or unchecked settings as unknown. Settings alone cannot prove a finding or control. Other roles receive no platform results. In a combined scan, the summary lists all checked repositories without assigning them to components.
 
-The report shows the result in an unnumbered section, Platform Security Settings, below Trust Boundaries, and the model stores it in `meta.platform_security_settings`. A local checkout appears there as skipped, so the report shows that the check did not run. Reports from earlier scans have no such section.
+The report names the outcome in one line under Scope and lists the settings in the appendix Platform and Deployment Checks. Settings that are not set come first. If no setting could be read, the report says that their state is unknown and what access is missing. For a local checkout, Scope says that the check did not run and why. The model stores the result in `meta.platform_security_settings`.
 
 ## Limits
 
