@@ -1,5 +1,5 @@
 /* Screen styles for the standalone HTML report, added after print.css.
-   Code excerpts and diffs as coloured rows, framed Critical and High cards, folded Medium and lower cards,
+   Code excerpts and diffs as coloured rows, framed Critical and High cards, foldable Medium and lower cards,
    and the navigation: a contents panel beside the page on wide windows, a button back to the table of
    contents on narrow ones, and a link symbol on each heading. */
 .codeblock{border:1px solid #e5e7eb;border-radius:6px;overflow:hidden;margin:6px 0 10px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px}

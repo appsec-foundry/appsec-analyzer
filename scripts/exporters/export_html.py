@@ -182,9 +182,11 @@ def colour_code_blocks(md_text: str) -> str:
 
 
 def fold_minor_findings(md_text: str) -> str:
-    """Fold Medium and lower finding cards; Critical and High stay open in a frame of their colour.
+    """Make Medium and lower finding cards foldable; Critical and High get a fixed frame of their colour.
 
-    The card's anchors stay outside the fold and the frame, so a link lands on its title.
+    Foldable cards start open: a link to a finding then shows its text, and the browser's page search
+    finds it, without a script. The card's anchors stay outside the fold and the frame, so a link lands
+    on its title.
     """
     lines = md_text.split("\n")
     out: list[str] = []
@@ -217,7 +219,7 @@ def fold_minor_findings(md_text: str) -> str:
             title = card[0]
             if any(line.startswith("**Check first:**") for line in body):
                 title += " · Check first"
-            out += [f'<details class="card {severity}">', "<summary>", "", title, "", "</summary>", *body]
+            out += [f'<details class="card {severity}" open>', "<summary>", "", title, "", "</summary>", *body]
             out += ["", "</details>", ""]
         i = end
     return "\n".join(out)
