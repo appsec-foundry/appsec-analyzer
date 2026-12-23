@@ -134,6 +134,13 @@ weakness scope: `scripts/model/merge_threats.py` may group evidence only when it
 shares one concrete control scope. Management Summary and §7 links point to W,
 while W links to its supporting findings.
 
+When a producer observed the mechanism at concrete sites, a confirmed finding
+elsewhere joins only if its evidence is established and
+`data/weakness-classes.yaml` marks the mechanism `cwe_identifies_mechanism`.
+Other mechanisms list the confirmed findings at their observed sites only.
+Confirmed findings set the severity of their weakness; without one it comes
+from the design signals.
+
 Every W-NNN has a required `title` of at most 80 characters. It is the short,
 reader-facing heading and must not contain CWE IDs, source paths, routes, or
 code snippets; `statement` holds the explanatory detail instead.

@@ -3362,7 +3362,10 @@ def build_weakness_register(
                 not b["architecture_scope"]
                 and b["instance_ids"] is not None
                 and (t.get("t_id") or t.get("id")) not in b["instance_ids"]
+                and not ((b.get("guidance") or {}).get("cwe_identifies_mechanism") and evidence_established(t))
             ):
+                # The observed sites name their own findings. Another finding joins
+                # only where its CWE alone already names this mechanism.
                 continue
             if b.get("instance_source"):
                 if (t.get("source") or "").strip() != b["instance_source"]:
