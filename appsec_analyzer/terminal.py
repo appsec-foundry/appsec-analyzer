@@ -4,6 +4,10 @@ import re
 import traceback
 from pathlib import Path
 
+# The README section that says how to report a defect and what to leave out. Fixed text: nothing about the
+# run goes into the address, because opening it would already send that to GitHub.
+REPORT_URL = "https://github.com/appsec-foundry/appsec-analyzer#report-a-problem"
+
 
 def field(value: object) -> str:
     """Keep repository-controlled names and scanner text on one terminal line."""
@@ -27,3 +31,10 @@ def error_summary(error: BaseException) -> str:
     """An unexpected exception on one terminal line: its type, its message and where it arose."""
     message, where = field(error), code_location(error)
     return type(error).__name__ + (f": {message}" if message else "") + (f" in {where}" if where else "")
+
+
+def report_hint() -> str:
+    """The installed version and where to report a possible defect; the address stands on its own line."""
+    from appsec_analyzer.version_info import describe
+
+    return f"possible defect in Analyzer {describe()}; what to include:\n{REPORT_URL}"

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability in AppSec Analyzer
+    url: https://github.com/appsec-foundry/appsec-analyzer/security/policy
+    about: Please do not open a public issue that describes a vulnerability.

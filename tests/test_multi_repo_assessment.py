@@ -2478,8 +2478,39 @@ def test_an_internal_defect_ends_with_a_message_not_a_traceback(monkeypatch, cap
         r"TypeError: jobs \[2J in _assess_main \((appsec_analyzer/)?scripts/orchestrator/[\w/]+\.py:\d+\)", head
     )
     assert "\x1b" not in head and str(Path.home()) not in head and "--resume" in head
+    assert "Report bug" in head and "https://github.com/appsec-foundry/appsec-analyzer#report-a-problem\n" in head
     # Only developer mode adds the traceback.
     assert bool(rest) is developer
+
+
+def _stop_causes():
+    from jsonschema import ValidationError
+    from runtime.analyst_host import TransportError
+    from runtime.assessment_host import InvalidHostReply, ModelAnswerFailure
+    from runtime.multi_repo_discovery import BudgetExhausted
+
+    return [
+        pytest.param(ModelAnswerFailure("no valid answer", attempts=3), True, id="model-answer"),
+        pytest.param(InvalidHostReply("Host reply is not JSON data"), True, id="host-reply"),
+        pytest.param(ValidationError("[] should be non-empty"), True, id="schema"),
+        pytest.param(controller.ControllerError("output directory is in use"), False, id="input"),
+        pytest.param(ValueError("invalid setting"), False, id="setting"),
+        pytest.param(PermissionError("not readable"), False, id="file"),
+        pytest.param(TransportError("refused", reason="authentication"), False, id="login"),
+        pytest.param(TransportError("busy", reason="rate_limit"), False, id="rate-limit"),
+        pytest.param(BudgetExhausted("budget spent"), False, id="budget"),
+        pytest.param(KeyboardInterrupt(), False, id="ctrl-c"),
+    ]
+
+
+@pytest.mark.parametrize("cause, reported", _stop_causes())
+def test_only_a_possible_defect_says_where_to_report_it(monkeypatch, capsys, cause, reported):
+    def fail(*args, **kwargs):
+        raise cause
+
+    monkeypatch.setattr(controller, "assess_repositories", fail)
+    assert controller.assess_main(["--repo", "a", "--repo", "b"]) != 0
+    assert ("#report-a-problem" in capsys.readouterr().err) is reported
 
 
 def test_a_failed_run_records_the_exception_type_and_its_line(tmp_path, monkeypatch):
