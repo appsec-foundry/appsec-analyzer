@@ -2734,7 +2734,7 @@ def follow_up_listing(component: dict, others, size, budget: int) -> tuple[dict,
 
 
 MAX_QUESTION_BYTES = 24_576
-MAX_QUESTION_WINDOWS = 16
+MAX_QUESTION_WINDOWS = 24
 _QUESTION_FILE_RE = re.compile(r"[\w@.-]+(?:/[\w@.-]+)*\.[A-Za-z]\w{0,5}\b")
 _QUESTION_NAME_RE = re.compile(r"\b(?:[a-z]+[A-Z]\w*|[A-Za-z]+_\w+|\w+(?=\(\)))")
 _IMPORT_LINE_RE = re.compile(r"^\s*(?:import|from|export\s.*\sfrom)\b|\brequire\s*\(")
@@ -2742,21 +2742,35 @@ _IMPORT_WORDS = frozenset("import from as type const let var require export defa
 _TEMPLATE_RE = re.compile(r"templateUrl\s*:\s*['\"]([^'\"]+)['\"]")
 
 
-def question_preload(scope, findings, open_decisions, preload, allowed_sources, *, room):
+def question_preload(scope, findings, open_decisions, preload, allowed_sources, *, room, routes=None):
     """Add the source that the first round named as missing, or that decides such a question by its place in the code.
 
-    Per finding, in this order: files and names the question mentions, the template of the finding's component, and
-    the places that use the routine around the anchor, such as its route registration or callers. The question is
-    model text: it only selects a read among `allowed_sources` and proves nothing. Findings take turns, so one
-    finding cannot use up the windows of the others.
+    Per finding, in this order: files and names the question mentions; for an injection, the source across the API
+    request (`LinkedSource`), found with the inventory `routes` per repository; the template of the finding's
+    component; and the places that use the routine around the anchor, such as its route registration or callers. The
+    question is model text: it only selects a read among `allowed_sources` and proves nothing. Findings take turns,
+    so one finding cannot use up the windows of the others.
     """
     import posixpath
     from itertools import zip_longest
 
     from analyzers import injection_flow as flow
+    from analyzers.client_api_flows import LinkedSource
     from analyzers.handler_resolver import direct_imports
+    from shared._injection import is_injection
 
     repos = {r.repository_id: r.files for r in scope.repositories}
+    links: dict[str, LinkedSource] = {}
+
+    def linked(rid, path, line):
+        """The server code behind a page, or the page behind server code; only files this round may read."""
+        if not (routes or {}).get(rid):
+            return []
+        if rid not in links:
+            readable = {name: data for name, data in repos[rid].items() if (rid, name) in allowed_sources}
+            links[rid] = LinkedSource(readable, routes[rid])
+        return [(rid, *span) for span in links[rid].spans(path, line)]
+
     questions = {row["local_id"]: row["question"] for row in open_decisions}
     texts: dict[tuple, list[str]] = {}
 
@@ -2821,6 +2835,8 @@ def question_preload(scope, findings, open_decisions, preload, allowed_sources, 
                 if declared.search(text)
             ]
             result.extend(spots[:1])
+        named, result = result, []
+        across = linked(rid, path, line) if own and is_injection(finding) else []
         inserted = set(flow.references(own[line - 1])) if own else set()
         for template in _TEMPLATE_RE.findall("\n".join(own)):
             other = posixpath.normpath(posixpath.join(posixpath.dirname(path), template))
@@ -2847,7 +2863,10 @@ def question_preload(scope, findings, open_decisions, preload, allowed_sources, 
                 importers.extend(uses(rid, other, bound - _IMPORT_WORDS, 1))
         # Without a caller of the routine itself, a use of the file is the best lead to its registration.
         result.extend(callers or importers)
-        return list(dict.fromkeys(result))[:5]
+        if across:
+            # The question's own leads and those across the request take turns, so neither displaces the other.
+            named = [span for turn in zip_longest(named, across) for span in turn if span is not None]
+        return list(dict.fromkeys([*named, *result]))[: 8 if across else 5]
 
     result = list(preload)
     room = min(MAX_QUESTION_BYTES, max(0, room - served_bytes(scope, result)))
@@ -2858,7 +2877,13 @@ def question_preload(scope, findings, open_decisions, preload, allowed_sources, 
         if slots <= 0:
             break
         rid, path, start, end = span
-        if any(prior[:2] == (rid, path) and prior[2] <= start and end <= prior[3] for prior in result):
+        # Windows on neighboring names overlap; only the lines not served yet take room.
+        for prior in result:
+            if prior[:2] == (rid, path) and prior[2] <= start <= prior[3]:
+                start = prior[3] + 1
+            elif prior[:2] == (rid, path) and prior[2] <= end <= prior[3]:
+                end = prior[2] - 1
+        if start > end:
             continue
         try:
             piece = read_slice(scope, rid, path, start, end)
@@ -3047,9 +3072,12 @@ def validate_evidence_follow_up(
             return row["verdict"] == "verified"
         # The weakness stands. Only a gap the first round named needs source beyond what that round cited.
         parts = (row.get("exploit_conditions") or {}).values()
-        if needs_first(first[row["local_id"]]):
-            return bool(parts) and not needs_first(row)
         named = first[row["local_id"]].get("exploit_conditions")
+        if needs_first(first[row["local_id"]]):
+            if parts and not needs_first(row):
+                return True
+            if all(part.get("shown", True) for part in (named or {}).values()):
+                return False
         return bool(named and parts) and all(part.get("shown", True) for part in parts)
 
     unanswered = [

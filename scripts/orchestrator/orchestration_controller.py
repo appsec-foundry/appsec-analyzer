@@ -2667,6 +2667,7 @@ def _assessment_stride(
                         component_label=label(component),
                         targets=row_targets,
                         component_sources=analysis.source_selection(components["components"]),
+                        routes=_repository_routes(architecture),
                         depth=depth,
                         first=first,
                     )
@@ -2928,7 +2929,17 @@ def _assessment_stride(
         review_groups=review_groups,
         combine_texts=lambda requests: _assessment_finding_combination(jobs, requests, progress=progress),
         review_verification=lambda ids: _assessment_verification_review(
-            jobs, analysis, scope, components, envelopes, verified, ids, label=label, progress=progress, depth=depth
+            jobs,
+            analysis,
+            scope,
+            components,
+            envelopes,
+            verified,
+            ids,
+            label=label,
+            progress=progress,
+            routes=_repository_routes(architecture),
+            depth=depth,
         ),
     )
     if pilot:
@@ -3339,7 +3350,8 @@ _EXPLOITATION_INSTRUCTIONS = (
     "database, intercepted traffic, or control of a dependency, registry or build account. A value or account an "
     "attacker can get from the application itself is none of these, such as an ID that a response returns, a public "
     "key, or an own registration: cite where it comes from, or use unread-source if you did not find out. Do not list what is true of any application: "
-    "that a proxy or firewall in front might filter requests, or that the application is meant for training. Return an empty list if nothing "
+    "that a proxy or firewall in front might filter requests, that a victim or administrator opens a page in normal "
+    "use, or that the application is meant for training. Return an empty list if nothing "
     "specific stays open. An open condition is no reason to change the verdict. Omit test data, credentials and "
     "request details that a tester merely has to supply. Write each reason as one short sentence for a reader of "
     "the report: name the file, setting or library, say that code was not read, and never write served, slice or anchor."
@@ -3388,6 +3400,11 @@ def _taint_outcome(candidates, review) -> tuple[tuple[str, int], ...]:
     return tuple((key, counts[key]) for key in TAINT_OUTCOMES if counts[key])
 
 
+def _repository_routes(architecture) -> dict[str, list]:
+    """The route inventory's rows per repository, which connect a page's requests to server code (REQ-056)."""
+    return {rid: row.get("routes") or [] for rid, row in (architecture.get("route_inventories") or {}).items()}
+
+
 def _evidence_review_round(
     jobs,
     analysis,
@@ -3403,6 +3420,7 @@ def _evidence_review_round(
     *,
     targets=(),
     component_sources=frozenset(),
+    routes=None,
     depth="standard",
     on_failure,
     open_decisions=None,
@@ -3410,7 +3428,8 @@ def _evidence_review_round(
     """Run one round of the independent evidence review over a batch of one component's findings.
 
     ``open_decisions`` holds the first round's decisions on ``findings``, each with the ``question`` it left,
-    and makes this the second round (REQ-056).
+    and makes this the second round (REQ-056). ``routes`` holds the inventory's routes per repository, which
+    connect a page to its server code there.
     """
     from runtime.assessment_host import MAX_PRELOAD_WINDOWS, preload_room
     from shared._injection import is_injection
@@ -3567,6 +3586,7 @@ def _evidence_review_round(
             preload,
             review_sources,
             room=preload_room(review_context, max_context_bytes=context_limit),
+            routes=routes,
         )
     support = analysis.review_targets(findings, targets)
     support.extend({"evidence": row} for row in source_rows(findings))
@@ -3688,9 +3708,11 @@ def _open_question(finding, decision) -> str | None:
     """What the second round has to settle about a finding the first round decided, or ``None`` (REQ-056).
 
     An undecided weakness, or a verified one whose attack path has a gap or rests on code nobody read. A complete
-    path that only waits for something the attacker needs first is checked for whether the application supplies it.
+    path that only waits for something the attacker needs first is checked for whether the application supplies it;
+    an injection with such a need is looked at again even if its path has a gap.
     """
     from model.merge_threats import path_gaps
+    from shared._injection import is_injection
 
     if _follow_up_outcome(finding, decision) == "open":
         return decision["reason"]
@@ -3699,9 +3721,10 @@ def _open_question(finding, decision) -> str | None:
     conditions = decision.get("open_conditions") or []
     gaps = path_gaps(_shown_path(decision), finding=finding, source=decision.get("input_source"))
     if _needs_first(decision):
-        # With another part missing as well, the attack would stay incomplete whatever supplies the need.
+        # With another part missing as well, the attack would stay incomplete whatever supplies the need. An
+        # injection is the exception: its gap is mostly code nobody read, such as the server behind a page.
         needs = [row["reason"] for row in conditions if row["kind"] == "other-weakness"]
-        gaps = [] if gaps else ["Needed first: " + " ".join(needs)]
+        gaps = [] if gaps and not is_injection(finding) else [*gaps, "Needed first: " + " ".join(needs)]
     elif not gaps:
         gaps = [row["reason"] for row in conditions if row["kind"] == "unread-source"]
     return ("Attack path: " + " ".join(gaps))[:1500] if gaps else None
@@ -3723,6 +3746,8 @@ def _second_decision(finding, first, answer) -> tuple[dict, str]:
 
     A verified weakness never becomes undecided because a second reading was unsure.
     """
+    from model.merge_threats import path_gaps
+
     if answer is None:
         return first, "open"
     outcome = _follow_up_outcome(finding, answer)
@@ -3730,8 +3755,11 @@ def _second_decision(finding, first, answer) -> tuple[dict, str]:
         return answer, outcome
     if outcome == "open" or not _shown_path(answer):
         return first, "open"
-    # A need that the second look upholds is its result: the finding stays a weakness only.
-    return answer, "open" if _open_question(finding, answer) and not _needs_first(answer) else "confirmed"
+    # A need that the second look upholds is its result: the finding stays a weakness only. A gap stays open.
+    unsettled = _open_question(finding, answer)
+    if unsettled and _needs_first(answer):
+        unsettled = path_gaps(_shown_path(answer), finding=finding, source=answer.get("input_source"))
+    return answer, "open" if unsettled else "confirmed"
 
 
 def _assessment_evidence_review(
@@ -3749,6 +3777,7 @@ def _assessment_evidence_review(
     *,
     targets=(),
     component_sources=frozenset(),
+    routes=None,
     depth="standard",
     progress=None,
     component_label=None,
@@ -3782,6 +3811,7 @@ def _assessment_evidence_review(
         review_sources=review_sources,
         targets=targets,
         component_sources=component_sources,
+        routes=routes,
         depth=depth,
     )
     run_round = partial(_evidence_review_round, jobs, **shared)
@@ -3881,6 +3911,7 @@ def _review_abuse_injection(scope, jobs, names, architecture, threat, depth, pro
         allowed,
         f"evidence-abuse:{threat['abuse_case_id']}:{threat['abuse_case_step']}",
         component_sources=analysis.source_selection(components["components"]),
+        routes=_repository_routes(architecture),
         depth=depth,
         progress=progress,
     )
@@ -3911,7 +3942,7 @@ def _unreviewed_evidence(identity: dict, findings: list[dict]) -> dict:
 
 
 def _assessment_verification_review(
-    jobs, analysis, scope, components, envelopes, findings, ids, *, label, progress, depth="standard"
+    jobs, analysis, scope, components, envelopes, findings, ids, *, label, progress, routes=None, depth="standard"
 ):
     """Run the evidence review over the verification findings that no other review covers (REQ-040).
 
@@ -3961,6 +3992,7 @@ def _assessment_verification_review(
                 component_label=label(component),
                 targets=envelope["targets"],
                 component_sources=analysis.source_selection(components["components"]),
+                routes=routes,
                 depth=depth,
             )
             for number, batch in enumerate(batches, 1)

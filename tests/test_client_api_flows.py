@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from analyzers.client_api_flows import client_calls, flows, uncovered_calls  # noqa: E402
+from analyzers.client_api_flows import LinkedSource, client_calls, flows, uncovered_calls  # noqa: E402
 
 
 def route(method, path, line, signal="unresolved", scheme=None, authn="unknown"):
@@ -444,3 +444,55 @@ def test_direct_flows_keep_every_interface_beyond_the_reference_cap():
     direct = _direct(routes)
     assert len(direct) == 2
     assert sorted(ref for f in direct for ref in f["route_refs"]) == sorted(f"GET /pages/{n}" for n in range(40))
+
+
+SHOP = {
+    "web/notes.page.ts": b"import { NoteService } from './note.service'\nclass Notes {\n  show (note) {\n"
+    b"    note.text = this.trust.bypassSecurityTrustHtml(note.text)\n  }\n}\n",
+    "web/note.service.ts": b"class NoteService {\n  host = env.host + '/api/Notes'\n"
+    b"  find () { return this.http.get(this.host) }\n  save (n) { return this.http.post(this.host, n) }\n}\n",
+    "server.ts": b"import { NoteModel } from './models/note'\nimport { UserModel } from './models/user'\n"
+    b"app.get('/api/Notes', list)\napp.post('/api/Notes', save)\n",
+    "models/note.ts": b"import * as security from '../lib/security'\nNote.init({\n  text: {\n    set (text) {\n"
+    b"      this.setDataValue('text', security.sanitizeText(text))\n    }\n  }\n})\n",
+    "models/user.ts": b"User.init({\n  text: { type: STRING }\n})\n",
+    "lib/security.ts": b"\n" * 40 + b"export const sanitizeText = (text) => strip(text)\n",
+}
+SHOP_ROUTES = [
+    dict(method="GET", path="/api/Notes", handler_file="server.ts", handler_line=3),
+    dict(method="POST", path="/api/Notes", handler_file="server.ts", handler_line=4),
+]
+
+
+def test_a_page_is_linked_to_the_model_its_sanitizer_and_the_route_that_writes():
+    """REQ-056: no import leads from a page to its server; its requests do."""
+    spans = LinkedSource(SHOP, SHOP_ROUTES).spans("web/notes.page.ts", 4)
+    assert [span[0] for span in spans] == ["models/note.ts", "lib/security.ts", "server.ts"]
+    assert spans[1][1] <= 41 <= spans[1][2] and spans[2][1] <= 4 <= spans[2][2]
+
+
+def test_server_code_is_linked_to_the_page_that_shows_its_value_as_markup():
+    spans = LinkedSource(SHOP, SHOP_ROUTES).spans("models/note.ts", 5)
+    assert [span[0] for span in spans] == ["server.ts", "web/notes.page.ts"]
+
+
+def test_a_handler_is_linked_by_the_fetch_of_a_component():
+    """Another stack: a React component with an API module, and a handler that saves the value itself."""
+    files = {
+        "ui/Post.jsx": b"import { load } from './api'\nconst P = ({ post }) => <p dangerouslySetInnerHTML={{ __html: post.body }} />\n",
+        "ui/api.js": b"export const load = (id) => fetch(`/posts/${id}`)\n",
+        "routes/posts.js": b"exports.read = (req, res) => {\n  post.body = req.body.body\n}\n",
+        "app.js": b"app.get('/posts/:id', posts.read)\n",
+    }
+    routes = [
+        dict(method="GET", path="/posts/:id", handler_file="app.js", handler_line=1, handler_module="routes/posts.js")
+    ]
+    assert [s[0] for s in LinkedSource(files, routes).spans("ui/Post.jsx", 2)] == ["routes/posts.js", "app.js"]
+
+
+def test_nothing_is_linked_without_a_request_or_beyond_the_readable_files():
+    assert LinkedSource(SHOP, []).spans("web/notes.page.ts", 4) == []
+    assert LinkedSource(SHOP, SHOP_ROUTES).spans("models/user.ts", 2) == []
+    assert LinkedSource(SHOP, SHOP_ROUTES).spans("web/notes.page.ts", 99) == []
+    client = {name: data for name, data in SHOP.items() if name.startswith("web/")}
+    assert LinkedSource(client, SHOP_ROUTES).spans("web/notes.page.ts", 4) == []

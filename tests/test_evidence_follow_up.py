@@ -202,6 +202,45 @@ def test_what_more_source_cannot_settle_is_not_looked_at_again():
     assert question(other, path=_path(access=UNREAD)) is None
 
 
+INJECTION_NEED = dict(
+    GAP,
+    exploit_conditions=_path(controls="The sanitizer was not read."),
+    open_conditions=[dict(kind="other-weakness", reason="An administrator must open the page.")],
+)
+
+
+def test_an_injection_with_a_gap_is_looked_at_again_even_if_a_need_is_named():
+    """REQ-056: the server code behind a page is unread more often than the attack is impossible."""
+    question = controller._open_question({"cwe": "CWE-79"}, INJECTION_NEED)
+    assert question == (
+        "Attack path: Controls: The sanitizer was not read. Needed first: An administrator must open the page."
+    )
+    assert controller._open_question({"cwe": "CWE-862"}, INJECTION_NEED) is None
+    # A second look that leaves the same gap settles nothing; one that closes it and upholds the need does.
+    finding = {"cwe": "CWE-79"}
+    assert controller._second_decision(finding, INJECTION_NEED, INJECTION_NEED)[1] == "open"
+
+
+def test_a_gap_beside_a_need_is_closed_only_with_new_source(tmp_path):
+    closed = dict(INJECTION_NEED, exploit_conditions=_path())
+    scope = Review(tmp_path, [], []).scope
+    finding = dict(local_id="issue-2", evidence=_cite("app.js", 2), cwe="CWE-862")
+    identity = dict(source_scope_sha256=scope.inventory()["scope_sha256"], component_inventory_fingerprint=FP)
+    readable = {(RID, name) for name in FILES}
+    ranges = [
+        dict(repository_id=RID, path=name, sha256=_cite(name, 1)["sha256"], start_line=1, end_line=2) for name in FILES
+    ]
+
+    def check(decision):
+        artifact = dict(schema_version=2, **identity, decisions=[decision])
+        analysis.validate_evidence_follow_up(scope, [finding], [INJECTION_NEED], FP, artifact, ranges, readable)
+
+    with pytest.raises(host.Rejection, match="cites no source"):
+        check(closed)
+    check(dict(closed, evidence=[_cite("app.js", 2), _cite("server.js", 2)]))
+    check(INJECTION_NEED)
+
+
 NEEDS = dict(
     GAP,
     exploit_conditions=_path(),
@@ -346,6 +385,28 @@ def test_question_source_includes_the_binding_in_the_template(tmp_path):
     }
     windows = _question_windows(tmp_path, files, ("app/about.ts", 3), "The template binding was not read.")
     assert windows == [("app/about.html", 145, 151)]
+
+
+def test_the_routes_supply_the_server_code_of_a_page_only_for_an_injection_and_within_the_review(tmp_path):
+    files = {
+        "web/page.ts": b"import { Api } from './api'\nitem.note = trust.bypassSecurityTrustHtml(item.note)\n",
+        "web/api.ts": b"class Api { find () { return this.http.get('/api/items') } }\n",
+        "server.ts": b"import { Item } from './models/item'\napp.get('/api/items', list)\n",
+        "models/item.ts": b"Item.init({\n  note: {\n    set (note) { this.setDataValue('note', note) }\n  }\n})\n",
+    }
+    routes = {RID: [dict(method="GET", path="/api/items", handler_file="server.ts", handler_line=2)]}
+    scope = AssessmentScope((RepositoryView(RID, tmp_path, "a" * 40, "b" * 64, files),), tmp_path / "out")
+
+    def served(cwe, names=tuple(files)):
+        finding = dict(local_id="f", cwe=cwe, evidence=dict(repository_id=RID, file="web/page.ts", line=2))
+        question = [dict(local_id="f", question="The server code was not read.")]
+        allowed = frozenset((RID, name) for name in names)
+        found = analysis.question_preload(scope, [finding], question, [], allowed, room=60_000, routes=routes)
+        return {key[1] for key in found}
+
+    assert served("CWE-79") == {"models/item.ts", "server.ts"}
+    assert served("CWE-862") == set()
+    assert served("CWE-79", ("web/page.ts", "web/api.ts", "server.ts")) == {"server.ts"}
 
 
 def _many(tmp_path, count, second):
