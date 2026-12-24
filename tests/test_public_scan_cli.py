@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -435,4 +436,20 @@ def test_an_internal_defect_in_a_command_ends_with_a_message_not_a_traceback(tmp
     assert cli.main(["scan-sources", "--repo", str(tmp_path)]) == 1
     error = capsys.readouterr().err
     assert error.startswith("appsec-analyzer: internal error: KeyError: 'jobs' in main (appsec_analyzer/cli.py:")
-    assert error.rstrip().endswith("; this is a defect in appsec-analyzer") and "Traceback" not in error
+    first, *rest = error.splitlines()
+    assert first.endswith("; this is a defect in appsec-analyzer") and "Traceback" not in error
+    assert rest[0].startswith("Report bug: possible defect in Analyzer ")
+    assert rest[1:] == ["https://github.com/appsec-foundry/appsec-analyzer#report-a-problem"]
+
+
+def test_the_report_address_leads_to_an_existing_readme_section_and_issue_form():
+    from appsec_analyzer.terminal import REPORT_URL
+
+    root = Path(__file__).resolve().parents[1]
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    headings = {line.lstrip("# ").lower().replace(" ", "-") for line in readme.splitlines() if line.startswith("## ")}
+    assert REPORT_URL.partition("#")[2] in headings
+    form = yaml.safe_load((root / ".github/ISSUE_TEMPLATE/run-failure.yml").read_text(encoding="utf-8"))
+    assert "issues/new?template=run-failure.yml" in readme
+    required = {field["id"] for field in form["body"] if field.get("validations", {}).get("required")}
+    assert required == {"version", "command", "message", "source"}

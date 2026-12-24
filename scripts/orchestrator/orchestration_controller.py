@@ -196,6 +196,22 @@ def _provider_rows(exc: BaseException) -> list[tuple[str, str]]:
     return [("Provider", f"{text} (provider text)")] if isinstance(text, str) and text else []
 
 
+def _report_rows(exc: BaseException) -> list[tuple[str, str]]:
+    """Where to report a stop that can be a defect in Analyzer; none for a stop the operator resolves.
+
+    Only a model answer that never passed Analyzer's checks and a result that breaks a schema qualify.
+    A provider refusal, a reached limit or a rejected input would only fill the issue tracker.
+    """
+    from jsonschema import SchemaError, ValidationError
+    from runtime.assessment_host import InvalidHostReply, ModelAnswerFailure
+
+    from appsec_analyzer.terminal import report_hint
+
+    if not isinstance(exc, ModelAnswerFailure | InvalidHostReply | ValidationError | SchemaError):
+        return []
+    return [("Report bug", report_hint())]
+
+
 def _cap_reason(reason: str) -> str:
     """Keep a failure reason inside the action schema's ceiling.
 
@@ -7623,19 +7639,20 @@ def _assess_main(argv: list[str], *, api_profile=None, run_profile=None) -> int:
         draft = _unpublished_draft(argv, before)
         if draft:
             rows.append(("Draft", f"unpublished, kept for diagnosis in {draft}; it did not pass publication"))
-        _stop("✗ Assessment stopped", *rows)
+        _stop("✗ Assessment stopped", *rows, *_report_rows(exc))
         return 1
     except Exception as exc:  # noqa: BLE001 - a defect ends the run with a message, not a traceback
         # The failures a run expects stop above; any other exception is a defect in Analyzer itself.
         import traceback
 
-        from appsec_analyzer.terminal import error_summary
+        from appsec_analyzer.terminal import error_summary, report_hint
 
         _stop(
             "✗ Assessment stopped by an internal error",
             ("Reason", error_summary(exc)),
             KEPT,
             ("Continue", "this is a defect in appsec-analyzer; once an update fixes it, " + RESUME),
+            ("Report bug", report_hint()),
         )
         if os.environ.get("APPSEC_PLUGIN_DEV") == "1":
             traceback.print_exception(exc)

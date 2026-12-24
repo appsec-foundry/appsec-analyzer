@@ -1077,9 +1077,12 @@ def _score(ns: argparse.Namespace) -> int:
             os.dup2(sink.fileno(), sys.stdout.fileno())
         return 1
     except Exception:  # noqa: BLE001 — public CLI boundary; never expose raw internal exceptions
+        from appsec_analyzer.terminal import report_hint
+
         print(
             "appsec-analyzer: error: Security score could not finish. "
-            "Retry the command; if it persists, check the Analyzer installation and report the failing stage.",
+            "Retry the command; if it persists, check the Analyzer installation and report the failing stage.\n"
+            f"Report bug: {report_hint()}",
             file=sys.stderr,
         )
         return 1
@@ -2125,10 +2128,11 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
     except Exception as exc:  # noqa: BLE001 - a defect ends the command with a message, not a traceback
         import traceback
 
-        from appsec_analyzer.terminal import error_summary
+        from appsec_analyzer.terminal import error_summary, report_hint
 
         print(
-            f"appsec-analyzer: internal error: {error_summary(exc)}; this is a defect in appsec-analyzer",
+            f"appsec-analyzer: internal error: {error_summary(exc)}; this is a defect in appsec-analyzer\n"
+            f"Report bug: {report_hint()}",
             file=sys.stderr,
         )
         if os.environ.get("APPSEC_PLUGIN_DEV") == "1":

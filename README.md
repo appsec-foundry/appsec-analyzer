@@ -193,9 +193,18 @@ The check sends one anonymous GET without a model call. It follows no redirects 
 - [Configuration](docs/configuration.md) and [organization profiles](docs/org-profiles.md)
 - [All guides and maintainer references](docs/README.md)
 
-## Contributing
+## Report a problem
 
-AppSec Analyzer is in alpha. [Report bugs](https://github.com/appsec-foundry/appsec-analyzer/issues) or [disclose vulnerabilities privately](SECURITY.md#version-and-reporting).
+AppSec Analyzer is in alpha, and reports of failed runs help improve it. When a run stops because of a possible defect, the message links here. Fill in the [Run failed form](https://github.com/appsec-foundry/appsec-analyzer/issues/new?template=run-failure.yml) with:
+
+- the Analyzer version, the command and the complete error message
+- for a public repository, its URL and commit, which are usually enough to repeat the run
+
+Issues are public. Replace private paths, host names and repository names, and leave out credentials, source code, findings, reports and `failed-jobs.json`. Findings can describe an unpatched vulnerability, even in a public repository. Keep the output directory in case a maintainer asks for details. Analyzer sends nothing by itself.
+
+For ideas and questions, open a [blank issue](https://github.com/appsec-foundry/appsec-analyzer/issues/new). Report vulnerabilities in Analyzer itself [privately](SECURITY.md#version-and-reporting).
+
+## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and tests. The [product requirements](requirements.md) describe intended behavior. Read [AGENTS.md](AGENTS.md) before changing runtime behavior or report contracts.
 
