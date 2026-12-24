@@ -63,13 +63,14 @@ from shared._finding_state import (
     POST_CHECK_BASIS,
     PROOF_NOT_REVIEWED,
     evidence_established,
+    is_confirmed,
     is_discredited,
     is_refuted,
     is_review_contradicted,
     record_evidence,
 )
 from shared._injection import FIXED_KINDS, finding_cwes, is_injection, supports_exploitation
-from shared._severity_policy import normalize_risks
+from shared._severity_policy import input_source_ceiling, normalize_risks
 from shared._shared_sources import CODE_LEVEL_SOURCES, DESIGN_LEVEL_SOURCES
 from shared.assessment_sources import GAP_NOTES, is_gap_context
 
@@ -3931,6 +3932,82 @@ def _operation_identity(finding: dict, evidence: dict) -> tuple | None:
     )
 
 
+def _group_place(finding: dict, place: dict) -> tuple | None:
+    """What an injection finding must share with one location of a systemic finding to describe that place.
+
+    A systemic finding claims one weakness at each of its lines and keeps no trace per line, so the trace cannot
+    be compared as in ``_operation_identity``. A finding whose trace puts the sink elsewhere has no key.
+    """
+    if not is_injection(finding):
+        return None
+    cwes = frozenset(finding_cwes({"cwe": place["cwe"]} if place.get("cwe") else finding))
+    identity = _evidence_identity_key({"evidence": place, "cwe": min(cwes)}) if cwes else None
+    if identity is None:
+        return None
+    return (*identity[:2], cwes, place.get("component_id") or finding.get("component_id"))
+
+
+def _sink_elsewhere(finding: dict) -> bool:
+    trace = finding.get("mechanism_trace")
+    sink = trace.get("sink") if isinstance(trace, dict) else None
+    evidence = _primary_evidence(finding)
+    return isinstance(sink, dict) and (sink.get("file"), sink.get("line")) != (
+        evidence.get("file"),
+        evidence.get("line"),
+    )
+
+
+def _outranks_group(finding: dict, group: dict) -> bool:
+    """Whether folding the finding into the group would hide a proof or a higher rating (REQ-040)."""
+    if not evidence_established(finding):
+        return False
+    if is_confirmed(finding) and not is_confirmed(group):
+        return True
+
+    def rank(row: dict) -> int:
+        return max(_risk_rank(row.get("risk")), _risk_rank(input_source_ceiling(row)))
+
+    return rank(finding) < rank(group)
+
+
+def _take_from_group(finding: dict, group: dict, place: tuple) -> None:
+    """Leave a location to the finding of its own that describes it, and keep the other locations in the group."""
+    taken = [i for i in group["instances"] if _group_place(group, i) == place]
+    group["instances"] = [i for i in group["instances"] if _group_place(group, i) != place]
+    group["instance_count"] = len(group["instances"])
+    group["affected_files"] = sorted({i["file"] for i in group["instances"] if i.get("file")})
+    sources = [i["input_source"] for i in group["instances"] if i.get("input_source")]
+    if sources:
+        source = deepcopy(next((s for s in sources if s["kind"] == "unknown"), sources[0]))
+        values = [value for s in sources for value in s.get("values") or []]
+        if values:
+            source["values"] = deepcopy([v for n, v in enumerate(values) if v not in values[:n]])
+        group["input_source"] = source
+    methods = {m for row in (finding, *taken) for m in row.get("found_by") or []}
+    finding["found_by"] = [method for method in _METHODS if method in methods]
+    # A reference to the survey's row at this location now means the finding, not the group.
+    moved = {ref for i in taken for ref in (i.get("source_ref"), i.get("local_id")) if ref}
+    refs = group.get("consolidated_refs") or []
+    group["consolidated_refs"] = [ref for ref in refs if ref not in moved]
+    if moved := [ref for ref in refs if ref in moved]:
+        finding["consolidated_refs"] = [*(finding.get("consolidated_refs") or []), *moved]
+
+
+def _fold_into_group(finding: dict, group: dict, place: tuple) -> None:
+    """Make the finding part of the group's location it repeats, without listing that location twice."""
+    known = len(group["instances"])
+    refs = group.get("consolidated_refs") or []
+    _merge_member_metadata(group, [group, finding], systemic=True)
+    group["consolidated_refs"] = list(dict.fromkeys([*refs, *(group.get("consolidated_refs") or [])]))
+    kept, added = group["instances"][:known], group["instances"][known:]
+    target = next(i for i in kept if _group_place(group, i) == place)
+    for instance in added:
+        target["found_by"] = [m for m in _METHODS if m in {*target["found_by"], *instance["found_by"]}]
+        target["route_ids"] = sorted({*target["route_ids"], *instance["route_ids"]})
+    group["instances"] = kept
+    group["instance_count"] = known
+
+
 def _unique_verification(findings: list[dict]) -> list[dict]:
     """Fold identical verification scopes before paying for their evidence review.
 
@@ -3996,7 +4073,11 @@ def _join_verification(
     differs from the finding it repeats, but whose trace names the same input
     and sink (``_operation_identity``), is reviewed like a finding of its own
     and then becomes part of that finding; the reviewed one of the two stays,
-    and neither takes the other's source decision. Returns the threats
+    and neither takes the other's source decision. An injection finding at one
+    location of a systemic finding is reviewed the same way. It then becomes
+    part of that location, or, when it is proven or rated higher than the
+    group, takes the location out of the group and stays. At the group's
+    primary location such a finding stays beside the group. Returns the threats
     followed by the remaining verification findings.
     """
     threats = list(threats)
@@ -4007,6 +4088,7 @@ def _join_verification(
     }
     index: dict[tuple, list[tuple[int, frozenset]]] = {}
     operations: dict[tuple, list[tuple[int, frozenset]]] = {}
+    places: dict[tuple, list[tuple[int, frozenset]]] = {}
     for position, threat in enumerate(threats):
         # REQ-056: like a refuted finding, a contradicted one takes in no finding; the other gets its own review.
         if is_refuted(threat) or is_review_contradicted(threat):
@@ -4027,6 +4109,10 @@ def _join_verification(
         operation = _operation_identity(threat, _primary_evidence(threat))
         if operation is not None:
             operations.setdefault(operation, []).append((position, frozenset(threat.get("route_ids") or [])))
+        if threat.get("systemic") and is_injection(threat) and review is not None:
+            for instance in threat.get("instances") or []:
+                if (place := _group_place(threat, instance)) is not None:
+                    places.setdefault(place, []).append((position, frozenset(instance.get("route_ids") or [])))
 
     def apart(first: frozenset, other: dict) -> bool:
         second = set(other.get("route_ids") or [])
@@ -4041,7 +4127,7 @@ def _join_verification(
             key=lambda p: (threats[p].get("evidence_check") != "verified", _risk_rank(threats[p].get("risk"))),
         )
 
-    alone, unreviewed, repeated = [], [], []
+    alone, unreviewed, repeated, grouped = [], [], [], []
     for finding in _unique_verification(verification):
         incoming_routes = frozenset(finding.get("route_ids") or [])
         confirmed = finding.pop("post_check_confirmed", False)
@@ -4069,6 +4155,22 @@ def _join_verification(
                 unreviewed.append(finding)
                 if incoming_routes:
                     joined_routes[(position, operation)] = incoming_routes
+                continue
+            place = None if _sink_elsewhere(finding) else _group_place(finding, _primary_evidence(finding))
+            groups = list(
+                dict.fromkeys(
+                    p
+                    for p, routes in places.get(place, [])
+                    if not apart(joined_routes.get((p, place), routes), finding)
+                    and all(threats[p].get(f) == finding.get(f) for f in ("affected_parameter", "control_scope"))
+                )
+            )
+            if groups:
+                position = reviewed_first(groups)
+                grouped.append((finding, position, place))
+                unreviewed.append(finding)
+                if incoming_routes:
+                    joined_routes[(position, place)] = incoming_routes
                 continue
             if confirmed and not is_injection(finding):
                 record_evidence(finding, "verified", POST_CHECK_BASIS)
@@ -4160,6 +4262,21 @@ def _join_verification(
                 if finding.get(field):
                     partner[field] = finding[field]
         threats[position] = survivor
+    for finding, position, place in grouped:
+        if _verification_id(finding) in excluded:
+            continue
+        group = threats[position]
+        if is_review_contradicted(finding):
+            alone.append(finding)
+        elif _outranks_group(finding, group):
+            if _group_place(group, _primary_evidence(group)) != place:
+                _take_from_group(finding, group, place)
+            alone.append(finding)
+        elif any(_group_place(group, instance) == place for instance in group["instances"]):
+            _fold_into_group(finding, group, place)
+        else:
+            # Another finding of its own took the location, so this one has no group to join.
+            alone.append(finding)
     result = threats + [f for f in alone if _verification_id(f) not in excluded]
     for finding in result:
         block = finding.get("verification")

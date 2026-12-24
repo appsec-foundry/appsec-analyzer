@@ -322,6 +322,104 @@ def test_reworded_injection_review_that_rejects_it_leaves_the_survey_finding_alo
     assert merged["found_by"] == ["survey", "verification"]
 
 
+def _place(file, line, kind="outside", **fields):
+    """One location of a systemic finding, as the consolidation records it."""
+    values = [dict(name=f"{file}:{line}", kind=kind, safeguard="absent", flow="Bound.", evidence=[])]
+    source = dict(kind=kind, reason="Review.", evidence=[], values=values)
+    instance = dict(file=file, line=line, cwe="CWE-79", component_id="ui", found_by=["survey"], route_ids=[])
+    return {**instance, "source_ref": f"ref-{line}", "input_source": source, **fields}
+
+
+def _group(*places, **fields):
+    first = places[0]
+    return _threat(
+        **{
+            **dict(cwe="CWE-79", component_id="ui", found_by=["survey"], systemic=True, instances=list(places)),
+            **dict(evidence=dict(file=first["file"], line=first["line"]), instance_count=len(places)),
+            **dict(evidence_check="verified", evidence_tier="insecure-practice", risk="Medium"),
+            **dict(consolidated_refs=[i["source_ref"] for i in places], input_source=dict(places[-1]["input_source"])),
+            **fields,
+        }
+    )
+
+
+def _single(file, line, n=1, **fields):
+    block = {"finding_ids": [f"TCF-{n:03}"], "test_case_ids": ["TC-INPUT-04"]}
+    spot = dict(file=file, line=line)
+    trace = dict(connection="Bound.", input=dict(file=file, line=line - 2), sink=spot)
+    base = dict(cwe="CWE-79", component_id="ui", found_by=["verification"], verification=block, risk="Medium")
+    return _threat(**{**base, "evidence": spot, "mechanism_trace": trace, "route_ids": [], **fields})
+
+
+def _spots(finding):
+    return [(i["file"], i["line"]) for i in finding["instances"]]
+
+
+@pytest.mark.parametrize("file, line", [("about.ts", 120), ("admin.ts", 92)])
+def test_an_injection_at_a_group_location_joins_it_after_its_own_review(file, line):
+    group = _group(_place("about.ts", 120), _place("admin.ts", 92), _place("captcha.ts", 58, "unknown"))
+    asked = []
+
+    def review(ids):
+        asked.extend(ids)
+        return _confirm(ids)
+
+    (merged,) = _join_verification([group], [_single(file, line)], review)
+    assert asked == ["TCF-001"]
+    # Each location stands once, so no later step tests or counts it twice.
+    assert _spots(merged) == [("about.ts", 120), ("admin.ts", 92), ("captcha.ts", 58)]
+    assert merged["instance_count"] == 3 and merged["systemic"]
+    assert merged["found_by"] == ["survey", "verification"]
+    assert merged["verification"]["finding_ids"] == ["TCF-001"]
+    joined = {(i["file"], i["line"]): i["found_by"] for i in merged["instances"]}
+    assert joined.pop((file, line)) == ["survey", "verification"] and set(map(tuple, joined.values())) == {("survey",)}
+    assert {"ref-120", "ref-92", "ref-58"} <= set(merged["consolidated_refs"])
+
+
+def test_a_higher_rated_injection_takes_its_location_out_of_the_group():
+    group = _group(_place("about.ts", 120), _place("search.ts", 146), _place("captcha.ts", 58, "unknown"), risk="High")
+    outside = dict(name="q", kind="outside", flow="q is bound.", safeguard="absent", evidence_indices=[0])
+
+    def review(ids):
+        evidence = [dict(file="search.ts", line=146)]
+        source = dict(kind="outside", reason="Query.", evidence_indices=[0], values=[outside])
+        return {ids[0]: dict(verdict="verified", evidence=evidence, input_source=source)}
+
+    # The group is capped at Medium by its unknown source, whatever its own rating says.
+    kept, own = _join_verification([group], [_single("search.ts", 146, risk="High")], review)
+    assert _spots(kept) == [("about.ts", 120), ("captcha.ts", 58)] and kept["instance_count"] == 2
+    assert kept["affected_files"] == ["about.ts", "captcha.ts"] and kept["found_by"] == ["survey"]
+    assert [v["name"] for v in kept["input_source"]["values"]] == ["about.ts:120", "captcha.ts:58"]
+    assert kept["input_source"]["kind"] == "unknown" and kept["consolidated_refs"] == ["ref-120", "ref-58"]
+    assert own["risk"] == "High" and own["input_source"]["kind"] == "outside"
+    assert own["found_by"] == ["survey", "verification"] and own["consolidated_refs"] == ["ref-146"]
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        dict(cwe="CWE-89"),
+        dict(component_id="worker"),
+        dict(route_ids=["R-2"]),
+        dict(affected_parameter="sort"),
+        dict(evidence=dict(file="admin.ts", line=93)),
+        dict(mechanism_trace=dict(sink=dict(file="admin.ts", line=74))),
+    ],
+)
+def test_an_injection_that_is_no_group_location_stays_apart(other):
+    group = _group(_place("about.ts", 120), _place("admin.ts", 92, route_ids=["R-1"]))
+    merged = _join_verification([group], [_single("admin.ts", 92, **other)], _confirm)
+    assert len(merged) == 2 and _spots(merged[0]) == [("about.ts", 120), ("admin.ts", 92)]
+
+
+def test_a_contradicted_injection_at_a_group_location_stays_visible():
+    group = _group(_place("about.ts", 120), _place("admin.ts", 92))
+    rejected = {"TCF-001": dict(verdict="refuted", reason="The value is encoded.")}
+    merged = _join_verification([group], [_single("admin.ts", 92)], lambda ids: rejected)
+    assert len(merged) == 2 and merged[1]["evidence_review_contradicted"]
+    assert merged[0]["found_by"] == ["survey"]
+
+
 def _shared_routes():
     surface, _ = build_attack_surface(
         routes=dict(
