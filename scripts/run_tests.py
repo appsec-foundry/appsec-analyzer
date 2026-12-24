@@ -116,6 +116,7 @@ GROUPS = {
         render_pentest_tasks
         render_properties
         render_requirements_banner
+        result_guide
         render_review_report
         render_threat_model
         run_invariants
@@ -372,6 +373,7 @@ GROUPS = {
         emit_review_mitigations
         emit_sca_practice
         emit_severity_rationale
+        emit_source_lines
         emit_threat_vektors
         emit_verdict_to_model
         enforce_control_taxonomy
@@ -6357,6 +6359,216 @@ SOURCE_TESTS = {
         stride_attempt_writer
         stride_outputs
         write_stride_progress
+    """),
+    "scripts/exporters/export_svg.py": _tests("""
+        check_target_specificity
+        gate_preconditions
+        public_export_cli
+        requirements_verification
+        run_path_guard
+        stride_outputs
+    """),
+    "scripts/exporters/input_paths.py": _tests("""
+        check_target_specificity
+        gate_preconditions
+        public_export_cli
+        requirements_verification
+        run_path_guard
+        stride_outputs
+    """),
+    "scripts/model/deployment_finding.py": _tests("""
+        assessment_sources
+        check_target_specificity
+        gate_preconditions
+        https_check
+        https_check_controller
+        requirements_verification
+        run_path_guard
+        stride_outputs
+    """),
+    "scripts/model/emit_source_lines.py": _tests("""
+        assessment_checkpoint
+        auto_emitter_pass
+        check_target_specificity
+        codex_cli
+        console_cost_display
+        controller_e2e
+        controller_fixture
+        detect_public_repo
+        emit_source_lines
+        evidence_follow_up
+        gate_preconditions
+        https_check_controller
+        multi_repo_assessment
+        profiles
+        provider_backends
+        requirements_verification
+        run_path_guard
+        single_repo_controller
+        stride_outputs
+    """),
+    "scripts/renderers/deployment_check_links.py": _tests("""
+        actor_presentation
+        analysis_version_upgrade
+        assessment_checkpoint
+        case_outcomes
+        check_target_specificity
+        code_proof
+        codex_cli
+        compose_threat_model
+        compose_threat_model_cov
+        compose_threat_model_cov2
+        compose_threat_model_cov3
+        console_cost_display
+        controller_e2e
+        controller_fixture
+        e2e_pipeline
+        enforcement_mutations
+        evidence_follow_up
+        gate_preconditions
+        https_check
+        https_check_controller
+        injection_depth
+        injection_paths
+        mitigation_register
+        multi_repo_assessment
+        p1_renderer_correctness
+        platform_security_settings
+        profiles
+        provider_backends
+        public_export_cli
+        reference_format
+        render_integrity
+        render_properties
+        report_anatomy
+        requirements_mapping
+        requirements_verification
+        run_path_guard
+        single_repo_controller
+        stride_outputs
+        threat_fixture
+    """),
+    "scripts/renderers/finding_flow.py": _tests("""
+        actor_presentation
+        analysis_version_upgrade
+        assessment_checkpoint
+        boundary_interface
+        build_threat_model_yaml
+        case_outcomes
+        check_target_specificity
+        code_proof
+        codex_cli
+        compose_depth_scoped_crossrefs
+        compose_threat_model
+        compose_threat_model_cov
+        compose_threat_model_cov2
+        compose_threat_model_cov3
+        console_cost_display
+        controller_e2e
+        controller_fixture
+        e2e_pipeline
+        emit_verdict_to_model
+        enforcement_mutations
+        evidence_follow_up
+        export_html
+        figure1_dfd
+        figure1_layout_harness
+        figure1b_compose
+        figure2_svg
+        figure_details
+        fragment_authoring_fidelity
+        gate_preconditions
+        https_check
+        https_check_controller
+        injection_depth
+        injection_paths
+        mitigation_register
+        ms_input_digest
+        multi_repo_assessment
+        p1_renderer_correctness
+        p3_behavior_tuning
+        p4_cross_reference_coverage
+        platform_security_settings
+        profiles
+        provider_backends
+        public_export_cli
+        qa_checks
+        qa_checks_cov_band1
+        qa_checks_cov_band2
+        qa_checks_cov_band4
+        reference_format
+        render_integrity
+        render_properties
+        report_anatomy
+        requirements_mapping
+        requirements_trace
+        requirements_verification
+        run_path_guard
+        run_statistics_appendix
+        safe_cond
+        script_layout
+        several_catalogs
+        severity_rollup
+        single_repo_controller
+        stride_outputs
+        taxonomy_coverage
+        team_questions
+        threat_fixture
+    """),
+    "scripts/renderers/platform_deployment_checks.py": _tests("""
+        analysis_version_upgrade
+        assessment_checkpoint
+        check_target_specificity
+        code_proof
+        codex_cli
+        compose_threat_model
+        compose_threat_model_cov2
+        console_cost_display
+        controller_e2e
+        controller_fixture
+        e2e_pipeline
+        enforcement_mutations
+        evidence_follow_up
+        gate_preconditions
+        https_check
+        https_check_controller
+        injection_paths
+        mitigation_register
+        multi_repo_assessment
+        p1_renderer_correctness
+        platform_security_settings
+        profiles
+        provider_backends
+        public_export_cli
+        reference_format
+        render_integrity
+        render_properties
+        report_anatomy
+        requirements_mapping
+        requirements_verification
+        run_path_guard
+        single_repo_controller
+        stride_outputs
+        threat_fixture
+    """),
+    "scripts/renderers/render_result_guide.py": _tests("""
+        assessment_checkpoint
+        check_target_specificity
+        codex_cli
+        console_cost_display
+        controller_e2e
+        controller_fixture
+        evidence_follow_up
+        gate_preconditions
+        https_check_controller
+        multi_repo_assessment
+        profiles
+        provider_backends
+        requirements_verification
+        result_guide
+        run_path_guard
+        single_repo_controller
+        stride_outputs
     """),
 }
 

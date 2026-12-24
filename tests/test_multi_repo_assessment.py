@@ -1602,10 +1602,10 @@ def test_the_threat_analysis_start_line_names_the_methods_of_the_run_header():
         details = [row[5] for row in _rows(rows) if row[0].endswith("Threat analysis")]
         assert details[0] == methods
         # Verification runs on the survey's model, so one model names both of its roles.
-        # Its explanation follows the start; the cost estimate comes after it.
+        # The cost estimate stays with the start; the explanation follows both.
         assert (
-            f"Verify    start · 1 component (Sonnet 5.5)\n{EXPLAINED['Verify']}\n"
-            "≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run"
+            "Verify    start · 1 component (Sonnet 5.5)\n"
+            f"≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run\n{EXPLAINED['Verify']}"
         ) in [_unwrapped(detail) for detail in details]
         assert not any("Haiku" in detail for detail in details if detail.startswith("Verify"))
 
@@ -5454,7 +5454,7 @@ def test_a_successful_correction_is_counted_not_listed(verbose):
     listed = [row for row in rows if row[1] == "↻"]
     assert len(listed) == (3 if verbose else 0)
     done = next(row[5] for row in rows if row[1] == "done" and row[0].endswith("Threat analysis"))
-    assert done.endswith("3 answers corrected (evidence review 1, survey 2)")
+    assert done.endswith("3 model answers repaired (evidence review 1, survey 2)")
 
 
 @pytest.mark.parametrize("roles", [0, 1, 2])
@@ -5706,7 +5706,7 @@ def test_a_component_whose_every_job_was_reused_says_so():
         "Verify    2/2 API · AuthZ · 5s",
         "Verify    done · 5s · 1 of 2 from the earlier run",
     ]
-    assert f"Verify    start · 2 components\n{EXPLAINED['Verify']}\n{taken}" in [_unwrapped(d) for d in details]
+    assert f"Verify    start · 2 components\n{taken}\n{EXPLAINED['Verify']}" in [_unwrapped(d) for d in details]
     assert not any("reused" in detail for detail in details)
 
 
@@ -5734,7 +5734,7 @@ def test_each_phase_and_method_says_once_when_its_first_job_is_taken_over(resume
     expected = [
         ("1/8 Reconnaissance", f"  taken over from {source}"),
         ("5/8 Threat analysis", f"  Survey    taken over from {source}"),
-        ("5/8 Threat analysis", f"  Verify    start · 1 component\n{EXPLAINED['Verify']}\n{taken}"),
+        ("5/8 Threat analysis", f"  Verify    start · 1 component\n{taken}\n{EXPLAINED['Verify']}"),
     ]
     shown = [_unwrapped(line) for line in lines if "taken over" in line]
     assert len(shown) == len(expected)
