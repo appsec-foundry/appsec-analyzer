@@ -312,6 +312,9 @@ def apply(data: dict, reviewed: frozenset[tuple[str, str]] = frozenset()) -> int
         # practice title would make it read as a fix in the P1 list.
         if m.get("kind") == "review":
             continue
+        # The dependency check (REQ-057) titles its two fixes itself; a report of malware is checked first.
+        if m.get("auto_source") == "dependency-check":
+            continue
         # Idempotency: the canonical basis is the FIRST title we ever saw.
         original = (m.get("_title_source") or m.get("title") or m.get("mitigation_title") or "").strip()
         if not original:

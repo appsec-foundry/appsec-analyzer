@@ -316,6 +316,7 @@ NEVER = {
     "threat-model.pdf",
     "threat-model.html",
     "pentest-tasks.yaml",
+    "sbom.cdx.json",
     "analysis-model.md",
 }
 

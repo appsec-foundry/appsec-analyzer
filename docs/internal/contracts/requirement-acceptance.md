@@ -379,6 +379,22 @@ When a refused model call stops or pauses a full assessment, the stop message ad
 
 For full assessments, retain bounded private diagnostics across compatible resume attempts. Correlate model calls, corrections, accepted or reused jobs, replacements, and failures with the run, attempt, role, job, and call identities independently of the selected provider. Verbose output identifies the job and retains bounded sanitized correction reasons beyond a short preview. Identify failed scanners and host failures through safe classifications and available exit or HTTP status codes. Do not record prompts, source excerpts, model answers, raw provider errors, or raw stderr in this shared diagnostic feed. Diagnostic storage failure must warn without changing analysis or publication decisions.
 
+## REQ-057: Check dependencies for known problems
+
+The check is part of `assess`, off by default, and starts only with `--sca`. Repository content cannot start it, change its settings, or hide results. It runs once per run, after the sources are admitted and before the first model call. A resumed run keeps a completed check.
+
+Use a pinned release of an open-source scanner. Download it over HTTPS, compare it with the checksum shipped with Analyzer, and run nothing that does not match; check a saved program again before each use. Give the scanner a private copy that holds only dependency files, an empty configuration of our own, and no credentials. Run no package manager, resolver or build of the checked project. When the database cannot be updated, use the saved one and state its date; without a saved one the check fails.
+
+Check lockfiles and requirements files of the application, also those too large for the source capture; leave out tests, examples and vendored copies. Pass on only exact versions: a range names no installed version. Name each dependency file without a lockfile, each file the scanner could not read or that is too large, and each file with entries that name no exact version.
+
+Add at most two findings with the source `dependency-check`, each with one fix. No finding, title or summary exists per package or advisory; the packages are in `meta.dependency_check`. The finding for known vulnerabilities is High, names three packages with their target version and counts the rest. Leave out development dependencies, vulnerabilities below High, those without an update, and withdrawn advisories. It counts as a finding and does not change the overall verdict, because versions alone do not show that the application uses the vulnerable code. The finding for malicious code is Critical and of medium reliability, covers development dependencies too, and leads the verdict. Neither gets an attack walkthrough, a CVSS score or a pentest task.
+
+Write `sbom.cdx.json` as CycloneDX with every package version the scanner found, development packages included and marked. Mark it as incomplete when anything was left unchecked, and never as complete. Without a completed check there is no SBOM.
+
+The findings join the model only after all model work, so no model role sees them and no other finding or score changes. `--fail-on` does not count them. A failed check, a refused download and an unsupported platform give a warning that stays visible with `--quiet`, name the cause in the report, and never stop the assessment.
+
+Intended and negative cases cover many packages in one finding, a development dependency, a withdrawn report, a version on an older release line, a range in a requirements file, a manifest without a lockfile, a checksum mismatch, a changed saved program, a scanner configuration inside the repository, credentials in the environment, a missing network with and without a saved database, a green or full written verdict, and a failed check.
+
 ## REQ-055: Find your way in a result
 
 `assess` writes `README.md` into every completed result directory; no option leaves it out. Analyzer builds it from a packaged template and the saved model without a model call. The run records it with its hash like every other result file, so `review` and `export` refuse a result whose guide was changed. Saved results without a guide keep opening in `review` and `export`. A `README.md` in the output directory that Analyzer did not write stays as it is; the run then writes no guide and says so.

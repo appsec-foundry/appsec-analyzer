@@ -550,6 +550,8 @@ GROUPS = {
         organization_distribution
         platform_security_settings
         platform_settings_controller
+        dependency_check
+        dependency_check_controller
         https_check
         https_check_controller
         profiles
@@ -6376,10 +6378,22 @@ SOURCE_TESTS = {
         run_path_guard
         stride_outputs
     """),
+    "scripts/model/dependency_finding.py": _tests("""
+        assessment_sources
+        check_target_specificity
+        gate_preconditions
+        dependency_check
+        dependency_check_controller
+        requirements_verification
+        run_path_guard
+        stride_outputs
+    """),
     "scripts/model/deployment_finding.py": _tests("""
         assessment_sources
         check_target_specificity
         gate_preconditions
+        dependency_check
+        dependency_check_controller
         https_check
         https_check_controller
         requirements_verification
@@ -6398,6 +6412,7 @@ SOURCE_TESTS = {
         emit_source_lines
         evidence_follow_up
         gate_preconditions
+        dependency_check_controller
         https_check_controller
         multi_repo_assessment
         profiles
@@ -6406,6 +6421,47 @@ SOURCE_TESTS = {
         run_path_guard
         single_repo_controller
         stride_outputs
+    """),
+    "scripts/renderers/dependency_check.py": _tests("""
+        actor_presentation
+        analysis_version_upgrade
+        assessment_checkpoint
+        case_outcomes
+        check_target_specificity
+        code_proof
+        codex_cli
+        compose_threat_model
+        compose_threat_model_cov
+        compose_threat_model_cov2
+        compose_threat_model_cov3
+        console_cost_display
+        controller_e2e
+        controller_fixture
+        e2e_pipeline
+        enforcement_mutations
+        evidence_follow_up
+        gate_preconditions
+        dependency_check
+        dependency_check_controller
+        injection_depth
+        injection_paths
+        mitigation_register
+        multi_repo_assessment
+        p1_renderer_correctness
+        platform_security_settings
+        profiles
+        provider_backends
+        public_export_cli
+        reference_format
+        render_integrity
+        render_properties
+        report_anatomy
+        requirements_mapping
+        requirements_verification
+        run_path_guard
+        single_repo_controller
+        stride_outputs
+        threat_fixture
     """),
     "scripts/renderers/deployment_check_links.py": _tests("""
         actor_presentation
@@ -6426,6 +6482,8 @@ SOURCE_TESTS = {
         enforcement_mutations
         evidence_follow_up
         gate_preconditions
+        dependency_check
+        dependency_check_controller
         https_check
         https_check_controller
         injection_depth
@@ -6478,6 +6536,8 @@ SOURCE_TESTS = {
         figure_details
         fragment_authoring_fidelity
         gate_preconditions
+        dependency_check
+        dependency_check_controller
         https_check
         https_check_controller
         injection_depth
@@ -6530,6 +6590,8 @@ SOURCE_TESTS = {
         enforcement_mutations
         evidence_follow_up
         gate_preconditions
+        dependency_check
+        dependency_check_controller
         https_check
         https_check_controller
         injection_paths
@@ -6560,6 +6622,7 @@ SOURCE_TESTS = {
         controller_fixture
         evidence_follow_up
         gate_preconditions
+        dependency_check_controller
         https_check_controller
         multi_repo_assessment
         profiles

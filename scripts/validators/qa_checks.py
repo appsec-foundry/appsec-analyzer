@@ -7867,7 +7867,8 @@ def check_walkthrough_coverage(
     except Exception:
         pass
 
-    crits = _critical_threats_from_yaml(output_dir)
+    # The dependency check (REQ-057) compares versions; its findings have no walkthrough.
+    crits = [t for t in _critical_threats_from_yaml(output_dir) if t.get("source") != "dependency-check"]
     if not crits:
         # No Critical threats -> nothing to enforce.
         report.ok = 1

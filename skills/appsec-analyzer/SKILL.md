@@ -53,6 +53,8 @@ appsec-analyzer check-https --base-url <https-url> --json
 
 One anonymous GET, no model. Add `--base-url` to `assess` only on explicit request. Report response type and limits from this machine. A failed check warns and `assess` continues.
 
+Add `--sca` to `assess` only on explicit request. It [compares dependency versions](../../docs/security-assessment.md#check-dependencies-for-known-problems) with a downloaded vulnerability and malware database on this machine, adds at most two findings, and writes `sbom.cdx.json`. A reported malicious package needs checking before anyone acts on it.
+
 For a quick security score, invoke:
 
 ```sh

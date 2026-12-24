@@ -3660,3 +3660,45 @@ requirements:
       - tests/test_verification_context.py::test_salvage_uses_the_shared_removed_context_note
       - tests/test_compose_threat_model.py::test_the_register_counts_runtime_test_details_once_per_card
       - tests/test_compose_threat_model.py::test_an_empty_register_shows_no_runtime_test_count
+
+  REQ-057:
+    applies_to:
+      - appsec_analyzer/cli.py
+      - appsec_analyzer/dependency_check/**
+      - appsec_analyzer/assessment/request.py
+      - appsec_analyzer/assessment/scope.py
+      - data/dependency-scanner.yaml
+      - scripts/model/dependency_finding.py
+      - scripts/orchestrator/orchestration_controller.py
+      - scripts/renderers/compose_threat_model.py
+      - scripts/renderers/dependency_check.py
+      - scripts/shared/_finding_state.py
+      - schemas/threat-model.output.schema.yaml
+      - schemas/threat-model.output-v2.schema.yaml
+    decisions: [FE-5]
+    documents:
+      - README.md
+      - docs/security-assessment.md
+      - skills/appsec-analyzer/SKILL.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/dependency-check/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_dependency_check.py::test_only_production_packages_with_a_serious_vulnerability_and_an_update_count
+      - tests/test_dependency_check.py::test_a_score_wins_over_the_label_and_the_target_fixes_every_counted_vulnerability
+      - tests/test_dependency_check.py::test_the_update_stays_on_the_release_line_the_used_version_belongs_to
+      - tests/test_dependency_check.py::test_malware_counts_in_development_dependencies_and_withdrawn_reports_do_not
+      - tests/test_dependency_check.py::test_a_range_in_a_requirements_file_is_no_installed_version
+      - tests/test_dependency_check.py::test_lockfiles_of_the_application_are_checked
+      - tests/test_dependency_check.py::test_manifests_without_a_lockfile_are_named
+      - tests/test_dependency_check.py::test_the_inventory_lists_every_package_with_its_place_and_scope
+      - tests/test_dependency_check.py::test_a_download_with_another_checksum_is_discarded_and_a_changed_program_is_replaced
+      - tests/test_dependency_check.py::test_the_scanner_gets_only_dependency_files_no_credentials_and_our_configuration
+      - tests/test_dependency_check.py::test_without_a_network_the_saved_database_is_used_and_named
+      - tests/test_dependency_check.py::test_a_large_lockfile_is_scanned_and_its_finding_cites_the_manifest
+      - tests/test_dependency_check.py::test_a_failed_check_and_a_source_without_versions_say_so
+      - tests/test_dependency_check.py::test_malware_leads_the_written_verdict_or_asks_for_a_generated_one
+      - tests/test_dependency_check.py::test_outdated_dependencies_count_but_do_not_raise_the_verdict
+      - tests/test_dependency_check_controller.py::test_many_packages_become_one_finding_each_for_updates_and_malware
+      - tests/test_dependency_check_controller.py::test_updates_alone_leave_the_verdict_to_the_other_findings
+      - tests/test_dependency_check_controller.py::test_a_failed_check_warns_and_publishes

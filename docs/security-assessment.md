@@ -97,7 +97,7 @@ The depths change work limits and select the matching model configuration within
 
 Before analysis, the startup header shows the effective settings in three groups: Run, Scope, and Workflow & results. It covers billing, budget or call limit, depth, time, parallelism, models, and output formats. `--verbose` adds the role models and budget details. Skipped trust checks are always shown. `--quiet` hides the header, but the structured progress feed keeps the scope information.
 
-The Scope group has four rows, followed by the trust-check result. With `--base-url`, a fifth row after Focus names the [HTTPS check](#check-the-deployments-https-settings). For a run with three enabled cases from one selected file, it shows:
+The Scope group has four rows, followed by the trust-check result. With `--base-url`, a further row after Focus names the [HTTPS check](#check-the-deployments-https-settings), and with `--sca` a row names the [dependency check](#check-dependencies-for-known-problems). For a run with three enabled cases from one selected file, it shows:
 
 ```text
 Focus: Security design, code, and configuration
@@ -108,7 +108,7 @@ Excludes: SCA/CVE scanning, comprehensive secret scanning, and runtime testing
 
 The abuse-case row counts the enabled definitions loaded at startup, before Analyzer checks whether they apply. It separates built-in, organization, and user-supplied cases and counts each file once. It says `skipped` with the reason when the run checks no abuse cases and `None loaded` when no definitions are active. Cases that a model derives later at thorough depth are not counted. Loaded definitions do not prove that business logic was checked. The result lists completed checks, unresolved cases, and omitted work separately.
 
-Weaknesses in supply chain and secret handling can still be found in source and configuration, and secret masking and result checks stay active. These checks do not replace a dependency vulnerability scan or a full secret scan of the repository and its Git history. Apart from the one request of the HTTPS check with `--base-url`, no tests run against the application itself.
+Weaknesses in supply chain and secret handling can still be found in source and configuration, and secret masking and result checks stay active. Except for the versions compared with `--sca`, these checks do not replace a dependency vulnerability scan or a full secret scan of the repository and its Git history. Apart from the one request of the HTTPS check with `--base-url`, no tests run against the application itself.
 
 Use `standard` as a starting point, also for business logic analysis. `thorough` can find additional problems, but more expensive early analysis can leave less budget for verification and for combining related findings. More findings or abuse cases do not by themselves mean better coverage. See [the measured depth comparison](model-selection.md#choosing-a-depth) for costs and limits, and check the run summary for skipped model work.
 
@@ -559,6 +559,29 @@ Explicit file selection enables abuse-case verification even at quick depth. `--
 Existing files under `docs/security/abuse-cases/` and `.appsec/abuse-cases/` remain automatically discoverable for compatibility. Automatically discovered cases follow depth and applicability limits; explicitly selecting such a file marks its cases as requested and loads them only once. See the [case schema](../schemas/abuse-cases.schema.yaml) for technical attack chains and additional fields, and [organization profiles](org-profiles.md#business-abuse-cases) for shared organization cases.
 
 The report shows confirmed and partially blocked attack scenarios in detail. Cases that were checked but remain inconclusive appear in a compact table with their unresolved evidence. Cases whose verification did not run appear separately under “Not verified”; an empty verifier result does not count as a completed check. Mitigated and inapplicable cases remain in the coverage overview. Proposed fixes address confirmed steps, but their effectiveness still needs validation; a review task is not a fix.
+
+## Check dependencies for known problems
+
+With `--sca`, `assess` compares the package versions in your lockfiles with the public [OSV database](https://osv.dev/) of known vulnerabilities and reported malware:
+
+```sh
+appsec-analyzer assess --repo /path/to/project --sca
+```
+
+The report gets at most two findings, however many packages are affected:
+
+| Finding | What it covers | Rating |
+| --- | --- | --- |
+| Dependencies with known vulnerabilities | Packages used in production with a vulnerability rated High or Critical and an available update. Names the three most important packages with the version to update to and counts the others. | High. Does not change the overall verdict, because versions alone do not show that your application uses the vulnerable code. |
+| Malicious code in dependencies | Package versions reported as malicious, development packages included, with the ID of the report | Critical. Makes the overall verdict critical. |
+
+Check a malware report before you act on it. Such reports can be wrong, and a private package can share its name with a reported one. If it applies, treat every machine that installed the version as compromised.
+
+- `sbom.cdx.json` in the result directory is a software bill of materials in CycloneDX format. It lists every package version the check found. All affected packages are also in `meta.dependency_check` of the YAML result.
+- The check needs recorded versions. A `package.json` or `pyproject.toml` without a lockfile, a requirements entry without `==`, and a file the scanner cannot read are not checked. The Scope section of the report names them, and the SBOM is then marked as incomplete. Commit a lockfile to close the gap. Dependency files of tests, examples and vendored copies are left out.
+- The first use downloads [OSV-Scanner](https://github.com/google/osv-scanner) from GitHub and the database of the ecosystems found, about 300 MB for npm. Later runs reuse the program and update the database. Analyzer checks the program against a fixed checksum. The comparison runs on your machine; no source code, package name or version is sent. Without a connection the check uses the saved database and the report states its date.
+- The check runs before the first model call and adds no model cost. No model sees the result, and no other finding or score changes. `--fail-on` does not count its findings.
+- If the check fails, the assessment continues. The warning stays visible with `--quiet`, and the report names the cause.
 
 ## Check the deployment's HTTPS settings
 

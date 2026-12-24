@@ -1,0 +1,13 @@
+# The scanner that `assess --sca` downloads (REQ-057): one fixed release, each file checked against its hash
+# before every start. To raise the version, take the hashes from the osv-scanner_SHA256SUMS file of the release,
+# compare one with your own download, and check the options and output that dependency_check/scanner.py relies on.
+name: OSV-Scanner
+version: 2.8.1
+url: https://github.com/google/osv-scanner/releases/download/v{version}/{file}
+files:
+  linux-x86_64: {file: osv-scanner_linux_amd64, sha256: 57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f}
+  linux-arm64: {file: osv-scanner_linux_arm64, sha256: 883a9bd165b837e92a745ec87d7a307d663420009f553d1a78415a399a7d63fc}
+  darwin-x86_64: {file: osv-scanner_darwin_amd64, sha256: a4c9f489224ef5e0696fb7bb4d85bacdf24b668107af0c072f91298d68662c45}
+  darwin-arm64: {file: osv-scanner_darwin_arm64, sha256: 93c32a5854767fe0d99a5065ee082d9d9f62a20499b3dae2d0d7d21e62d84fe5}
+  win32-x86_64: {file: osv-scanner_windows_amd64.exe, sha256: aa70d283726977941ff7a0f227601f763b359b68d81f24e8514e7fe7b90809af}
+  win32-arm64: {file: osv-scanner_windows_arm64.exe, sha256: b69ad6146847a06e01047dd1f67512745fd725289b67394235608943f6a087d9}

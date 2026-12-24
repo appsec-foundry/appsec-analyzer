@@ -879,8 +879,13 @@ def select_walkthrough_picks(yaml_data: dict, cap: int | None = None) -> list[di
     if cap is None:
         cap = DEFAULT_MAX_WALKTHROUGHS
     cap = max(1, min(int(cap), MAX_WALKTHROUGHS_CEILING))
-    # A finding without an attacker (vektor `n-a`, e.g. a detection gap) has no attack to walk through.
-    threats = [t for t in (yaml_data.get("threats") or []) if isinstance(t, dict) and t.get("vektor") != "n-a"]
+    # A finding without an attacker (vektor `n-a`, e.g. a detection gap) has no attack to walk through, and a
+    # dependency finding compares versions without tracing one (REQ-057).
+    threats = [
+        t
+        for t in (yaml_data.get("threats") or [])
+        if isinstance(t, dict) and t.get("vektor") != "n-a" and t.get("source") != "dependency-check"
+    ]
     # A triage-elevated finding stays eligible, but never ahead of one whose own
     # `risk` is Critical. §8 and the headline count base `risk`, so an elevated
     # High taking a slot both titles itself Critical in §3 and crowds out a real
@@ -1672,9 +1677,14 @@ def render_attack_walkthroughs_md(
     # that never follow. The contract's `sequenceDiagram` requirement is gated
     # on `has_authored_walkthroughs`, so this stub passes validation.
     if not picks:
+        reason = (
+            "The only Critical finding comes from comparing dependency versions, so there is no attack to walk through."
+            if _n_critical_total
+            else "No Critical findings were identified in this assessment, so there "
+            "are no per-Critical attack walkthroughs."
+        )
         out.append(
-            "_No Critical findings were identified in this assessment, so there "
-            "are no per-Critical attack walkthroughs. See the "
+            f"_{reason} See the "
             "[§8 Findings Register](#8-findings-register) for finding-level "
             "detail on every finding._"
         )

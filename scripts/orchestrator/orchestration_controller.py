@@ -4056,6 +4056,7 @@ _ASSESSMENT_PUBLISHED = (
     "appsec-assessment.figure2.svg",
     "appsec-assessment.figure2-dark.svg",
     "pentest-tasks.yaml",
+    "sbom.cdx.json",
 )
 # The fixed product names an earlier, legacy-named report left in the output
 # directory. Publication removes them after installing the new set, so the
@@ -4067,7 +4068,7 @@ _LEGACY_PUBLISHED = (
     "threat-model.html",
     "threat-model.sarif.json",
     "threat-model.threatdragon.json",
-    *(name.replace("appsec-assessment.", "threat-model.", 1) for name in _ASSESSMENT_PUBLISHED[1:-1]),
+    *(name.replace("appsec-assessment.", "threat-model.", 1) for name in _ASSESSMENT_PUBLISHED[1:-2]),
 )
 
 
@@ -4120,6 +4121,8 @@ def _assessment_argument_parser() -> argparse.ArgumentParser:
     # REQ-053: the deployment address, checked once before the first model call.
     parser.add_argument("--base-url", metavar="URL")
     parser.add_argument("--expected-exposure", choices=("public", "internal", "unknown"))
+    # REQ-057: compare the dependencies with public vulnerability and malware reports, before the first model call.
+    parser.add_argument("--sca", action="store_true")
     parser.add_argument(
         "--test-case-aspects",
         type=lambda text: tuple(text.split(",")),
@@ -5765,6 +5768,8 @@ def _assessment_render(
     before_summary=None,
     fix_inputs: dict | None = None,
     deployment: dict | None = None,
+    dependencies: dict | None = None,
+    sbom: Path | None = None,
 ) -> list[str]:
     """Finish report authoring and all gates, optionally from a checked snapshot."""
     receipts = (
@@ -5793,21 +5798,35 @@ def _assessment_render(
         before_summary=(lambda: before_summary(receipts)) if before_summary is not None else None,
         architecture_done=prepared is not None,
     )
-    if deployment is not None:
-        # REQ-053: the deployment observation joins the model only after all model work,
-        # so no analysis or summary role sees it; composition and exports read it from here.
+    if deployment is not None or dependencies is not None:
+        # REQ-053, REQ-057: the deployment observation and the dependency check join the model only after
+        # all model work, so no analysis or summary role sees them; composition and exports read them from here.
         # It adds no enrichment, so a receipt that was current before stays current.
-        from model import deployment_finding
+        from model import dependency_finding, deployment_finding
         from model.enrichment_pass import EnrichmentContinuation
         from shared._atomic_io import atomic_write_text
 
         model_path = workspace / "threat-model.yaml"
         model = yaml.safe_load(model_path.read_text(encoding="utf-8"))
         continuation = EnrichmentContinuation(model)
-        model["meta"]["deployment"] = deployment
-        deployment_finding.add(model)
+        if deployment is not None:
+            model["meta"]["deployment"] = deployment
+            deployment_finding.add(model)
+        if dependencies is not None:
+            from shared._critical_findings_sync import build_critical_findings
+
+            model["meta"]["dependency_check"] = dependencies
+            dependency_finding.add(model)
+            if isinstance(model.get("critical_findings"), list):
+                model["critical_findings"] = build_critical_findings(model["threats"])
         continuation.refresh(model)
         atomic_write_text(model_path, yaml.safe_dump(model, sort_keys=False, allow_unicode=True))
+        if dependencies is not None:
+            dependency_finding.link_in_architecture(model, workspace / ".fragments")
+        if dependencies is not None and not dependency_finding.raise_verdict(model, workspace / ".fragments"):
+            _run_script("renderers/pregenerate_fragments.py", [str(workspace), "--force", "--only", "ms-verdict.json"])
+        if sbom is not None and sbom.is_file():
+            shutil.copyfile(sbom, workspace / sbom.name)
     _write_assessment_stage_stats(workspace, jobs.timing, jobs.budget, show_costs=_AssessmentProgress.show_costs)
     from model.analysis_contributions import persist as persist_contributions
 
@@ -6347,7 +6366,9 @@ def assess_repositories(
                 from orchestrator.assessment_review import AssessmentReviewError
 
                 try:
-                    planned_scope = scope_facts(scope, cfg, getattr(ns, "base_url", None))
+                    planned_scope = scope_facts(
+                        scope, cfg, getattr(ns, "base_url", None), sca=getattr(ns, "sca", False)
+                    )
                 except AssessmentReviewError as exc:
                     raise CallError(str(exc)) from exc
                 jobs.on_gap = lambda gap: say(_assessment_gap_message(gap))
@@ -6495,6 +6516,28 @@ def assess_repositories(
                     warnings.append(warning)
                     if ns.quiet:
                         print(f"⚠ {warning} Source assessment continues.", file=sys.stderr, flush=True)
+                from appsec_analyzer.dependency_check import phase as dependency_phase
+
+                def say_dependencies(symbol, text):
+                    if console:
+                        console.preflight([(symbol, "Dependencies", text)])
+                    else:
+                        say(f"Dependencies: {text}")
+
+                dependency_check = None
+                if getattr(ns, "sca", False):
+                    from orchestrator.assessment_workspace import Namespaces as _Namespaces
+
+                    dependency_check = dependency_phase.run_phase(
+                        scope, _Namespaces(scope), state.directory, resume=state.resume, say=say_dependencies
+                    )
+                    if dependency_check["outcome"] != "completed":
+                        warning = f"Dependencies were not checked — {dependency_check['reason']}"
+                        warnings.append(warning)
+                        if ns.quiet:
+                            print(f"⚠ {warning}. Source assessment continues.", file=sys.stderr, flush=True)
+                else:
+                    say_dependencies("·", dependency_phase.NOT_REQUESTED)
                 from appsec_analyzer.platform_settings.projection import model_context as platform_context
 
                 platform = platform_context(platform_settings)
@@ -6644,6 +6687,8 @@ def assess_repositories(
                             before_summary=save_render if saved_render is None else None,
                             fix_inputs=fix_inputs,
                             deployment=deployment,
+                            dependencies=dependency_phase.report_block(dependency_check),
+                            sbom=state.directory / dependency_phase.SBOM if dependency_check else None,
                         )
                     )
                     _export_pentest_tasks_if_configured(workspace, settings)

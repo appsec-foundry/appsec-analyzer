@@ -32,7 +32,7 @@ With `--standard` or `--thorough`, Analyzer [checks access controls route by rou
 
 An independent review checks whether the code supports each finding. Analyzer [combines matching findings](docs/security-assessment.md#how-the-results-come-together), keeps the evidence from each method, and flags unresolved cases for manual review.
 
-Source code alone can't show which controls are active in production or prove an attack works there. Use separate tools to check dependencies for known vulnerabilities and scan for secrets across the project.
+Source code alone can't show which controls are active in production or prove an attack works there. Add `--sca` to `assess` to [check dependencies](docs/security-assessment.md#check-dependencies-for-known-problems) for known vulnerabilities and malware and to write an SBOM. Use a separate tool to scan for secrets across the project.
 
 ## Quick start
 

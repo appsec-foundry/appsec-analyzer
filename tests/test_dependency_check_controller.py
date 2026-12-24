@@ -1,0 +1,100 @@
+"""REQ-057: the dependency check reaches the report as at most two findings and no model role."""
+
+import json
+
+import pytest
+import yaml
+
+from appsec_analyzer.dependency_check import scanner
+from tests.test_controller_fixture import _seed
+from tests.test_dependency_check import advisory, package, report
+from tests.test_https_check_controller import Recording
+from tests.test_multi_repo_assessment import _assess
+
+LOCKFILE = '{\n "lockfileVersion": 3,\n "packages": {\n  "node_modules/marklib0": {"version": "1.0.0"}\n }\n}\n'
+
+
+def _seed_with_lockfile(roots):
+    _seed(roots)
+    (roots[0] / "package-lock.json").write_text(LOCKFILE)
+
+
+def _run(tmp_path, monkeypatch, malware):
+    monkeypatch.setenv("APPSEC_SINGLE_REPO_CONTROLLER", "1")
+    rows = [package(advisory(f"GHSA-{n}", name=f"marklib{n}"), name=f"marklib{n}") for n in range(5)]
+    if malware:
+        rows.append(package({"id": "MAL-2026-1"}, name="markbad"))
+    monkeypatch.setattr(scanner, "scan", lambda files: (report(*rows), "2026-12-24T00:00:00Z", True))
+    host = Recording()
+    options = ("--no-pdf", "--sarif", "--sca")
+    outcome, _, out = _assess(tmp_path, monkeypatch, ("shop",), options, seed=_seed_with_lockfile, host=host)
+    assert outcome["status"] == "complete"
+    prompts = [prompt for group in host.prompts.values() for prompt in group]
+    assert prompts and not any("GHSA-" in p or "markbad" in p or "marklib4" in p for p in prompts)
+    return yaml.safe_load((out / "appsec-assessment.yaml").read_text()), out
+
+
+def _card(text, finding):
+    start = text.index(f"#### F-{finding['id'].removeprefix('T-')} ·")
+    return text[start : text.find("\n#### ", start + 5)]
+
+
+def test_many_packages_become_one_finding_each_for_updates_and_malware(tmp_path, monkeypatch):
+    model, out = _run(tmp_path, monkeypatch, malware=True)
+    malware, outdated = [t for t in model["threats"] if t["source"] == "dependency-check"]
+    assert (malware["cwe"], malware["risk"], malware["title"]) == (
+        "CWE-506",
+        "Critical",
+        "Malicious code in dependencies",
+    )
+    assert (outdated["cwe"], outdated["risk"]) == ("CWE-1395", "High")
+    assert outdated["evidence"][0]["file"] == "package-lock.json"
+    assert {malware["id"], outdated["id"]} <= {row["threat_id"] for row in model["critical_findings"]}
+    text = (out / "appsec-assessment.md").read_text()
+    card = _card(text, outdated)
+    assert "`marklib0` 1.0.0, update to 2.0.0 or later: High" in card and "2 more packages" in card
+    assert "marklib3" not in card and "GHSA-" not in card
+    assert "MAL-2026-1" in _card(text, malware) and "can be wrong" in _card(text, malware)
+    # Malware leads the verdict, which was written before the finding existed.
+    assert model["verdict"]["severity"] == "red"
+    assert malware["id"].replace("T-", "F-") in json.dumps(model["verdict"]["bullets"][0]) or malware[
+        "id"
+    ] in json.dumps(model["verdict"]["bullets"][0])
+    assert "needs checking first" in model["verdict"]["opening"]
+    assert "**Component:** Dependencies" in card and "Check the reported packages" in _card(text, malware)
+    walkthroughs = text[text.index("## 3. ") : text.index("## 4. ")]
+    assert "Malicious code" not in walkthroughs  # Versions were compared; no attack was traced.
+    controls = text[text.index("### 6.11 Operations") : text.index("### 6.12 ")]
+    assert "Malicious code in dependencies" in controls and "- None." not in controls
+    scope = text[text.index("### Scope") : text.index("## 2.")]
+    assert "**Dependencies:** 6 package versions compared with the OSV database as of 2026-12-24: 2 findings." in scope
+    bom = json.loads((out / "sbom.cdx.json").read_text())
+    assert len(bom["components"]) == 6
+    assert "sbom.cdx.json" in (out / "README.md").read_text()
+    sarif = json.loads((out / "appsec-assessment.sarif.json").read_text())
+    places = [r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] for r in sarif["runs"][0]["results"]]
+    assert places.count("package-lock.json") >= 1
+
+
+def test_updates_alone_leave_the_verdict_to_the_other_findings(tmp_path, monkeypatch):
+    model, _ = _run(tmp_path, monkeypatch, malware=False)
+    (finding,) = [t for t in model["threats"] if t["source"] == "dependency-check"]
+    assert finding["title"] == "Dependencies with known vulnerabilities"
+    assert finding["id"].replace("T-", "F-") not in json.dumps(model["verdict"])
+
+
+@pytest.mark.parametrize("quiet", [False, True])
+def test_a_failed_check_warns_and_publishes(tmp_path, monkeypatch, capsys, quiet):
+    def fail(files):
+        raise scanner.ScanError("OSV-Scanner could not be downloaded from github.com")
+
+    monkeypatch.setenv("APPSEC_SINGLE_REPO_CONTROLLER", "1")
+    monkeypatch.setattr(scanner, "scan", fail)
+    options = ["--no-pdf", "--sca", *(["--quiet"] if quiet else [])]
+    outcome, _, out = _assess(tmp_path, monkeypatch, ("shop",), options, seed=_seed_with_lockfile, host=Recording())
+    assert outcome["status"] == "complete"
+    assert any("could not be downloaded" in text for text in outcome["warnings"])
+    assert ("could not be downloaded" in capsys.readouterr().err) is quiet
+    assert not (out / "sbom.cdx.json").exists()
+    text = (out / "appsec-assessment.md").read_text()
+    assert "**Dependencies:** not checked, because OSV-Scanner could not be downloaded" in text
