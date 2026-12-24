@@ -426,7 +426,7 @@ class TestGeneratorsRich:
         )
         assert md.index("Internal but hit") < md.index("Restricted but quiet")
         assert "Restricted but quiet</strong></td><td" in md and ">High</td>" in md and ">Low</td>" in md
-        assert "assumed from the code" in md
+        assert "<th>Sensitivity (assumed)</th>" in md
 
     def test_asset_medium_findings_collapse_and_critical_or_high_never_do(self):
         threats = [
@@ -442,7 +442,7 @@ class TestGeneratorsRich:
 
     def test_an_asset_without_findings_says_so_and_is_not_called_safe(self):
         md = self._assets({"name": "A", "classification": "Internal"})
-        assert "No finding linked</td>" in md and "does not mean the asset is safe" in md
+        assert "No finding linked</td>" in md and "safe" not in md.lower()
 
     def test_attack_surface_rich(self, rich_yaml_data):
         md = pf.gen_attack_surface(rich_yaml_data)

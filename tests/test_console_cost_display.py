@@ -153,9 +153,9 @@ def test_usage_hides_only_costs_and_never_invents_unavailable_amounts():
     assert usage_text(before, after, show_costs=True) == "≈ USD 0.50 · 2k tokens"
     limited = {**after, "max_usd": 20.0}
     assert usage_text(before, limited, show_costs=False) == "2k tokens"
-    assert usage_text(before, limited, show_costs=True) == "≈ USD 0.50 · 2k tokens · USD 2.00 of 20.00 spent"
+    assert usage_text(before, limited, show_costs=True) == "≈ USD 0.50 · 2k tokens · total USD 2.00 of 20.00 spent"
     assert usage_text(before, {**limited, "api_prices": True}, show_costs=True).endswith(
-        "USD 2.00 of 20.00 used at API prices"
+        "total USD 2.00 of 20.00 used at API prices"
     )
     assert usage_text(before, {**after, "itemised": 2}, show_costs=False) == ""
     unknown = {**after, "usd": None, "total_usd": None}
@@ -204,16 +204,17 @@ def _threat_analysis(console, **limit):
     console.close()
 
 
-def test_finished_components_and_steps_show_what_the_run_spent_of_its_limit():
+def test_finished_steps_but_not_components_show_what_the_run_spent_of_its_limit():
     lines = []
     _threat_analysis(_AssessmentConsole(False, lines.append, clock=lambda: 100.0, live=False, show_costs=True))
     text = "\n".join(lines)
-    assert "Survey    1/1 API · 3 findings · 0s · USD 0.50 of 20.00 spent" in text
-    assert "Survey    done · 1 component · 3 findings · 0s · ≈ USD 0.50 · USD 0.50 of 20.00 spent" in text
-    assert "Verify    1/1 API · AuthZ · 0s · USD 0.75 of 20.00 spent" in text
-    assert "Verify    done · 0s · ≈ USD 0.25 · USD 0.75 of 20.00 spent" in text
+    rows = [line.rstrip() for line in text.splitlines()]
+    assert any(row.endswith("Survey    1/1 API · 3 findings · 0s") for row in rows)
+    assert "Survey    done · 1 component · 3 findings · 0s · ≈ USD 0.50 · total USD 0.50 of 20.00 spent" in text
+    assert any(row.endswith("Verify    1/1 API · AuthZ · 0s") for row in rows)
+    assert "Verify    done · 0s · ≈ USD 0.25 · total USD 0.75 of 20.00 spent" in text
     # The phase's end shows the same total as its last step; a log gets no colour codes.
-    assert "≈ USD 0.75 · USD 0.75 of 20.00 spent" in lines[-1]
+    assert "≈ USD 0.75 · total USD 0.75 of 20.00 spent" in lines[-1]
     assert "\033" not in text
 
 
