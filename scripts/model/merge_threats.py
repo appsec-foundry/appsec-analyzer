@@ -4255,7 +4255,7 @@ def _join_verification(
             survivor = finding if riskier else partner
         else:
             # Each keeps its own review, so the one whose review established the evidence stays.
-            survivor = finding if finding["evidence_check"] == "verified" else partner
+            survivor = finding if evidence_established(finding) else partner
         _merge_member_metadata(survivor, [partner, finding], systemic=False)
         if agree and riskier and survivor is partner:
             for field in ("risk", "likelihood", "impact"):
