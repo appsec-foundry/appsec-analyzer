@@ -19,14 +19,14 @@ def _seed_with_lockfile(roots):
     (roots[0] / "package-lock.json").write_text(LOCKFILE)
 
 
-def _run(tmp_path, monkeypatch, malware):
+def _run(tmp_path, monkeypatch, malware, extra=()):
     monkeypatch.setenv("APPSEC_SINGLE_REPO_CONTROLLER", "1")
     rows = [package(advisory(f"GHSA-{n}", name=f"marklib{n}"), name=f"marklib{n}") for n in range(5)]
     if malware:
         rows.append(package({"id": "MAL-2026-1"}, name="markbad"))
     monkeypatch.setattr(scanner, "scan", lambda files: (report(*rows), "2026-12-24T00:00:00Z", True))
     host = Recording()
-    options = ("--no-pdf", "--sarif", "--sca")
+    options = ("--no-pdf", "--sarif", "--sca", *extra)
     outcome, _, out = _assess(tmp_path, monkeypatch, ("shop",), options, seed=_seed_with_lockfile, host=host)
     assert outcome["status"] == "complete"
     prompts = [prompt for group in host.prompts.values() for prompt in group]
@@ -77,10 +77,15 @@ def test_many_packages_become_one_finding_each_for_updates_and_malware(tmp_path,
 
 
 def test_updates_alone_leave_the_verdict_to_the_other_findings(tmp_path, monkeypatch):
-    model, _ = _run(tmp_path, monkeypatch, malware=False)
+    model, out = _run(tmp_path, monkeypatch, malware=False, extra=("--html", "--slug", "nightly"))
     (finding,) = [t for t in model["threats"] if t["source"] == "dependency-check"]
     assert finding["title"] == "Dependencies with known vulnerabilities"
     assert finding["id"].replace("T-", "F-") not in json.dumps(model["verdict"])
+    # The slug copies name the SBOM copy, and the reading guide describes both.
+    assert (out / "sbom-nightly.cdx.json").read_bytes() == (out / "sbom.cdx.json").read_bytes()
+    assert "`sbom-nightly.cdx.json`" in (out / "appsec-assessment-nightly.md").read_text()
+    assert "sbom-nightly.cdx.json" in (out / "README.md").read_text()
+    assert "sbom.cdx.json" in (out / "appsec-assessment.html").read_text()
 
 
 @pytest.mark.parametrize("quiet", [False, True])

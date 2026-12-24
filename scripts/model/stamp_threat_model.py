@@ -48,7 +48,7 @@ _SLUG_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _STATIC_SUFFIXES = [".md", ".yaml", ".pdf", ".html", ".sarif.json", ".threatdragon.json"]
 
 # Known deliverable prefixes; none is a prefix of another, so the match is unambiguous.
-_STAMP_PREFIXES = ("appsec-assessment", "threat-model", "pentest-tasks")
+_STAMP_PREFIXES = ("appsec-assessment", "threat-model", "pentest-tasks", "sbom")
 
 
 def _stem(src_dir: Path) -> str:
@@ -57,7 +57,7 @@ def _stem(src_dir: Path) -> str:
 
 
 def _static_basenames(stem: str) -> list[str]:
-    return [*(stem + suffix for suffix in _STATIC_SUFFIXES), "pentest-tasks.yaml"]
+    return [*(stem + suffix for suffix in _STATIC_SUFFIXES), "pentest-tasks.yaml", "sbom.cdx.json"]
 
 
 def _stamped_name(basename: str, slug: str) -> str:
@@ -185,11 +185,12 @@ def main(argv: list[str] | None = None) -> int:
         # skipped or failed but the Markdown still contains stale text.
         for figure in figure_basenames:
             text = text.replace(figure, _stamped_name(figure, slug))
-        # Repoint the pentest-tasks prose reference at the stamped copy so a
+        # Repoint the pentest-tasks and SBOM prose references at the stamped copies so a
         # stamped bundle stays self-consistent in a shared collection dir.
         # Guarded on existence, mirroring the figure rule above.
-        if (src_dir / "pentest-tasks.yaml").is_file():
-            text = text.replace("pentest-tasks.yaml", _stamped_name("pentest-tasks.yaml", slug))
+        for name in ("pentest-tasks.yaml", "sbom.cdx.json"):
+            if (src_dir / name).is_file():
+                text = text.replace(name, _stamped_name(name, slug))
         atomic_write_text(md_dst, text, keep_mode=True)
         stamped.insert(0, (md_dst, True))
     else:
