@@ -3489,6 +3489,7 @@ requirements:
     applies_to:
       - scripts/orchestrator/orchestration_controller.py
       - scripts/contexts/multi_repo_analysis.py
+      - scripts/analyzers/client_api_flows.py
       - scripts/runtime/assessment_host.py
       - scripts/runtime/assessment_jobs.py
       - scripts/model/merge_threats.py
@@ -3512,6 +3513,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
       - specs/changes/verify-findings-in-code/proposal.md
       - specs/changes/open-findings-follow-up/proposal.md
+      - specs/changes/link-pages-to-server-code/proposal.md
     coverage: partial
     guards:
       - tests/test_code_proof.py::test_a_complete_path_verifies_what_the_first_analysis_called_a_practice
@@ -3523,6 +3525,12 @@ requirements:
       - tests/test_evidence_follow_up.py::test_a_verified_weakness_with_a_gap_in_its_attack_path_is_looked_at_again
       - tests/test_evidence_follow_up.py::test_a_gap_is_closed_only_with_source_the_first_round_did_not_cite
       - tests/test_evidence_follow_up.py::test_what_more_source_cannot_settle_is_not_looked_at_again
+      - tests/test_evidence_follow_up.py::test_an_injection_with_a_gap_is_looked_at_again_even_if_a_need_is_named
+      - tests/test_evidence_follow_up.py::test_a_gap_beside_a_need_is_closed_only_with_new_source
+      - tests/test_evidence_follow_up.py::test_the_routes_supply_the_server_code_of_a_page_only_for_an_injection_and_within_the_review
+      - tests/test_client_api_flows.py::test_a_page_is_linked_to_the_model_its_sanitizer_and_the_route_that_writes
+      - tests/test_client_api_flows.py::test_server_code_is_linked_to_the_page_that_shows_its_value_as_markup
+      - tests/test_client_api_flows.py::test_nothing_is_linked_without_a_request_or_beyond_the_readable_files
       - tests/test_evidence_follow_up.py::test_the_most_severe_open_finding_comes_first
       - tests/test_evidence_follow_up.py::test_only_the_open_finding_is_followed_up_and_takes_the_new_decision
       - tests/test_evidence_follow_up.py::test_every_finding_of_the_follow_up_gets_the_injection_read_limits

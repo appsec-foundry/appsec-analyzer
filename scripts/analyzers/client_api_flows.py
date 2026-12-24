@@ -254,6 +254,171 @@ def client_calls(files: dict[str, bytes], routes: list[dict]) -> dict[int, list[
     return {index: rows for index, rows in calls.items() if rows}
 
 
+# A page rarely calls the API itself: it uses a service or hook, which may use a shared client.
+_CLIENT_IMPORT_DEPTH = 2
+_MAX_CLIENT_FILES = 40
+_LINKED_BEFORE, _LINKED_AFTER = 4, 16
+_FIELD_RE = re.compile(r"(?:\.|->)([A-Za-z_]\w{2,})\b(?!\s*\()")
+_PROPERTY_RE = re.compile(r"^\s*(?:async\s+)?['\"]?([A-Za-z_]\w*)['\"]?\s*(?::\s*\{|\([^)]*\)\s*\{)")
+_CALLED_RE = re.compile(r"\b([A-Za-z_$][\w$]*)\s*\(")
+_PROTECTION_RE = re.compile(r"sanit|escap|encod|clean|purif|strip|filter|valid|verif|check", re.IGNORECASE)
+_MARKUP_SINK_RE = re.compile(
+    r"innerHTML|outerHTML|insertAdjacentHTML|bypassSecurityTrust|v-html|\{@html|document\.write|\.html\s*\(",
+    re.IGNORECASE,
+)
+
+
+class LinkedSource:
+    """Source on the other side of an API request: a page's server code, or the page that shows a server value.
+
+    No import connects the two, so this follows the requests of the client files to the registered routes. A
+    route's server files are its handler module and the data model that its registration or handler imports under
+    the resource's name (`/api/Orders` and `models/order`). The result names places to read. It proves neither a
+    data flow nor a protection, and a name match alone never becomes evidence.
+    """
+
+    def __init__(self, files: dict[str, bytes], routes: list[dict]):
+        self._files, self._routes = files, routes
+        self._cached_lines: dict[str, list[str]] = {}
+        self._cached_imports: dict[str, list[str]] = {}
+        self._all_calls: dict[int, list[dict]] | None = None
+
+    def _lines(self, path: str) -> list[str]:
+        if path not in self._cached_lines:
+            self._cached_lines[path] = self._files[path].decode("utf-8", "replace").splitlines()
+        return self._cached_lines[path]
+
+    def _imports(self, path: str) -> list[str]:
+        from analyzers.handler_resolver import direct_imports
+
+        if path not in self._cached_imports:
+            text = self._files[path].decode("utf-8", "replace") if path in self._files else ""
+            self._cached_imports[path] = direct_imports(path, text, self._files.__contains__)
+        return self._cached_imports[path]
+
+    def _models(self, route: dict) -> list[str]:
+        """Imports of the registration and handler files that are named like the route's resource."""
+        names = [s.lower() for s in _segments(str(route.get("path") or "")) if not _PARAM_RE.match(s)]
+        if not names:
+            return []
+        wanted = {names[-1], names[-1].removesuffix("s"), names[-1].removesuffix("es")}
+        found = []
+        for source in (route.get("handler_module"), route.get("handler_file")):
+            for path in self._imports(source) if source else []:
+                if path.rsplit("/", 1)[-1].split(".")[0].lower() in wanted and path not in found:
+                    found.append(path)
+        return found
+
+    def _server_files(self, route: dict) -> list[str]:
+        module = route.get("handler_module")
+        return [*self._models(route), *([module] if module in self._files else [])]
+
+    def _spot(self, path: str, field: str) -> tuple[int, int] | None:
+        """``(rank, line)`` of the first line of a server file that sets or defines a field, else that mentions it."""
+        name = re.escape(field)
+        strong = re.compile(
+            rf"^\s*['\"]?{name}['\"]?\s*:\s*\{{|\bset_?{name}\s*\(|(?:\.|->){name}\s*=(?!=)|^\s*{name}\s*=(?!=)",
+            re.IGNORECASE,
+        )
+        weak = re.compile(rf"^\s*['\"]?{name}['\"]?\s*:|(?:\.|->){name}\b|\b{name}\s*;")
+        lines = self._lines(path)
+        for rank, pattern in enumerate((strong, weak)):
+            for number, text in enumerate(lines, 1):
+                if pattern.search(text):
+                    return rank, number
+        return None
+
+    def _window(self, path: str, line: int) -> tuple[str, int, int]:
+        return path, max(1, line - _LINKED_BEFORE), line + _LINKED_AFTER
+
+    def _protections(self, path: str, start: int, end: int) -> list[tuple[str, int, int]]:
+        """Definitions of the sanitizers and checks that the served lines call, in the files they import."""
+        called = dict.fromkeys(name for text in self._lines(path)[start - 1 : end] for name in _CALLED_RE.findall(text))
+        found = []
+        for name in called:
+            if not _PROTECTION_RE.search(name):
+                continue
+            declared = re.compile(rf"\b(?:function|def|func|fun|const|let|var)\s+{re.escape(name)}\b")
+            for other in self._imports(path):
+                line = next((n for n, text in enumerate(self._lines(other), 1) if declared.search(text)), None)
+                if line:
+                    found.append((other, max(1, line - 2), line + 10))
+                    break
+        return found
+
+    def _registrations(self, routes: list[dict]) -> list[tuple[str, int, int]]:
+        """Where these routes are registered, those that write first."""
+        ordered = sorted(routes, key=lambda r: (r.get("method") in {"GET", "HEAD", "OPTIONS"}, r["handler_line"]))
+        found = []
+        for route in ordered:
+            file, line = route["handler_file"], route["handler_line"]
+            if file in self._files and not any(f == file and a <= line <= b for f, a, b in found):
+                found.append(self._window(file, line))
+        return found
+
+    def spans(self, path: str, line: int) -> list[tuple[str, int, int]]:
+        """``(file, start, end)`` windows for the code at ``path:line``, the most telling first."""
+        if path not in self._files or not 1 <= line <= len(self._lines(path)):
+            return []
+        return list(dict.fromkeys(self._server_spans(path, line) or self._page_spans(path, line)))
+
+    def _server_spans(self, path: str, line: int) -> list[tuple[str, int, int]]:
+        client, level = [path], [path]
+        for _ in range(_CLIENT_IMPORT_DEPTH):
+            level = [o for p in level for o in self._imports(p) if o not in client]
+            client = list(dict.fromkeys([*client, *level]))[:_MAX_CLIENT_FILES]
+        calls = client_calls({name: self._files[name] for name in client}, self._routes)
+        called = [self._routes[index] for index in sorted(calls)]
+        if not called:
+            return []
+        fields = dict.fromkeys(reversed(_FIELD_RE.findall(self._lines(path)[line - 1])))
+        for field in fields:
+            # The model decides what is stored, so it comes before a handler, and a write before a read.
+            found = sorted(
+                (source not in self._models(route), spot[0], route.get("method") in {"GET", "HEAD"}, number)
+                + (source, spot[1])
+                for number, route in enumerate(called)
+                for source in self._server_files(route)
+                if (spot := self._spot(source, field))
+            )
+            if found:
+                break
+        else:
+            return self._registrations(called)[:1]
+        windows = list(dict.fromkeys(self._window(source, line) for *_, source, line in found))[:2]
+        path_of_first = called[found[0][3]].get("path")
+        registered = self._registrations([route for route in called if route.get("path") == path_of_first])
+        return [windows[0], *self._protections(*windows[0]), *registered[:1], *windows[1:]]
+
+    def _page_spans(self, path: str, line: int) -> list[tuple[str, int, int]]:
+        routes = [route for route in self._routes if path in self._server_files(route)]
+        if not routes:
+            return []
+        if self._all_calls is None:
+            self._all_calls = client_calls(self._files, self._routes)
+        indices = [index for index, route in enumerate(self._routes) if any(route is r for r in routes)]
+        callers = {row["file"] for index in indices for row in self._all_calls.get(index, [])}
+        pages = [name for name in self._files if name in callers or callers.intersection(self._imports(name))]
+        lines = self._lines(path)
+        fields = dict.fromkeys(reversed(_FIELD_RE.findall(lines[line - 1])))
+        inside = len(lines[line - 1]) - len(lines[line - 1].lstrip())
+        for text in reversed(lines[:line]):
+            indent = len(text) - len(text.lstrip())
+            match = _PROPERTY_RE.match(text)
+            if match and (indent < inside or text is lines[line - 1]):
+                fields.setdefault(match[1])
+                inside = indent
+        shown = []
+        for field in fields:
+            use = re.compile(rf"(?:\.|->){re.escape(field)}\b")
+            for page in sorted(pages):
+                for number, text in enumerate(self._lines(page), 1):
+                    if _MARKUP_SINK_RE.search(text) and use.search(text):
+                        shown.append(self._window(page, number))
+                        break
+        return [*self._registrations(routes)[:2], *shown[:2]]
+
+
 def _route_reference(route: dict) -> str:
     """Keep method/path identity within the reference contract without prefix collisions."""
     reference = f"{route.get('method')} {route.get('path')}"
