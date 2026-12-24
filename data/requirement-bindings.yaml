@@ -514,6 +514,10 @@ requirements:
       - tests/test_multi_repo_assessment.py::test_combined_assessment_publishes_one_qualified_model
       - tests/test_route_inventory.py::test_route_files_without_extractor_are_listed_as_unsupported
       - tests/test_multi_repo_controller.py::test_route_files_without_route_extraction_become_a_coverage_info
+      - tests/test_multi_repo_controller.py::test_a_web_application_without_any_route_becomes_a_coverage_info
+      - tests/test_connexion_routes.py::test_a_loaded_file_that_cannot_be_read_is_a_gap
+      - tests/test_connexion_routes.py::test_a_web_application_without_routes_names_its_framework
+      - tests/test_pregenerate_fragments.py::TestSystemOverview::test_scope_names_a_web_framework_without_any_route
       - tests/test_pregenerate_fragments.py::TestSystemOverview::test_scope_names_route_files_without_route_extraction
 
   REQ-004:
@@ -610,6 +614,8 @@ requirements:
       - scripts/model/case_candidates.py
       - scripts/analyzers/route_inventory.py
       - scripts/analyzers/rest_generators.py
+      - scripts/analyzers/connexion_routes.py
+      - scripts/analyzers/openapi_spec.py
       - scripts/analyzers/source_usage.py
       - scripts/model/case_postchecks.py
       - scripts/contexts/case_analysis.py
@@ -734,6 +740,9 @@ requirements:
       - tests/test_case_candidates.py::test_a_guard_registered_after_a_generator_does_not_protect_its_routes
       - tests/test_case_candidates.py::test_quoted_generator_calls_are_candidates_only_when_execution_is_uncertain
       - tests/test_route_inventory.py::test_generator_resource_calls_register_their_routes_with_the_mount_guards
+      - tests/test_connexion_routes.py::test_operations_of_a_loaded_openapi_file_are_routes_at_their_handler
+      - tests/test_connexion_routes.py::test_declared_security_is_no_proof_of_authentication
+      - tests/test_connexion_routes.py::test_an_openapi_file_no_code_loads_creates_no_route
       - tests/test_route_inventory.py::test_generator_routes_need_the_generator_import_and_stay_bounded
       - tests/test_route_inventory.py::test_route_shaped_literal_examples_are_not_live_registrations
       - tests/test_route_inventory.py::test_a_quoted_guard_never_protects_an_actual_route

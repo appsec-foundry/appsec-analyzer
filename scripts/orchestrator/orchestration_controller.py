@@ -2210,8 +2210,22 @@ def _unsupported_route_info(route_inventories: dict, qualify) -> dict | None:
         return None
     return {
         "unsupported_routes": {"files": len(files), "examples": files[:10]},
-        "text": f"{_count_noun(len(files), 'route file')} in Go, Ruby or PHP could not be read, so their routes "
-        "had no route checks",
+        "text": f"{_count_noun(len(files), 'route file')} could not be read, so their routes had no route checks",
+    }
+
+
+def _without_routes_info(route_inventories: dict, qualify) -> dict | None:
+    """REQ-003: a web application without any found route had no route check, which a clean result must not hide."""
+    names = [
+        qualify(rid, name)
+        for rid, inventory in route_inventories.items()
+        for name in inventory.get("coverage", {}).get("frameworks_without_routes", [])
+    ]
+    if not names:
+        return None
+    return {
+        "without_routes": {"files": len(names), "examples": names[:10]},
+        "text": f"no routes were found for {', '.join(names[:10])}, so no route checks ran there",
     }
 
 
@@ -2341,6 +2355,9 @@ def _assessment_stride(
     unsupported_routes = _unsupported_route_info(architecture["route_inventories"], Namespaces(scope).qualify)
     if unsupported_routes:
         jobs.infos.append(unsupported_routes)
+    without_routes = _without_routes_info(architecture["route_inventories"], Namespaces(scope).qualify)
+    if without_routes:
+        jobs.infos.append(without_routes)
 
     if captured is not None and assessment_context.requirement_ids(captured):
         requirement_rule = (
@@ -4223,7 +4240,8 @@ def _coverage_infos(entries: list[dict], verbose: bool) -> list[str]:
         for directory, files, paths in entry.get("listing") or []:
             more = f", … {files - len(paths)} more" if files > len(paths) else ""
             unowned.append(f"  {field(directory)} {files}: {', '.join(field(path) for path in paths)}{more}")
-    unowned += [entry["text"] for entry in entries if "not_built" in entry or "unsupported_routes" in entry]
+    gaps = {"not_built", "unsupported_routes", "without_routes"}
+    unowned += [entry["text"] for entry in entries if gaps & entry.keys()]
     if not verbose:
         return unowned
     undecided = [entry["text"] for entry in entries if "undecided" in entry]
@@ -5600,6 +5618,7 @@ def _assessment_prepare_render(
         unanalysed += [
             {"reason": "unsupported-routes", **e["unsupported_routes"]} for e in jobs.infos if "unsupported_routes" in e
         ]
+        unanalysed += [{"reason": "no-routes", **e["without_routes"]} for e in jobs.infos if "without_routes" in e]
         if unanalysed:
             model["meta"]["unanalysed_source"] = unanalysed
         unowned = next((e["unowned"] for e in jobs.infos if "unowned" in e), None)

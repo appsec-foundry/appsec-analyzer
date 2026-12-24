@@ -52,7 +52,7 @@
         "route_id": {"type": "string", "pattern": "^R-[0-9]{3,5}$"},
         "method": {"enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "ANY", "ALL", "GRAPHQL", "UNKNOWN"]},
         "path": {"type": "string", "maxLength": 2000},
-        "framework": {"enum": ["express", "koa", "fastify", "hapi", "nestjs", "fastapi", "flask", "django", "spring", "jaxrs", "aspnet-minimal", "graphql", "rails", "laravel", "gin", "echo", "unknown"]},
+        "framework": {"enum": ["express", "koa", "fastify", "hapi", "nestjs", "fastapi", "flask", "django", "connexion", "spring", "jaxrs", "aspnet-minimal", "graphql", "rails", "laravel", "gin", "echo", "unknown"]},
         "handler_file": {"type": "string", "minLength": 1, "maxLength": 1000},
         "handler_module": {"type": "string", "minLength": 1, "maxLength": 1000},
         "handler_line": {"type": "integer", "minimum": 1, "maximum": 1000000000},

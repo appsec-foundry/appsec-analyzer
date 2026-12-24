@@ -41,7 +41,14 @@
           "type": "array",
           "items": { "type": "string" },
           "uniqueItems": true,
-          "description": "Files that look router-shaped but no MVP pattern matched."
+          "description": "Files that register routes but could not be read: a language without route extraction, an OpenAPI file Connexion loads that is unreadable or incomplete, or the Python file whose `add_api` call names a file that could not be resolved."
+        },
+        "frameworks_without_routes": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" },
+          "uniqueItems": true,
+          "description": "Web frameworks the dependency manifests declare although no route and no unread route file was found. Absent otherwise."
         },
         "route_count": {
           "type": "integer",
@@ -120,6 +127,7 @@
             "fastapi",
             "flask",
             "django",
+            "connexion",
             "spring",
             "jaxrs",
             "aspnet-minimal",
@@ -133,7 +141,7 @@
         },
         "handler_file": {
           "type": "string",
-          "description": "Repo-relative POSIX path."
+          "description": "Repo-relative POSIX path. For Connexion, the function the operationId names, or the operation in the OpenAPI file when that function is not found."
         },
         "handler_line": {
           "type": "integer",

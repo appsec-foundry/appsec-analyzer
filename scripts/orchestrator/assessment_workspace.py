@@ -117,6 +117,7 @@ def project_routes(inventories: dict, names: Namespaces) -> dict:
     from analyzers.route_inventory import _coverage
 
     routes, frameworks, unsupported, not_built, seen = [], set(), [], [], set()
+    without_routes: set[str] = set()
 
     def location(rid, path):
         if rid not in names.files or path not in names.files[rid]:
@@ -139,13 +140,14 @@ def project_routes(inventories: dict, names: Namespaces) -> dict:
                 evidence["file"] = location(rid, evidence["file"])
             routes.append(row)
         coverage = inventory.get("coverage", {})
+        without_routes.update(coverage.get("frameworks_without_routes", []))
         frameworks.update(coverage.get("frameworks_detected", []))
         unsupported.extend(location(rid, path) for path in coverage.get("unsupported_route_files", []))
         not_built.extend(location(rid, path) for path in inventory.get("not_built_files", []))
     return {
         "version": 1,
         "routes": routes,
-        "coverage": _coverage(routes, frameworks, sorted(set(unsupported))),
+        "coverage": _coverage(routes, frameworks, sorted(set(unsupported)), without_routes),
         "not_built_files": sorted(set(not_built)),
     }
 

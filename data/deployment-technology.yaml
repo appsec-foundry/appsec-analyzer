@@ -155,6 +155,11 @@ stack:
     - {name: Django, side: backend, routes: django, packages: {pip: [django]}}
     - {name: Flask, side: backend, routes: flask, packages: {pip: [flask]}}
     - {name: FastAPI, side: backend, routes: fastapi, packages: {pip: [fastapi]}}
+    - {name: Connexion, side: backend, routes: connexion, packages: {pip: [connexion]}}
+    - {name: Falcon, side: backend, packages: {pip: [falcon]}}
+    - {name: Pyramid, side: backend, packages: {pip: [pyramid]}}
+    - {name: Sanic, side: backend, packages: {pip: [sanic]}}
+    - {name: Tornado, side: backend, packages: {pip: [tornado]}}
     - {name: ASP.NET Core, side: backend, routes: aspnet-minimal, coverage: partial, limit: only minimal API routes are read, packages: {nuget: [Microsoft.AspNetCore.App]}}
     - {name: ASP.NET MVC, side: backend, packages: {nuget: [Microsoft.AspNet.Mvc]}}
     - {name: Laravel, side: backend, packages: {composer: [laravel/framework]}}
