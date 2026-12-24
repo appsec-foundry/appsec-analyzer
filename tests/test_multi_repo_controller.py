@@ -813,8 +813,20 @@ def test_route_files_without_route_extraction_become_a_coverage_info():
     info = controller._unsupported_route_info(inventories, lambda rid, path: f"{rid}:{path}")
     assert info["unsupported_routes"]["files"] == 13
     assert info["unsupported_routes"]["examples"] == [f"api:r{i}.go" for i in range(10)]
-    assert info["text"] == "13 route files in Go, Ruby or PHP could not be read, so their routes had no route checks"
+    assert info["text"] == "13 route files could not be read, so their routes had no route checks"
     assert controller._unsupported_route_info({"api": {"routes": []}}, lambda rid, path: path) is None
+
+
+def test_a_web_application_without_any_route_becomes_a_coverage_info():
+    inventories = {
+        "api": {"routes": [], "coverage": {"frameworks_without_routes": ["Micronaut"]}},
+        "web": {"routes": [], "coverage": {}},
+    }
+    info = controller._without_routes_info(inventories, lambda rid, name: f"{rid}/{name}")
+    assert info["without_routes"] == {"files": 1, "examples": ["api/Micronaut"]}
+    assert info["text"] == "no routes were found for api/Micronaut, so no route checks ran there"
+    assert controller._coverage_infos([info], verbose=False) == [info["text"]]
+    assert controller._without_routes_info({"web": inventories["web"]}, lambda rid, name: name) is None
 
 
 @pytest.mark.parametrize("role", ["stride_analyzer", "evidence_verifier"])

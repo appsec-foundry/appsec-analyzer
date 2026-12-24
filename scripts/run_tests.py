@@ -161,6 +161,7 @@ GROUPS = {
         recon_patterns
         repo_profile
         repo_scan
+        connexion_routes
         route_inventory
         source_usage
         source_usage_delegated
@@ -5577,6 +5578,7 @@ SOURCE_TESTS = {
         figure1_security
     """),
     "scripts/analyzers/route_inventory.py": _tests("""
+        connexion_routes
         spring_security
         spring_flows
         authentication_uncertainty
@@ -5602,6 +5604,14 @@ SOURCE_TESTS = {
         assessment_posture
         source_usage
         source_usage_delegated
+    """),
+    "scripts/analyzers/connexion_routes.py": _tests("""
+        connexion_routes
+        route_inventory
+        handler_resolver
+    """),
+    "scripts/analyzers/openapi_spec.py": _tests("""
+        connexion_routes
     """),
     "scripts/analyzers/rest_generators.py": _tests("""
         route_inventory

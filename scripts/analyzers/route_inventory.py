@@ -13,10 +13,16 @@ Route extractors:
   * Spring / JAX-RS: @GetMapping / @RequestMapping / @Path
   * ASP.NET minimal APIs: app.MapGet / MapPost / MapPut / MapDelete
   * GraphQL SDL operations: type Query / Mutation / Subscription fields
+  * Connexion: the operations of an OpenAPI file the code loads with `add_api`
+    (`analyzers/connexion_routes.py`); `handler_file` names the function an
+    `operationId` points to, or the operation in the file when none is found
 Go, Ruby and PHP files have no route extractor. A file in one of these
 languages that registers routes in a common way, or a plain PHP page that reads
 request input, is listed under `coverage.unsupported_route_files`, so the gap
-stays visible. Test, mock and example code is not listed.
+stays visible. Test, mock and example code is not listed. So is an OpenAPI file
+that a Connexion call loads but that cannot be read. When no route and no such
+file is found, `coverage.frameworks_without_routes` names the web frameworks
+the dependency manifests declare.
 
 Express and Koa routers mounted with `use` (in the same file or imported from
 another one, over several levels) take the joined mount prefix as their path,
@@ -66,6 +72,8 @@ from typing import Iterable
 
 from shared._path_guard import is_safe_to_read
 
+from analyzers import tech_stack
+from analyzers.connexion_routes import connexion_routes
 from analyzers.handler_resolver import HandlerResolver
 from analyzers.rest_generators import _call_routes, generator_app, resource_calls
 from analyzers.source_usage import METADATA_EXTS, NOT_EXECUTED, classify_paths
@@ -151,10 +159,14 @@ _NOT_SERVED_PARTS = frozenset(
 _NOT_SERVED_SUFFIXES = ("_test.go", "_spec.rb", "_test.rb", "Test.php")
 
 
+def _is_served(rel: str) -> bool:
+    """Whether the path is none of test, mock or example code."""
+    return not (_NOT_SERVED_PARTS.intersection(rel.lower().split("/")[:-1]) or rel.endswith(_NOT_SERVED_SUFFIXES))
+
+
 def _registers_unsupported_routes(rel: str, suffix: str, text: str) -> bool:
     """Return whether a served file without an extractor registers routes in a common way."""
-    parts = rel.lower().split("/")
-    if _NOT_SERVED_PARTS.intersection(parts[:-1]) or rel.endswith(_NOT_SERVED_SUFFIXES):
+    if not _is_served(rel):
         return False
     pattern = _UNSUPPORTED_ROUTE_PATTERNS.get(suffix)
     return bool(pattern and pattern.search(_LINE_COMMENT.sub("", text)))
@@ -1818,6 +1830,48 @@ def _collect_routes(
             all_routes.append(r)
 
 
+def _collect_connexion_routes(
+    repo_root: Path, all_routes: list[RouteCandidate], frameworks_seen: set[str], usage: dict, unsupported: list[str]
+) -> None:
+    """Add the routes of OpenAPI files that Connexion loads, and list the files that could not be read."""
+    texts = {
+        rel: "".join(_read_lines(path))
+        for path in _walk_sources(repo_root)
+        if path.suffix.lower() == ".py"
+        and usage.get(rel := path.relative_to(repo_root).as_posix(), {}).get("kind") not in NOT_EXECUTED
+    }
+    found = connexion_routes(repo_root, texts)
+    unsupported.extend(rel for rel in found.unread if _is_served(rel))
+    masked: dict[str, list[str]] = {}
+    for route in found.routes:
+        authn, authz = "unknown", "unknown"
+        if route.handler_found:
+            if route.file not in masked:
+                masked[route.file] = _mask_comments(texts[route.file], "#").splitlines(keepends=True)
+            authn, authz = _scan_auth_signals(masked[route.file], route.line + 1)
+        frameworks_seen.add("connexion")
+        all_routes.append(
+            RouteCandidate(
+                method=route.method,
+                path=route.path,
+                framework="connexion",
+                handler_file=route.file,
+                handler_line=route.line,
+                authn_signal=authn,
+                authz_signal=authz,
+                management_surface=_detect_management_surface(route.path),
+                notes=list(route.notes),
+                confidence="low" if any("unresolved" in note for note in route.notes) else "medium",
+            )
+        )
+
+
+def _frameworks_without_routes(repo_root: Path) -> list[str]:
+    """Web frameworks the manifests declare, for a repository in which no route was found."""
+    components = tech_stack.detect(repo_root)["components"]
+    return sorted({row["name"] for c in components if c["side"] == "backend" for row in c["technologies"]})
+
+
 def _scope_permission_present(body: str) -> bool:
     """Recognize a literal scope membership rejection on locally verified Python claims.
 
@@ -1888,7 +1942,7 @@ def _lift_auth_signals(
     }
     handler = resolver.route_signal(route_ref)
     r.handler_module, r.handler_module_line = resolver.handler_site(route_ref) or (None, None)
-    if r.framework in {"flask", "fastapi"}:
+    if r.framework in {"flask", "fastapi", "connexion"}:
         r.operation_permission_present = _scope_permission_present(resolver.handler_code(route_ref) or "")
     if handler is not None:
         r.authn_handler_signal = handler.signal
@@ -2304,7 +2358,9 @@ def _serialize_route(i: int, r: RouteCandidate) -> dict:
     return ordered
 
 
-def _coverage(routes_out: list[dict], frameworks_seen: set[str], unsupported: list[str]) -> dict:
+def _coverage(
+    routes_out: list[dict], frameworks_seen: set[str], unsupported: list[str], without_routes: Iterable[str] = ()
+) -> dict:
     """Count frameworks, suspects, and authentication states over the emitted routes."""
     mgmt_count = sum(1 for r in routes_out if r["management_surface"])
     missing_auth_count = sum(1 for r in routes_out if r["missing_auth_suspect"])
@@ -2314,6 +2370,7 @@ def _coverage(routes_out: list[dict], frameworks_seen: set[str], unsupported: li
     return {
         "frameworks_detected": sorted(frameworks_seen),
         "unsupported_route_files": unsupported,
+        **({"frameworks_without_routes": sorted(without_routes)} if without_routes else {}),
         "route_count": len(routes_out),
         "management_surface_count": mgmt_count,
         "missing_auth_suspect_count": missing_auth_count,
@@ -2344,6 +2401,7 @@ def build_inventory(repo_root: Path) -> dict:
         usage,
         unsupported,
     )
+    _collect_connexion_routes(repo_root, all_routes, frameworks_seen, usage, unsupported)
     actuator = _actuator_routes(repo_root)
     if actuator:
         frameworks_seen.add("spring")
@@ -2374,12 +2432,14 @@ def build_inventory(repo_root: Path) -> dict:
         routes_out.append(_serialize_route(i, r))
 
     not_built = sorted(file for file, role in usage.items() if role["kind"] == "not-built")
+    # A listed route file already names the gap.
+    without_routes = [] if routes_out or unsupported else _frameworks_without_routes(repo_root)
     return {
         "version": 1,
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "repo_root": str(repo_root),
         "routes": routes_out,
-        "coverage": _coverage(routes_out, frameworks_seen, sorted(set(unsupported))),
+        "coverage": _coverage(routes_out, frameworks_seen, sorted(set(unsupported)), without_routes),
         **({"not_built_files": not_built} if not_built else {}),
     }
 
