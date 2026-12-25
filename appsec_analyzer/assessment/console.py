@@ -847,9 +847,9 @@ class _AssessmentConsole:
     HEADINGS = {
         "Scanners": "Rule-based scanners",
         "Survey": "Component survey",
-        "Evidence": "Evidence review",
+        "Evidence": "Finding validation",
         "Dataflow": "Data flow analysis",
-        "Verify": "Checklist verification",
+        "Verify": "Systematic security verification",
     }
     # What each threat analysis method and the evidence review do, in plain words for readers who skipped the header:
     # the line under the method's heading. Each fits one line of UNKNOWN_COLUMNS.

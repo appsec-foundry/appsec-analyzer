@@ -1311,9 +1311,9 @@ def test_each_threat_analysis_method_says_in_plain_words_what_it_does():
             "Component survey",
             "an AI model reads each component's code like a security reviewer, guided by the six STRIDE categories",
         ),
-        ("Evidence review", "an AI model rechecks the findings against the code they cite"),
+        ("Finding validation", "an AI model rechecks the findings against the code they cite"),
         (
-            "Checklist verification",
+            "Systematic security verification",
             'an AI model works through a fixed checklist, such as "is access to a record limited to its owner?"',
         ),
     ]
