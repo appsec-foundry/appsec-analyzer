@@ -197,8 +197,8 @@ def summary_section(model: dict) -> str:
         rows[2][1] += _left_out(check)
         if "unsupported" in check:
             names = _unsupported(check)
-            limit = "covers common frameworks and npm deprecation notices"
-            rows.append(["No longer maintained", f"🟠 {names}" if names else f"✅ None found; {limit}"])
+            limit = "Only some frameworks and npm deprecation notices are covered."
+            rows.append(["No longer maintained", f"🟠 {names}" if names else f"None found. {limit}"])
         rows.append(["Coverage", f"{_count(check['packages'], 'package version')} compared with the OSV database"])
     if gaps := _gaps(check):
         rows[-1][1] += f"<br/>⚠️ {gaps}"

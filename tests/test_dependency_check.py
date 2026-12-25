@@ -469,6 +469,8 @@ def test_the_overall_statement_follows_the_evidence():
         return summary_section(model), "".join(package_fields({"source": "dependency-check", "cwe": "CWE-1395"}, model))
 
     assert "No sign of poor patching in the checked packages" in section()[0]
+    # The list of support periods is short, so finding none is not shown as a passed check.
+    assert "None found. Only some frameworks" in section()[0]
     assert "Updates are open" in section(outdated=[row])[0]
     assert "Patching is insufficient" in section(outdated=[row | {"public_since": "2020-01-01"}])[0]
     # A deprecated package alone does not show that updates were neglected.
