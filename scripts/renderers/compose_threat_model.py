@@ -17141,8 +17141,9 @@ def _render_test_case_findings(ctx: RenderContext, env: jinja2.Environment, sect
     return "\n".join(lines).rstrip() + "\n"
 
 
-_BOUNDARY_TABLE_HEAD = ("Crossing", "What must hold", "Result")
-_BOUNDARY_FINDINGS_SHOWN = 5
+_BROKEN_BOUNDARY_HEAD = ("Trust boundary", "Broken assumption", "Proven by")
+_OTHER_BOUNDARY_HEAD = ("Trust boundary", "What must hold", "Open points")
+_BOUNDARY_FINDINGS_SHOWN = 3
 
 
 def _boundary_crossing_cell(crossing: Crossing, names: dict[str, str]) -> str:
@@ -17153,7 +17154,7 @@ def _boundary_crossing_cell(crossing: Crossing, names: dict[str, str]) -> str:
     text = _boundary_crossing_and_mechanism(row, names)[0]
     if len(crossing.boundaries) > 1:
         text = text.replace(" → ", " ↔ ", 1)
-    cell = f"{anchors}{ids} · {_cell_text(text[:1].upper() + text[1:])}"
+    cell = f"{anchors}{_cell_text(text[:1].upper() + text[1:])} ({ids})"
     # Several outbound rows can leave one component, so the pair alone does not tell them apart.
     outbound = next((boundary for boundary in crossing.boundaries if boundary.get("to") == "external"), None)
     if outbound and outbound.get("name"):
@@ -17170,96 +17171,93 @@ def _cell_text(value: Any) -> str:
     return plain_text(_normalize_boundary_arrows(value))
 
 
-def _boundary_condition_cell(condition: Condition) -> str:
-    label = _BOUNDARY_LEG_LABELS.get(condition.leg, condition.leg)
-    return (f"**{label}:** " if label else "") + _cell_text(condition.text)
+def _boundary_finding_entries(finding_ids: Iterable[str], ctx: RenderContext) -> list[tuple[str, str]]:
+    """Severity badge and link per finding, worst first."""
+    found = sorted({_visible_finding_id(tid) for tid in finding_ids})
+    found.sort(key=lambda finding: _severity_rank(ctx.severity_for_ref(finding)))
+    return [(_SEV_ICON_TBL.get(ctx.severity_for_ref(f).lower(), ""), f"[{f}](#{f.lower()})") for f in found]
 
 
-def _boundary_result_cell(condition: Condition, ctx: RenderContext) -> str:
-    """Proven violations with their titles, then what still needs a check; long lists fold."""
-
-    def ordered(ids: list[str]) -> list[str]:
-        return sorted((_visible_finding_id(tid) for tid in ids), key=lambda f: _severity_rank(ctx.severity_for_ref(f)))
-
-    def pair(finding: str) -> tuple[str, str]:
-        return _SEV_ICON_TBL.get(ctx.severity_for_ref(finding).lower(), ""), f"[{finding}](#{finding.lower()})"
-
+def _boundary_proof_cell(condition: Condition, ctx: RenderContext) -> str:
     lines = []
-    if condition.violated:
-        lines.append("**Violated:**")
-        for finding in ordered(condition.violated):
-            title = ctx.lookup_label(finding)
-            lines.append(" ".join(filter(None, pair(finding))) + (f" {_cell_text(title)}" if title else ""))
-    if condition.to_check:
-        found = ordered(condition.to_check)
-        cut = len(found) if len(found) <= _BOUNDARY_FINDINGS_SHOWN + 1 else _BOUNDARY_FINDINGS_SHOWN
-        lead = "Also to check" if condition.violated else "To check"
-        lines.append(f"**{lead}:** {len(found)} finding{'' if len(found) == 1 else 's'}")
-        lines.append(id_list(pair(finding) for finding in found[:cut]))
-        if rest := found[cut:]:
-            lines.append(f"<details><summary>{len(rest)} more</summary>{id_list(pair(f) for f in rest)}</details>")
-    if not lines:
-        rated = [f"{_cell_text(row.get('control'))}: {_cell_text(row['effectiveness'])}" for row in condition.controls]
-        lines.append(
-            "**To check:** control rating" if condition.state == "check" else "**No gap found:** control rating"
-        )
-        lines += rated
+    for mark, link in _boundary_finding_entries(condition.violated, ctx):
+        title = ctx.lookup_label(link[1 : link.index("]")])
+        lines.append(" ".join(filter(None, (mark, link, _cell_text(title) if title else ""))))
     return "<br/>".join(lines)
 
 
-def _render_trust_boundary_catalog(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
-    """Each crossing with what must hold there and what the assessment found about it.
+def _boundary_open_cell(crossing: Crossing, ctx: RenderContext) -> str:
+    """What remains to be checked at a crossing without a proven violation, in one short entry."""
+    entries = _boundary_finding_entries((f for c in crossing.conditions for f in c.to_check), ctx)
+    if entries:
+        cut = len(entries) if len(entries) <= _BOUNDARY_FINDINGS_SHOWN + 1 else _BOUNDARY_FINDINGS_SHOWN
+        more = f"<br/>and {len(entries) - cut} more" if cut < len(entries) else ""
+        noun = "finding" if len(entries) == 1 else "findings"
+        return f"{len(entries)} {noun} to check<br/>{id_list(entries[:cut])}{more}"
+    rated = [
+        f"{_cell_text(row.get('control'))}: {_cell_text(row['effectiveness'])}"
+        for condition in crossing.conditions
+        for row in condition.controls
+    ]
+    return "<br/>".join(["Control rating", *rated]) if rated else "Not checked"
 
-    A violated condition names the findings that prove it. A finding or control rating that only bears
-    on a condition is marked for checking. Conditions nothing examined are folded and named as such, so
-    an absent finding never reads as a working control. Source and provenance stay in the model.
+
+def _render_trust_boundary_catalog(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
+    """The boundaries whose assumption a finding disproves; all others folded, one row each.
+
+    The findings register already lists what remains to be checked, so only proven violations stand
+    open here. The folded rows say that nothing is proven, never that a boundary holds. Every
+    condition, control name and source stays in the model.
     """
     rows = _ordered_trust_boundaries(ctx)
     if not rows:
         return ""
     shown = _visible_trust_boundaries(ctx)
     names = component_names(ctx.yaml_data)
-    blocks: list[tuple[tuple[int, int, int], str, list[list[str]]]] = []
-    unchecked: list[tuple[str, list[list[str]]]] = []
-    open_count = 0
+    broken: list[tuple[int, str, list[list[str]]]] = []
+    others: list[tuple[int, list[str]]] = []
     for crossing in boundary_results(ctx.yaml_data, shown):
         first = _boundary_crossing_cell(crossing, names)
-        order = CONDITION_STATES.index
-        decided = sorted((c for c in crossing.conditions if c.state != "open"), key=lambda c: order(c.state))
-        if decided:
-            leading = decided[0].violated or decided[0].to_check
-            worst = min((_severity_rank(ctx.severity_for_ref(_visible_finding_id(f))) for f in leading), default=9)
-            cells = [[_boundary_condition_cell(c), _boundary_result_cell(c, ctx)] for c in decided]
-            blocks.append(((order(decided[0].state), worst, -len(leading)), first, cells))
-        if rest := [[_boundary_condition_cell(c)] for c in crossing.conditions if c.state == "open"]:
-            open_count += len(rest)
-            # The anchor stands once, in the first table that shows the crossing.
-            unchecked.append((re.sub(r'<a id="[^"]*"></a>', "", first) if decided else first, rest))
+        if violated := [c for c in crossing.conditions if c.violated]:
+            worst = min(
+                _severity_rank(ctx.severity_for_ref(_visible_finding_id(f))) for c in violated for f in c.violated
+            )
+            broken.append((worst, first, [[_cell_text(c.text), _boundary_proof_cell(c, ctx)] for c in violated]))
+            continue
+        assumption = _cell_text(crossing.boundaries[0].get("assumption"))
+        states = {condition.state for condition in crossing.conditions}
+        rank = min((CONDITION_STATES.index(state) for state in states), default=len(CONDITION_STATES))
+        others.append((rank, [first, assumption, _boundary_open_cell(crossing, ctx)]))
     lines = ["### Trust Boundaries", ""]
-    if blocks:
+    if broken:
+        blocks = [row[1:] for row in sorted(broken, key=lambda row: row[0])]
         lines += [
-            "**Violated** means a finding proves that the condition does not hold. **To check** means a finding or "
-            "the rating of a control at this crossing concerns the condition, but does not prove this.",
+            "At these boundaries, findings prove that an assumption the system relies on does not hold.",
             "",
-            spanned_table(_BOUNDARY_TABLE_HEAD, [b[1:] for b in sorted(blocks, key=lambda b: b[0])], (25, 37, 38)),
+            spanned_table(_BROKEN_BOUNDARY_HEAD, blocks, (27, 37, 36)),
             "",
         ]
-    if unchecked:
-        summary = f"Not checked: {open_count} condition{'' if open_count == 1 else 's'}"
+    else:
+        lines += [
+            "No finding proves a broken assumption at a trust boundary. This does not show that they all hold.",
+            "",
+        ]
+    if others:
+        noun = "boundary" if len(others) == 1 else "boundaries"
         lines += [
             "<details>",
-            f"<summary>{summary}</summary>",
+            f"<summary>{len(others)} {'other ' if broken else ''}{noun} without a proven violation</summary>",
             "",
-            "No finding or control rating bears on these conditions. This does not show that they hold.",
+            "This does not show that the assumptions hold. The open points name what still needs a check.",
             "",
-            spanned_table(_BOUNDARY_TABLE_HEAD[:2], unchecked, (36, 64)),
+            fixed_table(_OTHER_BOUNDARY_HEAD, [row for _, row in sorted(others, key=lambda o: o[0])], (30, 40, 30)),
             "",
             "</details>",
             "",
         ]
     if len(rows) > len(shown):
         lines += [f"{len(rows) - len(shown)} additional trust boundary row(s) are recorded in `{MODEL}`.", ""]
-    lines.append(f"Named controls, source evidence and provenance are retained in `{MODEL}`.")
+    lines.append(f"All conditions, named controls and source evidence are recorded in `{MODEL}`.")
     return "\n".join(lines) + "\n"
 
 

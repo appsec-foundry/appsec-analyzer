@@ -269,7 +269,7 @@ multiple eligible references still cause one step. Every actual change is
 persisted as a `severity_reconciliation` flag carrying the eligible `tb-N`
 IDs, and removing the cause clears the elevation and flag.
 
-The report table in §1 derives its results per condition in `renderers/boundary_conditions.py` and writes nothing back: no `boundary_refs`, because a reference can raise effective severity, and no change to `assumption_verdict`. It shows a condition as violated only when an established finding reaches that crossing and the condition's own text speaks about what the finding's weakness class breaks (`proof_terms` in `data/cwe-boundary-legs.yaml`). Anything weaker, including a control rating at a cited line, is shown as to check, and a condition without either is listed as not checked.
+The report table in §1 derives its results per condition in `renderers/boundary_conditions.py` and writes nothing back: no `boundary_refs`, because a reference can raise effective severity, and no change to `assumption_verdict`. It shows a condition as violated only when an established finding reaches that crossing and the condition's own text speaks about what the finding's weakness class breaks (`proof_terms` in `data/cwe-boundary-legs.yaml`). Only violated conditions stand open. Every other boundary has one collapsed row that names the findings to check, a control rating at its cited line, or "Not checked", and never says that the boundary holds.
 
 The field ownership matrix is:
 

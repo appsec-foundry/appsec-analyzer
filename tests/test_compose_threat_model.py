@@ -1968,12 +1968,12 @@ def test_boundary_table_separates_proven_possible_and_unchecked_conditions(tmp_p
     ]
     rendered = _catalog(tmp_path, rows, threats, ["C-01", "C-02", "C-03"])
     checked, unchecked = rendered.split("<details>", 1)
-    assert "<th>Crossing</th><th>What must hold</th><th>Result</th>" in checked
-    assert '<strong>Violated:</strong><br/>🟠 <a href="#f-001">F-001</a> Missing owner check' in checked
-    assert "<strong>To check:</strong> 1 finding<br/>" in checked and 'href="#f-002"' in checked
-    assert '<a id="tb-3">' not in checked and '<a id="tb-3"></a>' in unchecked
-    assert "<summary>Not checked: 1 condition</summary>" in unchecked
-    assert "This does not show that they hold." in unchecked
+    assert "<th>Trust boundary</th><th>Broken assumption</th><th>Proven by</th>" in checked
+    assert '🟠 <a href="#f-001">F-001</a> Missing owner check' in checked
+    assert 'href="#f-002"' not in checked and "1 finding to check<br/>" in unchecked and 'href="#f-002"' in unchecked
+    assert '<a id="tb-1"></a>' in checked and "<td" in unchecked and ">Not checked</td>" in unchecked
+    assert "<summary>2 other boundaries without a proven violation</summary>" in unchecked
+    assert "This does not show that the assumptions hold." in unchecked
 
 
 def test_boundary_table_lists_the_rating_of_a_control_at_the_crossing(tmp_path: Path) -> None:
@@ -1998,15 +1998,18 @@ def test_boundary_table_lists_the_rating_of_a_control_at_the_crossing(tmp_path: 
         fragments_dir=tmp_path,
     )
     rendered = compose._render_trust_boundary_catalog(ctx, None, {})
-    assert "<strong>To check:</strong> control rating<br/>Connection &lt;b&gt;login&lt;/b&gt;: Missing" in rendered
+    assert "Control rating<br/>Connection &lt;b&gt;login&lt;/b&gt;: Missing" in rendered
     assert "Not checked" not in rendered
 
 
-def test_boundary_table_folds_a_long_list_and_keeps_every_finding(tmp_path: Path) -> None:
-    threats = [{"id": f"T-{n:03d}", "component": "C-01", "cwe": "CWE-862", "risk": "High"} for n in range(1, 34)]
+def test_boundary_table_counts_findings_to_check_and_names_the_worst(tmp_path: Path) -> None:
+    threats = [
+        {"id": f"T-{n:03d}", "component": "C-01", "cwe": "CWE-862", "risk": "High" if n < 33 else "Critical"}
+        for n in range(1, 34)
+    ]
     rendered = _catalog(tmp_path, [_canonical_boundary(1)], threats, ["C-01"])
-    assert "33 findings" in rendered and "<summary>28 more</summary>" in rendered
-    assert all(f'href="#f-{n:03d}"' in rendered for n in range(1, 34))
+    assert "33 findings to check" in rendered and "and 30 more" in rendered
+    assert rendered.count('href="#f-') == 3 and 'href="#f-033"' in rendered
 
 
 def test_verdict_matches_the_shared_state_helper(tmp_path: Path) -> None:
@@ -2066,8 +2069,8 @@ def test_verdict_ignores_a_linker_whose_evidence_did_not_survive(tmp_path: Path)
         }
     ]
     rendered = _catalog(tmp_path, [_canonical_boundary(1)], threats, ["C-01"])
-    assert "Violated:</strong>" not in rendered
-    assert "To check:</strong> 1 finding" in rendered
+    assert "No finding proves a broken assumption" in rendered
+    assert "1 finding to check" in rendered
 
 
 def test_unconfirmed_verdict_counts_folded_in_components(tmp_path: Path) -> None:
@@ -2075,7 +2078,7 @@ def test_unconfirmed_verdict_counts_folded_in_components(tmp_path: Path) -> None
     rows = [{**_canonical_boundary(1), "covers_components": ["C-01", "C-02"]}]
     threats = [{"id": "T-001", "component": "C-02", "cwe": "CWE-306"}]
     rendered = _catalog(tmp_path, rows, threats, ["C-01", "C-02"])
-    assert "To check:</strong> 1 finding" in rendered
+    assert "1 finding to check" in rendered
 
 
 def test_covered_components_never_include_the_crossings_own_source(tmp_path: Path) -> None:
@@ -2122,7 +2125,7 @@ def test_trust_boundary_catalog_escapes_untrusted_text_and_discloses_overflow(tm
     assert rendered.count("&#91;link&#93;(javascript:alert(") == 2
     assert "<a href=" not in rendered
     assert "1 additional trust boundary row(s)" in rendered
-    assert "source evidence and provenance are retained in `appsec-assessment.yaml`" in rendered
+    assert "source evidence are recorded in `appsec-assessment.yaml`" in rendered
     assert "raw risk" not in rendered
 
 
@@ -2231,7 +2234,7 @@ def test_trust_boundary_catalog_exposure_and_review_labels(tmp_path: Path) -> No
     assert "Endpoints: unresolved" in rendered and "Crossing: inferred" in rendered
     assert "C-01 → external" in rendered and "C-01 → C-02" in rendered
     assert "Outbound provider" in rendered and "Public entry" not in rendered
-    assert "Not checked: 5 conditions" in rendered
+    assert rendered.count(">Not checked</td>") == 5
 
 
 def test_boundary_exposure_vocabulary_never_collides_with_finding_severity() -> None:
@@ -2267,7 +2270,7 @@ def test_trust_boundary_constant_provenance_confidence_and_status_are_collapsed(
     )
     rendered = compose._render_trust_boundary_catalog(ctx, None, {})
     assert "Crossing: confirmed" not in rendered and "Endpoints:" not in rendered
-    assert "source evidence and provenance are retained in `appsec-assessment.yaml`" in rendered
+    assert "source evidence are recorded in `appsec-assessment.yaml`" in rendered
     assert all(row["confidence"] == "confirmed" and row["sources"] == ["detected"] for row in rows)
     assert "detected" not in rendered
 
@@ -2286,7 +2289,7 @@ def test_trust_boundary_varying_provenance_is_retained_in_the_model(tmp_path: Pa
     )
     rendered = compose._render_trust_boundary_catalog(ctx, None, {})
     assert "repo-declared" not in rendered
-    assert "source evidence and provenance are retained in `appsec-assessment.yaml`" in rendered
+    assert "source evidence are recorded in `appsec-assessment.yaml`" in rendered
     assert [row["sources"] for row in rows] == [["detected"], ["repo-declared"]]
 
 
@@ -6941,8 +6944,8 @@ def test_a_link_without_a_matching_condition_stays_visible(tmp_path: Path) -> No
         }
     ]
     rendered = _catalog(tmp_path, [_canonical_boundary(1)], threats, ["C-01"])
-    assert "To check:</strong> 1 finding" in rendered and 'href="#f-009"' in rendered
-    assert "Violated:</strong>" not in rendered
+    assert "1 finding to check" in rendered and 'href="#f-009"' in rendered
+    assert "No finding proves a broken assumption" in rendered
 
 
 def test_boundary_vocabulary_is_explained_after_the_table_not_before_it(tmp_path: Path) -> None:
@@ -6950,9 +6953,9 @@ def test_boundary_vocabulary_is_explained_after_the_table_not_before_it(tmp_path
     rendered = _leg_catalog(tmp_path)
     lead = rendered.split("\n\n")[1]
     assert len(lead.split()) < 70, lead
-    for word in ("broken", "in doubt", "not examined", "related"):
+    for word in ("in doubt", "not examined", "related"):
         assert word not in lead
-    legend_at = rendered.index("Named controls, source evidence and provenance")
+    legend_at = rendered.index("All conditions, named controls")
     assert legend_at > rendered.rindex('<a id="tb-1"')
 
 
@@ -6997,8 +7000,8 @@ def test_in_process_crossing_renders_the_data_interpretation_condition(tmp_path:
         }
     ]
     rendered = _catalog(tmp_path, [row], threats, ["C-01", "C-02"])
-    assert "<strong>Query construction:</strong> Values reach the store as bound parameters." in rendered
-    assert 'Violated:</strong><br/>🔴 <a href="#f-004">' in rendered
+    assert "Values reach the store as bound parameters." in rendered
+    assert '🔴 <a href="#f-004">' in rendered
 
 
 def test_exposure_and_kind_legends_define_their_vocabulary(tmp_path: Path) -> None:
