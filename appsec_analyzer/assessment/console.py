@@ -843,23 +843,25 @@ class _AssessmentConsole:
         "Survey": "STRIDE-based review per component: entry points, outbound calls, scanner hits",
         "Verify": "fixed verification catalog",
     }
-    # What each threat analysis method and the evidence review do, in plain words for readers who skipped the header:
-    # a line under the method's start, below the evidence review's counts, in the text column. The marker sets it
-    # apart in a plain log; a terminal shows it in the models' colour, which no other part of a row uses.
-    EXPLAINED = "› "
-    # Most columns an explanation line takes, its marker included.
-    EXPLANATION_WIDTH = 64
-    EXPLANATIONS = {
-        "Scanners": "fixed rules search code and configuration for known weak spots, such as routes without a login"
-        " check (no AI)",
-        "Survey": "an AI model reads each component's code like a security reviewer, guided by the six STRIDE threat"
-        " categories, and reports every weakness it finds",
-        "Evidence": "an AI model rechecks the findings against the code they cite",
-        "Dataflow": "while rechecking injection findings, an AI model traces where each inserted value comes from and"
-        " whether a safeguard protects it",
-        "Verify": 'an AI model works through a fixed checklist, such as "is access to a record limited to its owner?",'
-        " at every place in the code it applies to",
+    # The heading above each method's rows, whose method column has room for the short name only.
+    HEADINGS = {
+        "Scanners": "Rule-based scanners",
+        "Survey": "Component survey",
+        "Evidence": "Finding validation",
+        "Dataflow": "Data flow analysis",
+        "Verify": "Security control verification",
     }
+    # What each threat analysis method and the evidence review do, in plain words for readers who skipped the header:
+    # the line under the method's heading. Each fits one line of UNKNOWN_COLUMNS.
+    EXPLANATIONS = {
+        "Scanners": "fixed rules search code and configuration for known weak spots, such as missing login checks (no AI)",
+        "Survey": "an AI model reads each component's code like a security reviewer, guided by the six STRIDE categories",
+        "Evidence": "an AI model rechecks the findings against the code they cite",
+        "Dataflow": "an AI model traces where values in injection findings come from and what protects them",
+        "Verify": 'an AI model answers fixed questions at every relevant place, such as "is access to a record limited to its owner?"',
+    }
+    # Marks the explanation in the progress file, whose records have no heading.
+    EXPLAINED = "› "
     # Width of the method column that starts DETAIL in the threat analysis, and of the group column in the abuse cases.
     _METHOD_WIDTH = max(len(name) for name in METHODS)
     _CASE_GROUP_WIDTH = max(len(name) for name in CASE_GROUPS)
@@ -959,6 +961,8 @@ class _AssessmentConsole:
         self.results: dict[str, str] = {}
         self.review_coverage: dict[str, dict[str, str]] = {}
         self.headed, self.shown = False, None
+        # Whether method rows stand under a heading, which the next phase row ends.
+        self.under_heading = False
         # Whether the Pre-run checks block stands open above the grid.
         self.checked = False
         # Called once a phase has started, e.g. to report a plugin change at once.
@@ -1016,9 +1020,17 @@ class _AssessmentConsole:
         *first, last = names
         return f"{', '.join(first)} and {last}" if first else last
 
-    def _explained(self, method: str) -> str:
-        """A threat analysis method's explanation line for the console: ``› fixed rules search …``."""
-        return self.EXPLAINED + self.EXPLANATIONS[method]
+    def _heading(self, method: str) -> str:
+        """A method's heading: a blank line, its title in a rule across the line, and what it does.
+
+        Only the title takes the models' colour; the rule and the position already set the explanation apart.
+        """
+        width = (self.columns() if self.wraps() else self.UNKNOWN_COLUMNS) - 1
+        name = self.HEADINGS[method]
+        rule = "─" * max(2, width - len(name) - 4)
+        text = textwrap.wrap(self.EXPLANATIONS[method], max(20, width - 3), break_on_hyphens=False)
+        title = f"{self.st('──', 'muted')} {self.st(name, 'agent', 'bold')} {self.st(rule, 'muted')}"
+        return "\n".join(["", title, *(f"   {line}" for line in text)])
 
     def phase_agents(self, phase: str) -> str:
         """The models of a phase's or a threat analysis method's agents as its start line names them: ``(Sonnet 5.5)``.
@@ -1214,13 +1226,25 @@ class _AssessmentConsole:
         "↻": "correction",
     }
 
-    def record(self, event: str, detail: str = "", now: float | None = None) -> None:
+    def record(self, event: str, detail: str = "", now: float | None = None, heading: str = "") -> None:
         """One grid row on the console and, field by field, in the progress file.
 
-        A warning never ends the run; what ends it is the progress file's ``end``.
+        `heading` names the method whose heading stands above the row; the progress file gets its explanation
+        after the detail. A blank line ends the last method's rows before the next phase row. A warning
+        never ends the run; what ends it is the progress file's ``end``.
         """
         now = self.clock() if now is None else now
-        self.write(self._row(event, detail, now), now)
+        with _AssessmentConsole._lock:
+            if heading:
+                self.clear_status()
+                self._out(self._heading(heading))
+                self.under_heading = True
+            elif self.under_heading and event in ("start", "done"):
+                self.write("", now)
+                self.under_heading = False
+            self.write(self._row(event, detail, now), now)
+        if heading:
+            detail += f"\n{self.EXPLAINED}{self.EXPLANATIONS[heading]}"
         share, elapsed, left = self._run_fields(now)
         total = self._total(now)
         phase = self.phase or ""
@@ -1455,9 +1479,9 @@ class _AssessmentConsole:
                     self.current = f"0/{components} components done"
                     shown = self._VERIFY_SHOWN.match(text)
                     agents = f" {models}" if (models := self.phase_agents("Verify")) else ""
-                    # The cost estimate belongs to the start and takes its own line; the explanation follows both.
+                    # The cost estimate belongs to the start and takes its own line.
                     head, rest = (f"start · {shown[1]}{agents}", shown[2].removeprefix(" · ")) if shown else (text, "")
-                    self.record("·", "\n".join(part for part in (head, rest, self._explained("Verify")) if part), now)
+                    self.record("·", "\n".join(part for part in (head, rest) if part), now, heading="Verify")
                 self.shown = (self.current, round(100 * self.done))
                 return True
             if text.startswith(self._VERIFY_DONE):
@@ -1729,14 +1753,6 @@ class _AssessmentConsole:
             for p in pieces
         ]
         cells = [st(piece, "warn") if event == "⚠" and piece else piece for piece in cells]
-        # A method's explanation and the lines it wraps to stand out in the models' colour, which no other part
-        # of a row takes, so a model named on a start line does not read as part of the explanation.
-        # Its continuation lines hang by the marker's width.
-        explaining, hang = False, " " * len(self.EXPLAINED)
-        for index, piece in enumerate(cells):
-            explaining = piece.startswith(self.EXPLAINED) or (explaining and piece.startswith(hang))
-            if explaining:
-                cells[index] = st(piece, "agent")
         return self._join(head, indent, cells)
 
     def _wrap_detail(
@@ -1747,8 +1763,7 @@ class _AssessmentConsole:
         A long detail continues under its own column. The entries of a list and the
         rest of the status line, which `live` breaks between its parts, start `label`
         columns before the detail; where the window leaves that column narrower than
-        `_LIST_MIN_WIDTH`, they start after the time stamp. A method's explanation is
-        such an entry, so it starts in the text column too. Where --width leaves the
+        `_LIST_MIN_WIDTH`, they start after the time stamp. Where --width leaves the
         column narrower than `_LIST_MIN_WIDTH`, the detail starts on the next line after the time stamp.
         """
         indent = len(self._stamp(now)) + 2 + head
@@ -1757,10 +1772,6 @@ class _AssessmentConsole:
             wrapped = self.st.enabled or self.wraps()
 
             def wrap(line, width):
-                if wrapped and width >= 20 and line.startswith(self.EXPLAINED):
-                    # A method's explanation continues under its text, after the marker.
-                    hang = " " * len(self.EXPLAINED)
-                    return textwrap.wrap(line, width, subsequent_indent=hang, break_on_hyphens=False)
                 if wrapped and width >= 20:
                     # A long entry continues under its title, other text under itself.
                     found = self._LIST_ENTRY.match(line)
@@ -1777,12 +1788,7 @@ class _AssessmentConsole:
             pieces = wrap(first, fit)
             pieces[1:] = [" " * (indent - start) + piece for piece in pieces[1:]]
             for entry in entries:
-                # A method's explanation keeps a fixed width: it reads as one block, and a window a little
-                # narrower than the line width does not push its last word away.
-                width = self.columns() - 1 - start
-                if entry.startswith(self.EXPLAINED):
-                    width = min(self.EXPLANATION_WIDTH, width)
-                pieces += wrap(entry, width)
+                pieces += wrap(entry, self.columns() - 1 - start)
             return start, pieces
         if len(detail) <= fit:
             return indent, [detail]
@@ -2082,7 +2088,7 @@ class _AssessmentConsole:
                 if phase == "Threat analysis":
                     self.method = "Scanners"
                     if prefix == "Running deterministic source scanners":
-                        self.record("·", "start\n" + self._explained("Scanners"), now)
+                        self.record("·", "start", now, heading="Scanners")
                 self.shown = (self.current, round(100 * self.done))
                 if self.on_phase:
                     self.on_phase()
@@ -2097,8 +2103,7 @@ class _AssessmentConsole:
         if prefix == "Evidence · ":
             # It reviews survey findings and scanner hits, so it is a line of neither method.
             method, self.method = self.method, "Evidence"
-            # Like the other methods' explanations, it stands under the method's line.
-            self.record("·", text[len(prefix) :] + "\n" + self._explained("Evidence"), now)
+            self.record("·", text[len(prefix) :], now, heading="Evidence")
             self.method = method
             return
         if prefix in self.FINAL_STEPS:
@@ -2189,14 +2194,14 @@ class _AssessmentConsole:
             reused,
         )
 
-    def _taint_line(self, detail: str, now: float, event: str = "·") -> None:
+    def _taint_line(self, detail: str, now: float, event: str = "·", heading: str = "") -> None:
         """A taint review line: in the threat analysis in its own method column, elsewhere after ``Dataflow · ``."""
         if self.phase == "Threat analysis":
             method, self.method = self.method, "Dataflow"
-            self.record(event, detail, now)
+            self.record(event, detail, now, heading)
             self.method = method
         else:
-            self.record(event, "Dataflow · " + detail, now)
+            self.record(event, "Dataflow · " + detail, now, heading)
 
     def _taint_step(self, event: TaintProgress, now: float) -> None:
         """The taint review of injection candidates as a visible step (REQ-009).
@@ -2216,7 +2221,7 @@ class _AssessmentConsole:
             if event.active:
                 if self.taint_started is None:
                     self.taint_started = now
-                    self._taint_line("start\n" + self._explained("Dataflow"), now)
+                    self._taint_line("start", now, heading="Dataflow")
                 if not running:
                     self.taint_units[name] = {"started": now, "candidates": 0, "outcome": Counter()}
                     if not self.live:
@@ -2277,7 +2282,7 @@ class _AssessmentConsole:
                     self.method = "Survey"
                     count = f" · {_count_noun(position[1], 'component')}" if position else ""
                     start = " ".join(part for part in ("start" + count, self.phase_agents("Survey")) if part)
-                    self.record("·", start + "\n" + self._explained("Survey"), now)
+                    self.record("·", start, now, heading="Survey")
                 if position:
                     self.count = (max(position[1], self.count[0] if self.count else 0), "component")
                 self.units[name] = {"done": 0, "total": None, "stage": "STRIDE", "started": now}
