@@ -1221,7 +1221,8 @@ class _AssessmentConsole:
         """One grid row on the console and, field by field, in the progress file.
 
         `heading` names the method whose heading stands above the row; the progress file gets its explanation
-        after the detail. A blank line ends the last method's rows before the next phase row. A warning never ends the run; what ends it is the progress file's ``end``.
+        after the detail. A blank line ends the last method's rows before the next phase row. A warning
+        never ends the run; what ends it is the progress file's ``end``.
         """
         now = self.clock() if now is None else now
         with _AssessmentConsole._lock:
