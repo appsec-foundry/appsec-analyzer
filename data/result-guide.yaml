@@ -13,6 +13,7 @@ files:
   appsec-assessment.pdf: The PDF report.
   appsec-assessment.sarif.json: Findings in SARIF for code scanning tools.
   appsec-assessment.threatdragon.json: A diagram projection for OWASP Threat Dragon; it leaves out most finding detail.
+  sbom.cdx.json: Software bill of materials in CycloneDX, the package versions found in the dependency files.
   pentest-tasks.yaml: Test tasks for a penetration test, derived from the findings.
   appsec-assessment.figure1.svg: Figure 1, the components with their findings.
   appsec-assessment.figure1-dark.svg: Figure 1 for dark backgrounds.

@@ -152,6 +152,7 @@ import renderers._business_relevance as _business_relevance
 import renderers._severity_rollup as _severity_rollup
 import renderers.inline_code_formatter as _inline_code_formatter
 import renderers.team_questions as _team_questions
+from renderers import dependency_check as _dependency_check
 from renderers import deployment_check_links as _deployment_links
 from renderers import finding_flow
 from renderers import platform_deployment_checks as _platform_deployment
@@ -15092,6 +15093,8 @@ def _build_threat_card(
     if _deployment_links.is_deployment_finding(t):
         # Its CWE-693 also covers availability gaps, which the taxonomy files under Denial of Service.
         cat_id, cat_meta = "deployment", {"title": "Security Misconfiguration", "owasp_top10_2025": "A02"}
+    elif _dependency_check.is_dependency_finding(t):
+        cat_id, cat_meta = "dependencies", {"title": "Software Supply Chain", "owasp_top10_2025": "A03"}
     cat_title = cat_meta.get("title") or ""
     refs_parts: list[str] = []
     # Item 7 (2026-05-28): the TH-NN identifier + anchor link were noisy
@@ -15217,6 +15220,8 @@ def _build_threat_card(
     if on_deployment := _deployment_links.is_deployment_finding(t):
         # REQ-053: observed at the running application, so it names the address instead of a component and file.
         comp_part, loc_part = "Deployment", f"`{_deployment_links.target(ctx.yaml_data)}`"
+    if _dependency_check.is_dependency_finding(t):
+        comp_part = "Dependencies"
     meta_line = f"**Severity:** {sev_disp}  ·  **Component:** {comp_part}  ·  **Location:** {loc_part}"
 
     # Root cause (2026-07-14 redesign, 2026-12 card layout): the weakness this finding
@@ -15462,6 +15467,7 @@ def _build_threat_card(
             fields.append(card)
     if on_deployment:
         fields.extend(_deployment_links.exchange_fields(ctx.yaml_data))
+    fields.extend(_dependency_check.package_fields(t, ctx.yaml_data))
     if evidence_card:
         fields.append(evidence_card)
     if snippet_block:
@@ -16767,6 +16773,10 @@ def _reliability_card(t: dict) -> str:
     """
     if _deployment_links.is_deployment_finding(t):
         return "**Reliability:** High · observed in the recorded response"
+    if _dependency_check.is_malware_finding(t):
+        return "**Reliability:** Medium · a public database reports the version; such reports can be wrong"
+    if _dependency_check.is_dependency_finding(t):
+        return "**Reliability:** High · the source names versions with published vulnerabilities"
     level = _finding_state.reliability(t)
     found = _found_by(t)
     if level == "high":
@@ -16863,6 +16873,10 @@ def _code_check_card(t: dict) -> str:
     """REQ-008: the result of checking this finding in the code, and what it rests on or lacks."""
     if _deployment_links.is_deployment_finding(t):
         return "**Code check:** not applicable · the response shows the open protections, not an attack that uses them"
+    if _dependency_check.is_dependency_finding(t):
+        return (
+            "**Code check:** not applicable · versions were compared; whether the code uses the affected part is open"
+        )
     result = _finding_state.code_check(t)
     mark, label = _CODE_CHECK[result]
     if result == _finding_state.CHECK_VERIFIED:
@@ -19736,7 +19750,12 @@ def render(
     _skip_attack_walkthroughs = bool(_read_skill_config(output_dir).get("skip_attack_walkthroughs")) or (
         ((yaml_data.get("meta") or {}).get("assessment_depth") or "").strip().lower() == "quick"
     )
-    _has_authored_walkthroughs = (not _skip_attack_walkthroughs) and severity_counts["critical"] >= 1
+    # A dependency finding has no walkthrough (REQ-057), so it alone cannot ask for a diagram.
+    _has_authored_walkthroughs = not _skip_attack_walkthroughs and any(
+        (t.get("risk") or t.get("severity") or "").strip().lower() == "critical"
+        and not _dependency_check.is_dependency_finding(t)
+        for t in yaml_data.get("threats") or []
+    )
     _open_questions = _team_questions.select_open_questions(
         yaml_data,
         _team_questions.model_anchor_ids(yaml_data),

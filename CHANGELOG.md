@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- `assess --sca` [checks dependencies](docs/security-assessment.md#check-dependencies-for-known-problems) for known vulnerabilities and malware and writes an SBOM as `sbom.cdx.json`. It adds at most two findings, makes no model calls, and downloads OSV-Scanner and its database on first use.
 - At `standard` and `thorough` depth, the assessment [looks again](docs/security-assessment.md#follow-up-on-open-findings) at findings its evidence review could not decide or whose attack path has a gap. This adds model calls and can change finding counts and ratings.
 - When an assessment completes, the terminal names up to five [key security concerns](docs/security-assessment.md#progress-and-diagnostics) with their finding IDs. CI logs that record the output then contain them too.
 - Each finding shows the result of [checking it in the code](docs/security-assessment.md#does-a-confirmed-finding-still-need-a-runtime-test): verified, verified with a named condition, weakness only, not decided, or contradicted. The review now decides this instead of the first analysis, so more findings can be verified and have a CVSS score. The YAML holds the result as `code_check`.

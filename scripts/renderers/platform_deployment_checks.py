@@ -11,6 +11,7 @@ import re
 from collections import Counter
 from typing import Any, Callable
 
+from renderers import dependency_check
 from renderers import deployment_check_links as links
 from renderers.compact_tables import badge_of, fixed_table, id_list, plain_text
 
@@ -611,7 +612,8 @@ def scope_lines(ctx: Any) -> list[str]:
     model = ctx.yaml_data
     link = f"see [{links.SECTION}]({links.ANCHOR})" if present(model) else ""
     found = [line for line in (_deployment_scope(ctx, model), _platform_scope(model)) if line]
-    return [f"{line}{'; ' + link if link else ''}." for line in found]
+    lines = [f"{line}{'; ' + link if link else ''}." for line in found]
+    return [*lines, *filter(None, [dependency_check.scope_line(model)])]
 
 
 _SCOPE_END = re.compile(r"^(?:\*\*(?:Out of scope|Basis):\*\*|---\s*$)", re.MULTILINE)

@@ -788,6 +788,8 @@ def completion_rows(output_dir: Path) -> list[tuple[str, str]]:
         rows.append(("", f"incomplete for {aspects}: the budget ended before every verification job ran"))
     if summary.get("abuse_case_line"):
         rows.append(("Abuse cases", summary["abuse_case_line"]))
+    if summary.get("dependency_line"):
+        rows.append(("Dependencies", summary["dependency_line"]))
     return rows
 
 
@@ -887,6 +889,10 @@ def _completion_summary(output_dir: Path) -> dict | None:
     }
     if line := abuse_case_line(data.get("abuse_case_analysis")):
         summary["abuse_case_line"] = line
+    from renderers import dependency_check
+
+    if line := dependency_check.completion_line(data):
+        summary["dependency_line"] = line
     block = data.get("test_case_results")
     results = block.get("results") if isinstance(block, dict) else None
     if isinstance(results, list) and results:

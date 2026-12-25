@@ -732,6 +732,15 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
         choices=("public", "internal", "unknown"),
         help="Who should reach --base-url, by your statement (default: unknown)",
     )
+    scope_group.add_argument(
+        "--sca",
+        action="store_true",
+        help=(
+            "Check the dependency versions in the source for known vulnerabilities and malware, and write an SBOM. "
+            "Downloads OSV-Scanner and its database on first use (about 300 MB for npm) and compares on this "
+            "machine. Adds at most two findings and makes no model calls"
+        ),
+    )
     provider_group.add_argument(
         "--host",
         choices=("claude-cli", "openai", "gateway", "codex-cli", "copilot-cli", "lite", "bedrock"),

@@ -285,6 +285,8 @@ def validate_portable_model(document: dict) -> None:
             if finding.get("evidence") or finding.get("instances"):
                 raise ValueError("Deployment finding cites source it did not examine")
             continue
+        if (finding.get("source"), finding["component"]) == ("dependency-check", "dependencies"):
+            continue  # REQ-057: it cites dependency files, which belong to no single component.
         if finding["component"] not in component_ids:
             raise ValueError("Finding refers to an unknown component")
         anchor = (finding.get("evidence") or [None])[0]

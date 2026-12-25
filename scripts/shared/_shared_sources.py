@@ -115,6 +115,11 @@ DEPLOYMENT_SOURCES: frozenset[str] = frozenset({"deployment-check"})
 NOT eligible for CVSS or pentest tasks; SARIF names the deployment instead of a file."""
 
 
+DEPENDENCY_SOURCES: frozenset[str] = frozenset({"dependency-check"})
+"""Summary findings of the dependency check (REQ-057), anchored in dependency files.
+NOT eligible for CVSS or pentest tasks: each stands for many packages."""
+
+
 DESIGN_LEVEL_SOURCES: frozenset[str] = (
     frozenset(
         {
@@ -129,7 +134,9 @@ Pentest-tasks generator filters these out; SARIF emitter handles them
 under the rule-id family."""
 
 
-ALL_SOURCES: frozenset[str] = CODE_LEVEL_SOURCES | CONFIG_DEFECT_SOURCES | DEPLOYMENT_SOURCES | DESIGN_LEVEL_SOURCES
+ALL_SOURCES: frozenset[str] = (
+    CODE_LEVEL_SOURCES | CONFIG_DEFECT_SOURCES | DEPLOYMENT_SOURCES | DEPENDENCY_SOURCES | DESIGN_LEVEL_SOURCES
+)
 """Every recognised ``threats[].source`` value."""
 
 
