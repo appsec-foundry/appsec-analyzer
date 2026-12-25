@@ -1948,24 +1948,68 @@ def test_actor_inventory_discloses_findings_missing_from_displayed_counts(tmp_pa
     assert "not represented" not in compose._render_actor_inventory(ctx, people)
 
 
-def test_assumption_cell_states_a_verdict_derived_from_the_links(tmp_path: Path) -> None:
-    """The compact catalogue distinguishes linked gaps, adjacent findings and unverified controls."""
+def test_boundary_table_separates_proven_possible_and_unchecked_conditions(tmp_path: Path) -> None:
+    object_check = "Object ids are checked against the authenticated user."
     rows = [
-        _canonical_boundary(1),  # refuted — a finding links here
-        {**_canonical_boundary(2), "to": "C-02"},  # unconfirmed — findings in C-02, none linked
-        {**_canonical_boundary(3), "to": "C-03"},  # clean — no finding in C-03 at all
+        {**_canonical_boundary(n), "to": f"C-0{n}", "assumption": object_check, "enforcement_point": "requireUser"}
+        for n in (1, 2, 3)
     ]
     threats = [
-        {"id": "T-001", "component": "C-01", "boundary_refs": [{"boundary_id": "tb-1"}]},
-        {"id": "T-002", "component": "C-02"},
-        {"id": "T-003", "component": "C-02"},
+        {
+            "id": "T-001",
+            "component": "C-01",
+            "cwe": "CWE-639",
+            "title": "Missing owner check",
+            "risk": "High",
+            "evidence_check": "verified",
+            "boundary_refs": [{"boundary_id": "tb-1"}],
+        },
+        {"id": "T-002", "component": "C-02", "cwe": "CWE-862", "risk": "Medium"},
     ]
     rendered = _catalog(tmp_path, rows, threats, ["C-01", "C-02", "C-03"])
-    assert "**Gap:**" in rendered and "[F-001](#f-001)" in rendered
-    assert "**Unverified:** 2 related findings" in rendered
-    assert "control not confirmed" in rendered
-    unconfirmed_row = next(line for line in rendered.splitlines() if "2 related findings" in line)
-    assert "**Unverified:**" in compose._split_table_row(unconfirmed_row)[3]
+    checked, unchecked = rendered.split("<details>", 1)
+    assert "<th>Trust boundary</th><th>Broken assumption</th><th>Proven by</th>" in checked
+    assert '🟠 <a href="#f-001">F-001</a> Missing owner check' in checked
+    assert 'href="#f-002"' not in checked and "1 finding to check<br/>" in unchecked and 'href="#f-002"' in unchecked
+    assert '<a id="tb-1"></a>' in checked and "<td" in unchecked and ">Not checked</td>" in unchecked
+    assert "<summary>2 other boundaries without a proven violation</summary>" in unchecked
+    assert "This does not show that the assumptions hold." in unchecked
+
+
+def test_boundary_table_lists_the_rating_of_a_control_at_the_crossing(tmp_path: Path) -> None:
+    place = [{"file": "src/socket.ts", "line": 22}]
+    ctx = compose.RenderContext(
+        output_dir=tmp_path,
+        contract={},
+        yaml_data={
+            "components": [{"id": "C-01"}],
+            "trust_boundaries": [{**_canonical_boundary(1), "evidence": place}],
+            "threats": [],
+            "security_controls": [
+                {
+                    "control": "Connection <b>login</b>",
+                    "effectiveness": "Missing",
+                    "component_ids": ["C-01"],
+                    "evidence": place,
+                }
+            ],
+        },
+        triage={},
+        fragments_dir=tmp_path,
+    )
+    rendered = compose._render_trust_boundary_catalog(ctx, None, {})
+    assert "Control rating<br/>Connection &lt;b&gt;login&lt;/b&gt;: Missing" in rendered
+    assert "Not checked" not in rendered
+
+
+def test_boundary_table_counts_findings_to_check_and_names_the_worst(tmp_path: Path) -> None:
+    threats = [
+        {"id": f"T-{n:03d}", "component": "C-01", "cwe": "CWE-862", "risk": "High" if n < 33 else "Critical"}
+        for n in range(1, 34)
+    ]
+    rendered = _catalog(tmp_path, [_canonical_boundary(1)], threats, ["C-01"])
+    assert "33 findings to check" in rendered and "and 30 more" in rendered
+    assert rendered.count('href="#f-') == 3 and 'href="#f-033"' in rendered
 
 
 def test_verdict_matches_the_shared_state_helper(tmp_path: Path) -> None:
@@ -2014,34 +2058,27 @@ def test_verdict_matches_the_shared_state_helper(tmp_path: Path) -> None:
 
 
 def test_verdict_ignores_a_linker_whose_evidence_did_not_survive(tmp_path: Path) -> None:
-    """A finding that cannot raise a severity must not break a boundary either —
-    the same `evidence_check` gate the elevation path applies."""
-    rows = [_canonical_boundary(1)]
+    """A linked finding without established evidence is named for checking, never as proof."""
     threats = [
         {
             "id": "T-001",
             "component": "C-01",
+            "cwe": "CWE-306",
             "evidence_check": "refuted",
             "boundary_refs": [{"boundary_id": "tb-1"}],
         }
     ]
-    rendered = _catalog(tmp_path, rows, threats, ["C-01"])
-    assert "**Gap:**" not in rendered
-    assert "**Unverified:** 1 related finding" in rendered
+    rendered = _catalog(tmp_path, [_canonical_boundary(1)], threats, ["C-01"])
+    assert "No finding proves a broken assumption" in rendered
+    assert "1 finding to check" in rendered
 
 
 def test_unconfirmed_verdict_counts_folded_in_components(tmp_path: Path) -> None:
-    """A consolidated row answers for every component it covers.
-
-    juice-shop's `external → ci-cd-pipeline` declared "job-level secret scoping
-    not confirmed" while eight CI/CD findings proved exactly that, and the row
-    still rendered an empty cell because none of them carried a `boundary_refs`
-    entry (user 2026-08-01). The gap is now stated instead of shown as silence.
-    """
+    """A consolidated row answers for every component it covers."""
     rows = [{**_canonical_boundary(1), "covers_components": ["C-01", "C-02"]}]
-    threats = [{"id": "T-001", "component": "C-02"}]
+    threats = [{"id": "T-001", "component": "C-02", "cwe": "CWE-306"}]
     rendered = _catalog(tmp_path, rows, threats, ["C-01", "C-02"])
-    assert "**Unverified:** 1 related finding" in rendered
+    assert "1 finding to check" in rendered
 
 
 def test_covered_components_never_include_the_crossings_own_source(tmp_path: Path) -> None:
@@ -2072,11 +2109,8 @@ def test_assumption_arrows_are_normalized_to_the_rendered_glyph(tmp_path: Path) 
 
 def test_trust_boundary_catalog_escapes_untrusted_text_and_discloses_overflow(tmp_path: Path) -> None:
     rows = [_canonical_boundary(i) for i in range(1, 22)]
-    # Model-authored strings that reach a cell: the enforcement point (the
-    # mechanism) and the assumption. The boundary `name` no longer reaches the
-    # cell as a mechanism — see
-    # `test_trust_boundary_cell_never_synthesizes_a_missing_enforcement_point`.
-    rows[0]["enforcement_point"] = "<a id=x>|[link](javascript:alert(1))"
+    # Model-authored strings that reach a cell: the name of an outbound crossing and the condition.
+    rows[0].update({"name": "<a id=x>|[link](javascript:alert(1))", "from": "C-01", "to": "external"})
     rows[1]["assumption"] = "<a id=y>|[link](javascript:alert(2))"
     ctx = compose.RenderContext(
         output_dir=tmp_path,
@@ -2088,15 +2122,10 @@ def test_trust_boundary_catalog_escapes_untrusted_text_and_discloses_overflow(tm
     rendered = compose._render_trust_boundary_catalog(ctx, None, {})
     assert rendered.count('<a id="tb-') == 20
     assert "&lt;a id=x&gt;" in rendered and "&lt;a id=y&gt;" in rendered
-    assert "\\|" in rendered
-    assert "\\[link\\](javascript:alert(1))" in rendered
-    assert "\\[link\\](javascript:alert(2))" in rendered
-    assert "\\(" not in rendered
+    assert rendered.count("&#91;link&#93;(javascript:alert(") == 2
+    assert "<a href=" not in rendered
     assert "1 additional trust boundary row(s)" in rendered
-    # Every row is `detected` → no Source column; the footnote states it once.
-    assert "| Source |" not in rendered
-    assert "source evidence and provenance are retained in `appsec-assessment.yaml`" in rendered
-    assert "control not confirmed" in rendered
+    assert "source evidence are recorded in `appsec-assessment.yaml`" in rendered
     assert "raw risk" not in rendered
 
 
@@ -2121,66 +2150,16 @@ def test_trust_boundary_cell_states_each_fact_once(tmp_path: Path) -> None:
     # two rows over the same component pair apart. Emitted once, bolded.
     assert "External → C-01 admin API" in rendered
     assert rendered.count("External → C-01") == 1
-    # The mechanism is the enforcement point, stated once, WITHOUT the italic
-    # wrapper (a later pass backticks the identifiers inside it, and markdown
-    # emphasis around a code span does not survive the HTML conversion).
-    assert "| security.isAuthorized() expressJwt middleware in server.ts |" in rendered
-    assert "_enforced at:" not in rendered
-    # The name's mechanism tail is NOT restated next to the enforcement point.
-    assert "expressJwt on /admin routes" not in rendered
+    # A named control says nothing about whether it works, so it stays in the model.
+    assert "expressJwt" not in rendered
     # Folded-in components, once, and never the `to` component itself. They ride
     # behind the control instead of claiming a third stacked line.
     assert "Also covers: C-02" in rendered
-    # Counted per cell, not per row: the crossing cell owns exactly one stacked
-    # line (the control). The assumption cell legitimately carries a second, its
-    # derived verdict.
-    crossing_cell = next(line for line in rendered.splitlines() if line.startswith("| <a id=")).split(" | ")[0]
-    assert crossing_cell.count("<br>") == 1
+    crossing_cell = next(line for line in rendered.splitlines() if '<a id="tb-1">' in line).split("</td>")[0]
+    assert crossing_cell.count("<br/>") == 1
 
 
-def test_trust_boundary_cell_never_synthesizes_a_missing_enforcement_point(tmp_path: Path) -> None:
-    """An absent `enforcement_point` means the analysis identified no single
-    control — the cell says exactly that.
-
-    Regression (user 2026-07-31): the mechanism fell back to the boundary name's
-    post-colon tail, so juice-shop's `external → frontend-spa` — which carries no
-    `enforcement_point` — rendered "enforced by: Express static file serving".
-    That is a description of what the code does there, not a control, and it
-    asserts an enforcement the analysis deliberately withheld
-    (`_clean_enforcement_point` drops generic values; a filler value is worse
-    than none). The name tail still disambiguates the crossing HEAD, which is a
-    naming fact rather than a control claim.
-    """
-    rows = [
-        _canonical_boundary(1, "external → C-01: Express static file serving"),
-        _canonical_boundary(2, "Sequelize ORM query construction"),
-        {
-            **_canonical_boundary(3, "external → C-01 admin API: expressJwt on /admin routes"),
-            "enforcement_point": "security.isAuthorized() expressJwt middleware in server.ts",
-        },
-    ]
-    ctx = compose.RenderContext(
-        output_dir=tmp_path,
-        contract={},
-        yaml_data={"components": [{"id": "C-01"}], "trust_boundaries": rows, "threats": []},
-        triage={},
-        fragments_dir=tmp_path,
-    )
-    rendered = compose._render_trust_boundary_catalog(ctx, None, {})
-    assert "Express static file serving" not in rendered
-    assert "Sequelize ORM query construction" not in rendered
-    assert "expressJwt on /admin routes" not in rendered
-    assert rendered.count("| Not identified |") == 2
-    # A row that HAS one still shows it, and no row emits a dangling label.
-    assert "| security.isAuthorized() expressJwt middleware in server.ts |" in rendered
-    for line in rendered.splitlines():
-        if '<a id="tb-' in line:
-            assert "Control: |" not in line.replace("  ", " ")
-            assert "Control: <br>" not in line
-            assert "Control: ·" not in line
-
-
-def test_trust_boundary_findings_cell_is_dot_plus_id_only(tmp_path: Path) -> None:
+def test_trust_boundary_findings_to_check_are_dot_plus_id_only(tmp_path: Path) -> None:
     """The narrowest column keeps the triage signal (severity dot) and the id;
     the title is one click away.
 
@@ -2210,7 +2189,7 @@ def test_trust_boundary_findings_cell_is_dot_plus_id_only(tmp_path: Path) -> Non
         fragments_dir=tmp_path,
     )
     rendered = compose._render_trust_boundary_catalog(ctx, None, {})
-    assert "🔴 [F-001](#f-001)<br>🟠 [F-002](#f-002)" in rendered
+    assert re.search(r'🔴&nbsp;<span[^>]*><a href="#f-001">F-001</a></span><br/>🟠&nbsp;<span', rendered)
     # The catalogue row opts out of the global title/dot retrofits.
     row_line = next(line for line in rendered.splitlines() if '<a id="tb-1">' in line)
     assert compose._is_bare_finding_ref_line(row_line)
@@ -2252,38 +2231,10 @@ def test_trust_boundary_catalog_exposure_and_review_labels(tmp_path: Path) -> No
         fragments_dir=tmp_path,
     )
     rendered = compose._render_trust_boundary_catalog(ctx, None, {})
-    assert "| Crossing | Required condition | Control | Status and findings |" in rendered
     assert "Endpoints: unresolved" in rendered and "Crossing: inferred" in rendered
     assert "C-01 → external" in rendered and "C-01 → C-02" in rendered
-    assert "Exposure" not in rendered and "**Broken**" not in rendered
-    assert rendered.count("control not confirmed") == 5
-
-
-def test_trust_boundary_exposure_ignores_linked_finding_count(tmp_path: Path) -> None:
-    """A finding count changes the evidence cell, not the crossing condition."""
-    rows = [_canonical_boundary(1, "Busy entry"), _canonical_boundary(2, "Quiet entry")]
-    threats = [
-        {
-            "id": f"T-{n:03d}",
-            "risk": "critical",
-            "boundary_refs": [{"boundary_id": "tb-1", "origin_component_id": "C-01"}],
-        }
-        for n in range(1, 5)
-    ]
-    ctx = compose.RenderContext(
-        output_dir=tmp_path,
-        contract={},
-        yaml_data={"components": [{"id": "C-01"}], "trust_boundaries": rows, "threats": threats},
-        triage={},
-        fragments_dir=tmp_path,
-    )
-    rendered = compose._render_trust_boundary_catalog(ctx, None, {})
-    busy = next(line for line in rendered.splitlines() if '<a id="tb-1">' in line)
-    quiet = next(line for line in rendered.splitlines() if '<a id="tb-2">' in line)
-    exposure_cell = lambda line: compose._split_table_row(line)[2]  # noqa: E731
-    assert exposure_cell(busy) == exposure_cell(quiet)
-    # …and they genuinely differ in linked findings, so the property is exercised.
-    assert busy.count("](#f-") == 4 and quiet.count("](#f-") == 0
+    assert "Outbound provider" in rendered and "Public entry" not in rendered
+    assert rendered.count(">Not checked</td>") == 5
 
 
 def test_boundary_exposure_vocabulary_never_collides_with_finding_severity() -> None:
@@ -2318,17 +2269,10 @@ def test_trust_boundary_constant_provenance_confidence_and_status_are_collapsed(
         fragments_dir=tmp_path,
     )
     rendered = compose._render_trust_boundary_catalog(ctx, None, {})
-    header = next(line for line in rendered.splitlines() if line.startswith("| Crossing |"))
-    # No Source column, and the Kind header does not name a status it no longer shows.
-    assert header == "| Crossing | Required condition | Control | Status and findings |"
-    assert "detected" not in header
-    body = rendered.split("| Crossing |", 1)[1].split("\n_Exposure", 1)[0]
-    assert "Crossing: confirmed" not in body and "Endpoints:" not in body
-    assert "source evidence and provenance are retained in `appsec-assessment.yaml`" in rendered
+    assert "Crossing: confirmed" not in rendered and "Endpoints:" not in rendered
+    assert "source evidence are recorded in `appsec-assessment.yaml`" in rendered
     assert all(row["confidence"] == "confirmed" and row["sources"] == ["detected"] for row in rows)
-    assert "`detected`" not in rendered
-    # The dropped column's vocabulary legend goes with it.
-    assert "`repo-declared` = supplied by" not in rendered
+    assert "detected" not in rendered
 
 
 def test_trust_boundary_varying_provenance_is_retained_in_the_model(tmp_path: Path) -> None:
@@ -2344,10 +2288,8 @@ def test_trust_boundary_varying_provenance_is_retained_in_the_model(tmp_path: Pa
         fragments_dir=tmp_path,
     )
     rendered = compose._render_trust_boundary_catalog(ctx, None, {})
-    header = next(line for line in rendered.splitlines() if line.startswith("| Crossing |"))
-    assert header.endswith("| Control | Status and findings |")
-    assert "| Source |" not in rendered
-    assert "source evidence and provenance are retained in `appsec-assessment.yaml`" in rendered
+    assert "repo-declared" not in rendered
+    assert "source evidence are recorded in `appsec-assessment.yaml`" in rendered
     assert [row["sources"] for row in rows] == [["detected"], ["repo-declared"]]
 
 
@@ -2400,14 +2342,9 @@ def test_trust_boundary_cells_emit_no_raw_markdown_emphasis_markers(tmp_path: Pa
         fragments_dir=tmp_path,
     )
     rendered = compose._render_trust_boundary_catalog(ctx, None, {})
-    row_line = next(line for line in rendered.splitlines() if '<a id="tb-1">' in line)
-    header = next(line for line in rendered.splitlines() if line.startswith("| Crossing |"))
-    separator = "|" + "---|" * (header.count("|") - 1)
-    converted, count = qa._attack_surface_tables_to_html(f"{header}\n{separator}\n{row_line}\n")
-    assert count == 1
-    assert "**" not in converted
-    assert "Crossing: inferred" in converted
-    assert "table-layout:fixed" in converted
+    table = rendered[rendered.index("<table") : rendered.index("</table>")]
+    assert "**" not in table and "](" not in table
+    assert "Crossing: inferred" in table and "table-layout:fixed" in table
 
 
 def test_trust_boundary_catalogue_is_ordered_by_id(tmp_path: Path) -> None:
@@ -6922,10 +6859,12 @@ def test_control_domain_preserves_anchors_without_inferred_dependencies(tmp_path
 
 
 def test_leg_line_links_back_to_its_control_domain(tmp_path: Path) -> None:
+    import contexts.prepare_trust_boundary_context as prep
+
     ctx = _crossref_ctx(tmp_path)
     cell = "".join(
         compose._boundary_leg_lines(
-            compose.boundary_leg_states(ctx.yaml_data["trust_boundaries"][0], ctx.yaml_data["threats"]), ctx
+            prep.boundary_leg_states(ctx.yaml_data["trust_boundaries"][0], ctx.yaml_data["threats"]), ctx
         )
     )
     # Number only: the full title would add ~40 chars to the narrowest column.
@@ -6998,52 +6937,31 @@ def _leg_catalog(tmp_path: Path) -> str:
     return _catalog(tmp_path, rows, threats, ["C-01"])
 
 
-def test_boundary_evidence_cell_links_only_findings_that_reference_the_crossing(tmp_path: Path) -> None:
-    rendered = _leg_catalog(tmp_path)
-    cell = compose._split_table_row(next(line for line in rendered.splitlines() if line.startswith('| <a id="tb-1"')))[
-        3
+def test_a_link_without_a_matching_condition_stays_visible(tmp_path: Path) -> None:
+    """A linked finding whose class names no condition is listed for checking, not dropped or called proof."""
+    threats = [
+        {
+            "id": "T-009",
+            "component": "C-01",
+            "risk": "High",
+            "evidence_check": "verified",
+            "boundary_refs": [{"boundary_id": "tb-1"}],
+        }
     ]
-    assert "**Gap:**" in cell
-    assert "[F-001](#f-001)" in cell and "[F-002](#f-002)" in cell
-    assert "F-003" not in cell and "F-004" not in cell
-
-
-def test_linked_findings_are_grouped_under_the_condition_they_break(tmp_path: Path) -> None:
-    """Explicit links retain their condition labels in the combined evidence cell."""
-    rendered = _leg_catalog(tmp_path)
-    links_cell = next(line for line in rendered.splitlines() if line.startswith('| <a id="tb-1"')).split(" | ")[3]
-    assert "_Authentication_<br>🔴 [F-001](#f-001)" in links_cell
-    assert "_Authorization_<br>🟠 [F-002](#f-002)" in links_cell
-    # Group order follows the canonical leg order, as the verdict lines do.
-    assert links_cell.index("_Authentication_") < links_cell.index("_Authorization_")
-
-
-def test_unattributable_link_is_labelled_not_left_bare(tmp_path: Path) -> None:
-    """A link the legs cannot attribute is listed AND labelled.
-
-    Left bare it was indistinguishable from a rendering fault: tb-6 showed a
-    finding under no heading while its neighbours showed headings, and nothing
-    told the reader the report had declined to guess (user 2026-08-02). The
-    label appears even when the group is the row's only one.
-    """
-    rows = [_canonical_boundary(1)]
-    threats = [{"id": "T-009", "component": "C-01", "risk": "High", "boundary_refs": [{"boundary_id": "tb-1"}]}]
-    links_cell = next(
-        line for line in _catalog(tmp_path, rows, threats, ["C-01"]).splitlines() if line.startswith('| <a id="tb-1"')
-    ).split(" | ")[3]
-    assert "_Not tied to one control_<br>" in links_cell
-    assert "[F-009](#f-009)" in links_cell
+    rendered = _catalog(tmp_path, [_canonical_boundary(1)], threats, ["C-01"])
+    assert "1 finding to check" in rendered and 'href="#f-009"' in rendered
+    assert "No finding proves a broken assumption" in rendered
 
 
 def test_boundary_vocabulary_is_explained_after_the_table_not_before_it(tmp_path: Path) -> None:
-    """A short introduction precedes the table and its provenance note follows it."""
+    """A short introduction explains the results before the table; its provenance note follows it."""
     rendered = _leg_catalog(tmp_path)
     lead = rendered.split("\n\n")[1]
     assert len(lead.split()) < 70, lead
-    for word in ("broken", "in doubt", "not examined", "related"):
+    for word in ("in doubt", "not examined", "related"):
         assert word not in lead
-    legend_at = rendered.index("Crossing types, source evidence and provenance")
-    assert legend_at > rendered.rindex('| <a id="tb-1"')
+    legend_at = rendered.index("All conditions, named controls")
+    assert legend_at > rendered.rindex('<a id="tb-1"')
 
 
 def test_every_condition_the_table_can_render_is_explained(tmp_path: Path) -> None:
@@ -7074,7 +6992,7 @@ def test_in_process_crossing_renders_the_data_interpretation_condition(tmp_path:
         **_canonical_boundary(1),
         "from": "C-01",
         "to": "C-02",
-        "assumption_legs": [{"leg": "data-interpretation"}],
+        "assumption_legs": [{"leg": "data-interpretation", "condition": "Values reach the store as bound parameters."}],
     }
     threats = [
         {
@@ -7082,12 +7000,13 @@ def test_in_process_crossing_renders_the_data_interpretation_condition(tmp_path:
             "component": "C-01",
             "risk": "Critical",
             "cwe": "CWE-89",
+            "evidence_check": "verified",
             "boundary_refs": [{"boundary_id": "tb-1", "leg": "data-interpretation"}],
         }
     ]
     rendered = _catalog(tmp_path, [row], threats, ["C-01", "C-02"])
-    assert "**Gap:**" in rendered
-    assert "_Query construction_<br>🔴 [F-004](#f-004)" in rendered
+    assert "Values reach the store as bound parameters." in rendered
+    assert '🔴 <a href="#f-004">' in rendered
 
 
 def test_exposure_and_kind_legends_define_their_vocabulary(tmp_path: Path) -> None:

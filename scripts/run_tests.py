@@ -48,6 +48,7 @@ GROUPS = {
         walkthrough_renderer
     """),
     "report": _tests("""
+        boundary_conditions
         compact_tables
         mitigation_register
         report_markup
@@ -1251,6 +1252,7 @@ SOURCE_TESTS = {
         requirements_verification
     """),
     "data/cwe-boundary-legs.yaml": _tests("""
+        boundary_conditions
         build_threat_model_yaml
         check_target_specificity
         merge_threats
@@ -5500,6 +5502,12 @@ SOURCE_TESTS = {
         multi_repo_controller
         test_case_catalog
         verification_budget
+        check_target_specificity
+    """),
+    "scripts/renderers/boundary_conditions.py": _tests("""
+        threat_fixture
+        boundary_conditions
+        compose_threat_model
         check_target_specificity
     """),
     "scripts/renderers/compact_tables.py": _tests("""

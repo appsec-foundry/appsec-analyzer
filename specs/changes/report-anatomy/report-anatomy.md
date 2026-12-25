@@ -80,7 +80,8 @@ Covers what the system is, what was analyzed and what was not, who interacts wit
     - Table, only when actor roles were resolved: `| Actor | Type | Access | Findings |`
     - Table, only when no actor role was resolved: `| Actor | Role | Reach | Findings | Components |`
   - `### Trust Boundaries` — only when trust boundaries were derived.
-    - Table: `| Crossing | Required condition | Control | Status and findings |`
+    - Table, only when a finding proves a broken assumption: `| Trust boundary | Broken assumption | Proven by |`
+    - Table, only when other boundaries remain (collapsed): `| Trust boundary | What must hold | Open points |`
 
 ## §2 Architecture Diagrams
 
