@@ -843,6 +843,14 @@ class _AssessmentConsole:
         "Survey": "STRIDE-based review per component: entry points, outbound calls, scanner hits",
         "Verify": "fixed verification catalog",
     }
+    # The heading above each method's rows, whose method column has room for the short name only.
+    HEADINGS = {
+        "Scanners": "Rule-based scanners",
+        "Survey": "Component survey",
+        "Evidence": "Evidence review",
+        "Dataflow": "Data flow analysis",
+        "Verify": "Checklist verification",
+    }
     # What each threat analysis method and the evidence review do, in plain words for readers who skipped the header:
     # the line under the method's heading. Each fits one line of UNKNOWN_COLUMNS.
     EXPLANATIONS = {
@@ -1013,14 +1021,15 @@ class _AssessmentConsole:
         return f"{', '.join(first)} and {last}" if first else last
 
     def _heading(self, method: str) -> str:
-        """A method's heading: a blank line, its name in a rule across the line, and what it does.
+        """A method's heading: a blank line, its title in a rule across the line, and what it does.
 
-        Only the name takes the models' colour; the rule and the position already set the explanation apart.
+        Only the title takes the models' colour; the rule and the position already set the explanation apart.
         """
         width = (self.columns() if self.wraps() else self.UNKNOWN_COLUMNS) - 1
-        rule = "─" * max(2, width - len(method) - 4)
+        name = self.HEADINGS[method]
+        rule = "─" * max(2, width - len(name) - 4)
         text = textwrap.wrap(self.EXPLANATIONS[method], max(20, width - 3), break_on_hyphens=False)
-        title = f"{self.st('──', 'muted')} {self.st(method, 'agent', 'bold')} {self.st(rule, 'muted')}"
+        title = f"{self.st('──', 'muted')} {self.st(name, 'agent', 'bold')} {self.st(rule, 'muted')}"
         return "\n".join(["", title, *(f"   {line}" for line in text)])
 
     def phase_agents(self, phase: str) -> str:
