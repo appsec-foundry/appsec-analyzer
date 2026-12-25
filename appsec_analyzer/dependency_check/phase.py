@@ -173,10 +173,9 @@ def start_check(document: dict) -> tuple[str, str]:
     if document["outcome"] == "not_checked":
         return "⚠" if missing else "·", f"not checked: {document['reason']}{gap}"
     counts = document["counts"]
-    text = (
-        f"{document['packages']} package versions; {counts['malicious']} reported as malicious, "
-        f"{counts['outdated']} to update for High or Critical vulnerabilities"
-    )
+    # Packages as in the finding, which counts a package with several versions once.
+    malicious, outdated = (len({(r["ecosystem"], r["name"]) for r in document[k]}) for k in ("malicious", "outdated"))
+    text = f"{document['packages']} package versions compared; packages to update: {outdated}, reported as malicious: {malicious}"
     if not document["database"]["current"]:
         text += f"; database of {document['database']['updated_at'] or 'unknown date'}, no update possible"
     return ("⚠" if counts["malicious"] or missing or not document["database"]["current"] else "✓"), text + gap

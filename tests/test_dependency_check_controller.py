@@ -66,6 +66,14 @@ def test_many_packages_become_one_finding_each_for_updates_and_malware(tmp_path,
     assert "Malicious code" not in walkthroughs  # Versions were compared; no attack was traced.
     controls = text[text.index("### 6.11 Operations") : text.index("### 6.12 ")]
     assert "Malicious code in dependencies" in controls and "- None." not in controls
+    from renderers.summarize_threat_model import completion_rows
+
+    f_malware, f_outdated = (t["id"].replace("T-", "F-") for t in (malware, outdated))
+    rows = completion_rows(out)
+    assert dict(rows)["Dependencies"] == (
+        f"1 package reported as malicious, check first ({f_malware}) · 5 packages to update ({f_outdated})"
+    )
+    assert f_malware in dict(rows)["Key concerns"]
     scope = text[text.index("### Scope") : text.index("## 2.")]
     assert "**Dependencies:** 6 package versions compared with the OSV database as of 2026-12-24: 2 findings." in scope
     bom = json.loads((out / "sbom.cdx.json").read_text())
@@ -101,5 +109,8 @@ def test_a_failed_check_warns_and_publishes(tmp_path, monkeypatch, capsys, quiet
     assert any("could not be downloaded" in text for text in outcome["warnings"])
     assert ("could not be downloaded" in capsys.readouterr().err) is quiet
     assert not (out / "sbom.cdx.json").exists()
+    from renderers.summarize_threat_model import completion_rows
+
+    assert dict(completion_rows(out))["Dependencies"].startswith("not checked: OSV-Scanner could not")
     text = (out / "appsec-assessment.md").read_text()
     assert "**Dependencies:** not checked, because OSV-Scanner could not be downloaded" in text

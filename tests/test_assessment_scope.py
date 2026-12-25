@@ -306,6 +306,7 @@ def test_assess_names_the_https_check_in_the_scope_before_the_check_runs(tmp_pat
         str(feed),
         "--base-url",
         "https://app.test/login?token=MARKQUERY",
+        "--sca",
     ]
     try:
         with pytest.raises(CheckReached):
@@ -316,7 +317,13 @@ def test_assess_names_the_https_check_in_the_scope_before_the_check_runs(tmp_pat
     err = capsys.readouterr().err
     shown = "https://app.test/login (--base-url)"
     # The header lists the check in its Scope group, after Focus and before the abuse cases.
-    assert err.index("  Scope\n") < err.index(f"HTTPS check: {shown}") < err.index("Abuse cases:")
+    assert (
+        err.index("  Scope\n")
+        < err.index(f"HTTPS check : {shown}")
+        < err.index("Dependencies:")
+        < err.index("Abuse cases :")
+    )
+    assert "sbom.cdx.json" in err
     assert "runtime testing beyond the HTTPS check" in " ".join(err.split())
     start = next(row for line in feed.read_text().splitlines() if (row := json.loads(line))["event"] == "run_start")
     assert any(line.startswith(f"HTTPS check {shown}") for line in start["lines"])

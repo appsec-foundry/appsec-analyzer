@@ -23,7 +23,7 @@ def scope_facts(scope, cfg: dict, base_url: str | None = None, *, sca: bool = Fa
             [
                 (
                     "Dependencies",
-                    "Known vulnerabilities and malware (--sca); compared on this machine, at most two findings",
+                    "known vulnerabilities and malware, compared on this machine; at most two findings",
                 )
             ]
             if sca

@@ -82,3 +82,25 @@ def scope_line(model: dict) -> str:
         f"**Dependencies:** {check['packages']} package versions compared with the OSV database {age}: {result}. "
         f"`sbom.cdx.json` lists the packages.{gaps}"
     )
+
+
+def completion_line(model: dict) -> str:
+    """The check's outcome for the closing console summary, malware first; '' without a check."""
+    check = check_of(model)
+    if check is None:
+        return ""
+    if check["outcome"] != "completed":
+        return f"not checked: {check['reason']}"
+    ids = {is_malware_finding(t): t["id"] for t in model.get("threats") or [] if is_dependency_finding(t)}
+
+    def part(rows: list[dict], malware: bool, text: str) -> str:
+        number = len(by_package(rows))
+        visible = f" ({ids[malware].replace('T-', 'F-', 1)})" if malware in ids else ""
+        return f"{number} package{'' if number == 1 else 's'} {text}{visible}"
+
+    malicious, outdated = check["malicious"], check["outdated"]
+    parts = [part(malicious, True, "reported as malicious, check first") if malicious else "no reported malware"]
+    parts.append(part(outdated, False, "to update") if outdated else "no important update open")
+    if gaps := check.get("unchecked_total", len(check["unchecked"])):
+        parts.append(f"{gaps} file{'' if gaps == 1 else 's'} not or only partly checked")
+    return " · ".join(parts)

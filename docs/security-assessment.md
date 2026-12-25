@@ -581,6 +581,7 @@ Check a malware report before you act on it. Such reports can be wrong, and a pr
 - The check needs recorded versions. A `package.json` or `pyproject.toml` without a lockfile, a requirements entry without `==`, and a file the scanner cannot read are not checked. The Scope section of the report names them, and the SBOM is then marked as incomplete. Commit a lockfile to close the gap. Dependency files of tests, examples and vendored copies are left out.
 - The first use downloads [OSV-Scanner](https://github.com/google/osv-scanner) from GitHub and the database of the ecosystems found, about 300 MB for npm. Later runs reuse the program and update the database. Analyzer checks the program against a fixed checksum. The comparison runs on your machine; no source code, package name or version is sent. Without a connection the check uses the saved database and the report states its date.
 - The check runs before the first model call and adds no model cost. No model sees the result, and no other finding or score changes. `--fail-on` does not count its findings.
+- The console shows the check among the start checks, because it runs before the analysis phases and costs nothing. The closing summary repeats the outcome in a `Dependencies` row with the finding IDs. Malware is also listed first under the key concerns.
 - If the check fails, the assessment continues. The warning stays visible with `--quiet`, and the report names the cause.
 
 ## Check the deployment's HTTPS settings

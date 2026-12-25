@@ -4712,7 +4712,7 @@ def _assessment_model_lines(cfg: dict[str, Any], *, compact: bool = False) -> tu
     return lineup, warning
 
 
-def _assessment_artifacts(cfg: dict[str, Any]) -> str:
+def _assessment_artifacts(cfg: dict[str, Any], *, sca: bool = False) -> str:
     """Name reports and exports the run publishes, one per line.
 
     Uses the gates of the delivery step itself (``_assessment_publish``), so the
@@ -4725,6 +4725,8 @@ def _assessment_artifacts(cfg: dict[str, Any]) -> str:
     if cfg.get("write_pentest_tasks"):
         names.append("pentest-tasks.yaml")
     names += [basename for key, _script, basename, _extra in _DOCUMENT_EXPORTS if cfg.get(key)]
+    if sca:
+        names.append("sbom.cdx.json")
     if str(cfg.get("slug") or "").strip():
         names.append(f"copies stamped with --slug {str(cfg['slug']).strip()}")
     return "\n".join(names)
@@ -4842,7 +4844,7 @@ def _assessment_intro(
         "trusted": "trusted (trust check skipped)",
     }.get(ns.trust_mode, ns.trust_mode)
     plan = [
-        ("Artifacts", _assessment_artifacts(cfg)) if cfg is not None else ("", ""),
+        ("Artifacts", _assessment_artifacts(cfg, sca=getattr(ns, "sca", False))) if cfg is not None else ("", ""),
         ("Options", _assessment_options(ns, cfg)) if cfg is not None else ("", ""),
     ]
     host = (cfg or {}).get("host_profile") or {}
@@ -4953,6 +4955,7 @@ def _assessment_start_lines(ns, budget, depth: str, cfg: dict[str, Any], state, 
         "Models",
         "Focus",
         "HTTPS check",
+        "Dependencies",
         "Abuse cases",
         "Coverage",
         "Excludes",
