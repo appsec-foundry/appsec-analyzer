@@ -493,6 +493,7 @@ GROUPS = {
         url_guard
     """),
     "shared": _tests("""
+        local_time
         atomic_io
         boundary_interface
         finding_locator
@@ -3672,6 +3673,7 @@ SOURCE_TESTS = {
         https_check
         local_time
         platform_security_settings
+        threat_fixture
     """),
     "scripts/shared/_url_guard.py": _tests("""
         build_threat_modeling_context
