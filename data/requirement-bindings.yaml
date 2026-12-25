@@ -3673,6 +3673,7 @@ requirements:
       - appsec_analyzer/assessment/request.py
       - appsec_analyzer/assessment/scope.py
       - data/dependency-scanner.yaml
+      - scripts/model/build_supply_chain_view.py
       - scripts/model/dependency_finding.py
       - scripts/orchestrator/orchestration_controller.py
       - scripts/renderers/compose_threat_model.py
@@ -3687,6 +3688,7 @@ requirements:
       - skills/appsec-analyzer/SKILL.md
       - docs/internal/contracts/requirement-acceptance.md
       - specs/changes/dependency-check/proposal.md
+      - specs/changes/dependency-patching/proposal.md
     coverage: partial
     guards:
       - tests/test_dependency_check.py::test_only_production_packages_with_a_serious_vulnerability_and_an_update_count
@@ -3704,6 +3706,9 @@ requirements:
       - tests/test_dependency_check.py::test_a_failed_check_and_a_source_without_versions_say_so
       - tests/test_dependency_check.py::test_malware_leads_the_written_verdict_or_asks_for_a_generated_one
       - tests/test_dependency_check.py::test_outdated_dependencies_count_but_do_not_raise_the_verdict
+      - tests/test_dependency_check.py::test_the_longest_public_vulnerability_leads_within_its_rating
+      - tests/test_dependency_check.py::test_late_patching_is_claimed_only_with_evidence
+      - tests/test_build_supply_chain_view.py::test_known_vulnerabilities_are_no_attack_on_the_build_but_reported_malware_is
       - tests/test_dependency_check_controller.py::test_many_packages_become_one_finding_each_for_updates_and_malware
       - tests/test_dependency_check_controller.py::test_updates_alone_leave_the_verdict_to_the_other_findings
       - tests/test_dependency_check_controller.py::test_a_failed_check_warns_and_publishes
