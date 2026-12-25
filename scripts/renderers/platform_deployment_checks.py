@@ -11,6 +11,8 @@ import re
 from collections import Counter
 from typing import Any, Callable
 
+from shared._local_time import local_time
+
 from renderers import dependency_check
 from renderers import deployment_check_links as links
 from renderers.compact_tables import badge_of, fixed_table, id_list, plain_text
@@ -75,10 +77,8 @@ def present(model: dict) -> bool:
 
 
 def _time(value: object) -> str:
-    """`2026-12-22T21:42:21Z` as the report writes times; any other form stays as it is."""
-    text = str(value or "")
-    found = re.fullmatch(r"(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}):\d{2}(?:\.\d+)?Z", text)
-    return f"{found.group(1)} {found.group(2)} UTC" if found else plain_text(text)
+    """`2026-12-22T21:42:21Z` as local time with its zone; any other form stays as it is."""
+    return local_time(value) or plain_text(str(value or ""))
 
 
 def _sentence(text: object) -> str:
