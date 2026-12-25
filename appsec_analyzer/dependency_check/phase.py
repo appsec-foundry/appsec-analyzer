@@ -109,6 +109,9 @@ def check(scope, names, say: Callable[[str, str], None]) -> tuple[dict, dict | N
             loose[path] = loose.get(path, 0) + count
     unchecked += [{"path": path, "reason": evaluate.NO_VERSION, "packages": loose[path]} for path in sorted(loose)]
     found = evaluate.evaluate(report)
+    found["unsupported"] = evaluate.unsupported(
+        report, locks, scanner.supported_products(), document["checked_at"][:10]
+    )
     for package in (*found["malicious"], *found["outdated"]):
         if place := _place(package, captured):
             package["evidence"] = place

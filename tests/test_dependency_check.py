@@ -340,8 +340,141 @@ def test_late_patching_is_claimed_only_with_evidence():
     scan = {"title": "Automated SCA scanning", "effectiveness": "Adequate"}
     bot = {"title": "Automated dependency updates", "effectiveness": "Adequate"}
     absent = {"title": "Automated dependency updates", "status": "not_evidenced"}
-    assert "1 of 1 package has a vulnerability" in _patching({"public_since": "2025-01-01"})
+    assert "1 of 1 vulnerable package has a vulnerability" in _patching({"public_since": "2025-01-01"})
     assert "**Patching:**" not in _patching({"public_since": "2026-06-01"})
     assert "**Patching:**" not in _patching({})  # A result saved without the date.
     assert "are still open" in _patching({}, scan, bot)
     assert "shows no Dependabot or Renovate; it may run outside it" in _patching({}, scan, absent)
+
+
+def test_the_summary_says_what_was_not_found_and_not_checked():
+    from renderers.dependency_check import summary_section
+
+    check = {
+        "outcome": "completed",
+        "checked_at": "2026-12-24T00:00:00Z",
+        "packages": 7,
+        "malicious": [],
+        "outdated": [],
+        "unchecked": [{"path": "requirements.txt", "reason": "no exact version", "packages": 1}],
+        "counts": {"without_update": 1},
+    }
+    text = summary_section({"meta": {"dependency_check": check}})
+    assert "None reported" in text and "No High or Critical vulnerability with an available update" in text
+    assert "1 High or Critical vulnerability has no update yet" in text
+    assert "Not or only partly checked" in text and "requirements.txt" in text
+    assert summary_section({"meta": {}}) == ""
+
+
+def test_a_named_package_shows_its_most_severe_cve_and_counts_the_others():
+    from renderers.dependency_check import package_fields, summary_section
+
+    severe = advisory(
+        "GHSA-bbbb", severity="CRITICAL", aliases=["CVE-2026-12345"], summary="Forged <b>tokens</b> [x](y)"
+    )
+    found = evaluate.evaluate(report(package(advisory("GHSA-aaaa", aliases=["CVE-2025-11111"]), severe)))
+    assert found["outdated"][0]["worst"] == {
+        "id": "CVE-2026-12345",
+        "osv_id": "GHSA-bbbb",
+        "title": "Forged <b>tokens</b> [x](y)",
+    }
+    check = {"outcome": "completed", "checked_at": "2026-12-24T00:00:00Z", "packages": 1, "unchecked": [], **found}
+    model = {"meta": {"dependency_check": check}}
+    card = "\n".join(package_fields({"source": "dependency-check", "cwe": "CWE-1395"}, model))
+    for text in (card, summary_section(model)):
+        assert "CVE-2026-12345" in text and "https://osv.dev/vulnerability/GHSA-bbbb" in text
+        assert "1 more rated High or Critical" in text and "CVE-2025-11111" not in text
+    assert "Forged &lt;b&gt;" in card and "[x](y)" not in card  # Advisory text forms neither markup nor a link.
+
+
+def test_a_vulnerability_without_a_cve_keeps_its_advisory_id():
+    (found,) = evaluate.evaluate(report(package(advisory("GHSA-aaaa"))))["outdated"]
+    assert found["worst"] == {"id": "GHSA-aaaa", "osv_id": "GHSA-aaaa"}
+
+
+PRODUCTS = [{"name": "Frame", "packages": ["npm/frame", "npm/frame-core"], "ended": {"2": "2023-12-31", "2.7": True}}]
+
+
+def _unsupported(*rows, files=None, products=PRODUCTS, today="2026-12-25"):
+    found = evaluate.unsupported(report(*rows), files or {}, products, today)
+    return [(p["name"], p["version"], p["status"], p.get("since")) for p in found]
+
+
+def test_a_release_line_counts_as_unsupported_only_from_the_day_its_support_ends():
+    old = package(name="frame", version="2.6.1")
+    assert _unsupported(old) == [("frame", "2.6.1", "end_of_life", "2023-12-31")]
+    assert _unsupported(old, today="2023-12-30") == []
+    assert _unsupported(package(name="frame", version="2.7.4")) == [("frame", "2.7.4", "end_of_life", None)]
+    # No statement about an unlisted line, another package or a development dependency; one row per product.
+    for row in (
+        package(name="frame", version="20.1.0"),
+        package(name="framed", version="2.0.0"),
+        package(name="frame", version="2.6.1", groups=["dev"]),
+        package(name="frame", version="2.6.1", ecosystem="PyPI"),
+    ):
+        assert _unsupported(row) == []
+    assert len(_unsupported(old, package(name="frame-core", version="2.6.1"))) == 1
+
+
+def test_only_deprecated_packages_the_project_names_itself_are_reported():
+    lock = {
+        "packages": {
+            "": {"dependencies": {"direct": "^1", "fine": "^1"}, "devDependencies": {"tool": "^1"}},
+            "node_modules/direct": {"version": "1.0.0", "deprecated": "no longer supported"},
+            "node_modules/fine": {"version": "1.0.0", "dependencies": {"deep": "^1"}},
+            "node_modules/deep": {"version": "1.0.0", "deprecated": "old"},
+            "node_modules/tool": {"version": "1.0.0", "deprecated": "old", "dev": True},
+        }
+    }
+    rows = [package(name=name) for name in ("direct", "fine", "deep")] + [package(name="tool", groups=["dev"])]
+    files = {"package-lock.json": json.dumps(lock).encode()}
+    assert _unsupported(*rows, files=files) == [("direct", "1.0.0", "deprecated", None)]
+    for broken in (b"{", b"[]", b'{"packages": []}', b'{"packages": {"": {"dependencies": {"direct": "1"}}}}'):
+        assert _unsupported(*rows, files={"package-lock.json": broken}) == []
+
+
+def test_the_packaged_support_periods_are_usable():
+    found = _unsupported(
+        package(name="angular", version="1.8.3"),
+        package(name="vue", version="3.4.0"),
+        package(name="express", version="4.18.0"),
+        products=scanner.supported_products(),
+    )
+    assert found == [("angular", "1.8.3", "end_of_life", "2021-12-31")]
+    for product in scanner.supported_products():
+        for line, day in product["ended"].items():
+            assert isinstance(line, str) and (day is True or len(str(day)) == 10)
+
+
+def test_the_overall_statement_follows_the_evidence():
+    from renderers.dependency_check import package_fields, summary_section
+
+    row = {"name": "lib", "version": "1", "ecosystem": "npm", "severity": "High", "fixed_version": "2"}
+    row |= {"vulnerabilities": 1, "lockfile": "package-lock.json"}
+    old = {"name": "frame", "version": "2.6.1", "ecosystem": "npm", "status": "end_of_life", "since": "2023-12-31"}
+
+    def section(**values):
+        check = {
+            "outcome": "completed",
+            "checked_at": "2026-12-24T00:00:00Z",
+            "packages": 7,
+            "malicious": [],
+            "outdated": [],
+            "unsupported": [],
+            "unchecked": [],
+            "counts": {},
+            **values,
+        }
+        model = {"meta": {"dependency_check": check}}
+        return summary_section(model), "".join(package_fields({"source": "dependency-check", "cwe": "CWE-1395"}, model))
+
+    assert "No sign of poor patching in the checked packages" in section()[0]
+    assert "Updates are open" in section(outdated=[row])[0]
+    assert "Patching is insufficient" in section(outdated=[row | {"public_since": "2020-01-01"}])[0]
+    # A deprecated package alone does not show that updates were neglected.
+    deprecated = section(unsupported=[old | {"status": "deprecated"}])[0]
+    assert "insufficient" not in deprecated and "1 package no longer maintained" in deprecated
+    text, card = section(outdated=[row], unsupported=[old] * 5)
+    assert "Patching is insufficient" in text and "5 packages no longer maintained" in text
+    for part in (text, card):
+        assert "2.6.1 (end of life since December 2023)" in part and "and 2 more" in part

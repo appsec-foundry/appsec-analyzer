@@ -58,6 +58,13 @@ def release() -> dict:
     return yaml.safe_load((resource_root() / "data" / "dependency-scanner.yaml").read_text(encoding="utf-8"))
 
 
+def supported_products() -> list[dict]:
+    """The products with a known end of support per release line."""
+    from appsec_analyzer import resource_root
+
+    return yaml.safe_load((resource_root() / "data" / "end-of-life.yaml").read_text(encoding="utf-8"))["products"]
+
+
 def _platform_key() -> str:
     machine = platform.machine().lower()
     machine = {"amd64": "x86_64", "aarch64": "arm64"}.get(machine, machine)
