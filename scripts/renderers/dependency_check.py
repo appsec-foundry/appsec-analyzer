@@ -99,8 +99,12 @@ def completion_line(model: dict) -> str:
         return f"{number} package{'' if number == 1 else 's'} {text}{visible}"
 
     malicious, outdated = check["malicious"], check["outdated"]
-    parts = [part(malicious, True, "reported as malicious, check first") if malicious else "no reported malware"]
-    parts.append(part(outdated, False, "to update") if outdated else "no important update open")
+    parts = [part(malicious, True, "reported as malicious, check first")] if malicious else []
+    parts.append(
+        part(outdated, False, "with known vulnerabilities to update") if outdated else "no important update open"
+    )
+    if not malicious:
+        parts.append("no reported malware")
     if gaps := check.get("unchecked_total", len(check["unchecked"])):
         parts.append(f"{gaps} file{'' if gaps == 1 else 's'} not or only partly checked")
     return " · ".join(parts)

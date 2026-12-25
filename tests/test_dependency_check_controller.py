@@ -71,7 +71,7 @@ def test_many_packages_become_one_finding_each_for_updates_and_malware(tmp_path,
     f_malware, f_outdated = (t["id"].replace("T-", "F-") for t in (malware, outdated))
     rows = completion_rows(out)
     assert dict(rows)["Dependencies"] == (
-        f"1 package reported as malicious, check first ({f_malware}) · 5 packages to update ({f_outdated})"
+        f"1 package reported as malicious, check first ({f_malware}) · 5 packages with known vulnerabilities to update ({f_outdated})"
     )
     assert f_malware in dict(rows)["Key concerns"]
     scope = text[text.index("### Scope") : text.index("## 2.")]

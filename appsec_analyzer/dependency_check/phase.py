@@ -7,6 +7,7 @@ after all model work is done.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -93,7 +94,11 @@ def check(scope, names, say: Callable[[str, str], None]) -> tuple[dict, dict | N
     document = {**_failed(""), "outcome": "completed", "reason": None}
     report: dict = {"results": []}
     if prepared:
-        say("·", f"comparing {len(locks)} dependency file(s) on this machine; the first run downloads the database")
+        files = f"{len(locks)} dependency file{'' if len(locks) == 1 else 's'}"
+        if scanner.has_saved_database():
+            say("·", f"SCA running: comparing {files} with the updated OSV database")
+        else:
+            say("·", f"SCA running: comparing {files}; the first download of the OSV database can take minutes")
         report, updated, current = scanner.scan(prepared)
         document["scanner"] = {"name": spec["name"], "version": spec["version"]}
         document["database"] = {"updated_at": updated, "current": current}
@@ -147,7 +152,7 @@ def run_phase(scope, names, directory: Path, *, resume: bool, say: Callable[[str
     if resume and (saved := _reusable(directory, fingerprint)) is not None:
         say(*start_check(saved))
         return saved
-    inventory = None
+    inventory, started = None, time.monotonic()
     try:
         document, inventory = check(scope, names, say)
     except scanner.ScanError as exc:
@@ -160,12 +165,12 @@ def run_phase(scope, names, directory: Path, *, resume: bool, say: Callable[[str
     if inventory is not None:
         atomic_write_json(directory / SBOM, inventory)
     atomic_write_json(directory / ARTIFACT, document)
-    say(*start_check(document))
+    say(*start_check(document, time.monotonic() - started))
     return document
 
 
-def start_check(document: dict) -> tuple[str, str]:
-    """The result as one start check: symbol and text."""
+def start_check(document: dict, seconds: float | None = None) -> tuple[str, str]:
+    """The result as one start check: symbol and text; without ``seconds`` it comes from an earlier attempt."""
     if document["outcome"] == "failed":
         return "⚠", f"not checked: {document['reason']}"
     missing = document.get("unchecked_total", len(document["unchecked"]))
@@ -175,7 +180,12 @@ def start_check(document: dict) -> tuple[str, str]:
     counts = document["counts"]
     # Packages as in the finding, which counts a package with several versions once.
     malicious, outdated = (len({(r["ecosystem"], r["name"]) for r in document[k]}) for k in ("malicious", "outdated"))
-    text = f"{document['packages']} package versions compared; packages to update: {outdated}, reported as malicious: {malicious}"
+    text = (
+        f"SCA {f'done in {seconds:.0f}s' if seconds is not None else 'reused from the earlier attempt'}: "
+        f"{document['packages']} package versions compared · {outdated or 'no'} "
+        f"package{'' if outdated == 1 else 's'} to update · "
+        + (f"{malicious} reported as malicious" if malicious else "no malware reported")
+    )
     if not document["database"]["current"]:
         text += f"; database of {document['database']['updated_at'] or 'unknown date'}, no update possible"
     return ("⚠" if counts["malicious"] or missing or not document["database"]["current"] else "✓"), text + gap

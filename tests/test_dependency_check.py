@@ -257,6 +257,8 @@ def test_a_large_lockfile_is_scanned_and_its_finding_cites_the_manifest(admitted
     assert list(seen) == ["package-lock.json"] and len(seen["package-lock.json"]) == len(big)
     assert result["outdated"][0]["evidence"] == {"file": "package.json", "line": 2}
     assert not result["unchecked"] and said[-1][0] == "✓"
+    assert "SCA running: comparing 1 dependency file" in said[0][1]
+    assert said[-1][1] == "SCA done in 0s: 1 package versions compared · 1 package to update · no malware reported"
     assert json.loads((tmp_path / "state" / phase.SBOM).read_text())["components"]
     # A resumed run keeps the finished check.
     monkeypatch.setattr(scanner, "scan", lambda files: pytest.fail("scanned again"))

@@ -174,6 +174,10 @@ def _saved_database_time(cache: Path) -> str | None:
     return datetime.fromtimestamp(min(times), UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if times else None
 
 
+def has_saved_database(cache: Path | None = None) -> bool:
+    return _saved_database_time(cache or cache_directory()) is not None
+
+
 def scan(files: Mapping[str, bytes], cache: Path | None = None) -> tuple[dict, str | None, bool]:
     """Scan the given lockfiles: the scanner's report, the database time, and whether it was updated now."""
     cache = cache or cache_directory()

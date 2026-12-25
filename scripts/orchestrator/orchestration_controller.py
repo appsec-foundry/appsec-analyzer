@@ -6531,9 +6531,14 @@ def assess_repositories(
                 if getattr(ns, "sca", False):
                     from orchestrator.assessment_workspace import Namespaces as _Namespaces
 
+                    if console:
+                        # The first download can take minutes; the status line shows how long it has run.
+                        console.prepare("Checking dependencies")
                     dependency_check = dependency_phase.run_phase(
                         scope, _Namespaces(scope), state.directory, resume=state.resume, say=say_dependencies
                     )
+                    if console:
+                        console.preparing = ""
                     if dependency_check["outcome"] != "completed":
                         warning = f"Dependencies were not checked — {dependency_check['reason']}"
                         warnings.append(warning)
