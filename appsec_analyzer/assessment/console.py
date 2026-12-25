@@ -849,7 +849,7 @@ class _AssessmentConsole:
         "Survey": "Component survey",
         "Evidence": "Finding validation",
         "Dataflow": "Data flow analysis",
-        "Verify": "Systematic security verification",
+        "Verify": "Security control verification",
     }
     # What each threat analysis method and the evidence review do, in plain words for readers who skipped the header:
     # the line under the method's heading. Each fits one line of UNKNOWN_COLUMNS.
@@ -858,7 +858,7 @@ class _AssessmentConsole:
         "Survey": "an AI model reads each component's code like a security reviewer, guided by the six STRIDE categories",
         "Evidence": "an AI model rechecks the findings against the code they cite",
         "Dataflow": "an AI model traces where values in injection findings come from and what protects them",
-        "Verify": 'an AI model works through a fixed checklist, such as "is access to a record limited to its owner?"',
+        "Verify": 'an AI model answers fixed questions at every relevant place, such as "is access to a record limited to its owner?"',
     }
     # Marks the explanation in the progress file, whose records have no heading.
     EXPLAINED = "› "

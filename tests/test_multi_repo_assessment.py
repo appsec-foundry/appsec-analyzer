@@ -1313,8 +1313,8 @@ def test_each_threat_analysis_method_says_in_plain_words_what_it_does():
         ),
         ("Finding validation", "an AI model rechecks the findings against the code they cite"),
         (
-            "Systematic security verification",
-            'an AI model works through a fixed checklist, such as "is access to a record limited to its owner?"',
+            "Security control verification",
+            'an AI model answers fixed questions at every relevant place, such as "is access to a record limited to its owner?"',
         ),
     ]
     for name in ("Scanners", "Survey", "Evidence", "Verify"):
