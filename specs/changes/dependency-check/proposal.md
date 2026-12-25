@@ -9,7 +9,7 @@ verification: Cover the two findings, the packages that do not count, the scanne
 
 On 2026-12-24 the user ordered the implementation on a feature branch, with at most two general findings ("Abhängigkeiten mit bekannten Schwachstellen" and "Schadcode in Abhängigkeiten"), no CVE in a title, the most important packages with their target version and a number for the rest. The user then approved the CycloneDX file `sbom.cdx.json` among the results, and that the report says when a missing lockfile makes it incomplete.
 
-Status of the wording: the user has seen the text of REQ-057 without its sentence on the bill of materials. The approval of the full text and of the changed FE-5 is open and needed before a merge.
+On 2026-12-25 the user approved the full text of REQ-057, including its sentence on the bill of materials, and the changed FE-5.
 
 FE-5 excluded network CVE scanners. The change allows exactly one, on request, and keeps the default passive: no package manager runs, and the database is compared on the user's machine.
 
