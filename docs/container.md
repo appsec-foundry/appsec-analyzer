@@ -69,6 +69,7 @@ Further options:
 
 - For a Git URL, pass it to `--repo` instead of mounting a checkout. For a private repository, also pass a read-only token with `--env APPSEC_GIT_TOKEN`. Never put a token into the URL.
 - To use your [scan profiles](profiles.md) or provider connections, mount your configuration directory read-only: `--volume "$HOME/.config/appsec-analyzer":/home/analyzer/.config/appsec-analyzer:ro`.
+- To show times in the report and on the console in your time zone instead of UTC, pass it as a rule with a name, for example `--env TZ=CET-1CEST,M3.5.0,M10.5.0/3` for Germany. The image has no time zone data, so a name such as `Europe/Berlin` does not work.
 - To pause a run, use `docker stop --time 60 appsec-assessment`. Analyzer keeps the accepted results and exits with code 3. Repeat the same command with `--resume` to continue. See [exit codes](headless-mode.md#running-and-resuming-an-assessment).
 
 ## Run as an OpenShift Job

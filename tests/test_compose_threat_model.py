@@ -3350,9 +3350,9 @@ def test_title_labels_name_when_and_at_which_depth_the_assessment_ran(tmp_path: 
     assert "`2026-12-05 23:22 CET` · `thorough depth` · `not tested at runtime`" in header
 
 
-def test_title_labels_fall_back_to_the_generation_time_and_skip_unknown_depth() -> None:
+def test_title_labels_fall_back_to_the_generation_time_and_skip_unknown_depth(berlin_time) -> None:
     meta = {"generated": "2026-12-05T22:22:58Z"}
-    assert compose._run_labels({"meta": meta}) == "`2026-12-05 22:22 UTC` · `not tested at runtime`"
+    assert compose._run_labels({"meta": meta}) == "`2026-12-05 23:22 CET` · `not tested at runtime`"
     assert compose._run_labels({"meta": {}, "changelog": []}) == "`not tested at runtime`"
 
 

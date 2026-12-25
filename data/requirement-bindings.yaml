@@ -221,6 +221,7 @@ requirements:
       - scripts/orchestrator/orchestration_controller.py
       - scripts/renderers/compose_threat_model.py
       - scripts/renderers/platform_deployment_checks.py
+      - scripts/shared/_local_time.py
       - scripts/runtime/remote_repositories.py
       - schemas/threat-model.output.schema.yaml
       - data/sections-contract.yaml
@@ -234,6 +235,7 @@ requirements:
       - docs/internal/contracts/platform-security-settings.md
       - specs/changes/platform-deployment-appendix/proposal.md
       - specs/changes/platform-deployment-summary/proposal.md
+      - specs/changes/local-report-times/proposal.md
     coverage: partial
     guards:
       - tests/test_platform_security_settings.py::test_force_push_uses_every_page
@@ -291,6 +293,7 @@ requirements:
       - scripts/renderers/compose_threat_model.py
       - scripts/renderers/deployment_check_links.py
       - scripts/renderers/platform_deployment_checks.py
+      - scripts/shared/_local_time.py
       - scripts/exporters/export_sarif.py
       - templates/fragments/operational-strengths.md.j2
       - schemas/threat-model.output.schema.yaml
@@ -311,6 +314,7 @@ requirements:
       - specs/changes/platform-deployment-appendix/proposal.md
       - specs/changes/platform-deployment-summary/proposal.md
       - specs/changes/internal-http-finding/proposal.md
+      - specs/changes/local-report-times/proposal.md
     coverage: partial
     guards:
       - tests/test_https_check_controller.py::test_the_observation_reaches_the_report_but_no_model_role

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -65,6 +66,18 @@ def run_plugin_script():
         )
 
     return run
+
+
+@pytest.fixture
+def berlin_time():
+    """Local time is German time during the test, by a rule that needs no time zone data."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("the time zone cannot be set on this system")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3")
+        time.tzset()
+        yield
+    time.tzset()
 
 
 @pytest.fixture

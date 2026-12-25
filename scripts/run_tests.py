@@ -3667,6 +3667,12 @@ SOURCE_TESTS = {
         multi_repo_assessment
         remote_url
     """),
+    "scripts/shared/_local_time.py": _tests("""
+        compose_threat_model
+        https_check
+        local_time
+        platform_security_settings
+    """),
     "scripts/shared/_url_guard.py": _tests("""
         build_threat_modeling_context
         check_target_specificity

@@ -1110,7 +1110,7 @@ def _cells(report, name):
     return re.findall(r"<td[^>]*>(.*?)</td>", row)[1:]
 
 
-def test_the_report_section_renders_the_observation_and_is_absent_without_it(tmp_path):
+def test_the_report_section_renders_the_observation_and_is_absent_without_it(tmp_path, berlin_time):
     from renderers import compose_threat_model as compose
 
     from tests.test_compose_threat_model_cov import _mk_ctx
@@ -1120,7 +1120,7 @@ def test_the_report_section_renders_the_observation_and_is_absent_without_it(tmp
 
     out = render({"deployment": phase.deployment_block("https://app.test/login", "internal", _completed())})
     assert out.startswith('<a id="appendix-platform-and-deployment-checks"></a>\n## Appendix: Platform and Deployment')
-    assert "checked 2026-12-05 10:00 UTC" in out and "exposure declared by the operator: internal" in out
+    assert "checked 2026-12-05 11:00 CET" in out and "exposure declared by the operator: internal" in out
     assert "From this machine, the HTTPS endpoint answered with HTTP 302, a redirect to sso.test." in out
     status, result = _cells(out, "TLS version")
     assert status == "✅ In place" and "TLS 1.3 with <code>TLS_AES_128_GCM_SHA256</code>" in result

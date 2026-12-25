@@ -119,6 +119,7 @@ from shared._finding_locator import is_code_locator as _is_code_locator
 from shared._finding_locator import strip_trailing_locator as _strip_trailing_locator
 from shared._finding_locator import title_without_locator as _title_without_locator
 from shared._injection import injection_counts, is_injection
+from shared._local_time import local_time
 from shared._manifest_readers import (
     derive_homepage as _derive_homepage,
 )
@@ -20606,7 +20607,7 @@ def _run_labels(yaml_data: dict) -> str:
     finding was tested in the running application.
 
     The newest changelog entry is this run; its local time is what a reader
-    expects. A model without one falls back to the UTC time in `meta.generated`.
+    expects. A model without one falls back to `meta.generated`, also in local time.
     AppSec Verifier replaces the last label in its annotated copy (VER-038).
     """
     meta = yaml_data.get("meta") or {}
@@ -20614,7 +20615,7 @@ def _run_labels(yaml_data: dict) -> str:
     latest = changelog[0] if changelog and isinstance(changelog[0], dict) else {}
     when = " ".join(str(latest[key]) for key in ("date", "time_local") if latest.get(key))
     if not when and meta.get("generated"):
-        when = str(meta["generated"])[:16].replace("T", " ") + " UTC"
+        when = local_time(meta["generated"]) or str(meta["generated"])
     depth = meta.get("assessment_depth") or latest.get("assessment_depth")
     labels = [when, f"{depth} depth" if depth else "", "not tested at runtime"]
     return " · ".join(f"`{' '.join(label.replace('`', '').split())}`" for label in labels if label)
