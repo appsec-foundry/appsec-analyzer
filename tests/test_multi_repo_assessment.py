@@ -563,14 +563,18 @@ TRUST = "checks where data crosses between components"
 CONTROLS = "assesses the security controls"
 THREATS = "Scanners and Survey"
 FINAL = "builds the report and runs the quality checks"
-# The plain-words line under a threat analysis method's start and above the evidence review's counts.
-EXPLAINED = {
-    method: controller._AssessmentConsole.EXPLAINED + text
-    for method, text in controller._AssessmentConsole.EXPLANATIONS.items()
-}
-# The detail column, after the method column: where a threat analysis row's continuation lines and a method's
-# explanation start.
+# The detail column, after the method column: where a threat analysis row's continuation lines start.
 DETAIL_COLUMN = " " * 76
+
+
+def _headings(lines):
+    """Each method heading in ``lines`` as (name, explanation)."""
+    found = []
+    for line in lines:
+        blank, *rest = line.split("\n")
+        if not blank and rest and rest[0].startswith("── "):
+            found.append((rest[0].strip("─ "), " ".join(part.strip() for part in rest[1:])))
+    return found
 
 
 def _rows(lines):
@@ -860,14 +864,14 @@ def test_default_console_writes_every_line_in_one_column_grid():
         ("3/8 Trust boundaries", "start", "~19%", "1m", "~14m", f"3 crossings · {TRUST}"),
         ("3/8 Trust boundaries", "done", "~26%", "2m", "~13m", "1m00s · 3 crossings"),
         ("5/8 Threat analysis", "start", "~28%", "2m", "~13m", f"2 components · {THREATS}"),
-        # Each threat analysis line names its method; its start line continues, under its text, with what it does.
+        # Each threat analysis line names its method; the heading above its start line says what it does.
         (
             "5/8 Threat analysis",
             "·",
             "~28%",
             "2m",
             "~13m",
-            f"Survey    start · 2 components\n{DETAIL_COLUMN}{EXPLAINED['Survey']}",
+            "Survey    start · 2 components",
         ),
         # Every STRIDE component gets its own line, so a model status within
         # the heartbeat interval adds none.
@@ -934,10 +938,12 @@ def test_the_progress_file_names_every_row_field_by_field(tmp_path):
     assert path.read_text().startswith('{"event": "phase_start", ')
 
     # The earlier run's records are gone; every grid row has its record, in order. A threat analysis record
-    # names its method in a field of its own instead of the grid's padded column.
+    # names its method in a field of its own instead of the grid's padded column, and a method's first record
+    # carries the explanation that the console shows in the heading.
     width = controller._AssessmentConsole._METHOD_WIDTH
     assert [
-        (r["event"], (f"{r['method']:<{width}}  " if "method" in r else "") + r["detail"]) for r in records[:-1]
+        (r["event"], (f"{r['method']:<{width}}  " if "method" in r else "") + r["detail"].partition("\n› ")[0])
+        for r in records[:-1]
     ] == [
         (controller._AssessmentConsole.EVENTS[event], _unwrapped(detail)) for _, event, _, _, _, detail in _rows(lines)
     ]
@@ -1061,7 +1067,7 @@ def test_progress_counts_the_planned_components(components, share, prior):
     # The phase starts, then the scanners say what they do.
     (phase, event, progress, elapsed, left, _), scanners = _rows(lines)[-2:]
     assert (phase, event, progress, elapsed, left) == ("5/8 Threat analysis", "start", share, "5m", prior)
-    assert _unwrapped(scanners[5]) == f"Scanners  start\n{EXPLAINED['Scanners']}"
+    assert _unwrapped(scanners[5]) == "Scanners  start"
     # Once a component has finished, LEFT extrapolates the measured speed:
     # elapsed × (1 − share) / share. A start alone is no progress (MR-16).
     console.step("Surveying component: api (1/2)")
@@ -1261,7 +1267,7 @@ def test_the_evidence_review_gets_its_own_line_after_the_survey():
     console.step("Evidence · 5 checked · 3 confirmed · 1 unclear · 1 refuted (1 scanner hit)")
     assert [_unwrapped(row[5]) for row in _rows(lines)][-2:] == [
         "Survey    done · 1 component · 3 findings · 5s",
-        f"Evidence  5 checked · 3 confirmed · 1 unclear · 1 refuted (1 scanner hit)\n{EXPLAINED['Evidence']}",
+        "Evidence  5 checked · 3 confirmed · 1 unclear · 1 refuted (1 scanner hit)",
     ]
     assert console.method == "Survey"
 
@@ -1288,30 +1294,52 @@ def test_each_threat_analysis_method_says_in_plain_words_what_it_does():
     console.step("Verify done")
     console.close()
     details = [_unwrapped(row[5]) for row in _rows(lines)]
-    # The scanners get a start line of their own, right after the phase's; the others explain under their start
-    # line, Verify after the cost estimate that belongs to its start, and the evidence review below its counts.
-    assert details[1] == f"Scanners  start\n{EXPLAINED['Scanners']}"
-    assert f"Survey    start · 2 components\n{EXPLAINED['Survey']}" in details
-    assert f"Evidence  3 checked · 3 confirmed · 0 unclear · 0 refuted\n{EXPLAINED['Evidence']}" in details
+    # The scanners get a start line of their own, right after the phase's.
+    assert details[1] == "Scanners  start"
+    assert "Survey    start · 2 components" in details
+    assert "Evidence  3 checked · 3 confirmed · 0 unclear · 0 refuted" in details
     assert (
-        "Verify    start · 2 components\n"
-        f"≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run\n{EXPLAINED['Verify']}"
+        "Verify    start · 2 components\n≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run"
     ) in details
-    # Each says it once, in the wording agreed with users.
-    said = [line.removeprefix("Evidence  ") for detail in details for line in detail.split("\n") if "› " in line]
-    assert said == [
-        "› fixed rules search code and configuration for known weak spots, such as routes without a login check"
-        " (no AI)",
-        "› an AI model reads each component's code like a security reviewer, guided by the six STRIDE threat"
-        " categories, and reports every weakness it finds",
-        "› an AI model rechecks the findings against the code they cite",
-        '› an AI model works through a fixed checklist, such as "is access to a record limited to its owner?", at'
-        " every place in the code it applies to",
+    # Each says it once, above its first row, in the wording agreed with users and on one line.
+    assert _headings(lines) == [
+        (
+            "Scanners",
+            "fixed rules search code and configuration for known weak spots, such as missing login checks (no AI)",
+        ),
+        (
+            "Survey",
+            "an AI model reads each component's code like a security reviewer, guided by the six STRIDE categories",
+        ),
+        ("Evidence", "an AI model rechecks the findings against the code they cite"),
+        (
+            "Verify",
+            'an AI model works through a fixed checklist, such as "is access to a record limited to its owner?"',
+        ),
     ]
+    for name, _ in _headings(lines):
+        index = next(i for i, line in enumerate(lines) if line.startswith(f"\n── {name} "))
+        assert _rows(lines[index + 1 :])[0][5].startswith(name)
 
 
-def test_a_terminal_colours_a_method_explanation_and_wraps_it_under_its_text(monkeypatch):
-    monkeypatch.setattr(controller._AssessmentConsole, "max_columns", 120)
+def test_a_blank_line_ends_the_last_method_before_the_next_phase_row():
+    lines = []
+    console = controller._AssessmentConsole(False, lines.append, clock=_Clock())
+    console.plan_components(1)
+    console.step("Running deterministic source scanners")
+    console.step("Merging findings")
+    console.close()
+    done = next(
+        i for i, line in enumerate(lines) if _rows([line]) and _rows([line])[0][:2] == ("5/8 Threat analysis", "done")
+    )
+    assert lines[done - 1] == ""
+    # Only the methods' rows end this way; the phases after them follow without a gap.
+    assert "" not in lines[done:]
+
+
+@pytest.mark.parametrize("width", [120, 60])
+def test_a_method_heading_colours_only_its_name_and_fits_the_line(monkeypatch, width):
+    monkeypatch.setattr(controller._AssessmentConsole, "max_columns", width)
     lines = []
     console = controller._AssessmentConsole(False, lines.append, clock=_Clock(), live=False)
     from renderers.term_style import Style
@@ -1319,29 +1347,26 @@ def test_a_terminal_colours_a_method_explanation_and_wraps_it_under_its_text(mon
     console.st = Style(True)
     console.plan_components(1)
     console.step("Running deterministic source scanners")
-    console.step(
-        "Verify start · 1 component · AuthZ · ≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run · 1 job"
+    heading = next(line for line in lines if "── " in _ANSI.sub("", line))
+    blank, title, *text = heading.split("\n")
+    assert blank == "" and console.st("Scanners", "agent", "bold") in title
+    # The explanation keeps the normal text colour under the name and wraps only in a narrower window.
+    assert not any(_ANSI.search(line) for line in text)
+    assert all(re.match(r"   \S", line) for line in text) and (len(text) == 1) == (width == 120)
+    assert len(_ANSI.sub("", title)) == width - 1
+    assert all(len(line) < width for line in text)
+
+
+def test_the_progress_file_keeps_a_methods_explanation(monkeypatch):
+    records = []
+    monkeypatch.setattr(
+        controller._AssessmentProgress, "emit", classmethod(lambda cls, event, **fields: records.append(fields))
     )
-    row = next(line for line in lines if "Verify" in _ANSI.sub("", line))
-    _, *rest = row.split("\n")
-    colour = console.st("x", "agent").partition("x")[0]
-    explanation = [line for line in rest if colour in line]
-    # Every line of the explanation carries the models' colour, after the cost estimate that belongs to the start;
-    # the estimate does not. Nothing else on the row does, not even the model the start line names.
-    assert len(explanation) > 1 and rest[-len(explanation) :] == explanation
-    assert all(line.lstrip(" ").startswith(colour) for line in explanation)
-    assert colour not in row.split("\n")[0]
-    cost = " ".join(_ANSI.sub("", line).strip() for line in rest[: -len(explanation)])
-    assert cost == "≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run"
-    plain = [_ANSI.sub("", line) for line in explanation]
-    # It starts in the detail column, keeps its fixed width and continues under its text, after the marker.
-    marker = plain[0].index("›")
-    assert marker == _ANSI.sub("", row).index("start")
-    assert all(len(line) - marker <= controller._AssessmentConsole.EXPLANATION_WIDTH for line in plain)
-    assert all(line.index(line.strip()[0]) == marker + 2 for line in plain[1:])
-    assert " ".join(line.strip() for line in plain) == EXPLAINED["Verify"]
-    # The cost estimate stays under the detail text.
-    assert _ANSI.sub("", rest[0]).index("≈") == marker
+    console = controller._AssessmentConsole(False, lambda line: None, clock=_Clock())
+    console.plan_components(1)
+    console.step("Running deterministic source scanners")
+    start = next(fields for fields in records if fields.get("method") == "Scanners")
+    assert start["detail"] == "start\n› " + console.EXPLANATIONS["Scanners"]
 
 
 def test_a_component_row_leaves_the_budget_to_the_method_and_phase_lines():
@@ -1563,9 +1588,7 @@ def test_a_phase_start_line_names_what_the_phase_does_and_its_agents():
     assert starts[0] == f"{RECON} (Haiku)"
     # The threat analysis names its methods; each method's start line names its models.
     assert starts[1] == f"2 components · {THREATS}"
-    assert f"Survey    start · 2 components (Sonnet 5.5)\n{EXPLAINED['Survey']}" in [
-        _unwrapped(row[5]) for row in _rows(rows)
-    ]
+    assert "Survey    start · 2 components (Sonnet 5.5)" in [_unwrapped(row[5]) for row in _rows(rows)]
 
 
 def test_a_phase_with_agents_on_different_models_names_them_by_role():
@@ -1602,10 +1625,10 @@ def test_the_threat_analysis_start_line_names_the_methods_of_the_run_header():
         details = [row[5] for row in _rows(rows) if row[0].endswith("Threat analysis")]
         assert details[0] == methods
         # Verification runs on the survey's model, so one model names both of its roles.
-        # The cost estimate stays with the start; the explanation follows both.
+        # The cost estimate stays with the start.
         assert (
             "Verify    start · 1 component (Sonnet 5.5)\n"
-            f"≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run\n{EXPLAINED['Verify']}"
+            "≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run"
         ) in [_unwrapped(detail) for detail in details]
         assert not any("Haiku" in detail for detail in details if detail.startswith("Verify"))
 
@@ -3574,7 +3597,7 @@ def test_every_stride_component_gets_its_own_line_and_the_abuse_cases_one_list(c
     # in completion order; a terminal shows the running ones as bars instead of start lines.
     started = ["Survey    started · Gateway", "Survey    started · Ledger ?[2J?"]
     assert listed == [
-        f"Survey    start · 2 components\n{DETAIL_COLUMN}{EXPLAINED['Survey']}",
+        "Survey    start · 2 components",
         *([] if live else started),
         # The concurrent cases are named once, listed under their group's name; a start prints no line.
         "Technical  2 cases to verify\n" + " " * 66 + "AC-901  Replay a signed callback\n" + " " * 66 + "AC-902?[2J",
@@ -4985,15 +5008,15 @@ def test_forced_colour_off_a_terminal_keeps_every_line_in_the_detail_column(monk
     assert controller._AssessmentConsole.columns() == 120
     console = controller._AssessmentConsole(False, clock=_Clock(), live=False)
     console.phase, console.method = "Threat analysis", "Scanners"
-    console.record("·", "start\n" + console._explained("Scanners"))
+    console.record("·", "start", heading="Scanners")
     console.method = "Survey"
     console.record("✓", "1/9 SQLite Embedded Store · 0 findings · 14s · USD 1.59 of 20.00 used at API prices")
     lines = [_ANSI.sub("", line) for line in capsys.readouterr().err.splitlines() if line.strip()]
-    column = lines[0].index("start")
-    # The explanation and the budget figure stand under the detail text, not after the time stamp or at column 0.
-    assert lines[1].startswith(" " * column + "› fixed rules")
-    # The explanation continues under its text after the marker.
-    assert lines[2].startswith(" " * (column + 2)) and lines[2][column + 2] != " "
+    # The heading fills one line and its explanation another; the row follows.
+    assert lines[0].startswith("── Scanners ─") and len(lines[0]) == 119
+    assert lines[1].startswith("   fixed rules")
+    column = lines[2].index("start")
+    # The budget figure stands under the detail text, not after the time stamp or at column 0.
     survey = next(index for index, line in enumerate(lines) if "1/9 SQLite" in line)
     assert lines[survey + 1].startswith(" " * column) and lines[survey + 1][column] != " "
     assert lines[survey + 1].endswith("USD 1.59 of 20.00 used at API prices")
@@ -5137,7 +5160,8 @@ def test_a_line_printed_past_the_console_leaves_no_status_row_behind(monkeypatch
     # The printed line stays readable, and the phase ends right below it without a spinner or bar row.
     printed = next(index for index, row in enumerate(rows) if "TRUST_BOUNDARY_REF_WARN" in row)
     assert "Threat analysis   done" in rows[printed + 1]
-    assert not any("━" in row or "─" in row for row in rows)
+    # A method heading's rule is a permanent line; only the status line's bar must be gone.
+    assert not any("━" in row or "─" in row for row in rows if not row.startswith("── "))
 
 
 @pytest.mark.parametrize("columns", [140, 90], ids=["after the bar", "below the bar"])
@@ -5621,9 +5645,9 @@ def test_verification_is_a_second_threat_analysis_step_whose_share_never_falls()
     # so the start line names what the phase does and the scope.
     assert [(event, detail) for _, event, _, _, _, detail in rows] == [
         ("start", THREATS),
-        ("·", f"Scanners  start\n{DETAIL_COLUMN}{EXPLAINED['Scanners']}"),
+        ("·", "Scanners  start"),
         ("·", "Scanners  4 hits · 0s"),
-        ("·", f"Survey    start · 2 components\n{DETAIL_COLUMN}{EXPLAINED['Survey']}"),
+        ("·", "Survey    start · 2 components"),
         ("·", "Survey    started · API"),
         ("·", "Survey    started · Web"),
         ("✓", "Survey    1/2 API · 2 findings · 1m00s"),
@@ -5632,8 +5656,7 @@ def test_verification_is_a_second_threat_analysis_step_whose_share_never_falls()
         (
             "·",
             f"Verify    start · 2 components\n"
-            f"{DETAIL_COLUMN}≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run\n"
-            f"{DETAIL_COLUMN}{EXPLAINED['Verify']}",
+            f"{DETAIL_COLUMN}≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run",
         ),
         ("·", "Verify    started · API"),
         ("·", "Verify    started · Web"),
@@ -5706,7 +5729,7 @@ def test_a_component_whose_every_job_was_reused_says_so():
         "Verify    2/2 API · AuthZ · 5s",
         "Verify    done · 5s · 1 of 2 from the earlier run",
     ]
-    assert f"Verify    start · 2 components\n{taken}\n{EXPLAINED['Verify']}" in [_unwrapped(d) for d in details]
+    assert f"Verify    start · 2 components\n{taken}" in [_unwrapped(d) for d in details]
     assert not any("reused" in detail for detail in details)
 
 
@@ -5734,7 +5757,7 @@ def test_each_phase_and_method_says_once_when_its_first_job_is_taken_over(resume
     expected = [
         ("1/8 Reconnaissance", f"  taken over from {source}"),
         ("5/8 Threat analysis", f"  Survey    taken over from {source}"),
-        ("5/8 Threat analysis", f"  Verify    start · 1 component\n{taken}\n{EXPLAINED['Verify']}"),
+        ("5/8 Threat analysis", f"  Verify    start · 1 component\n{taken}"),
     ]
     shown = [_unwrapped(line) for line in lines if "taken over" in line]
     assert len(shown) == len(expected)
@@ -5856,7 +5879,7 @@ def test_without_verification_the_threat_analysis_has_no_steps():
     assert details[-1] == "1m00s · 1 component"
     # The survey still names its method and opens with a start line when it is the only approach.
     assert [_unwrapped(detail) for detail in details[1:3]] == [
-        f"Survey    start · 1 component\n{EXPLAINED['Survey']}",
+        "Survey    start · 1 component",
         "Survey    started · API",
     ]
     assert not any(detail.startswith(("Survey    done", "Verify")) for detail in details)
@@ -6420,10 +6443,10 @@ def test_taint_progress_log_only_reports_injection_batches():
     with controller._taint_progress(send, "API", [{"cwe": "CWE-862"}]):
         assert lines == []
     with controller._taint_progress(send, "API\n", [{"cwe": "CWE-89", "title": "private"}]):
-        assert "Dataflow  start" in lines[0] and "traces where each inserted value comes from" in lines[0]
-        assert "Dataflow  API? · checking 1 injection candidate" in lines[1]
+        assert [name for name, _ in _headings(lines[:1])] == ["Dataflow"] and "Dataflow  start" in lines[1]
+        assert "Dataflow  API? · checking 1 injection candidate" in lines[2]
     # A batch that ends without a review result names no outcome.
-    assert len(lines) == 3 and "review ended for 1 injection candidate without a result" in lines[-1]
+    assert len(lines) == 4 and "review ended for 1 injection candidate without a result" in lines[-1]
     assert "private" not in str(lines)
 
 

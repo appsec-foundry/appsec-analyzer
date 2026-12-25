@@ -339,7 +339,7 @@ Verification adds model calls and sends more source to the model. Each component
 
 Before the survey, Analyzer names the components selected for verification. Before verification starts, it estimates the job costs and says whether the remaining budget covers them. Reused jobs need no new call and are left out of the estimate. Until a verification job finishes, the estimate uses the survey cost per job.
 
-Jobs that do not fit the remaining budget do not run. Their locations stay undecidable, and the summary and the report mark the aspect incomplete. Progress separates Scanners, Survey, and Verify. When a method starts, a line marked with `›` below its start line says in plain words what it does, in colour on a terminal. The evidence review's line has the same explanation below its counts. The budget used so far appears when a method or phase ends and on the live status line, not on each component's line. Progress shows each component once verification finishes, with its duration unless reused, and any jobs without a result.
+Jobs that do not fit the remaining budget do not run. Their locations stay undecidable, and the summary and the report mark the aspect incomplete. Progress separates Scanners, Survey, and Verify. When a method starts, a heading with its name says in plain words what it does. The evidence review has the same heading above its counts. Methods can run at the same time, so each line also names its method. The budget used so far appears when a method or phase ends and on the live status line, not on each component's line. Progress shows each component once verification finishes, with its duration unless reused, and any jobs without a result.
 
 ### Configure verification
 
