@@ -948,6 +948,7 @@ requirements:
       - scripts/contexts/build_trust_boundary_assessment_input.py
       - scripts/shared/_boundary_adjacency.py
       - data/cwe-boundary-legs.yaml
+      - scripts/renderers/boundary_conditions.py
       - schemas/trust-boundaries-repo.schema.yaml
       - docs/internal/contracts/requirement-acceptance.md
       - scripts/analyzers/discover_identity_providers.py
@@ -1063,6 +1064,11 @@ requirements:
       - tests/test_architecture_coverage_checks.py::test_cookie_no_signal_is_not_applicable
       - tests/test_architecture_coverage_checks.py::test_empty_repo_all_rules_not_applicable
       - tests/test_normalize_security_architecture.py::test_normalizer_makes_all_three_gates_pass
+      - tests/test_boundary_conditions.py::test_a_finding_at_the_cited_line_proves_a_condition_it_denies
+      - tests/test_boundary_conditions.py::test_unproven_or_distant_findings_never_violate
+      - tests/test_boundary_conditions.py::test_a_matching_class_does_not_disprove_an_unrelated_condition
+      - tests/test_boundary_conditions.py::test_an_injection_violates_only_the_store_its_query_call_names
+      - tests/test_boundary_conditions.py::test_nothing_examined_reads_as_open
       - tests/test_prepare_trust_boundary_context.py::test_context_carries_the_assumption_legs_to_the_analyzer
       - tests/test_prepare_trust_boundary_context.py::test_boundary_assumption_state_refuted_requires_clean_evidence_check
       - tests/test_prepare_trust_boundary_context.py::test_repository_declaration_is_additive_and_cannot_self_confirm

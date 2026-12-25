@@ -89,7 +89,6 @@ from contexts.prepare_trust_boundary_context import (
     CROSSING_TYPE_LEGS,
     boundary_assumption_state,
     boundary_endpoints_valid,
-    boundary_leg_states,
     boundary_legs,
     finding_leg_candidates,
 )
@@ -157,6 +156,8 @@ from renderers import deployment_check_links as _deployment_links
 from renderers import finding_flow
 from renderers import platform_deployment_checks as _platform_deployment
 from renderers.actor_presentation import attacker_display, inventory_actors
+from renderers.boundary_conditions import STATES as CONDITION_STATES
+from renderers.boundary_conditions import Condition, Crossing, boundary_results
 from renderers.compact_tables import (
     MAX_TABLE_WIDTH,
     badge,
@@ -11496,7 +11497,6 @@ def _wrap_segment_words(seg: str, width: int) -> str:
 # Keep in sync with qa_checks `_FIXED_LAYOUT_SPECS`.
 _FIXED_LAYOUT_TABLE_HEADERS = frozenset(
     {
-        ("Crossing", "Required condition", "Control", "Status and findings"),
         ("Method", "Route", "Risk", "Notes"),
         ("Asset", "Sensitivity (assumed)", "Findings"),
         # Trust Boundaries (2026-07-31): a column whose every row says the same
@@ -13038,10 +13038,8 @@ def _is_bare_finding_ref_line(line: str) -> bool:
         a `+N more` tail and the block shipped dotted, titled refs (2026-09-17).
       • Structural-fix list under Critical Findings by Root Cause — the graph
         above already carries each Critical's id + title.
-      • §1 Trust Boundaries catalogue row (carries its `<a id="tb-N">` declaration
-        anchor) — its Linked-findings column is the narrowest in the fixed-layout
-        table; appended titles collapsed it into a column of single
-        stacked characters. The renderer emits the severity dot itself.
+      • §1 Trust Boundaries row (carries its `<a id="tb-N">` declaration anchor)
+        — the renderer emits severity dots and titles itself.
     """
     if _team_questions.is_report_question_line(line):
         return True
@@ -16116,13 +16114,6 @@ def _uniform_boundary_value(rows: list[dict], read: Callable[[dict], str], norma
     return value or None
 
 
-def _boundary_confidence_text(row: dict) -> str:
-    confidence = str(row.get("confidence") or "")
-    if row.get("confidence_basis") == "route-evidence":
-        confidence += " (route evidence)"
-    return confidence
-
-
 # The §1 assumption column's name. It used to read "What must hold", which
 # named a rule the reader had to decode and which the cell below then did not
 # keep: the text under it listed facts about the crossing instead of a condition
@@ -16289,62 +16280,6 @@ def _boundary_leg_lines(leg_states: list[dict], ctx: RenderContext) -> list[str]
         if control_link:
             lines[-1] += f" · {control_link}"
     return lines
-
-
-def _boundary_finding_links(finding_ids: list[str], leg_states: list[dict], ctx: RenderContext) -> str:
-    """Linked findings as `<br>`-stacked links, grouped by the leg each breaks.
-
-    The verdict column states a condition per leg and this column states the
-    evidence; without the leg label the two columns describe the same crossing
-    twice and never meet, so the reader cannot tell which finding broke which
-    condition (user 2026-08-02). Group order follows `boundary_leg_states`,
-    i.e. the canonical inbound/outbound order, so the groups read in the same
-    sequence as the verdict lines beside them.
-
-    A finding attributed to two legs is listed under the first — the verdict
-    column already reports both as broken, and repeating the id in a column this
-    narrow costs more than it explains.
-
-    A link the legs could not attribute keeps its place under an explicit
-    _Unattributed_ heading: it still refutes the row, and it happens for a
-    reason worth stating — the analyst named no `leg` and the finding's CWE maps
-    to no condition this crossing has (tb-6 linked a hardcoded-credential
-    finding to an egress crossing, whose conditions are about what leaves and
-    what comes back, user 2026-08-02). Leaving that group bare made a deliberate
-    refusal to guess look like a rendering fault.
-
-    Each finding carries its title: this is the widest column of the table, and
-    a bare ID would tell the reader nothing about the gap it stands for.
-    """
-    if not finding_ids:
-        return "—"
-
-    def _chip(finding_id: str) -> str:
-        icon = _SEV_ICON_TBL.get(ctx.severity_for_ref(finding_id).lower(), "")
-        title = ctx.lookup_label(finding_id)
-        return f"{icon} [{finding_id}](#{finding_id.lower()})".strip() + (f" — {title}" if title else "")
-
-    remaining = list(finding_ids)
-    parts: list[str] = []
-    for leg in leg_states:
-        if leg["state"] != "refuted":
-            continue
-        attributed = {_visible_finding_id(tid) for tid in leg["finding_ids"]}
-        group = [finding_id for finding_id in remaining if finding_id in attributed]
-        if not group:
-            continue
-        remaining = [finding_id for finding_id in remaining if finding_id not in attributed]
-        parts.append(f"_{_BOUNDARY_LEG_LABELS.get(leg['leg'], leg['leg'])}_")
-        parts.extend(_chip(finding_id) for finding_id in group)
-    if remaining:
-        # Labelled even when it is the row's ONLY group. Suppressing it there
-        # would recreate the reported symptom exactly: tb-6 showed a bare
-        # finding while its neighbours showed headings, and the reader had no
-        # way to tell a refusal to guess from a rendering fault. Every group
-        # carries a label, so a missing one never has to be interpreted.
-        parts.append("_Not tied to one control_")
-        parts.extend(_chip(finding_id) for finding_id in remaining)
-    return "<br>".join(parts)
 
 
 def _boundary_assumption_verdict(row: dict, ctx: RenderContext) -> str:
@@ -17206,67 +17141,125 @@ def _render_test_case_findings(ctx: RenderContext, env: jinja2.Environment, sect
     return "\n".join(lines).rstrip() + "\n"
 
 
-def _render_trust_boundary_catalog(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
-    """A compact inventory of crossings, conditions and evidenced gaps.
+_BOUNDARY_TABLE_HEAD = ("Crossing", "What must hold", "Result")
+_BOUNDARY_FINDINGS_SHOWN = 5
 
-    Existence confidence is separate from control effectiveness. Adjacency
-    names an unresolved relationship, never a proved broken control.
-    Source, mechanism and resolution metadata remain in the canonical model.
+
+def _boundary_crossing_cell(crossing: Crossing, names: dict[str, str]) -> str:
+    """The crossing with its anchors; an outbound exchange also says what it is."""
+    row = crossing.boundaries[0]
+    anchors = "".join(f'<a id="{boundary["id"]}"></a>' for boundary in crossing.boundaries)
+    ids = ", ".join(str(boundary["id"]) for boundary in crossing.boundaries)
+    text = _boundary_crossing_and_mechanism(row, names)[0]
+    if len(crossing.boundaries) > 1:
+        text = text.replace(" → ", " ↔ ", 1)
+    cell = f"{anchors}{ids} · {_cell_text(text[:1].upper() + text[1:])}"
+    # Several outbound rows can leave one component, so the pair alone does not tell them apart.
+    outbound = next((boundary for boundary in crossing.boundaries if boundary.get("to") == "external"), None)
+    if outbound and outbound.get("name"):
+        cell += f"<br/>{_cell_text(outbound['name'])}"
+    if row.get("resolution_status") != "resolved":
+        cell += f"<br/>Endpoints: {_cell_text(row.get('resolution_status') or 'unresolved')}"
+    if all(boundary.get("confidence") != "confirmed" for boundary in crossing.boundaries):
+        cell += f"<br/>Crossing: {_cell_text(row.get('confidence') or 'unknown')}"
+    covers = [endpoint_label(names, cid) for cid in _boundary_covered_components(row) if cid != row.get("to")]
+    return cell + (f"<br/>Also covers: {_cell_text(', '.join(covers))}" if covers else "")
+
+
+def _cell_text(value: Any) -> str:
+    return plain_text(_normalize_boundary_arrows(value))
+
+
+def _boundary_condition_cell(condition: Condition) -> str:
+    label = _BOUNDARY_LEG_LABELS.get(condition.leg, condition.leg)
+    return (f"**{label}:** " if label else "") + _cell_text(condition.text)
+
+
+def _boundary_result_cell(condition: Condition, ctx: RenderContext) -> str:
+    """Proven violations with their titles, then what still needs a check; long lists fold."""
+
+    def ordered(ids: list[str]) -> list[str]:
+        return sorted((_visible_finding_id(tid) for tid in ids), key=lambda f: _severity_rank(ctx.severity_for_ref(f)))
+
+    def pair(finding: str) -> tuple[str, str]:
+        return _SEV_ICON_TBL.get(ctx.severity_for_ref(finding).lower(), ""), f"[{finding}](#{finding.lower()})"
+
+    lines = []
+    if condition.violated:
+        lines.append("**Violated:**")
+        for finding in ordered(condition.violated):
+            title = ctx.lookup_label(finding)
+            lines.append(" ".join(filter(None, pair(finding))) + (f" {_cell_text(title)}" if title else ""))
+    if condition.to_check:
+        found = ordered(condition.to_check)
+        cut = len(found) if len(found) <= _BOUNDARY_FINDINGS_SHOWN + 1 else _BOUNDARY_FINDINGS_SHOWN
+        lead = "Also to check" if condition.violated else "To check"
+        lines.append(f"**{lead}:** {len(found)} finding{'' if len(found) == 1 else 's'}")
+        lines.append(id_list(pair(finding) for finding in found[:cut]))
+        if rest := found[cut:]:
+            lines.append(f"<details><summary>{len(rest)} more</summary>{id_list(pair(f) for f in rest)}</details>")
+    if not lines:
+        rated = [f"{_cell_text(row.get('control'))}: {_cell_text(row['effectiveness'])}" for row in condition.controls]
+        lines.append(
+            "**To check:** control rating" if condition.state == "check" else "**No gap found:** control rating"
+        )
+        lines += rated
+    return "<br/>".join(lines)
+
+
+def _render_trust_boundary_catalog(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
+    """Each crossing with what must hold there and what the assessment found about it.
+
+    A violated condition names the findings that prove it. A finding or control rating that only bears
+    on a condition is marked for checking. Conditions nothing examined are folded and named as such, so
+    an absent finding never reads as a working control. Source and provenance stay in the model.
     """
     rows = _ordered_trust_boundaries(ctx)
     if not rows:
         return ""
     shown = _visible_trust_boundaries(ctx)
-    linked = _boundary_link_index(ctx)
     names = component_names(ctx.yaml_data)
-    lines = [
-        "### Trust Boundaries",
-        "",
-        "| Crossing | Required condition | Control | Status and findings |",
-        "|---|---|---|---|",
-    ]
-    placed: list[tuple[tuple[int, int, int], str]] = []
-    for row in shown:
-        crossing, mechanism = _boundary_crossing_and_mechanism(row, names)
-        crossing = _safe_boundary_text(crossing, table=True)
-        crossing = crossing[:1].upper() + crossing[1:]
-        if row.get("resolution_status") != "resolved":
-            crossing += "<br>Endpoints: " + _safe_boundary_text(
-                row.get("resolution_status") or "unresolved", table=True
-            )
-        if _boundary_confidence_text(row) != "confirmed":
-            crossing += "<br>Crossing: " + _safe_boundary_text(_boundary_confidence_text(row), table=True)
-        covers = [endpoint_label(names, cid) for cid in _boundary_covered_components(row) if cid != row.get("to")]
-        if covers:
-            crossing += "<br>Also covers: " + _safe_boundary_text(", ".join(covers), table=True)
-        condition = _safe_boundary_text(_normalize_boundary_arrows(row.get("assumption")), table=True)
-        control = _safe_boundary_text(mechanism, table=True) if mechanism else "Not identified"
-        # A plain word starts the sentence; an identifier keeps its spelling.
-        if re.match(r"[a-z][a-z-]*\s", control):
-            control = control[:1].upper() + control[1:]
-        legs = boundary_leg_states(row, ctx.yaml_data.get("threats") or [])
-        links = _boundary_finding_links(linked.get(row["id"], []), legs, ctx)
-        state, ids = boundary_assumption_state(row, ctx.yaml_data.get("threats") or [])
-        if state == "refuted":
-            answer = "**Gap:** " + links
-        elif state == "unconfirmed":
-            noun = "finding" if len(ids) == 1 else "findings"
-            answer = f"**Unverified:** {len(ids)} related {noun}"
-            if links != "—":
-                answer += "<br>" + links
-        else:
-            answer = "**No gap shown,** control not confirmed"
-            if links != "—":
-                answer += "<br>" + links
-        worst = min((_severity_rank(ctx.severity_for_ref(f)) for f in linked.get(row["id"], [])), default=9)
-        place = ({"refuted": 0, "unconfirmed": 1}.get(state, 2), worst, -len(ids) if state == "unconfirmed" else 0)
-        placed.append(
-            (place, f'| <a id="{row["id"]}"></a>{row["id"]} · {crossing} | {condition} | {control} | {answer} |')
-        )
-    lines.extend(line for _, line in sorted(placed, key=lambda item: item[0]))
+    blocks: list[tuple[tuple[int, int, int], str, list[list[str]]]] = []
+    unchecked: list[tuple[str, list[list[str]]]] = []
+    open_count = 0
+    for crossing in boundary_results(ctx.yaml_data, shown):
+        first = _boundary_crossing_cell(crossing, names)
+        order = CONDITION_STATES.index
+        decided = sorted((c for c in crossing.conditions if c.state != "open"), key=lambda c: order(c.state))
+        if decided:
+            leading = decided[0].violated or decided[0].to_check
+            worst = min((_severity_rank(ctx.severity_for_ref(_visible_finding_id(f))) for f in leading), default=9)
+            cells = [[_boundary_condition_cell(c), _boundary_result_cell(c, ctx)] for c in decided]
+            blocks.append(((order(decided[0].state), worst, -len(leading)), first, cells))
+        if rest := [[_boundary_condition_cell(c)] for c in crossing.conditions if c.state == "open"]:
+            open_count += len(rest)
+            # The anchor stands once, in the first table that shows the crossing.
+            unchecked.append((re.sub(r'<a id="[^"]*"></a>', "", first) if decided else first, rest))
+    lines = ["### Trust Boundaries", ""]
+    if blocks:
+        lines += [
+            "**Violated** means a finding proves that the condition does not hold. **To check** means a finding or "
+            "the rating of a control at this crossing concerns the condition, but does not prove this.",
+            "",
+            spanned_table(_BOUNDARY_TABLE_HEAD, [b[1:] for b in sorted(blocks, key=lambda b: b[0])], (25, 37, 38)),
+            "",
+        ]
+    if unchecked:
+        summary = f"Not checked: {open_count} condition{'' if open_count == 1 else 's'}"
+        lines += [
+            "<details>",
+            f"<summary>{summary}</summary>",
+            "",
+            "No finding or control rating bears on these conditions. This does not show that they hold.",
+            "",
+            spanned_table(_BOUNDARY_TABLE_HEAD[:2], unchecked, (36, 64)),
+            "",
+            "</details>",
+            "",
+        ]
     if len(rows) > len(shown):
-        lines.extend(["", f"{len(rows) - len(shown)} additional trust boundary row(s) are recorded in `{MODEL}`."])
-    lines.extend(["", f"Crossing types, source evidence and provenance are retained in `{MODEL}`."])
+        lines += [f"{len(rows) - len(shown)} additional trust boundary row(s) are recorded in `{MODEL}`.", ""]
+    lines.append(f"Named controls, source evidence and provenance are retained in `{MODEL}`.")
     return "\n".join(lines) + "\n"
 
 

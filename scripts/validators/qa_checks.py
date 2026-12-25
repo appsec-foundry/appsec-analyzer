@@ -4655,17 +4655,6 @@ _REQ_MS_COL_WIDTHS = ("46%", "27%", "27%")
 #   stale ~44-char boundary. NOT applied to link-stack columns (Notes / Linked
 #   Threats) where each `<br/>` deliberately separates one finding per line.
 _FIXED_LAYOUT_SPECS = (
-    (
-        ("Crossing", "Required condition", "Control", "Status and findings"),
-        ("20%", "25%", "21%", "34%"),
-        {
-            0: "overflow-wrap:break-word",
-            1: "overflow-wrap:break-word",
-            2: "overflow-wrap:break-word",
-            3: "overflow-wrap:break-word",
-        },
-        frozenset(),
-    ),
     (_AS_TABLE_HEADERS, _AS_COL_WIDTHS, {1: "overflow-wrap:anywhere"}, frozenset()),
     (
         _ASSET_TABLE_HEADERS,
