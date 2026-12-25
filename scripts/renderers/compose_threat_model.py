@@ -2809,6 +2809,9 @@ def _classify_finding_class(threat: dict, taxonomy: dict, model: dict | None = N
     that class whatever its CWE: a forged signature in the build pipeline is a
     supply-chain attack, not an authentication bypass of the application.
 
+    Known vulnerabilities in dependencies belong to no class (REQ-057): nobody altered the package, and
+    which attack is possible depends on the vulnerability. Reported malware is a supply-chain attack.
+
     Otherwise first-match wins on the ``cwes`` list of each class in
     ``data/attack-class-taxonomy.yaml`` — so ``injection`` beats
     ``remote-code-execution`` for CWE-94 (Code Injection) because
@@ -2824,6 +2827,8 @@ def _classify_finding_class(threat: dict, taxonomy: dict, model: dict | None = N
          renders the Security Posture diagram with empty attack arrows /
          impact cards / attack-paths bullets.
     """
+    if _dependency_check.is_dependency_finding(threat) and not _dependency_check.is_malware_finding(threat):
+        return None
     by_actor = _actor_class(taxonomy, threat, model)
     if by_actor:
         return by_actor
