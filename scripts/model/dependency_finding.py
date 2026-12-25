@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 from pathlib import Path
 
 from model.deployment_finding import _next_id
@@ -19,6 +20,8 @@ MALWARE_CWE, OUTDATED_CWE = "CWE-506", "CWE-1395"
 MALWARE_TITLE = "Malicious code in dependencies"
 OUTDATED_TITLE = "Dependencies with known vulnerabilities"
 SHOWN = 3
+LATE_DAYS = 365
+SCANNING, UPDATES = "Automated SCA scanning", "Automated dependency updates"
 _MAX_EVIDENCE = 10
 
 
@@ -41,6 +44,46 @@ def by_package(rows: list[dict]) -> list[list[dict]]:
     for row in rows:
         grouped.setdefault((row["ecosystem"], row["name"]), []).append(row)
     return list(grouped.values())
+
+
+def overdue(check: dict) -> tuple[int, str]:
+    """How many packages have a counted vulnerability that was public for over a year, and the earliest day."""
+    checked = date.fromisoformat(check["checked_at"][:10])
+    first = [
+        min((r["public_since"] for r in rows if r.get("public_since")), default="")
+        for rows in by_package(check["outdated"])
+    ]
+    late = [day for day in first if day and (checked - date.fromisoformat(day)).days > LATE_DAYS]
+    return len(late), min(late, default="")
+
+
+def practice(model: dict, title: str) -> bool | None:
+    """Whether the repository shows this practice of section 6.11; None when the assessment did not rate it."""
+    for control in model.get("security_controls") or []:
+        for row in control.get("subcontrols") or []:
+            if row.get("title") == title:
+                return row.get("status") != "not_evidenced" and row.get("effectiveness") not in (None, "Missing")
+    return None
+
+
+def _prevention(model: dict) -> list[str]:
+    """What keeps dependencies current, worded for what the repository already has."""
+    scan = (
+        "Let the dependency scan (SCA) of the pipeline fail the build on High and Critical vulnerabilities with an "
+        "available update."
+        if practice(model, SCANNING)
+        else "Add a dependency scan (SCA) to the CI pipeline, for example OSV-Scanner or Trivy, and let it fail the "
+        "build on High and Critical vulnerabilities with an available update."
+    )
+    updates = (
+        "Merge the pull requests of the update tool regularly"
+        if practice(model, UPDATES)
+        else "Turn on Dependabot or Renovate, so that updates arrive as pull requests"
+    )
+    return [
+        scan,
+        f"{updates}, and set a deadline for security updates, for example 7 days for Critical and 30 for High.",
+    ]
 
 
 def _packages(number: int) -> str:
@@ -123,6 +166,9 @@ def add(model: dict) -> list[str]:
                         "If a report applies, move to a clean version and rebuild the lockfile.",
                         "Treat every machine that installed the version as compromised: rotate the credentials it "
                         "could read and check its activity.",
+                        "To prevent this, let the CI pipeline check dependencies for reported malware before it "
+                        "installs them, and adopt releases only after a few days, for example with `cooldown` in "
+                        "Dependabot or `minimumReleaseAge` in Renovate.",
                     ],
                     "verification": "Run the assessment with --sca again and confirm that it reports no malicious "
                     "package version.",
@@ -133,7 +179,6 @@ def add(model: dict) -> list[str]:
     if outdated := check.get("outdated"):
         packages = by_package(outdated)
         rating = "High"
-        first = "; ".join(f"{rows[0]['name']} to {rows[0]['fixed_version']} or later" for rows in packages[:SHOWN])
         verb = "has a known vulnerability" if len(packages) == 1 else "have known vulnerabilities"
         added.append(
             _add(
@@ -143,9 +188,8 @@ def add(model: dict) -> list[str]:
                     "cwe": OUTDATED_CWE,
                     "title": OUTDATED_TITLE,
                     "scenario": f"{_packages(len(packages))} used in production {verb} rated High or Critical, and an "
-                    "update is available. An attacker can look up how to use them. The check compares versions; it "
-                    "does not show whether this application uses the vulnerable code.",
-                    "impact_description": "Depends on the vulnerability, up to running code or reading data of the "
+                    "update is available. An attacker can look up how to use them.",
+                    "impact_description": "The impact depends on the vulnerability, up to running code or reading data of the "
                     "application.",
                 },
                 {
@@ -153,10 +197,9 @@ def add(model: dict) -> list[str]:
                     "priority": "P2",
                     "effort": "Medium",
                     "steps": [
-                        f"Update first: {first}.",
-                        "Update the remaining packages listed under dependency_check in the YAML result. For a "
-                        "package another one brings in, update that one or override the version.",
-                        "Let a tool such as Dependabot or Renovate propose updates regularly.",
+                        "Update the packages the finding names first, then the others. If another package brings one "
+                        "in, update that package or override the version.",
+                        *_prevention(model),
                     ],
                     "verification": "Run the assessment with --sca again and confirm that the finding is gone.",
                 },

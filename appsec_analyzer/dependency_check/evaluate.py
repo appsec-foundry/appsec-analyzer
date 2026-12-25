@@ -214,6 +214,12 @@ def _cwes(advisories: list[dict]) -> list[str]:
     return list(dict.fromkeys(c for c in found if isinstance(c, str) and _CWE.fullmatch(c)))[:3]
 
 
+def _published(advisories: list[dict]) -> str | None:
+    """The day the vulnerability became public, as its earliest advisory names it."""
+    days = [str(row.get("published") or "")[:10] for row in advisories]
+    return min((day for day in days if re.fullmatch(r"\d{4}-\d\d-\d\d", day)), default=None)
+
+
 def _package(row: dict, path: str) -> dict | None:
     named = row.get("package") or {}
     values = {key: str(named.get(key) or "") for key in ("name", "version", "ecosystem")}
@@ -237,7 +243,7 @@ def evaluate(report: dict) -> dict:
             identity = (package["ecosystem"], package["name"], package["version"])
             development = _is_development(row, package["lockfile"])
             by_id = {a.get("id"): a for a in row.get("vulnerabilities") or [] if not a.get("withdrawn")}
-            worst, targets, cwes, ids, blocked = 0.0, [], [], [], 0
+            worst, targets, cwes, ids, public = 0.0, [], [], [], []
             reported = []
             for group in row.get("groups") or []:
                 members = [i for i in group.get("ids") or [] if i in by_id and _ID.fullmatch(str(i))]
@@ -257,12 +263,12 @@ def evaluate(report: dict) -> dict:
                 fixed = next(filter(None, (_fixed_version(package, a) for a in advisories)), None)
                 if fixed is None:
                     counts["without_update"] += 1
-                    blocked += 1
                     continue
                 if score > worst:
                     worst, cwes = score, _cwes(advisories)
                 targets.append(fixed)
                 ids += members[:1]
+                public += filter(None, [_published(advisories)])
             if reported:
                 # Its other advisories describe the same malicious release or do not matter next to it.
                 entry = malicious.setdefault(identity, {**package, "reports": []})
@@ -278,9 +284,20 @@ def evaluate(report: dict) -> dict:
                         "vulnerabilities": len(targets),
                         "advisories": ids[:5],
                         "cwes": cwes,
+                        **({"public_since": min(public)} if public else {}),
                     },
                 )
-    ordered = sorted(outdated.values(), key=lambda p: (-p["score"], -p["vulnerabilities"], p["name"], p["version"]))
+    # Critical first, and among equals the vulnerability that has been public longest: it is the easiest to exploit.
+    ordered = sorted(
+        outdated.values(),
+        key=lambda p: (
+            p["severity"] != "Critical",
+            p.get("public_since", "9999"),
+            -p["score"],
+            p["name"],
+            p["version"],
+        ),
+    )
     return {
         "malicious": sorted(malicious.values(), key=lambda p: (p["name"], p["version"]))[:MAX_PACKAGES],
         "outdated": ordered[:MAX_PACKAGES],

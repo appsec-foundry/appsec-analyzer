@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from calendar import month_name
 from collections import Counter
 
 from model import dependency_finding
@@ -16,10 +17,6 @@ _REASONS = {
     "not readable by the scanner": "not readable by the scanner",
     "no exact version": "with dependencies that name no exact version",
 }
-
-
-def _cwe(value: str) -> str:
-    return f"[{value}](https://cwe.mitre.org/data/definitions/{value.removeprefix('CWE-')}.html)"
 
 
 def _rest(total: int, shown: int) -> list[str]:
@@ -41,19 +38,88 @@ def package_fields(finding: dict, model: dict) -> list[str]:
             versions = ", ".join(dict.fromkeys(r["version"] for r in rows))
             reports = dict.fromkeys(i for r in rows for i in r["reports"])
             links = ", ".join(f"[{i}](https://osv.dev/vulnerability/{i})" for i in list(reports)[:3])
-            lines.append(f"- `{rows[0]['name']}` {plain_text(versions)} ({plain_text(rows[0]['ecosystem'])}): {links}")
+            lines.append(
+                f"- `{rows[0]['name']}` {plain_text(versions)} ({plain_text(rows[0]['ecosystem'])}){_place(rows[0])}: {links}"
+            )
         return ["**Reported packages:**\n\n" + "\n".join(lines + _rest(len(packages), 20))]
     packages = by_package(check["outdated"])
     lines = []
     for rows in packages[: dependency_finding.SHOWN]:
         worst = rows[0]
         versions = ", ".join(dict.fromkeys(r["version"] for r in rows))
-        kinds = " · " + ", ".join(map(_cwe, worst["cwes"])) if worst.get("cwes") else ""
+        since = min((r["public_since"] for r in rows if r.get("public_since")), default="")
         lines.append(
             f"- `{worst['name']}` {plain_text(versions)}, update to {plain_text(worst['fixed_version'])} or later: "
-            f"{worst['severity']}{kinds}"
+            f"{worst['severity']}{f' · public since {_month(since)}' if since else ''}"
         )
-    return ["**Update first:**\n\n" + "\n".join(lines + _rest(len(packages), len(lines)))]
+    fields = ["**Update first:**\n\n" + "\n".join(lines + _rest(len(packages), len(lines)))]
+    return [*filter(None, [_patching(check, model, len(packages))]), *fields]
+
+
+def _place(row: dict) -> str:
+    place = row.get("evidence")
+    return f" in `{place['file']}:{place['line']}`" if place else ""
+
+
+def _month(day: str) -> str:
+    return f"{month_name[int(day[5:7])]} {day[:4]}"
+
+
+def _patching(check: dict, model: dict, total: int) -> str:
+    """How long updates stayed open, and whether the repository shows a practice that would catch them."""
+    late, since = dependency_finding.overdue(check)
+    parts = []
+    if late:
+        parts.append(
+            f"{late} of {total} package{'' if total == 1 else 's'} {'has' if late == 1 else 'have'} a vulnerability "
+            f"that has been public for more than a year, the oldest since {_month(since)}. This points to "
+            "irregular updates."
+        )
+    scanned, updated = (
+        dependency_finding.practice(model, title) for title in (dependency_finding.SCANNING, dependency_finding.UPDATES)
+    )
+    missing = [
+        text
+        for state, text in ((scanned, "dependency scan (SCA) in the pipeline"), (updated, "Dependabot or Renovate"))
+        if state is False
+    ]
+    if missing:
+        them = "both" if len(missing) == 2 else "it"
+        parts.append(f"The repository shows no {' and no '.join(missing)}; {them} may run outside it.")
+    elif scanned and updated:
+        parts.append("The repository has a dependency scan and an update tool, but these updates are still open.")
+    return "**Patching:** " + " ".join(parts) if parts else ""
+
+
+def _result(model: dict, link: bool) -> str:
+    """The outcome in one phrase, malware first, so that 'nothing reported' is stated too."""
+    check = check_of(model)
+    ids = {is_malware_finding(t): t["id"] for t in model.get("threats") or [] if is_dependency_finding(t)}
+
+    def part(rows: list[dict], malware: bool, text: str) -> str:
+        number, finding = len(by_package(rows)), ids.get(malware, "").replace("T-", "F-", 1)
+        shown = f" ([{finding}](#{finding.lower()}))" if finding and link else f" ({finding})" if finding else ""
+        return f"{number} package{'' if number == 1 else 's'} {text}{shown}"
+
+    malicious, outdated = check["malicious"], check["outdated"]
+    return " · ".join(
+        [
+            part(malicious, True, "reported as malicious, check first") if malicious else "no reported malware",
+            part(outdated, False, "with known vulnerabilities to update") if outdated else "no important update open",
+        ]
+    )
+
+
+def summary_line(model: dict) -> str:
+    """The outcome for the counts of the Management Summary; '' without a check."""
+    check = check_of(model)
+    if check is None:
+        return ""
+    if check["outcome"] != "completed":
+        return f"**Dependencies:** not checked, because {plain_text(check['reason'])}"
+    gaps = check.get("unchecked_total", len(check["unchecked"]))
+    partly = f" · {gaps} file{'' if gaps == 1 else 's'} not or only partly checked, see [Scope](#scope)" if gaps else ""
+    return f"**Dependencies:** {_result(model, link=True)}{partly}"
 
 
 def scope_line(model: dict) -> str:
@@ -76,11 +142,9 @@ def scope_line(model: dict) -> str:
     database = check["database"]
     when = str(database.get("updated_at") or "unknown date")[:10]
     age = f"as of {when}" if database["current"] else f"saved on {when}, because it could not be updated"
-    findings = [t for t in model.get("threats") or [] if is_dependency_finding(t)]
-    result = "no finding" if not findings else f"{len(findings)} finding{'' if len(findings) == 1 else 's'}"
     return (
-        f"**Dependencies:** {check['packages']} package versions compared with the OSV database {age}: {result}. "
-        f"`sbom.cdx.json` lists the packages.{gaps}"
+        f"**Dependencies:** {check['packages']} package versions compared with the OSV database {age}: "
+        f"{_result(model, link=True)}. `sbom.cdx.json` lists the packages.{gaps}"
     )
 
 
@@ -91,20 +155,7 @@ def completion_line(model: dict) -> str:
         return ""
     if check["outcome"] != "completed":
         return f"not checked: {check['reason']}"
-    ids = {is_malware_finding(t): t["id"] for t in model.get("threats") or [] if is_dependency_finding(t)}
-
-    def part(rows: list[dict], malware: bool, text: str) -> str:
-        number = len(by_package(rows))
-        visible = f" ({ids[malware].replace('T-', 'F-', 1)})" if malware in ids else ""
-        return f"{number} package{'' if number == 1 else 's'} {text}{visible}"
-
-    malicious, outdated = check["malicious"], check["outdated"]
-    parts = [part(malicious, True, "reported as malicious, check first")] if malicious else []
-    parts.append(
-        part(outdated, False, "with known vulnerabilities to update") if outdated else "no important update open"
-    )
-    if not malicious:
-        parts.append("no reported malware")
+    parts = [_result(model, link=False)]
     if gaps := check.get("unchecked_total", len(check["unchecked"])):
         parts.append(f"{gaps} file{'' if gaps == 1 else 's'} not or only partly checked")
     return " · ".join(parts)
