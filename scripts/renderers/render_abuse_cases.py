@@ -384,6 +384,10 @@ def render_case(
                     str(control).strip() for control in (sv.get("controls_found") or []) if str(control).strip()
                 ],
                 "unverified": unverified,
+                # The finding came from this step and carries the reason of the review that contradicted it.
+                "contradicted_there": semantic_verdict == "refuted"
+                and bool(sv.get("reason"))
+                and (finding.get("evidence_review_contradicted") or {}).get("reason") == sv["reason"],
                 "reason": whole_sentences(sv.get("reason") or "", _REASON_LIMIT),
                 # REQ-014: a checked step's arrow in the exported diagram; an unchecked one has none.
                 **({} if unverified else _step_arrow(sv)),
@@ -689,6 +693,10 @@ def _settled_table(models: list[dict]) -> str:
         reason = (row.get("reason") or "").replace("|", "\\|").strip()
         if row.get("evidence"):
             reason = f"{reason} (`{row['evidence']}`)".strip()
+        if len(m["rows"]) == 1 and row.get("contradicted_there"):
+            # The finding's card gives the reason; the row keeps only the case's result (REQ-011).
+            result = "✗ Contradicted"
+            reason = f"The evidence review contradicts it. See [{row['fid']}](#{row['fid'].lower()})."
         out.append(f'| <a id="{m["id"].lower()}"></a>{m["id"]} — {m["title"]} | {result} | {reason or "—"} |')
     return "\n".join(out)
 

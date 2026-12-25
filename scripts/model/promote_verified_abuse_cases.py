@@ -44,6 +44,7 @@ from shared._severity_policy import normalize_risks
 from model.finding_intake import apply_intake
 from model.match_abuse_cases import _configured_repo_root, _evidence_problem, _finding_file, finalize_verdict
 from model.merge_threats import (
+    _contradict,
     _evidence_identity_key,
     _exploit_path,
     _locations,
@@ -378,6 +379,18 @@ def _same_object_finding(threats: list[dict], candidate: dict, *, source_review=
     return None
 
 
+def _already_reported(threats: list[dict], candidate: dict) -> bool:
+    """Whether a finding of the candidate's weakness family already covers its location, alone or in a group."""
+    key = _evidence_identity_key(candidate)
+    return any(
+        _evidence_identity_key({"evidence": place, "cwe": place.get("cwe") or threat.get("cwe")}) == key
+        for threat in threats
+        if isinstance(threat, dict) and not is_refuted(threat)
+        for place in [threat.get("evidence"), *(threat.get("instances") or [])]
+        if isinstance(place, dict)
+    )
+
+
 def _find_step(case_match: dict, step_number: object) -> dict | None:
     case = case_match.get("case")
     if not isinstance(case, dict):
@@ -388,8 +401,11 @@ def _find_step(case_match: dict, step_number: object) -> dict | None:
     return None
 
 
-def _review_injection(threat, decision, merged, step, case_match, verdict):
-    """Apply the independent source decision before assigning a binding to the new finding."""
+def _review_injection(threat, decision, merged, step, case_match, verdict, *, keep_contradicted):
+    """Apply the independent source decision and say whether the new finding enters the register.
+
+    ``keep_contradicted`` keeps a refuted finding as contradicted instead of dropping it (REQ-056).
+    """
     if decision.get("follow_up"):
         count_follow_up(merged.setdefault("evidence_follow_up", {}), [decision])
     site = _settle_input_source(threat, decision, dict)
@@ -406,11 +422,15 @@ def _review_injection(threat, decision, merged, step, case_match, verdict):
         if decision:
             record_evidence(threat, "ambiguous")
             threat["evidence_review_unproven"] = {"reason": reason}
+    kept = refuted and not site and keep_contradicted
+    if kept:
+        threat.pop("evidence_review_unproven", None)
+        _contradict(threat, decision)
     normalize_risks([threat])
     if decision and (site or refuted or threat["evidence_tier"] != _CONFIRMED_TIER):
         step.update(verdict="refuted" if site or refuted else "inconclusive", reason=reason)
         verdict["chain_verdict"] = finalize_verdict(case_match, verdict["step_verdicts"])
-    return not (site or refuted)
+    return kept or not (site or refuted)
 
 
 def promote(output_dir: Path, *, review_injection=None) -> tuple[int, list[str]]:
@@ -572,7 +592,16 @@ def promote(output_dir: Path, *, review_injection=None) -> tuple[int, list[str]]
                 )
                 if is_injection(threat):
                     decision = review_injection(threat) if review_injection else {}
-                    if not _review_injection(threat, decision, merged, step_verdict, case_match, verdict):
+                    if not _review_injection(
+                        threat,
+                        decision,
+                        merged,
+                        step_verdict,
+                        case_match,
+                        verdict,
+                        # Two checks disagree only if the case confirmed the step, and nothing else shows it.
+                        keep_contradicted=tier == _CONFIRMED_TIER and not _already_reported(threats, threat),
+                    ):
                         bindings_changed = True
                         continue
                 if meta["remediation"]:
