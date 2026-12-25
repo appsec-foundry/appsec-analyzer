@@ -466,6 +466,23 @@ def test_a_case_that_holds_is_one_row_with_its_reason(step_verdicts, chain, resu
     assert expected_reason in row
 
 
+@pytest.mark.parametrize("own_reason", [False, True])
+def test_a_case_whose_finding_the_review_contradicted_only_points_to_it(own_reason):
+    review = "The query binds the value."
+    finding = {"id": "F-007", "title": "SQL injection", "risk": "Medium"}
+    finding["evidence_review_contradicted"] = {"reason": review}
+    case = {"id": "REPO-AC-103", "title": "Order search", "chain": [{"step": 1, "label": "Query"}]}
+    step = {"step": 1, "verdict": "refuted", "matched_finding_id": "F-007"}
+    step["reason"] = "The route is disabled." if own_reason else review
+    verdict = {"chain_verdict": "inconclusive", "step_verdicts": [step]}
+    md = rac.render_fragment([rac.render_case(case, verdict, {"F-007": finding}, [])])
+    row = next(line for line in md.splitlines() if line.startswith('| <a id="repo-ac-103">'))
+    # The case check's own reason stands nowhere else, so it stays in the row.
+    assert ("The route is disabled." in row) == own_reason
+    assert ("✗ Contradicted" in row and "[F-007](#f-007)" in row) != own_reason
+    assert review not in row
+
+
 def test_only_confirmed_open_case_keeps_its_card():
     case = {"id": "REPO-AC-102", "kind": "descriptive", "title": "Self-approval", "check": "Check it."}
     for v in ("confirmed", "inconclusive"):

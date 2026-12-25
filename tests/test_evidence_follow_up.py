@@ -762,16 +762,82 @@ def test_a_contradicted_survey_finding_never_absorbs_a_verification_finding(tmp_
 
 @pytest.mark.parametrize("verdict,outcome", [("refuted", "contradicted"), ("ambiguous", "not_followed_up")])
 def test_the_follow_up_of_an_abuse_case_finding_joins_the_counts(tmp_path, verdict, outcome):
-    """A new abuse-case finding the review refutes was never in the register; its step shows the reason."""
+    """A new abuse-case finding the review refutes is kept as contradicted; its step shows the reason."""
     _sidecars(tmp_path)
     decision = dict(verdict=verdict, reason="The template escapes the value.", evidence=[], follow_up=outcome)
     count, _ = mod.promote(tmp_path, review_injection=lambda threat: decision)
     merged = json.loads((tmp_path / ".threats-merged.json").read_text())
     counts = merged["evidence_follow_up"]
     assert counts[outcome] == 1 and sum(counts.values()) == 1
-    assert count == int(verdict == "ambiguous")
+    assert count == 1
+    assert ("evidence_review_contradicted" in merged["threats"][-1]) == (verdict == "refuted")
     step = json.loads((tmp_path / ".abuse-case-verdicts.json").read_text())["verdicts"][0]["step_verdicts"][0]
     assert step["reason"] == decision["reason"]
+
+
+REFUTED = dict(verdict="refuted", reason="The query binds the value.", evidence=[])
+
+
+def _sql_case(tmp_path, *threats, indication=False):
+    """A case with a SQL injection step beside the given findings; ``indication`` makes it an unproven business case."""
+    _sidecars(tmp_path)
+    matches, verdicts, merged = (
+        json.loads((tmp_path / name).read_text())
+        for name in (".abuse-case-matches.json", ".abuse-case-verdicts.json", ".threats-merged.json")
+    )
+    match, verdict = matches["matches"][0], verdicts["verdicts"][0]
+    match["case"]["chain"][0]["finding"]["cwe"] = "CWE-89"
+    if indication:
+        match["kind"] = "descriptive"
+        match["case"].update(title="Order search", finding=dict(cwe="CWE-89"))
+        match["step_matches"][0]["match_basis"] = "none"
+        verdict["chain_verdict"] = verdict["step_verdicts"][0]["verdict"] = "inconclusive"
+    merged["threats"] += threats
+    for name, value in (
+        (".abuse-case-matches.json", matches),
+        (".abuse-case-verdicts.json", verdicts),
+        (".threats-merged.json", merged),
+    ):
+        (tmp_path / name).write_text(json.dumps(value))
+    return merged["threats"]
+
+
+def test_a_contradicted_sql_injection_of_a_case_reaches_the_report_without_counting(tmp_path):
+    _sql_case(tmp_path)
+    assert mod.promote(tmp_path, review_injection=lambda threat: REFUTED)[0] == 1
+    merged = json.loads((tmp_path / ".threats-merged.json").read_text())
+    added = merged["threats"][-1]
+    assert added["cwe"] == "CWE-89" and added["evidence_review_contradicted"]["reason"] == REFUTED["reason"]
+    assert not counts_toward_assessment(added) and "cvss_v4" not in added
+    step = json.loads((tmp_path / ".abuse-case-verdicts.json").read_text())["verdicts"][0]["step_verdicts"][0]
+    assert step["verdict"] == "refuted" and step["matched_finding_id"] == added["t_id"]
+    # A second promotion adds nothing.
+    assert mod.promote(tmp_path, review_injection=lambda threat: REFUTED)[0] == 0
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+def test_a_contradicted_case_injection_is_not_added_beside_a_finding_of_the_same_weakness(tmp_path, grouped):
+    place = dict(file="src/template.ts", line=17)
+    other = dict(t_id="T-002", title="SQL injection", cwe="CWE-89", scenario="Another wording.", evidence=place)
+    if grouped:
+        other.update(evidence=dict(file="src/other.ts", line=3), instances=[place])
+    before = _sql_case(tmp_path, other)
+    assert mod.promote(tmp_path, review_injection=lambda threat: REFUTED)[0] == 0
+    assert json.loads((tmp_path / ".threats-merged.json").read_text())["threats"] == before
+
+
+def test_a_contradicted_case_injection_beside_another_weakness_is_added(tmp_path):
+    other = dict(t_id="T-002", title="No login", cwe="CWE-306", evidence=dict(file="src/template.ts", line=17))
+    _sql_case(tmp_path, other)
+    assert mod.promote(tmp_path, review_injection=lambda threat: REFUTED)[0] == 1
+
+
+def test_an_unproven_case_indication_the_review_refutes_is_not_added(tmp_path):
+    before = _sql_case(tmp_path, indication=True)
+    asked = []
+    assert mod.promote(tmp_path, review_injection=lambda threat: asked.append(threat) or REFUTED)[0] == 0
+    assert len(asked) == 1
+    assert json.loads((tmp_path / ".threats-merged.json").read_text())["threats"] == before
 
 
 def test_the_report_states_the_four_counts_and_an_earlier_result_states_nothing(tmp_path):

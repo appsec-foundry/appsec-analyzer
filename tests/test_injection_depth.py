@@ -236,8 +236,13 @@ def test_new_abuse_injection_review_before_binding(tmp_path, kind):
     merged = json.loads((tmp_path / ".threats-merged.json").read_text())
     verdict = json.loads((tmp_path / ".abuse-case-verdicts.json").read_text())["verdicts"][0]
     assert (verdict["chain_verdict"] == "fully_viable") == (kind == "outside")
-    assert count == int(kind in ("outside", "unknown"))
-    if count:
+    assert count == int(kind != "constant")
+    if kind == "refuted":
+        t = merged["threats"][-1]
+        assert t["evidence_review_contradicted"] == {"reason": "Reviewed the caller."}
+        assert t["evidence_tier"] == "insecure-practice" and "evidence_review_unproven" not in t
+        assert verdict["step_verdicts"][0]["verdict"] == "refuted"
+    elif count:
         t = merged["threats"][-1]
         assert t["input_source"]["kind"] == kind
         assert t["risk"] == ("High" if kind == "outside" else "Medium")

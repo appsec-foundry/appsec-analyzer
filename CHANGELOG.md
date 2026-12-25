@@ -35,6 +35,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Route checks cover Python applications that define their routes in an OpenAPI file with Connexion. If no routes are found for a recognized web framework, the report [says so](docs/security-assessment.md#configure-verification) instead of staying silent.
 - An injection weakness that is one location of a grouped finding no longer appears a second time as a finding of its own. A proven or higher-rated one stays a separate finding and leaves the group.
 - Terraform load balancers that serve an application over plain HTTP next to HTTPS are reported. A listener that redirects HTTP to HTTPS no longer counts as unencrypted.
+- An injection that only an abuse case reported no longer disappears when the evidence review [contradicts it](docs/security-assessment.md#follow-up-on-open-findings). It stays in the findings register, marked as contradicted and without a score.
 
 ## 0.2.3 (2026-12-20)
 
