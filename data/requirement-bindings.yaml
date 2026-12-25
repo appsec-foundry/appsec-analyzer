@@ -3673,6 +3673,7 @@ requirements:
       - appsec_analyzer/assessment/request.py
       - appsec_analyzer/assessment/scope.py
       - data/dependency-scanner.yaml
+      - data/end-of-life.yaml
       - scripts/model/build_supply_chain_view.py
       - scripts/model/dependency_finding.py
       - scripts/orchestrator/orchestration_controller.py
