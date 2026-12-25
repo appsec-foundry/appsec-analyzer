@@ -555,6 +555,8 @@ def _locations(threat: dict) -> list[tuple[str, int]]:
 
 def _attach(threat: dict, elements: dict, facts: dict, systems: list[str], build_ids: set[str], slugs: dict[str, str]):
     """``(element id, entry, matched fact row)`` of a finding, or None when Figure 1b does not show it."""
+    if threat.get("source") == "dependency-check" and threat.get("cwe") != "CWE-506":
+        return None  # A known vulnerability is attacked in the running application; nobody manipulated the package.
     checks = view_checks()
     check = str(threat.get("config_check_id") or "")
     if check in set(checks.get("runtime") or []):

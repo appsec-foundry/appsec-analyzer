@@ -2523,6 +2523,8 @@ def _render_verdict(ctx: RenderContext, env: jinja2.Environment, section: dict) 
                 f"<br/>**Root causes:** {shared} shared by several findings — "
                 "see [§7 Weakness Register](#7-weakness-register)"
             )
+    if dependencies := _dependency_check.summary_line(ctx.yaml_data):
+        risk_distribution += f"<br/>{dependencies}"
     # Method, depth and limits in one block, from the rules §1 and §11 share, so the
     # executive verdict states what kind of analysis this is and how much of the
     # system it covered without a second wording to drift.
@@ -15470,7 +15472,8 @@ def _build_threat_card(
     fields.extend(_dependency_check.package_fields(t, ctx.yaml_data))
     if evidence_card:
         fields.append(evidence_card)
-    if snippet_block:
+    # Lines of a lockfile explain nothing; the packages are named above.
+    if snippet_block and not _dependency_check.is_dependency_finding(t):
         fields.append(snippet_block)
     fields.extend(existing_fields)
     fields.extend(fix_fields)
@@ -16873,6 +16876,8 @@ def _code_check_card(t: dict) -> str:
     """REQ-008: the result of checking this finding in the code, and what it rests on or lacks."""
     if _deployment_links.is_deployment_finding(t):
         return "**Code check:** not applicable · the response shows the open protections, not an attack that uses them"
+    if _dependency_check.is_malware_finding(t):
+        return "**Code check:** not applicable · versions were compared with public malware reports"
     if _dependency_check.is_dependency_finding(t):
         return (
             "**Code check:** not applicable · versions were compared; whether the code uses the affected part is open"

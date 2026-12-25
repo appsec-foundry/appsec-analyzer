@@ -309,3 +309,39 @@ def test_outdated_dependencies_count_but_do_not_raise_the_verdict():
     finding = {"source": "dependency-check", "cwe": "CWE-1395", "risk": "High"}
     assert not _finding_state.raises_verdict(finding)
     assert _finding_state.raises_verdict({**finding, "cwe": "CWE-506"})
+
+
+def test_the_longest_public_vulnerability_leads_within_its_rating():
+    rows = [
+        package(advisory("GHSA-aaaa", name="new", published="2026-11-01T00:00:00Z"), name="new", score="9.9"),
+        package(advisory("GHSA-bbbb", name="old", published="2019-02-07T00:00:00Z"), name="old", score="9.1"),
+        package(advisory("GHSA-cccc", name="high", published="2015-01-01T00:00:00Z"), name="high", score="7.5"),
+        package(advisory("GHSA-dddd", name="undated"), name="undated", score="9.5"),
+    ]
+    found = evaluate.evaluate(report(*rows))["outdated"]
+    assert [(p["name"], p.get("public_since")) for p in found] == [
+        ("old", "2019-02-07"),
+        ("new", "2026-11-01"),
+        ("undated", None),
+        ("high", "2015-01-01"),
+    ]
+
+
+def _patching(public_since, *controls):
+    from renderers.dependency_check import package_fields
+
+    row = {"name": "lib", "version": "1", "ecosystem": "npm", "severity": "High", "fixed_version": "2"}
+    check = {"checked_at": "2026-12-24T00:00:00Z", "malicious": [], "outdated": [row | public_since]}
+    model = {"meta": {"dependency_check": check}, "security_controls": [{"subcontrols": list(controls)}]}
+    return "\n".join(package_fields({"source": "dependency-check", "cwe": "CWE-1395"}, model))
+
+
+def test_late_patching_is_claimed_only_with_evidence():
+    scan = {"title": "Automated SCA scanning", "effectiveness": "Adequate"}
+    bot = {"title": "Automated dependency updates", "effectiveness": "Adequate"}
+    absent = {"title": "Automated dependency updates", "status": "not_evidenced"}
+    assert "1 of 1 package has a vulnerability" in _patching({"public_since": "2025-01-01"})
+    assert "**Patching:**" not in _patching({"public_since": "2026-06-01"})
+    assert "**Patching:**" not in _patching({})  # A result saved without the date.
+    assert "are still open" in _patching({}, scan, bot)
+    assert "shows no Dependabot or Renovate; it may run outside it" in _patching({}, scan, absent)

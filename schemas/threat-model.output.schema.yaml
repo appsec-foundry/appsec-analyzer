@@ -156,6 +156,10 @@ properties:
                 vulnerabilities: {type: integer, minimum: 1}
                 advisories: {type: array, maxItems: 5, items: {type: string}}
                 cwes: {type: array, maxItems: 3, items: {type: string, pattern: '^CWE-\d+$'}}
+                public_since:
+                  type: string
+                  description: The day the oldest counted vulnerability of this version was published.
+                  pattern: '^\d{4}-\d\d-\d\d$'
                 evidence: {type: object}
           outdated:
             type: array

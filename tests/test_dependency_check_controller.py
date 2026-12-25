@@ -21,7 +21,10 @@ def _seed_with_lockfile(roots):
 
 def _run(tmp_path, monkeypatch, malware, extra=()):
     monkeypatch.setenv("APPSEC_SINGLE_REPO_CONTROLLER", "1")
-    rows = [package(advisory(f"GHSA-{n}", name=f"marklib{n}"), name=f"marklib{n}") for n in range(5)]
+    rows = [
+        package(advisory(f"GHSA-{n}", name=f"marklib{n}", published="2024-03-01T00:00:00Z"), name=f"marklib{n}")
+        for n in range(5)
+    ]
     if malware:
         rows.append(package({"id": "MAL-2026-1"}, name="markbad"))
     monkeypatch.setattr(scanner, "scan", lambda files: (report(*rows), "2026-12-24T00:00:00Z", True))
@@ -52,9 +55,19 @@ def test_many_packages_become_one_finding_each_for_updates_and_malware(tmp_path,
     assert {malware["id"], outdated["id"]} <= {row["threat_id"] for row in model["critical_findings"]}
     text = (out / "appsec-assessment.md").read_text()
     card = _card(text, outdated)
-    assert "`marklib0` 1.0.0, update to 2.0.0 or later: High" in card and "2 more packages" in card
+    assert (
+        "`marklib0` 1.0.0, update to 2.0.0 or later: High · public since March 2024" in card
+        and "2 more packages" in card
+    )
     assert "marklib3" not in card and "GHSA-" not in card
     assert "MAL-2026-1" in _card(text, malware) and "can be wrong" in _card(text, malware)
+    # Old updates and missing practices are named once, with a remedy; lockfile lines are not shown.
+    assert "5 of 5 packages have a vulnerability that has been public for more than a year" in card
+    assert "no dependency scan (SCA) in the pipeline and no Dependabot or Renovate; both may run outside it" in card
+    assert "Add a dependency scan (SCA)" in card and "Turn on Dependabot or Renovate" in card
+    assert "lockfileVersion" not in card and "lockfileVersion" not in _card(text, malware)
+    summary = text[: text.index("**Security concerns behind this assessment:**")]
+    assert "**Dependencies:** 1 package reported as malicious, check first" in summary
     # Malware leads the verdict, which was written before the finding existed.
     assert model["verdict"]["severity"] == "red"
     assert malware["id"].replace("T-", "F-") in json.dumps(model["verdict"]["bullets"][0]) or malware[
@@ -75,7 +88,10 @@ def test_many_packages_become_one_finding_each_for_updates_and_malware(tmp_path,
     )
     assert f_malware in dict(rows)["Key concerns"]
     scope = text[text.index("### Scope") : text.index("## 2.")]
-    assert "**Dependencies:** 6 package versions compared with the OSV database as of 2026-12-24: 2 findings." in scope
+    assert (
+        "**Dependencies:** 6 package versions compared with the OSV database as of 2026-12-24: 1 package reported"
+        in scope
+    )
     bom = json.loads((out / "sbom.cdx.json").read_text())
     assert len(bom["components"]) == 6
     assert "sbom.cdx.json" in (out / "README.md").read_text()
@@ -89,6 +105,7 @@ def test_updates_alone_leave_the_verdict_to_the_other_findings(tmp_path, monkeyp
     (finding,) = [t for t in model["threats"] if t["source"] == "dependency-check"]
     assert finding["title"] == "Dependencies with known vulnerabilities"
     assert finding["id"].replace("T-", "F-") not in json.dumps(model["verdict"])
+    assert "**Dependencies:** no reported malware · 5 packages" in (out / "appsec-assessment.md").read_text()
     # The slug copies name the SBOM copy, and the reading guide describes both.
     assert (out / "sbom-nightly.cdx.json").read_bytes() == (out / "sbom.cdx.json").read_bytes()
     assert "`sbom-nightly.cdx.json`" in (out / "appsec-assessment-nightly.md").read_text()
