@@ -4007,6 +4007,11 @@ class TestSecurityPostureV2:
         assert compose._classify_finding_class({"cwe": "CWE-352"}, taxonomy) == "cross-site-request-forgery"
         # Unknown CWE returns None.
         assert compose._classify_finding_class({"cwe": "CWE-9999"}, taxonomy) is None
+        # REQ-057: a known vulnerability is no attack on the build, reported malware is.
+        check = {"source": "dependency-check"}
+        assert compose._classify_finding_class(check | {"cwe": "CWE-1395"}, taxonomy) is None
+        assert compose._classify_finding_class(check | {"cwe": "CWE-506"}, taxonomy) == "supply-chain"
+        assert compose._classify_finding_class({"cwe": "CWE-1395"}, taxonomy) == "supply-chain"
 
 
 # ---------------------------------------------------------------------------

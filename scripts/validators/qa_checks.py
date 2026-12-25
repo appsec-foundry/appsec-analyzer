@@ -1349,6 +1349,7 @@ _MS_CANONICAL_SUBSECTION_ORDER: tuple[str, ...] = (
     "Verdict",
     "Remediation Priorities",
     "Open Questions for the Team",
+    "Dependencies (SCA)",
     "Security Posture & Top Threats",
     "AI / LLM Exposure",
     "Requirements Compliance",

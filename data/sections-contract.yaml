@@ -352,6 +352,7 @@ sections:
       # (pregenerate_fragments.gen_ai_exposure), so it is never carried over.
       - { id: ai_exposure_ms,              condition: "has_llm_surface" }
       - { id: requirements_compliance_ms, condition: "check_requirements" }
+      - { id: dependencies_ms,            condition: "has_dependency_check" }
       - { id: platform_deployment_ms,     condition: "has_platform_or_deployment_checks" }
     forbidden_subsection_patterns:                  # regexes; match = QA-strip
       - "^\\d+\\.\\d+\\s+"                          # numbered prefixes "1.1 …"
@@ -454,6 +455,15 @@ sections:
     schema:   "ai-exposure.schema.json"
     template: "ai-exposure.md.j2"
     conditional: "has_llm_surface"
+
+  # REQ-057: the outcome of the dependency check, also when nothing was found or checked. Rendered via the
+  # special-case path in `_render_management_summary`.
+  dependencies_ms:
+    heading: "### Dependencies (SCA)"
+    heading_numbered: false
+    fragment_type: computed
+    data_source: "threat-model.yaml#meta.dependency_check"
+    conditional: "has_dependency_check"
 
   # REQ-038, REQ-053: one row per area with what the deployment and the hosting platform show in place,
   # open or unknown. Values and reasons stand in appendix_platform_deployment. Rendered via the

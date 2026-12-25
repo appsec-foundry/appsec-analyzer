@@ -51,6 +51,8 @@ _ID = re.compile(r"[A-Z][A-Z0-9]*-[A-Za-z0-9-]{1,60}")
 _NAME = re.compile(r"[A-Za-z0-9@_][A-Za-z0-9@._/:+~-]{0,199}")
 _VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+~_:!-]{0,99}")
 _CWE = re.compile(r"CWE-\d{1,5}")
+_CVE = re.compile(r"CVE-\d{4}-\d{4,}")
+_TITLE = 110
 _REQUIREMENTS = re.compile(r"[\w.-]*requirements[\w.-]*\.(?:txt|lock)", re.I)
 _PINNED = re.compile(
     r"([A-Za-z0-9][\w.-]*)\s*(?:\[[^\]]*\])?\s*={2,3}\s*([A-Za-z0-9][\w.!+-]*)\s*(?:;.*|--hash.*|\\\\)?$"
@@ -214,6 +216,20 @@ def _cwes(advisories: list[dict]) -> list[str]:
     return list(dict.fromkeys(c for c in found if isinstance(c, str) and _CWE.fullmatch(c)))[:3]
 
 
+def _named(advisories: list[dict]) -> dict:
+    """The names of one vulnerability: its CVE, or the advisory's ID without one, the OSV entry, and a short title."""
+    ids = [str(row["id"]) for row in advisories]
+    known = [*ids, *(str(alias) for row in advisories for alias in row.get("aliases") or [])]
+    title = next((" ".join(str(row["summary"]).split()) for row in advisories if row.get("summary")), "")
+    if len(title) > _TITLE:
+        title = title[:_TITLE].rsplit(" ", 1)[0].rstrip(",;:") + " …"
+    return {
+        "id": next((name for name in known if _CVE.fullmatch(name)), ids[0]),
+        "osv_id": ids[0],
+        **({"title": title} if title else {}),
+    }
+
+
 def _published(advisories: list[dict]) -> str | None:
     """The day the vulnerability became public, as its earliest advisory names it."""
     days = [str(row.get("published") or "")[:10] for row in advisories]
@@ -243,7 +259,7 @@ def evaluate(report: dict) -> dict:
             identity = (package["ecosystem"], package["name"], package["version"])
             development = _is_development(row, package["lockfile"])
             by_id = {a.get("id"): a for a in row.get("vulnerabilities") or [] if not a.get("withdrawn")}
-            worst, targets, cwes, ids, public = 0.0, [], [], [], []
+            worst, targets, cwes, ids, public, named = 0.0, [], [], [], [], {}
             reported = []
             for group in row.get("groups") or []:
                 members = [i for i in group.get("ids") or [] if i in by_id and _ID.fullmatch(str(i))]
@@ -265,7 +281,7 @@ def evaluate(report: dict) -> dict:
                     counts["without_update"] += 1
                     continue
                 if score > worst:
-                    worst, cwes = score, _cwes(advisories)
+                    worst, cwes, named = score, _cwes(advisories), _named(advisories)
                 targets.append(fixed)
                 ids += members[:1]
                 public += filter(None, [_published(advisories)])
@@ -284,6 +300,7 @@ def evaluate(report: dict) -> dict:
                         "vulnerabilities": len(targets),
                         "advisories": ids[:5],
                         "cwes": cwes,
+                        "worst": named,
                         **({"public_since": min(public)} if public else {}),
                     },
                 )
@@ -303,6 +320,63 @@ def evaluate(report: dict) -> dict:
         "outdated": ordered[:MAX_PACKAGES],
         "counts": {**counts, "malicious": len(malicious), "outdated": len(ordered)},
     }
+
+
+def _deprecated(files: Mapping[str, bytes]) -> set[tuple[str, str, str]]:
+    """The production packages a project names itself that npm marked as deprecated when the lockfile was written."""
+    found = set()
+    for path, data in files.items():
+        if PurePosixPath(path).name != "package-lock.json":
+            continue
+        try:
+            entries = json.loads(data).get("packages")
+        except (ValueError, AttributeError, RecursionError):
+            continue
+        entries = {k: v for k, v in entries.items() if isinstance(v, dict)} if isinstance(entries, dict) else {}
+        for folder, project in entries.items():
+            if "node_modules/" in folder or not isinstance(project.get("dependencies"), dict):
+                continue
+            for name in project["dependencies"]:
+                # A workspace keeps its own copy only when its version differs from the shared one.
+                entry = entries.get(f"{folder}/node_modules/{name}") or entries.get(f"node_modules/{name}") or {}
+                if entry.get("deprecated"):
+                    found.add((path, str(entry.get("name") or name), str(entry.get("version"))))
+    return found
+
+
+def unsupported(report: dict, files: Mapping[str, bytes], products: list[dict], today: str) -> list[dict]:
+    """Production packages whose release line is out of support, and direct ones their maintainers deprecated."""
+    lines = {package.lower(): product for product in products for package in product["packages"]}
+    deprecated = _deprecated(files)
+    found: dict[tuple, dict] = {}
+    for result in report.get("results") or []:
+        for row in result["packages"]:
+            package = _package(row, result["path"])
+            if package is None or _is_development(row, package["lockfile"]):
+                continue
+            product = lines.get(f"{package['ecosystem']}/{package['name']}".lower())
+            ended = _support_end(product["ended"], package["version"]) if product else None
+            if ended is True or (ended and str(ended) <= today):
+                state = {"status": "end_of_life", **({} if ended is True else {"since": str(ended)})}
+                key = (product["name"], package["version"])
+            elif (package["lockfile"], package["name"], package["version"]) in deprecated:
+                state = {"status": "deprecated"}
+                key = (package["ecosystem"], package["name"], package["version"])
+            else:
+                continue
+            found.setdefault(key, {**package, **state})
+    # The end of support that is longest ago first; deprecated packages carry no date and come last.
+    ordered = sorted(
+        found.values(), key=lambda p: (p["status"] != "end_of_life", p.get("since", ""), p["name"], p["version"])
+    )
+    return ordered[:MAX_PACKAGES]
+
+
+def _support_end(ended: Mapping[str, object], version: str) -> object:
+    """The end of support of the longest release line the version belongs to; None without such a line."""
+    parts = re.sub(r"^v(?=\d)", "", version).split(".")
+    lines = (".".join(parts[:length]) for length in range(len(parts), 0, -1))
+    return next((ended[line] for line in lines if line in ended), None)
 
 
 def unversioned(report: dict) -> dict[str, int]:

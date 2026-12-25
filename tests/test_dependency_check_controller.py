@@ -59,15 +59,18 @@ def test_many_packages_become_one_finding_each_for_updates_and_malware(tmp_path,
         "`marklib0` 1.0.0, update to 2.0.0 or later: High · public since March 2024" in card
         and "2 more packages" in card
     )
-    assert "marklib3" not in card and "GHSA-" not in card
+    # Each named package shows only its most severe advisory.
+    assert "marklib3" not in card and card.count("osv.dev/vulnerability/GHSA-") == 3 and "CVE-" not in card
     assert "MAL-2026-1" in _card(text, malware) and "can be wrong" in _card(text, malware)
     # Old updates and missing practices are named once, with a remedy; lockfile lines are not shown.
-    assert "5 of 5 packages have a vulnerability that has been public for more than a year" in card
+    assert "5 of 5 vulnerable packages have a vulnerability that has been public for more than a year" in card
     assert "no dependency scan (SCA) in the pipeline and no Dependabot or Renovate; both may run outside it" in card
     assert "Add a dependency scan (SCA)" in card and "Turn on Dependabot or Renovate" in card
     assert "lockfileVersion" not in card and "lockfileVersion" not in _card(text, malware)
     summary = text[: text.index("**Security concerns behind this assessment:**")]
-    assert "**Dependencies:** 1 package reported as malicious, check first" in summary
+    assert "**Dependencies (SCA):** 1 package reported as malicious, check first" in summary
+    section = text[text.index("### Dependencies (SCA)") : text.index("### Security Posture & Top Threats")]
+    assert "1 package reported as malicious" in section and "5 packages to update" in section
     # Malware leads the verdict, which was written before the finding existed.
     assert model["verdict"]["severity"] == "red"
     assert malware["id"].replace("T-", "F-") in json.dumps(model["verdict"]["bullets"][0]) or malware[
@@ -79,6 +82,10 @@ def test_many_packages_become_one_finding_each_for_updates_and_malware(tmp_path,
     assert "Malicious code" not in walkthroughs  # Versions were compared; no attack was traced.
     controls = text[text.index("### 6.11 Operations") : text.index("### 6.12 ")]
     assert "Malicious code in dependencies" in controls and "- None." not in controls
+    # REQ-057: old packages are no attack on the build and leave that threat; reported malware is one.
+    overview = text[text.index("### Security Posture & Top Threats") : text.index("**Figure 1a")]
+    assert f"#{malware['id'].lower().replace('t-', 'f-')}" in overview
+    assert f"#{outdated['id'].lower().replace('t-', 'f-')}" not in overview
     from renderers.summarize_threat_model import completion_rows
 
     f_malware, f_outdated = (t["id"].replace("T-", "F-") for t in (malware, outdated))
@@ -105,7 +112,7 @@ def test_updates_alone_leave_the_verdict_to_the_other_findings(tmp_path, monkeyp
     (finding,) = [t for t in model["threats"] if t["source"] == "dependency-check"]
     assert finding["title"] == "Dependencies with known vulnerabilities"
     assert finding["id"].replace("T-", "F-") not in json.dumps(model["verdict"])
-    assert "**Dependencies:** no reported malware · 5 packages" in (out / "appsec-assessment.md").read_text()
+    assert "**Dependencies (SCA):** no reported malware · 5 packages" in (out / "appsec-assessment.md").read_text()
     # The slug copies name the SBOM copy, and the reading guide describes both.
     assert (out / "sbom-nightly.cdx.json").read_bytes() == (out / "sbom.cdx.json").read_bytes()
     assert "`sbom-nightly.cdx.json`" in (out / "appsec-assessment-nightly.md").read_text()
@@ -131,3 +138,5 @@ def test_a_failed_check_warns_and_publishes(tmp_path, monkeypatch, capsys, quiet
     assert dict(completion_rows(out))["Dependencies"].startswith("not checked: OSV-Scanner could not")
     text = (out / "appsec-assessment.md").read_text()
     assert "**Dependencies:** not checked, because OSV-Scanner could not be downloaded" in text
+    section = text[text.index("### Dependencies (SCA)") : text.index("### Security Posture & Top Threats")]
+    assert "Not checked" in section and "OSV-Scanner could not be downloaded" in section

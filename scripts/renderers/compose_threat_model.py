@@ -2809,6 +2809,9 @@ def _classify_finding_class(threat: dict, taxonomy: dict, model: dict | None = N
     that class whatever its CWE: a forged signature in the build pipeline is a
     supply-chain attack, not an authentication bypass of the application.
 
+    Known vulnerabilities in dependencies belong to no class (REQ-057): nobody altered the package, and
+    which attack is possible depends on the vulnerability. Reported malware is a supply-chain attack.
+
     Otherwise first-match wins on the ``cwes`` list of each class in
     ``data/attack-class-taxonomy.yaml`` — so ``injection`` beats
     ``remote-code-execution`` for CWE-94 (Code Injection) because
@@ -2824,6 +2827,8 @@ def _classify_finding_class(threat: dict, taxonomy: dict, model: dict | None = N
          renders the Security Posture diagram with empty attack arrows /
          impact cards / attack-paths bullets.
     """
+    if _dependency_check.is_dependency_finding(threat) and not _dependency_check.is_malware_finding(threat):
+        return None
     by_actor = _actor_class(taxonomy, threat, model)
     if by_actor:
         return by_actor
@@ -9909,6 +9914,8 @@ def _render_management_summary(ctx: RenderContext, env: jinja2.Environment, sect
         "mitigations",
         # The same deterministic selection used by the completion summary.
         "open_questions_for_team",
+        # REQ-057: the dependency check, before the threats, because known vulnerabilities belong to none of them.
+        "dependencies_ms",
         # security_posture_at_a_glance renders "### Security Posture & Top Threats"
         # (Figure 1 + Figure 2 heatmap + the Top Threats table).
         "security_posture_at_a_glance",
@@ -9924,6 +9931,10 @@ def _render_management_summary(ctx: RenderContext, env: jinja2.Environment, sect
         "platform_deployment_ms",
         "operational_strengths",
     ):
+        if sid == "dependencies_ms":
+            if dependencies_ms := _dependency_check.summary_section(ctx.yaml_data):
+                parts.append(dependencies_ms)
+            continue
         if sid == "platform_deployment_ms":
             if checks_ms := _platform_deployment.summary(ctx):
                 parts.append(checks_ms)
@@ -19838,6 +19849,7 @@ def render(
             "has_resolved_actors": bool(inventory_actors(yaml_data))
             or any((t.get("vektor") or "").strip() for t in (yaml_data.get("threats") or []) if isinstance(t, dict)),
             "has_trust_boundaries": bool(yaml_data.get("trust_boundaries")),
+            "has_dependency_check": _dependency_check.check_of(yaml_data) is not None,
             "has_platform_or_deployment_checks": _platform_deployment.present(yaml_data),
             "has_test_case_results": bool((yaml_data.get("test_case_results") or {}).get("results")),
             "has_test_case_findings": bool(yaml_data.get("test_case_findings")),

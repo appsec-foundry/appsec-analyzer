@@ -66,6 +66,16 @@ def practice(model: dict, title: str) -> bool | None:
     return None
 
 
+def _replacement(check: dict) -> list[str]:
+    """The step for packages that get no more updates; a version update alone does not solve that."""
+    if not check.get("unsupported"):
+        return []
+    return [
+        "Move packages that are out of support to a supported release line, and replace those their maintainers "
+        "deprecated. New vulnerabilities in them may get no fix."
+    ]
+
+
 def _prevention(model: dict) -> list[str]:
     """What keeps dependencies current, worded for what the repository already has."""
     scan = (
@@ -199,6 +209,7 @@ def add(model: dict) -> list[str]:
                     "steps": [
                         "Update the packages the finding names first, then the others. If another package brings one "
                         "in, update that package or override the version.",
+                        *_replacement(check),
                         *_prevention(model),
                     ],
                     "verification": "Run the assessment with --sca again and confirm that the finding is gone.",

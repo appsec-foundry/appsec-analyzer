@@ -3673,6 +3673,7 @@ requirements:
       - appsec_analyzer/assessment/request.py
       - appsec_analyzer/assessment/scope.py
       - data/dependency-scanner.yaml
+      - data/end-of-life.yaml
       - scripts/model/build_supply_chain_view.py
       - scripts/model/dependency_finding.py
       - scripts/orchestrator/orchestration_controller.py
@@ -3708,6 +3709,11 @@ requirements:
       - tests/test_dependency_check.py::test_outdated_dependencies_count_but_do_not_raise_the_verdict
       - tests/test_dependency_check.py::test_the_longest_public_vulnerability_leads_within_its_rating
       - tests/test_dependency_check.py::test_late_patching_is_claimed_only_with_evidence
+      - tests/test_dependency_check.py::test_the_summary_says_what_was_not_found_and_not_checked
+      - tests/test_dependency_check.py::test_a_named_package_shows_its_most_severe_cve_and_counts_the_others
+      - tests/test_dependency_check.py::test_a_release_line_counts_as_unsupported_only_from_the_day_its_support_ends
+      - tests/test_dependency_check.py::test_only_deprecated_packages_the_project_names_itself_are_reported
+      - tests/test_dependency_check.py::test_the_overall_statement_follows_the_evidence
       - tests/test_build_supply_chain_view.py::test_known_vulnerabilities_are_no_attack_on_the_build_but_reported_malware_is
       - tests/test_dependency_check_controller.py::test_many_packages_become_one_finding_each_for_updates_and_malware
       - tests/test_dependency_check_controller.py::test_updates_alone_leave_the_verdict_to_the_other_findings

@@ -156,6 +156,15 @@ properties:
                 vulnerabilities: {type: integer, minimum: 1}
                 advisories: {type: array, maxItems: 5, items: {type: string}}
                 cwes: {type: array, maxItems: 3, items: {type: string, pattern: '^CWE-\d+$'}}
+                worst:
+                  type: object
+                  description: The most severe counted vulnerability of this version, with its CVE if it has one.
+                  additionalProperties: false
+                  required: [id, osv_id]
+                  properties:
+                    id: {type: string, maxLength: 80}
+                    osv_id: {type: string, maxLength: 80}
+                    title: {type: string, maxLength: 120}
                 public_since:
                   type: string
                   description: The day the oldest counted vulnerability of this version was published.
@@ -168,6 +177,23 @@ properties:
               type: object
               required: [name, version, ecosystem, lockfile, severity, fixed_version, vulnerabilities]
               properties: *dependency_package
+          unsupported:
+            type: array
+            maxItems: 500
+            description: >-
+              Production packages whose release line is out of support, and packages the project names itself that
+              their maintainers marked as deprecated. Absent in results saved before this was checked.
+            items:
+              type: object
+              additionalProperties: false
+              required: [name, version, ecosystem, lockfile, status]
+              properties:
+                name: {type: string, maxLength: 200}
+                version: {type: string, maxLength: 100}
+                ecosystem: {type: string, maxLength: 40}
+                lockfile: {type: string}
+                status: {enum: [end_of_life, deprecated]}
+                since: {type: string, pattern: '^\d{4}-\d\d-\d\d$'}
       deployment:
         type: object
         description: >-
