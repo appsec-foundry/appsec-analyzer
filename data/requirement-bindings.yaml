@@ -2193,6 +2193,9 @@ requirements:
       - scripts/runtime/failure_debug.py
       - scripts/runtime/assessment_diagnostics.py
       - scripts/runtime/assessment_jobs.py
+      - appsec_analyzer/scanners/execution.py
+      - appsec_analyzer/scanners/snapshot.py
+      - appsec_analyzer/terminal.py
       - scripts/runtime/analyst_host.py
       - scripts/orchestrator/orchestration_controller.py
       - appsec_analyzer/api_hosts.py
@@ -2208,6 +2211,7 @@ requirements:
       - docs/security-assessment.md
       - skills/appsec-analyzer/SKILL.md
       - specs/changes/failed-run-debug-file/proposal.md
+      - specs/changes/crash-debug-file/proposal.md
     coverage: partial
     guards:
       - tests/test_failure_debug.py::test_stopped_job_keeps_every_request_answer_rejection_and_check_code
@@ -2221,7 +2225,12 @@ requirements:
       - tests/test_failure_debug.py::test_run_identity_names_versions_models_and_sources_without_connection_settings
       - tests/test_failure_debug.py::test_stop_and_completion_messages_name_the_debug_file
       - tests/test_failure_debug.py::test_session_names_the_debug_file_and_keeps_the_error_that_stops_the_run
-      - tests/test_failure_debug.py::test_session_without_a_failed_job_names_no_debug_file
+      - tests/test_failure_debug.py::test_a_stop_that_is_no_failure_names_no_debug_file
+      - tests/test_failure_debug.py::test_a_crashed_scanner_leaves_its_error_traceback_and_output
+      - tests/test_failure_debug.py::test_an_internal_error_names_its_place_in_the_shared_feed_without_its_text
+      - tests/test_failure_debug.py::test_a_value_error_is_a_defect_only_when_no_analyzer_check_raised_it
+      - tests/test_failure_debug.py::test_warnings_of_finished_steps_and_scanners_are_kept_apart_from_the_shared_feed
+      - tests/test_failure_debug.py::test_an_error_that_cannot_be_saved_stays_the_reported_one
 
   REQ-017:
     applies_to:

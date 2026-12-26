@@ -1,10 +1,11 @@
-"""The private debug file of a run's failed analysis jobs (REQ-050).
+"""The private debug file of a run's failed analysis jobs and of the error that stopped it (REQ-050).
 
 When an analysis job fails, whether the run stops or replaces the job and
 finishes with missing checks, this file keeps what a person or a model needs to
 tell an Analyzer defect from a model error: the exact requests, every model
 answer, each rejection with the Analyzer check behind it and that check's code,
-and the run's identity.
+and the run's identity. When a scanner, a step or Analyzer itself fails, it keeps
+that error with its traceback and the end of the scanner's output.
 
 Unlike the shared diagnostic feed beside it (``events.jsonl``), this file holds
 prompts, source excerpts and model answers. It therefore lives in the run's
@@ -25,6 +26,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from pathlib import Path
 
 from validators.secret_scan import mask_text
@@ -37,6 +39,8 @@ MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_CODE_LINES = 400
 # Exception and host text, which is neither a request nor an answer.
 MAX_MESSAGE_CHARS = 16_384
+# A runaway recursion shows its innermost frames.
+MAX_FRAMES = 200
 _LOCATION = re.compile(r"(?P<function>[\w.<>]+) \((?P<path>[\w./-]+\.py):(?P<line>\d+)\)")
 
 READING_GUIDE = (
@@ -45,7 +49,10 @@ READING_GUIDE = (
     "exact prompt, the model's answer, and the rejection Analyzer returned for it. The trail names the Analyzer "
     "check behind each rejection and the correction that followed; code holds that check's source. A call with "
     "a failure stopped without an answer. Decide for each job whether the cause lies in Analyzer (instructions, "
-    "schema or check), in the model's answer, or in the host or environment, and cite the call and the check."
+    "schema or check), in the model's answer, or in the host or environment, and cite the call and the check. "
+    "run_error, when present, is the error that stopped the run outside a model answer: its chain lists each "
+    "exception from the one that ended the run to its root cause with the traceback, output holds the end of a "
+    "failed scanner's output, and code holds the source of the Analyzer function each exception arose in."
 )
 
 
@@ -66,6 +73,30 @@ def message(text) -> str:
         half = MAX_MESSAGE_CHARS // 2
         text = text[:half] + " … [message truncated] … " + text[-half:]
     return text
+
+
+def error_chain(error: BaseException) -> list[dict]:
+    """Type, message and frames of an error and of each cause behind it; paths name no home directory."""
+    from appsec_analyzer.terminal import code_location, frame_path
+
+    rows, seen = [], set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen and len(rows) < 10:
+        seen.add(id(current))
+        frames = traceback.extract_tb(current.__traceback__)
+        rows.append(
+            {
+                "type": type(current).__name__,
+                "message": message(current),
+                "location": code_location(current) or None,
+                "traceback": [
+                    {"at": f"{frame_path(frame.filename)}:{frame.lineno}", "function": frame.name, "line": frame.line}
+                    for frame in frames[-MAX_FRAMES:]
+                ],
+            }
+        )
+        current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+    return rows
 
 
 def _sha256(text: str) -> str:
@@ -190,6 +221,7 @@ class FailureDebug:
         self.run = run
         self.lock = threading.Lock()
         self.jobs: list[dict] = []
+        self.run_error: dict | None = None
         self.instructions: dict[str, str] = {}
         self.schemas: dict[str, str] = {}
         self.code: dict[str, dict] = {}
@@ -223,6 +255,27 @@ class FailureDebug:
             except (OSError, TypeError, ValueError):
                 self.disabled = True
                 print("⚠ debug file unavailable: the private file could not be written", file=sys.stderr)
+
+    def record_stop(self, error: BaseException) -> None:
+        """Keep the error that stopped the run; a failure here never replaces that error."""
+        if self.disabled:
+            return
+        try:
+            chain = error_chain(error)
+            run_error = {"recorded": _now(), "chain": chain}
+            if output := getattr(error, "output", None):
+                run_error["output"] = message(output)
+            for row in chain:
+                where = row["location"]
+                if where and where not in self.code and (found := _check_code(where, self.root)) is not None:
+                    self.code[where] = found
+            with self.lock:
+                self.run_error = run_error
+                self._write()
+                self.written = True
+        except Exception as exc:  # noqa: BLE001 - the run's own error must stay the one that is reported
+            self.disabled = True
+            print(f"⚠ debug file unavailable: the error could not be saved ({type(exc).__name__})", file=sys.stderr)
 
     def _job(self, calls, error, outcome, role, selector, context) -> dict:
         from appsec_analyzer.terminal import code_location
@@ -283,6 +336,7 @@ class FailureDebug:
             "reading_guide": READING_GUIDE,
             "written": _now(),
             "run": self.run,
+            **({"run_error": self.run_error} if self.run_error else {}),
             "jobs": self.jobs,
             "instructions": self.instructions,
             "schemas": {key: json.loads(value) for key, value in self.schemas.items()},

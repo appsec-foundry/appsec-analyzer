@@ -134,6 +134,10 @@ class ControllerError(RuntimeError):
         self.exit_code = exit_code
 
 
+class StepCrash(ControllerError):
+    """A controller step ended with a Python traceback: a defect, not a rejected input."""
+
+
 class CallError(ControllerError):
     """Malformed invocation or unmet sequencing precondition; the run is intact.
 
@@ -177,6 +181,7 @@ def _failure_rows(exc: BaseException) -> list[tuple[str, str]]:
     and instance dump of ``str(ValidationError)``.
     """
     from jsonschema import ValidationError
+    from runtime.assessment_diagnostics import ScannerFailure
 
     from appsec_analyzer.terminal import code_location
 
@@ -184,8 +189,13 @@ def _failure_rows(exc: BaseException) -> list[tuple[str, str]]:
     if isinstance(exc, ValidationError):
         rule = "/".join(str(part) for part in exc.schema_path)
         reason = f"a result violates its schema at {exc.json_path}: {exc.message} (schema rule {rule})"
+    source = exc
+    if isinstance(exc, ScannerFailure) and exc.__cause__ is not None:
+        # The scanner's own error names the place; its text stays in the debug file.
+        source = exc.__cause__
+        reason += f" ({type(source).__name__})"
     rows = [("Reason", _cap_reason(reason))]
-    if where := code_location(exc):
+    if where := code_location(source):
         rows.append(("Check", where))
     return rows
 
@@ -199,17 +209,43 @@ def _provider_rows(exc: BaseException) -> list[tuple[str, str]]:
 def _report_rows(exc: BaseException) -> list[tuple[str, str]]:
     """Where to report a stop that can be a defect in Analyzer; none for a stop the operator resolves.
 
-    Only a model answer that never passed Analyzer's checks and a result that breaks a schema qualify.
-    A provider refusal, a reached limit or a rejected input would only fill the issue tracker.
+    A model answer that never passed Analyzer's checks, a result that breaks a schema, a failed scanner, a
+    crashed step and a ValueError no Analyzer check raised qualify. A provider refusal, a reached limit or
+    a rejected input would only fill the issue tracker.
     """
     from jsonschema import SchemaError, ValidationError
+    from runtime.assessment_diagnostics import ScannerFailure
     from runtime.assessment_host import InvalidHostReply, ModelAnswerFailure
 
     from appsec_analyzer.terminal import report_hint
 
-    if not isinstance(exc, ModelAnswerFailure | InvalidHostReply | ValidationError | SchemaError):
+    if isinstance(exc, ScannerFailure):
+        defect = exc.reason != "filesystem_error"
+    else:
+        defect = isinstance(
+            exc, ModelAnswerFailure | InvalidHostReply | ValidationError | SchemaError | StepCrash
+        ) or _unexpected_value_error(exc)
+    if not defect:
         return []
     return [("Report bug", report_hint())]
+
+
+def _unexpected_value_error(exc: BaseException) -> bool:
+    """Whether a ValueError came from a failed operation, such as ``int("x")``, and not from an Analyzer check.
+
+    A check raises it with its own ``raise`` statement, so the innermost frame is that line in Analyzer's code.
+    """
+    import traceback
+
+    from appsec_analyzer.terminal import frame_path
+
+    if not isinstance(exc, ValueError) or type(exc).__module__.partition(".")[0] in ("runtime", "appsec_analyzer"):
+        return False
+    frames = traceback.extract_tb(exc.__traceback__)
+    if not frames:
+        return False
+    own = frame_path(frames[-1].filename).startswith(("scripts/", "appsec_analyzer/"))
+    return not (own and (frames[-1].line or "").startswith("raise"))
 
 
 def _cap_reason(reason: str) -> str:
@@ -339,7 +375,8 @@ def _run_script(
     completed = _run_step([sys.executable, str(SCRIPT_DIR / name), *args], timeout=timeout, cwd=cwd)
     if completed.returncode not in acceptable:
         detail = (completed.stderr or completed.stdout).strip()
-        raise ControllerError(
+        crashed = "Traceback (most recent call last):" in completed.stderr
+        raise (StepCrash if crashed else ControllerError)(
             f"{Path(name).name} failed with exit {completed.returncode}: {detail}",
             completed.returncode if completed.returncode > 0 else 2,
         )
@@ -348,6 +385,10 @@ def _run_script(
             print(completed.stdout, end="", file=sys.stderr)
         if completed.stderr:
             print(completed.stderr, end="", file=sys.stderr)
+    else:
+        from runtime.assessment_diagnostics import keep_step_warnings
+
+        keep_step_warnings(Path(name).name, completed.stderr)
     return completed
 
 
@@ -1084,6 +1125,7 @@ def _assessment_session(
 
         try:
             diagnostics = DiagnosticLog(state.directory / "diagnostics", state.state["run_id"])
+            diagnostics.hold_step_warnings()
         except OSError:
             diagnostics = None
             print("⚠ assessment diagnostics unavailable: private log could not be created", file=sys.stderr)
@@ -1091,7 +1133,7 @@ def _assessment_session(
         if diagnostics is not None:
             from runtime.failure_debug import FailureDebug, run_identity
 
-            # REQ-050: written only once a job fails, beside this attempt's diagnostic feed.
+            # REQ-050: written only once a job or the run itself fails, beside this attempt's diagnostic feed.
             failure_debug = FailureDebug(
                 diagnostics.directory,
                 run_identity(
@@ -1133,8 +1175,10 @@ def _assessment_session(
             # Every stop message names the debug file once a job has failed (REQ-050).
             if failure_debug is not None and failure_debug.written:
                 _RunDebug.path = str(failure_debug.path)
+                _RunDebug.content = "failed analysis jobs" if failure_debug.jobs else "the error that stopped the run"
 
-        from runtime.analyst_host import HostCancelled, HostTimeout
+        from runtime.analyst_host import HostCancelled, HostTimeout, TransportError
+        from runtime.assessment_host import ExchangeError
         from runtime.assessment_state import DERIVED_NAME
         from runtime.multi_repo_discovery import BudgetExhausted, TimeBudgetExhausted
 
@@ -1153,9 +1197,13 @@ def _assessment_session(
             name_debug_file()
             raise
         except Exception as exc:
-            name_debug_file()
             # A pause, a stop request or a refused setting is no failure to diagnose.
             stopped = isinstance(exc, (AssessmentPaused, CallError, HostCancelled)) and not isinstance(exc, HostTimeout)
+            # A failed model call or answer is already recorded with its job, which names its role on the error.
+            recorded = isinstance(exc, (ExchangeError, HostTimeout, TransportError)) and hasattr(exc, "assessment_role")
+            if failure_debug is not None and not stopped and not recorded:
+                failure_debug.record_stop(exc)
+            name_debug_file()
             if diagnostics:
                 if stopped:
                     if isinstance(exc, AssessmentPaused):
@@ -7546,6 +7594,7 @@ class _RunDebug:
     """
 
     path: str | None = None
+    content = "failed analysis jobs"
     # The running assessment's jobs and budget, so a stop can name what the run absorbed before it.
     jobs = None
     budget = None
@@ -7567,7 +7616,7 @@ def _stop(headline: str, *rows: tuple[str, str], stream=None) -> None:
     """Print how a run stopped in the shared stop format; it names what the run absorbed and the debug file."""
     rows = (*rows, *_earlier_rows())
     if _RunDebug.path:
-        rows = (*rows, ("Debug file", f"failed analysis jobs; private\n{_RunDebug.path}"))
+        rows = (*rows, ("Debug file", f"{_RunDebug.content}; private\n{_RunDebug.path}"))
     stream = stream or sys.stderr
     print(stop_message(headline, *rows, st=Style.for_stream(stream)), file=stream, flush=True)
 

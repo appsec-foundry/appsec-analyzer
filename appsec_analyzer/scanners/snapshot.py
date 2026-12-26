@@ -174,5 +174,7 @@ def _compute_snapshot_outputs(
             config = config_scan(root, depth)
             coverage = None if architecture is None else architecture_scan(root, output, architecture)
         except ScannerFailure as error:
-            raise ScannerFailure(error.scanner, error.reason, error.exit_code, repository_id=rid) from None
+            raise ScannerFailure(
+                error.scanner, error.reason, error.exit_code, repository_id=rid, output=error.output
+            ) from error.__cause__
     return documents, config, coverage

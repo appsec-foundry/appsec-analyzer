@@ -29,6 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- When a scanner or Analyzer itself crashes, the run saves the error with its full traceback in the private [debug file](docs/security-assessment.md#progress-and-diagnostics) that the stop message names. A crashed scanner was reported as an invalid input before.
 - Finding cards no longer list internal notes for later runtime tests, such as code that was “not served”. The YAML keeps these [test details](docs/security-assessment.md#run-an-assessment).
 - Remediation Priorities and the Weakness Register no longer rate a root cause below a confirmed finding that belongs to it, such as Low for a confirmed Critical mass assignment. These findings no longer appear under “No root cause linked”.
 - Attack walkthroughs no longer call a finding exploitable when its card shows no verified attack. They mark the attack as assumed.

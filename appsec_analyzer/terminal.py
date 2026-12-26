@@ -14,6 +14,14 @@ def field(value: object) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", str(value))).strip()[:240]
 
 
+def frame_path(filename: str) -> str:
+    """A traceback frame's file relative to the installation, or its last two parts outside it."""
+    path, root = Path(filename).resolve(), Path(__file__).resolve().parent.parent
+    if path.is_relative_to(root / "appsec_analyzer") or path.is_relative_to(root / "scripts"):
+        return path.relative_to(root).as_posix()
+    return "/".join(path.parts[-2:])
+
+
 def code_location(error: BaseException) -> str:
     """The function and line of Analyzer's own code where an exception arose, or "" when none of it is involved.
 

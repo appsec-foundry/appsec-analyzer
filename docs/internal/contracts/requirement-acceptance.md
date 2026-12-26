@@ -419,6 +419,10 @@ For each failed job, record the role, component, and batch, the exact request th
 
 Name the Analyzer version, profile, models, and the analyzed source revision, or that the source is a directory without Git. Mask secrets as in other generated files. Analyzer sends the file nowhere; sharing it follows REQ-034. When the content exceeds the file's size bound, keep it complete in private files next to it and refer to them; never shorten a request or an answer.
 
+When a scanner, a controller step or Analyzer itself stops an assessment that holds its output directory, record the error type, its message, the full traceback with every cause, and the end of the scanner's or step's output in the same file. A run without a failed job then has a debug file too. Report such an error as a possible defect whatever its type; a rejected input, a reached limit and a cancelled run are none, and the last two write no debug file. The shared diagnostic feed names only the error type and the code location. If the file cannot be written, the original error is still shown.
+
+Keep what finished scanners and controller steps write to standard error in a private, masked and bounded file beside the diagnostic feed. The feed names only the step.
+
 Offer an offline rerun of a failed job's checks from the file, without model calls, on the same or a newer Analyzer version. When the file or the job's request no longer fits that version, say so instead of reporting a pass. The debug file explains execution failures; it does not show that a finding is correct.
 
 ## REQ-017: Reassess without losing work
