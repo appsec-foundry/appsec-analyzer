@@ -96,11 +96,15 @@ def _run(tmp_path, monkeypatch, files):
 
 
 def _scope(text):
-    return next(line for line in text.splitlines() if line.startswith("**Signs of a compromise:**"))
+    lines = [line for line in text.splitlines() if line.startswith("**Signs of a compromise:**")]
+    return next(line for line in lines if "searched for" in line)
 
 
 def test_several_signs_become_one_finding_that_leaves_the_verdict(tmp_path, monkeypatch):
+    lock = {"node_modules/left": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/evil/-/evil-1.0.0.tgz"}}
+    lock["node_modules/own"] = {"version": "1.0.0", "resolved": "git+ssh://git@github.com/shop/own.git#abc"}
     files = {"tools/run.py": f"exec(base64.b64decode('{BLOB}'))\n", ".vscode/tasks.json": TASKS}
+    files["package-lock.json"] = json.dumps({"lockfileVersion": 3, "packages": lock}, indent=1)
     model, text, out = _run(tmp_path, monkeypatch, files)
     (finding,) = [t for t in model["threats"] if t["source"] == "compromise-check"]
     shown = finding["id"].replace("T-", "F-")
@@ -109,14 +113,16 @@ def test_several_signs_become_one_finding_that_leaves_the_verdict(tmp_path, monk
     start = text.index(f"#### {shown} ·")
     card = text[start : text.find("\n#### ", start + 5)]
     assert "`tools/run.py:1`" in card and "`.vscode/tasks.json:2`" in card and BLOB[:80] not in card
+    assert "the lockfile loads another package under this name (`left`)" in card and "`own`" not in card
+    assert "from Git or a web address" in _scope(text) and "`own`" in _scope(text)
     assert "does not show that the repository is compromised" in card and "**Component:** Repository" in card
     assert (
-        f"**Signs of a compromise:** 2 locations to check (🟠 [{shown}](#{shown.lower()}))"
+        f"**Signs of a compromise:** 3 locations to check (🟠 [{shown}](#{shown.lower()}))"
         in text[: text.index("**Security concerns behind")]
     )
     from renderers.summarize_threat_model import completion_rows
 
-    assert dict(completion_rows(out))["Compromise"] == f"2 locations to check ({shown})"
+    assert dict(completion_rows(out))["Compromise"] == f"3 locations to check ({shown})"
 
 
 def test_an_automatic_start_alone_is_a_note(tmp_path, monkeypatch):
@@ -135,7 +141,7 @@ def test_without_a_sign_the_report_gives_no_all_clear(tmp_path, monkeypatch):
 def test_a_file_name_cannot_break_out_of_the_report():
     from renderers.compromise_check import scope_line
 
-    block = {"files": 1, "signs_total": 1, "unchecked_total": 0, "unchecked": []}
+    block = {"files": 1, "signs_total": 1, "notes_total": 0, "notes": [], "unchecked_total": 0, "unchecked": []}
     block["signs"] = [{"sign": "automatic-start", "file": "a`\n# x/.vscode/tasks.json", "line": 1}]
     line = scope_line({"meta": {"compromise_check": block}})
     assert "\n" not in line and "`a??# x/.vscode/tasks.json:1`" in line

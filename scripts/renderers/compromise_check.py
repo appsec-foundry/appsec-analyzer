@@ -15,17 +15,35 @@ _REASONS = {
     "decoded-code": "encoded text is decoded and executed directly",
     "workflow-secrets": "the workflow hands over all secrets at once, so a step can output them",
     AUTOSTART: "a command starts when someone opens the project in an editor or coding assistant",
+    "other-package": "the lockfile loads another package under this name",
+    "other-checksum": "lockfiles record different checksums for the same version",
+    "unencrypted-download": "a dependency is loaded over an unencrypted connection",
 }
 _SEARCHED = (
-    "code hidden in invisible characters, encoded text that is executed, workflows that hand over all secrets, and "
-    "automatic start commands"
+    "code hidden in invisible characters, encoded text that is executed, workflows that hand over all secrets, "
+    "automatic start commands and altered lockfile entries"
 )
+
+
+_NOTES = {
+    "direct-source": "Dependencies loaded from Git or a web address instead of a registry, which is often intended",
+    "missing-checksum": "Lockfile entries without a checksum although others have one",
+}
 
 
 def _place(path: str, line: int | None = None) -> str:
     """A path of the checked source as code; its name cannot end the code span or the line."""
     clean = "".join(char if char.isprintable() and char != "`" else "?" for char in path)
     return f"`{clean}{f':{line}' if line else ''}`"
+
+
+def _package(row: dict) -> str:
+    """The first affected package of a dependency row, the lockfile it stands in and how many follow; '' otherwise."""
+    if not row.get("packages"):
+        return ""
+    name = _place(row["package"]) if row["package"] else _count(row["packages"], "entry").replace("entrys", "entries")
+    more = f" and {row['packages'] - 1} more" if row["package"] and row["packages"] > 1 else ""
+    return f" ({name}{more}{f' in {_place(row["lockfile"])}' if row.get('lockfile') else ''})"
 
 
 def _count(number: int, noun: str) -> str:
@@ -37,7 +55,10 @@ def location_fields(finding: dict, model: dict) -> list[str]:
     check = check_of(model)
     if check is None or not is_compromise_finding(finding):
         return []
-    lines = [f"- {_place(row['file'], row['line'])}: {_REASONS[row['sign']]}" for row in check["signs"][:_SHOWN]]
+    lines = [
+        f"- {_place(row['file'], row['line'])}: {_REASONS[row['sign']]}{_package(row)}"
+        for row in check["signs"][:_SHOWN]
+    ]
     if (more := check["signs_total"] - len(lines)) > 0:
         lines.append(f"- {_count(more, 'more location')} in the YAML result under `meta.compromise_check`")
     return ["**Check these locations:**\n\n" + "\n".join(lines)]
@@ -87,6 +108,11 @@ def scope_line(model: dict) -> str:
     else:
         found = "none found. This does not show that the repository is clean."
     text = f"**Signs of a compromise:** {_count(check['files'], 'file')} searched for {_SEARCHED}: {found}"
+    for sign, label in _NOTES.items():
+        if rows := [row for row in check["notes"] if row["sign"] == sign]:
+            places = ", ".join(f"{_place(row['file'], row['line'])}{_package(row)}" for row in rows[:_SHOWN_FILES])
+            more = f" and {_count(len(rows) - _SHOWN_FILES, 'more file')}" if len(rows) > _SHOWN_FILES else ""
+            text += f" {label}: {places}{more}."
     if total := check["unchecked_total"]:
         names = ", ".join(_place(row["path"]) for row in check["unchecked"][:_SHOWN_FILES])
         more = f" and {total - _SHOWN_FILES} more" if total > _SHOWN_FILES else ""

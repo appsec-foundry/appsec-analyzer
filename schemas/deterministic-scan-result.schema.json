@@ -55,9 +55,28 @@
               "additionalProperties": false,
               "required": ["sign", "file", "line"],
               "properties": {
-                "sign": {"enum": ["hidden-text", "decoded-code", "workflow-secrets", "automatic-start"]},
+                "sign": {"enum": ["hidden-text", "decoded-code", "workflow-secrets", "automatic-start", "other-package", "other-checksum", "unencrypted-download"]},
                 "file": {"type": "string"},
-                "line": {"type": "integer", "minimum": 1}
+                "line": {"type": "integer", "minimum": 1},
+                "package": {"type": "string", "maxLength": 214},
+                "packages": {"type": "integer", "minimum": 1},
+                "lockfile": {"type": "string"}
+              }
+            }
+          },
+          "compromise_notes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sign", "file", "line"],
+              "properties": {
+                "sign": {"enum": ["direct-source", "missing-checksum"]},
+                "file": {"type": "string"},
+                "line": {"type": "integer", "minimum": 1},
+                "package": {"type": "string", "maxLength": 214},
+                "packages": {"type": "integer", "minimum": 1},
+                "lockfile": {"type": "string"}
               }
             }
           },

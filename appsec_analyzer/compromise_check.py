@@ -8,12 +8,17 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Mapping
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+
+from appsec_analyzer import lockfile_check
+from appsec_analyzer.dependency_check.evaluate import shipped
 
 HIDDEN, DECODED, SECRETS, AUTOSTART = "hidden-text", "decoded-code", "workflow-secrets", "automatic-start"
 # One row per file and sign; the total stays exact beyond this number.
 MAX_ROWS = 500
 MAX_UNCHECKED = 50
+MAX_NOTES = 50
+MAX_LOCKFILE_BYTES = 32 * 1024 * 1024
 
 _CODE = frozenset(
     ".py .pyw .js .mjs .cjs .jsx .ts .mts .cts .tsx .vue .svelte .rb .php .phtml .sh .bash .zsh .ps1 .psm1 .pl .lua "
@@ -121,34 +126,81 @@ def _signs(path: str, text: str) -> Iterator[tuple[str, int]]:
         yield AUTOSTART, _line(text, at)
 
 
-def check_files(files: Mapping[str, bytes], exclusions: tuple[dict, ...] = ()) -> dict:
-    """The signs in one repository and the files that could hold one but were not read."""
+def check_files(files: Mapping[str, bytes], exclusions: tuple[dict, ...] = (), root: Path | None = None) -> dict:
+    """The signs in one repository, notes on its dependencies, and the files that were not read."""
     rows = [
         {"sign": sign, "file": path, "line": line}
         for path, data in sorted(files.items())
         for sign, line in _signs(path, data.decode("utf-8", "replace"))
     ]
-    unread = [
-        {"path": row["path"], "reason": row["reason"]}
-        for row in exclusions
-        if row["reason"] != "deleted" and (row["reason"] == "nested-repository" or _could_hold_a_sign(row["path"]))
-    ]
-    return {"files": len(files), "signs": rows, "unchecked": unread}
+    large, unread = {}, []
+    for row in exclusions:
+        path, reason = row["path"], row["reason"]
+        if lockfile_check.is_lock(path) and shipped(path):
+            data = _read_large(root, path) if reason == "oversized" and root else None
+            if data is not None:
+                large[path] = data
+                continue
+        elif reason == "deleted" or reason != "nested-repository" and not _could_hold_a_sign(path):
+            continue
+        if reason != "deleted":
+            unread.append({"path": path, "reason": reason})
+    # Tests and examples of tools hold odd dependency files on purpose.
+    captured = {path: data for path, data in files.items() if shipped(path)}
+    signs, notes, unreadable = lockfile_check.compare({**captured, **large})
+    return {
+        "files": len(files) + len(large),
+        "signs": rows + [_placed(row, files) for row in signs],
+        "notes": [_placed(row, files) for row in notes],
+        "unchecked": unread + unreadable,
+    }
+
+
+def _read_large(root: Path, path: str) -> bytes | None:
+    """A lockfile above the size limit of the source capture; None when it cannot be read either."""
+    from runtime.multi_repo_scope import ScopeError, _read
+
+    try:
+        return _read(root, path, limit=MAX_LOCKFILE_BYTES)
+    except ScopeError:
+        return None
+
+
+def _placed(row: dict, files: Mapping[str, bytes]) -> dict:
+    """A report cites captured files only, so a large lockfile is named beside its manifest."""
+    if row["file"] in files:
+        return row
+    lock = PurePosixPath(row["file"])
+    for name in ("package.json", "pyproject.toml"):
+        if (data := files.get(str(lock.parent / name))) is not None:
+            at = data.decode("utf-8", "replace").find(f'"{row["package"]}"')
+            line = data.count(b"\n", 0, at) + 1 if at > 0 else 1
+            return {**row, "file": str(lock.parent / name), "line": line, "lockfile": lock.name}
+    return {**row, "file": "", "lockfile": str(lock)}
 
 
 def check(scope, names) -> dict:
     """The report block of an assessment: what was read, the signs found, and what could not be read."""
-    files, signs, unchecked = 0, [], []
+    files, signs, notes, unchecked = 0, [], [], []
     for repo in scope.repositories:
-        result = check_files(repo.files, repo.exclusions)
+        result = check_files(repo.files, repo.exclusions, repo.root)
         files += result["files"]
-        for rows, key, target in ((result["signs"], "file", signs), (result["unchecked"], "path", unchecked)):
-            target += [{**row, key: names.qualify(repo.repository_id, row[key])} for row in rows]
+        # Without a manifest beside it, a large lockfile has no citable place and is named as unread instead.
+        lost = [r for r in result["signs"] + result["notes"] if not r["file"]]
+        result["unchecked"] += [{"path": path, "reason": "oversized"} for path in {r["lockfile"] for r in lost}]
+        for key, target, field in (
+            ("signs", signs, "file"),
+            ("notes", notes, "file"),
+            ("unchecked", unchecked, "path"),
+        ):
+            target += [{**r, field: names.qualify(repo.repository_id, r[field])} for r in result[key] if r[field]]
     return {
         "files": files,
         "signs_total": len(signs),
         # The signs that make the finding stay when the list is cut.
         "signs": sorted(signs, key=lambda row: row["sign"] == AUTOSTART)[:MAX_ROWS],
+        "notes_total": len(notes),
+        "notes": notes[:MAX_NOTES],
         "unchecked_total": len(unchecked),
         "unchecked": unchecked[:MAX_UNCHECKED],
     }

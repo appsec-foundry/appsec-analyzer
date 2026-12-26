@@ -3688,6 +3688,7 @@ requirements:
   REQ-058:
     applies_to:
       - appsec_analyzer/compromise_check.py
+      - appsec_analyzer/lockfile_check.py
       - appsec_analyzer/scanners/service.py
       - appsec_analyzer/cli.py
       - scripts/model/build_supply_chain_view.py
@@ -3715,6 +3716,16 @@ requirements:
       - tests/test_compromise_check.py::test_without_a_sign_the_report_gives_no_all_clear
       - tests/test_compromise_check.py::test_a_file_name_cannot_break_out_of_the_report
       - tests/test_compromise_check.py::test_the_source_scan_lists_the_signs
+      - tests/test_lockfile_check.py::test_ordinary_dependency_files_have_no_sign
+      - tests/test_lockfile_check.py::test_an_entry_that_loads_another_package_is_a_sign
+      - tests/test_lockfile_check.py::test_an_alias_counts_only_when_a_dependency_declares_it
+      - tests/test_lockfile_check.py::test_the_same_version_with_two_checksums_is_a_sign_across_lockfiles
+      - tests/test_lockfile_check.py::test_an_unencrypted_download_is_a_sign
+      - tests/test_lockfile_check.py::test_a_direct_source_is_only_a_note
+      - tests/test_lockfile_check.py::test_a_missing_checksum_is_a_note_only_beside_recorded_ones
+      - tests/test_lockfile_check.py::test_an_unreadable_file_is_named_and_stops_nothing
+      - tests/test_lockfile_check.py::test_a_large_lockfile_is_read_and_cited_at_its_manifest
+      - tests/test_lockfile_check.py::test_lockfiles_of_tests_are_left_out
 
   REQ-057:
     applies_to:

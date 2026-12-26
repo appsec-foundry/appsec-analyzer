@@ -654,7 +654,10 @@ SOURCE_TESTS = {
         single_repo_controller public_assessment_operations module_boundaries analyzer_distribution
     """),
     "appsec_analyzer/compromise_check.py": _tests("""
-        compromise_check public_scan_cli
+        compromise_check lockfile_check public_scan_cli
+    """),
+    "appsec_analyzer/lockfile_check.py": _tests("""
+        compromise_check lockfile_check
     """),
     "appsec_analyzer/scanners/service.py": _tests("""
         compromise_check public_scan_cli remote_repositories plain_directory module_boundaries organization_distribution

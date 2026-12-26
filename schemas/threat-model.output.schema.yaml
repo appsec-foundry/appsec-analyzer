@@ -101,9 +101,11 @@ properties:
         description: >-
           Signs that known attacks leave in repositories (REQ-058), found by fixed rules without a model. A sign is a
           reason to look, never proof. It adds at most one finding with the source compromise-check. The list holds
-          one row per file and sign, up to 500; signs_total counts all.
+          one row per file and sign, up to 500; signs_total counts all. notes holds dependency sources that are often
+          intended. A dependency row names the first package and how many are affected; lockfile names a lockfile too
+          large to cite, whose manifest is cited instead.
         additionalProperties: false
-        required: [files, signs_total, signs, unchecked_total, unchecked]
+        required: [files, signs_total, signs, notes_total, notes, unchecked_total, unchecked]
         properties:
           files: {type: integer, minimum: 0}
           signs_total: {type: integer, minimum: 0}
@@ -115,9 +117,29 @@ properties:
               additionalProperties: false
               required: [sign, file, line]
               properties:
-                sign: {enum: [hidden-text, decoded-code, workflow-secrets, automatic-start]}
+                sign: {enum: [hidden-text, decoded-code, workflow-secrets, automatic-start, other-package, other-checksum, unencrypted-download]}
                 file: {type: string}
                 line: {type: integer, minimum: 1}
+                package: {type: string, maxLength: 214}
+                packages: {type: integer, minimum: 1}
+                lockfile: {type: string}
+                repository_id: {type: string, pattern: "^repo-[a-f0-9]{16}$"}
+                sha256: {type: string, pattern: "^[a-f0-9]{64}$"}
+          notes_total: {type: integer, minimum: 0}
+          notes:
+            type: array
+            maxItems: 50
+            items:
+              type: object
+              additionalProperties: false
+              required: [sign, file, line]
+              properties:
+                sign: {enum: [direct-source, missing-checksum]}
+                file: {type: string}
+                line: {type: integer, minimum: 1}
+                package: {type: string, maxLength: 214}
+                packages: {type: integer, minimum: 1}
+                lockfile: {type: string}
                 repository_id: {type: string, pattern: "^repo-[a-f0-9]{16}$"}
                 sha256: {type: string, pattern: "^[a-f0-9]{64}$"}
           unchecked_total: {type: integer, minimum: 0}
