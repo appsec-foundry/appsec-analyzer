@@ -152,6 +152,7 @@ import renderers._business_relevance as _business_relevance
 import renderers._severity_rollup as _severity_rollup
 import renderers.inline_code_formatter as _inline_code_formatter
 import renderers.team_questions as _team_questions
+from renderers import compromise_check as _compromise_check
 from renderers import dependency_check as _dependency_check
 from renderers import deployment_check_links as _deployment_links
 from renderers import finding_flow
@@ -2527,6 +2528,8 @@ def _render_verdict(ctx: RenderContext, env: jinja2.Environment, section: dict) 
             )
     if dependencies := _dependency_check.summary_line(ctx.yaml_data):
         risk_distribution += f"<br/>{dependencies}"
+    if compromise := _compromise_check.summary_line(ctx.yaml_data):
+        risk_distribution += f"<br/>{compromise}"
     # Method, depth and limits in one block, from the rules §1 and §11 share, so the
     # executive verdict states what kind of analysis this is and how much of the
     # system it covered without a second wording to drift.
@@ -2831,6 +2834,8 @@ def _classify_finding_class(threat: dict, taxonomy: dict, model: dict | None = N
     """
     if _dependency_check.is_dependency_finding(threat) and not _dependency_check.is_malware_finding(threat):
         return None
+    if _compromise_check.is_compromise_finding(threat):
+        return None  # REQ-058: a location to check, not an established threat.
     by_actor = _actor_class(taxonomy, threat, model)
     if by_actor:
         return by_actor
@@ -15105,7 +15110,7 @@ def _build_threat_card(
     if _deployment_links.is_deployment_finding(t):
         # Its CWE-693 also covers availability gaps, which the taxonomy files under Denial of Service.
         cat_id, cat_meta = "deployment", {"title": "Security Misconfiguration", "owasp_top10_2025": "A02"}
-    elif _dependency_check.is_dependency_finding(t):
+    elif _dependency_check.is_dependency_finding(t) or _compromise_check.is_compromise_finding(t):
         cat_id, cat_meta = "dependencies", {"title": "Software Supply Chain", "owasp_top10_2025": "A03"}
     cat_title = cat_meta.get("title") or ""
     refs_parts: list[str] = []
@@ -15234,6 +15239,8 @@ def _build_threat_card(
         comp_part, loc_part = "Deployment", f"`{_deployment_links.target(ctx.yaml_data)}`"
     if _dependency_check.is_dependency_finding(t):
         comp_part = "Dependencies"
+    if _compromise_check.is_compromise_finding(t):
+        comp_part = "Repository"
     meta_line = f"**Severity:** {sev_disp}  ·  **Component:** {comp_part}  ·  **Location:** {loc_part}"
 
     # Root cause (2026-07-14 redesign, 2026-12 card layout): the weakness this finding
@@ -15480,10 +15487,11 @@ def _build_threat_card(
     if on_deployment:
         fields.extend(_deployment_links.exchange_fields(ctx.yaml_data))
     fields.extend(_dependency_check.package_fields(t, ctx.yaml_data))
+    fields.extend(_compromise_check.location_fields(t, ctx.yaml_data))
     if evidence_card:
         fields.append(evidence_card)
     # Lines of a lockfile explain nothing; the packages are named above.
-    if snippet_block and not _dependency_check.is_dependency_finding(t):
+    if snippet_block and not (_dependency_check.is_dependency_finding(t) or _compromise_check.is_compromise_finding(t)):
         fields.append(snippet_block)
     fields.extend(existing_fields)
     fields.extend(fix_fields)
@@ -16725,6 +16733,8 @@ def _reliability_card(t: dict) -> str:
         return "**Reliability:** High · observed in the recorded response"
     if _dependency_check.is_malware_finding(t):
         return "**Reliability:** Medium · a public database reports the version; such reports can be wrong"
+    if _compromise_check.is_compromise_finding(t):
+        return "**Reliability:** Medium · the patterns are in the source, but they can have a legitimate reason"
     if _dependency_check.is_dependency_finding(t):
         return "**Reliability:** High · the source names versions with published vulnerabilities"
     level = _finding_state.reliability(t)
@@ -16825,6 +16835,8 @@ def _code_check_card(t: dict) -> str:
         return "**Code check:** not applicable · the response shows the open protections, not an attack that uses them"
     if _dependency_check.is_malware_finding(t):
         return "**Code check:** not applicable · versions were compared with public malware reports"
+    if _compromise_check.is_compromise_finding(t):
+        return "**Code check:** not applicable · fixed patterns were matched; what the code does is open"
     if _dependency_check.is_dependency_finding(t):
         return (
             "**Code check:** not applicable · versions were compared; whether the code uses the affected part is open"
@@ -19762,6 +19774,7 @@ def render(
     _has_authored_walkthroughs = not _skip_attack_walkthroughs and any(
         (t.get("risk") or t.get("severity") or "").strip().lower() == "critical"
         and not _dependency_check.is_dependency_finding(t)
+        and not _compromise_check.is_compromise_finding(t)
         for t in yaml_data.get("threats") or []
     )
     _open_questions = _team_questions.select_open_questions(

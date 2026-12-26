@@ -165,7 +165,11 @@ def code_check(threat: dict | None) -> str | None:
     but no attack of its own. ``not-decided``: the code read so far does not decide it. ``contradicted``: the code
     speaks against it.
     """
-    if not isinstance(threat, dict) or threat.get("source") in ("deployment-check", "dependency-check"):
+    if not isinstance(threat, dict) or threat.get("source") in (
+        "deployment-check",
+        "dependency-check",
+        "compromise-check",
+    ):
         return None
     if is_review_contradicted(threat) or is_refuted(threat):
         return CHECK_CONTRADICTED
@@ -216,6 +220,8 @@ def reliability(threat: dict | None) -> str:
         return "low"
     if threat.get("source") == "deployment-check":
         return "high"  # REQ-053: the recorded response shows it; no claim about the source needs a second method.
+    if threat.get("source") == "compromise-check":
+        return "medium"  # REQ-058: the pattern is in the source, but it can have a legitimate reason.
     if threat.get("source") == "dependency-check":
         # REQ-057: the versions are in the source. A malware report can be wrong, or mean another package.
         return "medium" if threat.get("cwe") == "CWE-506" else "high"
@@ -237,7 +243,10 @@ def raises_verdict(threat: dict | None) -> bool:
     that serves only local development (REQ-009, REQ-040).
 
     Outdated dependencies count as a finding but leave the verdict alone, because the check does not
-    show that the application uses the vulnerable code; malware raises it (REQ-057)."""
+    show that the application uses the vulnerable code; malware raises it (REQ-057). Signs of a compromise
+    leave it alone too, because they ask for a check and prove nothing (REQ-058)."""
+    if isinstance(threat, dict) and threat.get("source") == "compromise-check":
+        return False
     if isinstance(threat, dict) and threat.get("source") == "dependency-check" and threat.get("cwe") != "CWE-506":
         return False
     return counts_toward_assessment(threat) and not (
