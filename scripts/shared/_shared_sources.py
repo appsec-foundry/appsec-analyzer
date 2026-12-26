@@ -120,6 +120,11 @@ DEPENDENCY_SOURCES: frozenset[str] = frozenset({"dependency-check"})
 NOT eligible for CVSS or pentest tasks: each stands for many packages."""
 
 
+COMPROMISE_SOURCES: frozenset[str] = frozenset({"compromise-check"})
+"""The one finding for signs of a compromised repository (REQ-058).
+NOT eligible for CVSS or pentest tasks: it asks for a check and describes no attack."""
+
+
 DESIGN_LEVEL_SOURCES: frozenset[str] = (
     frozenset(
         {
@@ -135,7 +140,12 @@ under the rule-id family."""
 
 
 ALL_SOURCES: frozenset[str] = (
-    CODE_LEVEL_SOURCES | CONFIG_DEFECT_SOURCES | DEPLOYMENT_SOURCES | DEPENDENCY_SOURCES | DESIGN_LEVEL_SOURCES
+    CODE_LEVEL_SOURCES
+    | CONFIG_DEFECT_SOURCES
+    | DEPLOYMENT_SOURCES
+    | DEPENDENCY_SOURCES
+    | COMPROMISE_SOURCES
+    | DESIGN_LEVEL_SOURCES
 )
 """Every recognised ``threats[].source`` value."""
 

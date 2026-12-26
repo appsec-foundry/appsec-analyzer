@@ -12,6 +12,7 @@ import yaml
 from jsonschema import Draft202012Validator
 
 from appsec_analyzer import INTERFACE_VERSION, resource_root
+from appsec_analyzer.compromise_check import check_files
 from appsec_analyzer.scanners.snapshot import SIDECARS, snapshot_outputs
 
 if TYPE_CHECKING:
@@ -79,6 +80,7 @@ def _scan_repository(scope: AssessmentScope, view: RepositoryView, depth: str, v
             if not isinstance(paths, list) or any(p not in view.files for p in paths):
                 raise ValueError("a config finding cites source outside the admitted snapshot")
             records.append({"scanner": "config-iac", "finding": finding})
+    signs = check_files(view.files, view.exclusions, view.root)
     return {
         "repository_id": view.repository_id,
         "label": view.root.name,
@@ -89,6 +91,8 @@ def _scan_repository(scope: AssessmentScope, view: RepositoryView, depth: str, v
         "excluded_files": list(view.exclusions),
         "config_iac_applicable": config is not None,
         **({"unparsed_config_files": config["unparsed_iac"]} if config and "unparsed_iac" in config else {}),
+        "compromise_signs": [row for row in signs["signs"] if row["file"]],
+        "compromise_notes": [row for row in signs["notes"] if row["file"]],
         "findings": records,
     }
 

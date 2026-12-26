@@ -553,6 +553,8 @@ GROUPS = {
         platform_security_settings
         platform_settings_controller
         dependency_check
+        compromise_check
+        lockfile_check
         dependency_check_controller
         https_check
         https_check_controller
@@ -652,8 +654,14 @@ SOURCE_TESTS = {
         console_log console_cost_display assessment_review multi_repo_controller multi_repo_assessment
         single_repo_controller public_assessment_operations module_boundaries analyzer_distribution
     """),
+    "appsec_analyzer/compromise_check.py": _tests("""
+        compromise_check lockfile_check public_scan_cli
+    """),
+    "appsec_analyzer/lockfile_check.py": _tests("""
+        compromise_check lockfile_check
+    """),
     "appsec_analyzer/scanners/service.py": _tests("""
-        public_scan_cli remote_repositories plain_directory module_boundaries organization_distribution
+        compromise_check public_scan_cli remote_repositories plain_directory module_boundaries organization_distribution
         runtime_doc_cli_contract claude_token_env
     """),
     "appsec_analyzer/scanners/snapshot.py": _tests("""
@@ -6394,11 +6402,19 @@ SOURCE_TESTS = {
         run_path_guard
         stride_outputs
     """),
+    "scripts/model/compromise_finding.py": _tests("""
+        assessment_sources
+        compromise_check
+    """),
+    "scripts/renderers/compromise_check.py": _tests("""
+        compromise_check
+    """),
     "scripts/model/dependency_finding.py": _tests("""
         assessment_sources
         check_target_specificity
         gate_preconditions
         dependency_check
+        compromise_check
         dependency_check_controller
         requirements_verification
         run_path_guard
@@ -6409,6 +6425,7 @@ SOURCE_TESTS = {
         check_target_specificity
         gate_preconditions
         dependency_check
+        compromise_check
         dependency_check_controller
         https_check
         https_check_controller
@@ -6428,6 +6445,7 @@ SOURCE_TESTS = {
         emit_source_lines
         evidence_follow_up
         gate_preconditions
+        compromise_check
         dependency_check_controller
         https_check_controller
         multi_repo_assessment
@@ -6458,6 +6476,7 @@ SOURCE_TESTS = {
         evidence_follow_up
         gate_preconditions
         dependency_check
+        compromise_check
         dependency_check_controller
         injection_depth
         injection_paths
@@ -6499,6 +6518,7 @@ SOURCE_TESTS = {
         evidence_follow_up
         gate_preconditions
         dependency_check
+        compromise_check
         dependency_check_controller
         https_check
         https_check_controller
@@ -6553,6 +6573,7 @@ SOURCE_TESTS = {
         fragment_authoring_fidelity
         gate_preconditions
         dependency_check
+        compromise_check
         dependency_check_controller
         https_check
         https_check_controller
@@ -6607,6 +6628,7 @@ SOURCE_TESTS = {
         evidence_follow_up
         gate_preconditions
         dependency_check
+        compromise_check
         dependency_check_controller
         https_check
         https_check_controller
@@ -6638,6 +6660,7 @@ SOURCE_TESTS = {
         controller_fixture
         evidence_follow_up
         gate_preconditions
+        compromise_check
         dependency_check_controller
         https_check_controller
         multi_repo_assessment

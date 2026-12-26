@@ -587,6 +587,28 @@ Check a malware report before you act on it. Such reports can be wrong, and a pr
 - That section starts with an overall statement on patching. It also names packages that are no longer maintained: release lines of common frameworks such as Django, Spring Boot, Rails, Angular and Vue whose support has ended, and direct npm dependencies that their maintainers marked as deprecated in `package-lock.json`. Other packages are not covered. An unmaintained package without a known vulnerability appears only there and is not a finding.
 - If the check fails, the assessment continues. The warning stays visible with `--quiet`, and the report names the cause.
 
+## Signs of a compromised repository
+
+Every `assess` and `scan-sources` run looks for traces that known attacks leave in repositories. The check uses fixed rules, makes no model calls, runs no code from the repository and sends nothing.
+
+| Sign | Why it is suspicious |
+| --- | --- |
+| Long runs of invisible characters | They can carry code that no reviewer sees |
+| Encoded text that is decoded and executed directly | It hides what the code does |
+| A GitHub workflow that hands over all secrets with `toJSON(secrets)` | A step can output every secret at once |
+| A VS Code task or a coding assistant hook that starts when the project is opened | It runs a command before you have read the code |
+| A lockfile entry that loads another package than its name says | It installs code nobody chose |
+| Lockfiles with different checksums for the same package version | One of them points to altered content |
+| A dependency loaded over `http://` or `git://` | Others on the network can replace it |
+
+`assess` adds one finding rated High that lists the locations. It does not change the overall verdict. Each sign can have a legitimate reason, so read the locations first, without opening the project in an editor that trusts it. If nobody can explain a location, treat every machine and pipeline that ran the code as compromised and rotate its credentials.
+
+The lockfile comparison covers npm, Yarn and pnpm; unencrypted sources are also found in requirements files, `poetry.lock` and `uv.lock`. It does not ask the public registry, so it cannot tell whether a checksum that all your lockfiles share is the published one. Lockfiles of tests, examples and vendored copies are left out.
+
+Scope also names dependencies loaded from Git or a web address and lockfile entries without a checksum. These are often intended and never part of the finding.
+
+An automatic start command alone is only a note under Scope, because many projects use one. Without a sign, Scope says what was searched for and which files could not be read. That does not show that the repository is clean: changed or well disguised attacks are not found. `scan-sources` lists the signs on the console and in `compromise_signs` and `compromise_notes` of its JSON result.
+
 ## Check the deployment's HTTPS settings
 
 With `--base-url URL`, `assess` also checks the TLS settings, certificate, and security headers of the deployed application at that address, and `--expected-exposure` states who should reach it. With an `http://` address, it shows whether the deployment leads to HTTPS. The check follows the rules of the [`check-https` command](../README.md#check-https-https-settings-of-a-deployment).

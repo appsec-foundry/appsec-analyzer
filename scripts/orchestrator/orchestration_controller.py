@@ -233,8 +233,10 @@ def _report_rows(exc: BaseException) -> list[tuple[str, str]]:
 def _unexpected_value_error(exc: BaseException) -> bool:
     """Whether a ValueError came from a failed operation, such as ``int("x")``, and not from an Analyzer check.
 
-    A check raises it with its own ``raise`` statement, so the innermost frame is that line in Analyzer's code.
+    A check raises it with its own ``raise`` statement, so the innermost frame is that line. A ``raise`` in
+    Python's library or an installed package, such as in ``json``, is a failed operation instead.
     """
+    import sysconfig
     import traceback
 
     from appsec_analyzer.terminal import frame_path
@@ -244,8 +246,13 @@ def _unexpected_value_error(exc: BaseException) -> bool:
     frames = traceback.extract_tb(exc.__traceback__)
     if not frames:
         return False
+    if not (frames[-1].line or "").startswith("raise"):
+        return True
+    path = Path(frames[-1].filename).resolve()
     own = frame_path(frames[-1].filename).startswith(("scripts/", "appsec_analyzer/"))
-    return not (own and (frames[-1].line or "").startswith("raise"))
+    return not own and any(
+        path.is_relative_to(Path(sysconfig.get_path(name)).resolve()) for name in ("stdlib", "purelib", "platlib")
+    )
 
 
 def _cap_reason(reason: str) -> str:
@@ -5820,6 +5827,7 @@ def _assessment_render(
     fix_inputs: dict | None = None,
     deployment: dict | None = None,
     dependencies: dict | None = None,
+    compromise: dict | None = None,
     sbom: Path | None = None,
 ) -> list[str]:
     """Finish report authoring and all gates, optionally from a checked snapshot."""
@@ -5849,11 +5857,11 @@ def _assessment_render(
         before_summary=(lambda: before_summary(receipts)) if before_summary is not None else None,
         architecture_done=prepared is not None,
     )
-    if deployment is not None or dependencies is not None:
-        # REQ-053, REQ-057: the deployment observation and the dependency check join the model only after
+    if deployment is not None or dependencies is not None or compromise is not None:
+        # REQ-053, REQ-057, REQ-058: the deployment observation and both fixed checks join the model only after
         # all model work, so no analysis or summary role sees them; composition and exports read them from here.
         # It adds no enrichment, so a receipt that was current before stays current.
-        from model import dependency_finding, deployment_finding
+        from model import compromise_finding, dependency_finding, deployment_finding
         from model.enrichment_pass import EnrichmentContinuation
         from shared._atomic_io import atomic_write_text
 
@@ -5863,13 +5871,17 @@ def _assessment_render(
         if deployment is not None:
             model["meta"]["deployment"] = deployment
             deployment_finding.add(model)
+        added = []
         if dependencies is not None:
+            model["meta"]["dependency_check"] = dependencies
+            added = dependency_finding.add(model)
+        if compromise is not None:
+            model["meta"]["compromise_check"] = compromise
+            added = [*added, *filter(None, [compromise_finding.add(model)])]
+        if added and isinstance(model.get("critical_findings"), list):
             from shared._critical_findings_sync import build_critical_findings
 
-            model["meta"]["dependency_check"] = dependencies
-            dependency_finding.add(model)
-            if isinstance(model.get("critical_findings"), list):
-                model["critical_findings"] = build_critical_findings(model["threats"])
+            model["critical_findings"] = build_critical_findings(model["threats"])
         continuation.refresh(model)
         atomic_write_text(model_path, yaml.safe_dump(model, sort_keys=False, allow_unicode=True))
         if dependencies is not None:
@@ -6594,6 +6606,16 @@ def assess_repositories(
                             print(f"⚠ {warning}. Source assessment continues.", file=sys.stderr, flush=True)
                 else:
                     say_dependencies("·", dependency_phase.NOT_REQUESTED)
+                from appsec_analyzer import compromise_check
+                from orchestrator.assessment_workspace import Namespaces as _ScopeNames
+
+                # REQ-058: reads only the admitted source; no model and no network.
+                compromise = compromise_check.check(scope, _ScopeNames(scope))
+                symbol, text = compromise_check.outcome(compromise)
+                if console:
+                    console.preflight([(symbol, "Compromise", text)])
+                else:
+                    say(f"Signs of a compromise: {text}")
                 from appsec_analyzer.platform_settings.projection import model_context as platform_context
 
                 platform = platform_context(platform_settings)
@@ -6745,6 +6767,7 @@ def assess_repositories(
                             deployment=deployment,
                             dependencies=dependency_phase.report_block(dependency_check),
                             sbom=state.directory / dependency_phase.SBOM if dependency_check else None,
+                            compromise=compromise,
                         )
                     )
                     _export_pentest_tasks_if_configured(workspace, settings)
