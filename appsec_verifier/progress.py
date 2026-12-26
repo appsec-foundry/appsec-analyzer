@@ -3,7 +3,8 @@ VER-016, VER-017, VER-024, VER-026, VER-039, VER-042, VER-046, VER-065, VER-066,
 VER-079, VER-081).
 
 A grouped finding shows its result at its first confirmation and again after its other locations (VER-082).
-Compact progress combines all variants once their shared review is complete. Its duration
+Compact progress heads each test with the finding's title and code location in a rule and, under it, its severity,
+category and request, and combines all variants once their shared review is complete. Its duration
 sums the time spent on that finding, including reviews and excluding unrelated work.
 With --verbose each event is one grid entry, ``TIME  FINDING  EVENT  PROGRESS  ELAPSED  ETA  BUDGET  DETAIL``.
 FINDING is the finding under test with its position among the findings that get a probe. EVENT is
@@ -230,6 +231,17 @@ def _variant_detail(plan) -> str | None:
     path = request.get("path")
     route = f"{request.get('method', 'GET')} {path}" if path else None
     return f"{variant} · {route}" if route else variant
+
+
+def _named_request(plan) -> str:
+    """The request the assessment names for this test, with its inputs where it declares them, as in the test plan:
+    ``GET /search · q (query)``; empty without one."""
+    variants = (getattr(plan, "verification_context", None) or {}).get("variants") or []
+    request = (variants[0].get("request") or {}) if variants else {}
+    if not request.get("path"):
+        return ", ".join(str(e).removesuffix(" (login)") for e in getattr(plan, "endpoints", ())[:2])
+    inputs = ", ".join(f"{i.get('name') or ''} ({i.get('location') or ''})" for i in request.get("inputs") or [])
+    return f"{request.get('method') or 'GET'} {request['path']}" + (f" · {inputs}" if inputs else "")
 
 
 def _action(tool: str, args: dict) -> str:
@@ -520,6 +532,7 @@ class RunProgress:
         self.runs = self.runs_started = self.runs_done = 0     # each variant counts for the time estimate
         self._numbers: dict = {}                # each finding's number; it keeps it when tested again later
         self._kinds: dict = {}                  # each finding's category (VER-026)
+        self._locations: dict = {}              # the locations of each grouped finding, in test order (VER-082)
         self._order: list = []                  # the findings in the order the run tests them
         self._group: str | None = None          # the category shown, or _FURTHER
         self._group_size = 0                    # its findings, or for _FURTHER its runs
@@ -554,6 +567,10 @@ class RunProgress:
         self._order = list(dict.fromkeys(plan.id for plan in plans))
         self._kinds = {plan.id: category(getattr(plan, "cls", None), getattr(plan, "technique", None))
                        for plan in plans}
+        self._locations = {}
+        for plan in plans:
+            if (place := getattr(plan, "location", None)) and place not in self._locations.setdefault(plan.id, []):
+                self._locations[plan.id].append(place)
         self._numbers = {}
         self._group, self._group_verdicts, self._last_id = None, {}, None
         self.runs, self.runs_started, self.runs_done = len(plans), 0, 0
@@ -619,6 +636,8 @@ class RunProgress:
             self._finding_at = self._clock()
             self._step_spent_at = self._spent() if self._spent is not None else 0.0
             if self.detail != "verbose":
+                if self.detail == "compact" and agent:
+                    self._heading(plan, again)
                 return
             title = _clip(self._text(plan.title or plan.cwe or "")) or "-"
             # Under a category's heading the class goes unsaid, and a title that only repeats the category's name.
@@ -634,6 +653,34 @@ class RunProgress:
                                "" if grouped else _clip(plan.cls or "-", 20), _clip(self._text(requests), 120)))
             if agent:
                 self._record("agent", _line(("▶ test agent started", "agent", "bold"), self._agent))
+
+    def _heading(self, plan, again: bool) -> None:
+        """Compact progress before a test (VER-073): the finding, its title and code location in a rule across the
+        grid's width, under it its severity, category and the request the assessment names. A finding with several
+        locations says which one is tested, and a test after the other findings that it is the second round."""
+        title = _clip(self._text(plan.title or plan.cwe or "")) or "-"
+        code = self._text(getattr(plan, "location", None) or getattr(plan, "instance", None) or "").replace("\\", "/")
+        spot = _clip(code.rsplit("/", 1)[-1], 60)
+        if spot and spot not in title:      # the Analyzer puts the location of most findings into the title
+            title += f" — {spot}"
+        name = f"{self.number}/{self.total} {self._id} · {title}"
+        width = min(columns(), self.MAX_COLUMNS) - 1
+        fill = width - len(name) - 4
+        self._write("")
+        self._write(self._fit([("── ", "muted"), (name, "agent", "bold"),
+                               *([(" " + "─" * fill, "muted")] if fill > 0 else [])], hang=3))
+        severity = _clip(self._text(plan.severity or ""), 10).lower()
+        spots = self._locations.get(plan.id, [])
+        place = getattr(plan, "location", None)
+        which = f"location {spots.index(place) + 1} of {len(spots)}" if len(spots) > 1 and place in spots else ""
+        request = _clip(self._text(_named_request(plan)), 120)
+        # Without a request the path says which part of the application is tested: many files share a name.
+        where = _clip(code, 120) if not request and _clip(code, 120) not in title else ""
+        self._write(self._fit([("   ",), *_line(
+            (severity, severity if severity in _SEVERITIES else "muted"),
+            category_name(self._kinds.get(plan.id) or category(plan.cls, getattr(plan, "technique", None))),
+            "second round" if again else "", which,
+            where, request or "no request in the assessment")], hang=3))
 
     def activity(self, step: int, of: int, tool: str | None = None, args: dict | None = None) -> None:
         """What runs now, for the status line and the heartbeat: a model call or a tool call."""

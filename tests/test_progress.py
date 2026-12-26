@@ -1574,6 +1574,61 @@ def test_compact_deferred_sibling_keeps_the_confirmation_and_skips_do_not_count_
     assert "2/2 findings · 2/3 variants attempted" in out.getvalue()
 
 
+def test_compact_heads_each_test_with_what_is_tested():
+    """VER-073: the finding's title and location, then severity, category and request, before its first result."""
+    from dataclasses import replace
+
+    context = {"variants": [{"request": {"method": "GET", "path": "/search",
+                                         "inputs": [{"name": "q", "location": "query"}]}}]}
+    grouped = [replace(_plan("T-2", cls="xss", title="Output not escaped"), instance=spot, location=spot)
+               for spot in ("src/a.php:4", "src/b.php:9")]
+    plans = [replace(_plan(title="Basket readable — a.ts:1"), verification_context=context), *grouped]
+    out = io.StringIO()
+    progress = RunProgress(out, clock=Clock(), env={}, detail="compact")
+    progress.begin(plans)
+    for plan in [plans[0], grouped[0]]:
+        progress.finding(plan)
+    progress.finding(plans[0], agent=False)         # only recorded as not tested: no heading
+    progress.finding(grouped[1])
+    progress.close()
+    rows = _rows(out)
+    at = [n for n, row in enumerate(rows) if row.startswith("── ")]
+    assert [rows[n].strip("─ ") for n in at] == [
+        "1/2 T-1 · Basket readable — a.ts:1", "2/2 T-2 · Output not escaped — a.php:4",
+        "2/2 T-2 · Output not escaped — b.php:9"]
+    assert [rows[n + 1].strip() for n in at] == [
+        "high · Access control · GET /search · q (query)",
+        "high · Cross-Site Scripting (XSS) · location 1 of 2 · src/a.php:4 · no request in the assessment",
+        "high · Cross-Site Scripting (XSS) · second round · location 2 of 2 · src/b.php:9"
+        " · no request in the assessment"]
+    assert all(rows[n - 1] == "" for n in at)
+
+
+def test_the_compact_heading_wraps_and_shows_no_escape_or_secret(monkeypatch):
+    monkeypatch.setenv("COLUMNS", "60")
+    out = io.StringIO()
+    progress = RunProgress(out, clock=Clock(), env={"FORCE_COLOR": "1"}, detail="compact",
+                           redact=lambda v: v.replace("s3cret", "***") if isinstance(v, str) else v)
+    plan = _plan(title=f"A long title {HOSTILE} with s3cret that does not fit into one row")
+    progress.begin([plan])
+    progress.finding(plan)
+    progress.close()
+    text = SGR.sub("", out.getvalue())
+    assert "\x1b" not in text and "s3cret" not in text and "***" in text
+    heading = text[text.index("── "):].splitlines()
+    assert len(heading) == 3 and all(len(row) < 60 for row in heading)
+
+
+@pytest.mark.parametrize("detail", ["verbose", "quiet"])
+def test_only_compact_progress_has_the_heading(detail):
+    out = io.StringIO()
+    progress = RunProgress(out, clock=Clock(), env={}, detail=detail)
+    progress.begin([_plan()])
+    progress.finding(_plan())
+    progress.close()
+    assert "── " not in out.getvalue()
+
+
 def test_compact_forecast_waits_for_three_attempts_and_updates_after_budget_recovers():
     clock, out = Clock(), io.StringIO()
     start = clock()
