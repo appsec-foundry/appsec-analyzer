@@ -3685,6 +3685,37 @@ requirements:
       - tests/test_compose_threat_model.py::test_the_register_counts_runtime_test_details_once_per_card
       - tests/test_compose_threat_model.py::test_an_empty_register_shows_no_runtime_test_count
 
+  REQ-058:
+    applies_to:
+      - appsec_analyzer/compromise_check.py
+      - appsec_analyzer/scanners/service.py
+      - appsec_analyzer/cli.py
+      - scripts/model/build_supply_chain_view.py
+      - scripts/model/compromise_finding.py
+      - scripts/orchestrator/orchestration_controller.py
+      - scripts/renderers/compose_threat_model.py
+      - scripts/renderers/compromise_check.py
+      - scripts/shared/_finding_state.py
+      - schemas/deterministic-scan-result.schema.json
+      - schemas/threat-model.output.schema.yaml
+      - schemas/threat-model.output-v2.schema.yaml
+    decisions: [FE-5]
+    documents:
+      - README.md
+      - docs/security-assessment.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/compromise-signs/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_compromise_check.py::test_each_sign_is_reported_with_its_line
+      - tests/test_compromise_check.py::test_ordinary_source_is_no_sign
+      - tests/test_compromise_check.py::test_files_that_could_hold_a_sign_but_were_not_read_are_named
+      - tests/test_compromise_check.py::test_several_signs_become_one_finding_that_leaves_the_verdict
+      - tests/test_compromise_check.py::test_an_automatic_start_alone_is_a_note
+      - tests/test_compromise_check.py::test_without_a_sign_the_report_gives_no_all_clear
+      - tests/test_compromise_check.py::test_a_file_name_cannot_break_out_of_the_report
+      - tests/test_compromise_check.py::test_the_source_scan_lists_the_signs
+
   REQ-057:
     applies_to:
       - appsec_analyzer/cli.py

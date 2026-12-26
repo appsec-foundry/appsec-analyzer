@@ -96,6 +96,41 @@ properties:
                       title: {type: string, maxLength: 120}
                       state: {enum: [set, not set, not checkable]}
                       reason: {enum: [missing permission, feature not offered by the platform or plan, platform error, null]}
+      compromise_check:
+        type: object
+        description: >-
+          Signs that known attacks leave in repositories (REQ-058), found by fixed rules without a model. A sign is a
+          reason to look, never proof. It adds at most one finding with the source compromise-check. The list holds
+          one row per file and sign, up to 500; signs_total counts all.
+        additionalProperties: false
+        required: [files, signs_total, signs, unchecked_total, unchecked]
+        properties:
+          files: {type: integer, minimum: 0}
+          signs_total: {type: integer, minimum: 0}
+          signs:
+            type: array
+            maxItems: 500
+            items:
+              type: object
+              additionalProperties: false
+              required: [sign, file, line]
+              properties:
+                sign: {enum: [hidden-text, decoded-code, workflow-secrets, automatic-start]}
+                file: {type: string}
+                line: {type: integer, minimum: 1}
+                repository_id: {type: string, pattern: "^repo-[a-f0-9]{16}$"}
+                sha256: {type: string, pattern: "^[a-f0-9]{64}$"}
+          unchecked_total: {type: integer, minimum: 0}
+          unchecked:
+            type: array
+            maxItems: 50
+            items:
+              type: object
+              additionalProperties: false
+              required: [path, reason]
+              properties:
+                path: {type: string}
+                reason: {type: string, maxLength: 60}
       dependency_check:
         type: object
         description: >-
@@ -2158,6 +2193,7 @@ properties:
             - source-scan
             - deployment-check
             - dependency-check
+            - compromise-check
             # M-3: Implementation-defect — see threats-merged.schema.yaml.
             - configuration-defect
         rule_id:

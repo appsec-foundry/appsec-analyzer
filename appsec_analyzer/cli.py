@@ -1289,6 +1289,7 @@ def _scan_summary(result: dict, *, output: str | None) -> str:
             location = f"{path}:{line}" if type(line) is int else path
             title = _terminal_field(finding.get("title", finding.get("check_id", "Finding")))
             lines.append(f"  {severity}: {location}: {title}")
+        lines.extend(_compromise_lines(repository.get("compromise_signs")))
     if output:
         lines.append(f"\nComplete JSON result: {_terminal_field(Path(output) / 'scan-result.json')}")
     lines.extend(
@@ -1298,6 +1299,26 @@ def _scan_summary(result: dict, *, output: str | None) -> str:
         ]
     )
     return "\n".join(lines) + "\n"
+
+
+def _compromise_lines(signs: list[dict] | None) -> list[str]:
+    """The signs of a compromised repository (REQ-058); a result without a hit names what was searched for."""
+    if signs is None:
+        return []
+    if not signs:
+        return [
+            "Signs of a compromise: none found (hidden characters, encoded code that is executed, workflows that hand "
+            "over all secrets, automatic start commands). This does not show that the repository is clean."
+        ]
+    names = {
+        "hidden-text": "Invisible characters that can carry hidden code",
+        "decoded-code": "Encoded text is decoded and executed",
+        "workflow-secrets": "Workflow hands over all secrets at once",
+        "automatic-start": "Command starts when the project is opened (note; often legitimate)",
+    }
+    return [f"Signs of a compromise: {len(signs)} to check; each can have a legitimate reason"] + [
+        f"  {_terminal_field(row['file'])}:{row['line']}: {names[row['sign']]}" for row in signs
+    ]
 
 
 def _write_result(directory: Path, payload: str) -> None:

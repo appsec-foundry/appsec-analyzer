@@ -395,6 +395,18 @@ The findings join the model only after all model work, so no model role sees the
 
 Intended and negative cases cover many packages in one finding, a development dependency, a withdrawn report, a version on an older release line, a range in a requirements file, a manifest without a lockfile, a checksum mismatch, a changed saved program, a scanner configuration inside the repository, credentials in the environment, a missing network with and without a saved database, a green or full written verdict, a failed check, a vulnerability public for more and for less than a year, a result without the date, and a repository with and without a dependency scan and update tool.
 
+## REQ-058: Notice signs of a compromised repository
+
+Run the check in every `assess` and `scan-sources` run, on the admitted source only, with fixed rules, without a model, a network connection or an option to turn it off. It never runs, decodes or prints suspicious content; results hold the kind of sign, the file and the line.
+
+Four signs count. Hidden text is a run of at least eight variation selectors or tag characters in any text file, which is longer than an emoji needs. Decoded code is a call that executes text decoded in the call itself or in a variable set shortly before it, and a shell command that pipes decoded text into a shell. A decoder, an executing call or a long encoded block alone is no sign. Workflow secrets is `toJSON(secrets)` in a GitHub workflow or action, because a step then holds every secret at once and can output it; whether it does is for the user to check. Automatic start is a VS Code task that runs on `folderOpen` and a session-start hook of a coding assistant committed to the repository.
+
+Add at most one finding, with the source `compromise-check`, CWE-506, rated High, of medium reliability, and one fix. It says that the patterns can have a legitimate reason and that they do not show a compromise. The card names up to 20 locations with the reason and counts the others; `meta.compromise_check` holds up to 500 and the total. Automatic start commands join the finding only beside another sign; alone they are a note under Scope and in the start checks. The finding counts but does not change the overall verdict, supports no threat in the threat overview or Figure 1b, and gets no attack walkthrough, CVSS score or pentest task. It joins the model only after all model work, so no model role sees it.
+
+Without a sign, Scope names what was searched for and says that this does not show a clean repository. It names files that could hold a sign and were not read, with the reason. File names from the repository cannot change the structure of the report. `scan-sources` lists the signs per repository in `compromise_signs` and on the console.
+
+Intended and negative cases cover each sign with its line, decoding and execution in separate steps, emoji, decoding without execution, a variable that is overwritten, a commented-out setting, other hooks, an unread file, an automatic start command alone and beside another sign, a run without a sign, and a file name with control characters.
+
 ## REQ-055: Find your way in a result
 
 `assess` writes `README.md` into every completed result directory; no option leaves it out. Analyzer builds it from a packaged template and the saved model without a model call. The run records it with its hash like every other result file, so `review` and `export` refuse a result whose guide was changed. Saved results without a guide keep opening in `review` and `export`. A `README.md` in the output directory that Analyzer did not write stays as it is; the run then writes no guide and says so.

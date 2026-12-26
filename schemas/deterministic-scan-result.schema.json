@@ -48,6 +48,19 @@
               "files": {"type": "array", "minItems": 1, "items": {"type": "string"}}
             }
           },
+          "compromise_signs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sign", "file", "line"],
+              "properties": {
+                "sign": {"enum": ["hidden-text", "decoded-code", "workflow-secrets", "automatic-start"]},
+                "file": {"type": "string"},
+                "line": {"type": "integer", "minimum": 1}
+              }
+            }
+          },
           "findings": {
             "type": "array",
             "items": {
