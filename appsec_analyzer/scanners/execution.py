@@ -32,18 +32,27 @@ def validate_output(document: dict, schema: dict) -> None:
 
 
 def call_in_process(name, call):
-    """Capture scanner diagnostics while preserving assessment failure categories."""
+    """Capture scanner diagnostics while preserving assessment failure categories.
+
+    The failure keeps the scanner's exception as its cause and the end of its output for the private debug
+    file (REQ-050); its own message carries neither. Warnings of a scanner that finished go to the run's
+    private diagnostics.
+    """
     import contextlib
 
-    from runtime.assessment_diagnostics import DiagnosticCapture, ScannerFailure
+    from runtime.assessment_diagnostics import DiagnosticCapture, ScannerFailure, keep_step_warnings
 
     captured = DiagnosticCapture()
+    warnings = DiagnosticCapture(captured)
     try:
-        with contextlib.redirect_stderr(captured), contextlib.redirect_stdout(captured):
+        with contextlib.redirect_stderr(warnings), contextlib.redirect_stdout(captured):
             code = call()
-    except (OSError, ValueError, KeyError, UnicodeError) as error:
-        reason = "filesystem_error" if isinstance(error, OSError) else "invalid_input"
-        raise ScannerFailure(name, reason) from None
+    except Exception as error:  # noqa: BLE001 - a scanner's defect stops the run under the scanner's name
+        if isinstance(error, OSError):
+            reason = "filesystem_error"
+        else:
+            reason = "invalid_input" if isinstance(error, ValueError) else "internal_error"
+        raise ScannerFailure(name, reason, output=captured.text) from error
     if code:
         text = captured.text.lower()
         reason = "execution_error"
@@ -51,4 +60,5 @@ def call_in_process(name, call):
             reason = "scanner_configuration"
         elif any(word in text for word in ("parse", "syntax", "invalid json", "invalid yaml")):
             reason = "input_parse_error"
-        raise ScannerFailure(name, reason, code if type(code) is int else None)
+        raise ScannerFailure(name, reason, code if type(code) is int else None, output=captured.text)
+    keep_step_warnings(f"{name} scanner", warnings.text)

@@ -2,6 +2,7 @@
 
 Only controller metadata and sanitized rejection reasons enter this log. Prompts,
 model answers, source excerpts, provider bodies and stderr are never recorded.
+Warnings of finished scanners and steps go, masked, to ``step-warnings.log`` beside it.
 Each job's calls are kept in memory only for the private debug file of failed
 jobs (``failure_debug``), which lives beside this log.
 """
@@ -41,6 +42,8 @@ MAX_LOG_BYTES = 8 * 1024 * 1024
 # answers or source text.
 STALL_SECONDS = 15 * 60
 STALL_STACKS = "stall-stacks.txt"
+# What finished scanners and steps wrote to standard error, such as skipped or dropped entries.
+STEP_WARNINGS = "step-warnings.log"
 STALL_SIGNAL = getattr(signal, "SIGALRM", None)
 FAILURE_CODES = frozenset(
     {
@@ -97,21 +100,34 @@ FAILURE_CODES = frozenset(
 
 
 class DiagnosticCapture(io.TextIOBase):
-    """Drain text output while retaining only a bounded tail for classification."""
+    """Drain text output while retaining only a bounded tail; ``also`` receives the same text."""
 
-    def __init__(self):
+    def __init__(self, also: DiagnosticCapture | None = None):
         self.text = ""
+        self.also = also
 
     def write(self, text):
         self.text = (self.text + text[-16384:])[-16384:]
+        if self.also is not None:
+            self.also.write(text)
         return len(text)
 
 
 class ScannerFailure(ValueError):
-    """A fixed scanner identity and classification, without raw scanner output."""
+    """A fixed scanner identity and classification.
 
-    def __init__(self, scanner: str, reason: str, exit_code: int | None = None, repository_id: str | None = None):
-        self.scanner, self.reason, self.exit_code = scanner, reason, exit_code
+    ``output`` holds the end of the scanner's raw output for the private debug file only (REQ-050).
+    """
+
+    def __init__(
+        self,
+        scanner: str,
+        reason: str,
+        exit_code: int | None = None,
+        repository_id: str | None = None,
+        output: str = "",
+    ):
+        self.scanner, self.reason, self.exit_code, self.output = scanner, reason, exit_code, output
         self.repository_id = repository_id
         super().__init__(
             (f"{repository_id}: " if repository_id else "")
@@ -147,6 +163,8 @@ def identifier(value: str) -> str:
 
 
 def failure_fields(error: BaseException) -> dict:
+    from appsec_analyzer.terminal import code_location
+
     if isinstance(error, ScannerFailure):
         fields = {"scanner": error.scanner, "reason": error.reason, "exit_code": error.exit_code}
         if error.repository_id:
@@ -218,17 +236,10 @@ def failure_fields(error: BaseException) -> dict:
                 fields["attempt_trail"] = trail
         return fields
     result = {"reason": "internal_error"}
-    if type(error).__name__ in {
-        "OSError",
-        "FileNotFoundError",
-        "PermissionError",
-        "ValueError",
-        "TypeError",
-        "KeyError",
-        "RuntimeError",
-        "JSONDecodeError",
-    }:
-        result["exception"] = type(error).__name__
+    # The type and Analyzer's own code location name the place without the exception's text.
+    result["exception"] = identifier(type(error).__name__)
+    if where := code_location(error):
+        result["location"] = where
     if isinstance(error, OSError) and type(error.errno) is int:
         result["errno"] = error.errno
     return result
@@ -359,6 +370,16 @@ def transport_summary(error: TransportError) -> str:
     return label + "; " + hint + detail + "; then continue compatible work with --resume"
 
 
+# The diagnostic log of the assessment this process runs, for steps that do not carry it.
+_step_log: DiagnosticLog | None = None
+
+
+def keep_step_warnings(step: str, text: str) -> None:
+    """Keep what a finished step wrote to standard error in the running assessment's private diagnostics."""
+    if _step_log is not None and text.strip():
+        _step_log.step_warnings(step, text)
+
+
 class DiagnosticLog:
     def __init__(self, directory: Path, run_id: str):
         directory.mkdir(mode=0o700, exist_ok=True)
@@ -453,8 +474,38 @@ class DiagnosticLog:
                     "⚠ assessment diagnostics disabled: private log unavailable or size limit reached", file=sys.stderr
                 )
 
+    def hold_step_warnings(self) -> None:
+        """Receive the warnings of this process's steps until the log is closed."""
+        global _step_log
+        _step_log = self
+
+    def step_warnings(self, step: str, text: str) -> None:
+        """Append a finished step's warnings, masked, to a file of their own: they can name source files,
+        which the event log must not. The event log names only the step."""
+        from runtime.failure_debug import message
+
+        body = message(mask_text(text)[0]).strip()
+        data = f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}  {step}\n{body}\n\n".encode(
+            errors="backslashreplace"
+        )
+        with self.lock:
+            path = self.directory / STEP_WARNINGS
+            try:
+                flags = os.O_CREAT | os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+                with os.fdopen(os.open(path, flags, 0o600), "ab") as stream:
+                    info = os.fstat(stream.fileno())
+                    if not stat.S_ISREG(info.st_mode) or info.st_size + len(data) > MAX_LOG_BYTES:
+                        return
+                    stream.write(data)
+            except OSError:
+                return
+            self.emit("step_warnings", step=identifier(step.replace(" ", "-")), file=STEP_WARNINGS)
+
     def close(self) -> None:
         """Stop the stall watch; name a recorded stack in the event log, or drop the empty file."""
+        global _step_log
+        if _step_log is self:
+            _step_log = None
         with self.lock:
             if self._stacks.closed:
                 return
