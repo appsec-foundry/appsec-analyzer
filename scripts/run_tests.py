@@ -554,6 +554,7 @@ GROUPS = {
         platform_settings_controller
         dependency_check
         compromise_check
+        lockfile_check
         dependency_check_controller
         https_check
         https_check_controller
