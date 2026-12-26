@@ -233,8 +233,10 @@ def _report_rows(exc: BaseException) -> list[tuple[str, str]]:
 def _unexpected_value_error(exc: BaseException) -> bool:
     """Whether a ValueError came from a failed operation, such as ``int("x")``, and not from an Analyzer check.
 
-    A check raises it with its own ``raise`` statement, so the innermost frame is that line in Analyzer's code.
+    A check raises it with its own ``raise`` statement, so the innermost frame is that line. A ``raise`` in
+    Python's library or an installed package, such as in ``json``, is a failed operation instead.
     """
+    import sysconfig
     import traceback
 
     from appsec_analyzer.terminal import frame_path
@@ -244,8 +246,13 @@ def _unexpected_value_error(exc: BaseException) -> bool:
     frames = traceback.extract_tb(exc.__traceback__)
     if not frames:
         return False
+    if not (frames[-1].line or "").startswith("raise"):
+        return True
+    path = Path(frames[-1].filename).resolve()
     own = frame_path(frames[-1].filename).startswith(("scripts/", "appsec_analyzer/"))
-    return not (own and (frames[-1].line or "").startswith("raise"))
+    return not own and any(
+        path.is_relative_to(Path(sysconfig.get_path(name)).resolve()) for name in ("stdlib", "purelib", "platlib")
+    )
 
 
 def _cap_reason(reason: str) -> str:
