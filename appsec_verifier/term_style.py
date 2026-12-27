@@ -50,6 +50,12 @@ _PALETTE: dict[str, tuple[tuple[int, int, int], str]] = {
     "iris_bracket": ((198, 108, 150), "35"),
 }
 _ATTRS = {"bold": "1"}
+# White on a background, for the results that must not be missed. Without 24-bit colour from the fixed 256-colour
+# table: viewers map the 16 base colours to their own shades, some too light for white text.
+_BADGES: dict[str, tuple[str, str]] = {
+    "verified_badge": ("38;2;255;255;255;48;2;182;35;36", "38;5;231;48;5;124"),
+    "code_badge": ("38;2;255;255;255;48;2;27;124;131", "38;5;231;48;5;30"),
+}
 
 
 def color_enabled(stream: IO[str] | None, env: Mapping[str, str] | None = None) -> bool:
@@ -132,6 +138,8 @@ class Style:
     def _sgr(self, role: str) -> str:
         if role in _ATTRS:
             return _ATTRS[role]
+        if role in _BADGES:
+            return _BADGES[role][0 if self.truecolor else 1]
         rgb, base = _PALETTE[role]
         return "38;2;{};{};{}".format(*rgb) if self.truecolor else base
 

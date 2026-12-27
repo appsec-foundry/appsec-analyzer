@@ -1554,10 +1554,33 @@ def test_compact_groups_variants_includes_review_time_and_shows_only_final_objec
                      target_base=scope["base_url"], authorization={}, progress=progress)
     progress.close()
     done = [row for row in _rows(out) if " done " in row]
-    assert len(done) == 1 and "high · ● verified · confidence medium · 33s" in done[0]
+    assert len(done) == 1 and "● verified · high · confidence medium · 33s" in done[0]
     assert "Technical QA needs attention · 1 open evidence issue" in done[0]
     assert "2/2 variants tested" in done[0]
     assert not any(t in out.getvalue() for t in (HOSTILE, "Long review text", "Temporary objection"))
+
+
+@pytest.mark.parametrize("depth, red, teal", [("", "38;5;231;48;5;124", "38;5;231;48;5;30"),
+                                               ("truecolor", "48;2;182;35;36", "48;2;27;124;131")])
+def test_compact_sets_verified_and_confirmed_in_code_on_a_background(depth, red, teal):
+    """VER-073: the verdict leads and carries the colour, not the severity beside it."""
+    from dataclasses import replace
+
+    out = io.StringIO()
+    progress = RunProgress(out, clock=Clock(), env={"FORCE_COLOR": "1", "COLORTERM": depth}, detail="compact")
+    plans = [_plan("T-1"), replace(_plan("T-2"), confirmed_in_code=True), _plan("T-3")]
+    verdicts = ["confirmed", "inconclusive", "inconclusive"]
+    progress.begin(plans)
+    for plan, verdict in zip(plans, verdicts, strict=True):
+        progress.finding(plan)
+        progress.finished(plan, ProbeResult(verdict))
+        progress.finding_result(plan, [{"verdict": verdict, "confirmed_in_code": plan.confirmed_in_code}], {})
+    progress.close()
+    verified, in_code, undecided = [row for row in _rows(out) if "done " in row]
+    assert f"{red};1m ● verified \x1b[0m" in verified and teal not in verified
+    assert f"{teal};1m ◆ confirmed in code \x1b[0m" in in_code and red not in in_code
+    assert ";48;" not in undecided and "? undecided" in undecided
+    assert all(re.search(r"\x1b\[0m · high\b", row) for row in (verified, in_code, undecided))
 
 
 def test_compact_deferred_sibling_keeps_the_confirmation_and_skips_do_not_count_as_attempts():
@@ -1687,5 +1710,5 @@ def test_compact_includes_a_blocked_last_sibling_in_the_report_verdict(parallel)
     progress.close()
     done = [row for row in _rows(out) if " done " in row]
     assert len(done) == 2 and "T-1" in done[0] and "T-2" in done[1]
-    assert "undecided · confidence unavailable" in done[0] and "1/2 variants tested" in done[0]
-    assert "not reproduced · confidence medium" in done[1]
+    assert "undecided · high · confidence unavailable" in done[0] and "1/2 variants tested" in done[0]
+    assert "not reproduced · high · confidence medium" in done[1]
