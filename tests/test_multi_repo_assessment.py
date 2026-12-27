@@ -1304,23 +1304,42 @@ def test_each_threat_analysis_method_says_in_plain_words_what_it_does():
     # Each says it once, above its first row, in the wording agreed with users and on one line.
     assert _headings(lines) == [
         (
-            "Rule-based scanners",
+            "Step 5.1 · Rule-based scanners",
             "fixed rules search code and configuration for known weak spots, such as missing login checks (no AI)",
         ),
         (
-            "Component survey",
+            "Step 5.2 · Component survey",
             "an AI model reads each component's code like a security reviewer, guided by the six STRIDE categories",
         ),
-        ("Finding validation", "an AI model rechecks the findings against the code they cite"),
+        ("Step 5.3 · Finding validation", "an AI model rechecks the findings against the code they cite"),
         (
-            "Security control verification",
+            "Step 5.4 · Security control verification",
             'an AI model answers fixed questions at every relevant place, such as "is access to a record limited to its owner?"',
         ),
     ]
     for name in ("Scanners", "Survey", "Evidence", "Verify"):
         title = console.HEADINGS[name]
-        index = next(i for i, line in enumerate(lines) if line.startswith(f"\n── {title} "))
+        index = next(i for i, line in enumerate(lines) if f" · {title} ─" in line)
         assert _rows(lines[index + 1 :])[0][5].startswith(name)
+
+
+def test_the_step_numbers_follow_the_start_order_without_gaps():
+    """The phase's number, then the method's place: a skipped method takes none, one beside another the next."""
+    lines = []
+    console = controller._AssessmentConsole(False, lines.append, clock=_Clock())
+    console.plan_components(1)
+    console.step("Surveying component: API (1/1)")
+    console._taint_line("start", console.clock(), heading="Dataflow")
+    console.step("Analyzed component: API · 1 finding (1/1)")
+    console.step("Evidence · 1 checked · 1 confirmed · 0 unclear · 0 refuted")
+    # A method that starts again keeps its number.
+    console._taint_line("start", console.clock(), heading="Dataflow")
+    assert [name for name, _ in _headings(lines)] == [
+        "Step 5.1 · Component survey",
+        "Step 5.2 · Data flow analysis",
+        "Step 5.3 · Finding validation",
+        "Step 5.2 · Data flow analysis",
+    ]
 
 
 def test_a_blank_line_ends_the_last_method_before_the_next_phase_row():
@@ -1350,7 +1369,7 @@ def test_a_method_heading_colours_only_its_name_and_fits_the_line(monkeypatch, w
     console.step("Running deterministic source scanners")
     heading = next(line for line in lines if "── " in _ANSI.sub("", line))
     blank, title, *text = heading.split("\n")
-    assert blank == "" and console.st("Rule-based scanners", "agent", "bold") in title
+    assert blank == "" and console.st("Step 5.1 · Rule-based scanners", "agent", "bold") in title
     # The explanation keeps the normal text colour under the name and wraps only in a narrower window.
     assert not any(_ANSI.search(line) for line in text)
     assert all(re.match(r"   \S", line) for line in text) and (len(text) == 1) == (width == 120)
@@ -5014,7 +5033,7 @@ def test_forced_colour_off_a_terminal_keeps_every_line_in_the_detail_column(monk
     console.record("✓", "1/9 SQLite Embedded Store · 0 findings · 14s · USD 1.59 of 20.00 used at API prices")
     lines = [_ANSI.sub("", line) for line in capsys.readouterr().err.splitlines() if line.strip()]
     # The heading fills one line and its explanation another; the row follows.
-    assert lines[0].startswith("── Rule-based scanners ─") and len(lines[0]) == 119
+    assert lines[0].startswith("── Step 5.1 · Rule-based scanners ─") and len(lines[0]) == 119
     assert lines[1].startswith("   fixed rules")
     column = lines[2].index("start")
     # The budget figure stands under the detail text, not after the time stamp or at column 0.
@@ -6444,7 +6463,9 @@ def test_taint_progress_log_only_reports_injection_batches():
     with controller._taint_progress(send, "API", [{"cwe": "CWE-862"}]):
         assert lines == []
     with controller._taint_progress(send, "API\n", [{"cwe": "CWE-89", "title": "private"}]):
-        assert [name for name, _ in _headings(lines[:1])] == ["Data flow analysis"] and "Dataflow  start" in lines[1]
+        assert [name for name, _ in _headings(lines[:1])] == [
+            "Step 6.1 · Data flow analysis"
+        ] and "Dataflow  start" in lines[1]
         assert "Dataflow  API? · checking 1 injection candidate" in lines[2]
     # A batch that ends without a review result names no outcome.
     assert len(lines) == 4 and "review ended for 1 injection candidate without a result" in lines[-1]
