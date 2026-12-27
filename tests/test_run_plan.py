@@ -157,6 +157,32 @@ def test_the_call_counts_against_the_runs_limits_and_a_reached_one_stops_it():
     assert ask().reason == "the run's calls limit was reached" and host.calls == 1
 
 
+def test_a_password_that_is_a_plain_word_never_reaches_the_model_and_leaves_the_shown_plan_readable():
+    """VER-016: `user` and `admin` are passwords here, and also part of a route and of ordinary text."""
+    from appsec_verifier.auth.sessions import SessionManager
+
+    identities = [{"role": f"account-{n}", "method": "form", "auth": {"username_env": f"U{n}", "password_env": f"P{n}"}}
+                  for n in (1, 2)]
+    sessions = SessionManager(identities, None, env={"U1": "anna", "P1": "user", "U2": "bert", "P2": "admin"})
+
+    class Host:
+        label, profile, model, broken = "Fake", "fake", "m", None
+
+        def call(self, system, prompt, timeout, budget, *, schema=None, images=()):
+            self.prompt = prompt
+            request = json.loads(prompt)["findings"][0]["requests"][0].split()[1]
+            approach = f"As unauthenticated user, GET {request}; look for user table data. Sign in with password=admin"
+            return HostReply(step=_answer(_row("T-001", approach)), usd=0.0)
+
+    host, doc = Host(), _doc(_threat(1, scenario="GET /user/about/admin?q=x shows the users."))
+    plan = run_plan.make(HostPlanner(host), plans_from(doc), doc, run={}, guard=ScopeGuard(SCOPE),
+                         budget=RunBudget(Limits()), sessions=sessions)
+    assert "user" not in host.prompt and "admin" not in host.prompt and "[redacted]" not in host.prompt
+    approach = plan.findings["T-001"]["approach"]
+    assert approach.startswith("As unauthenticated user, GET /user/about/admin; look for user table data.")
+    assert "password=admin" not in approach and "[word-" not in approach
+
+
 # ── order and hand-over ──────────────────────────────────────────────────────
 
 
