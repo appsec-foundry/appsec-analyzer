@@ -14,6 +14,10 @@ properties:
   meta:
     type: object
 
+  # Known abuse cases and attack chains, read for the plan of the run (VER-084, run_plan.py).
+  abuse_case_analysis:
+    type: [object, "null"]
+
   threats:
     type: array
     items:
@@ -37,6 +41,8 @@ properties:
           uniqueItems: true
           items: {type: string, minLength: 1, maxLength: 128}
         attack_walkthrough: {type: [object, array, string]}
+        # The assessment's exploitation path for the finding, read for the plan of the run (VER-084, run_plan.py).
+        exploit_path: {type: [object, "null"]}
         evidence:
           type: [array, object, "null"]
           items: { $ref: "#/$defs/location" }

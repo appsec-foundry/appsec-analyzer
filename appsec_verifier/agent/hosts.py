@@ -292,14 +292,15 @@ class HostPlanner:
         """Whether the host can attach PNG screenshots to a review call (VER-042)."""
         return bool(getattr(self._host, "supports_images", False)) and not getattr(self._host, "images_refused", False)
 
-    def structured(self, ctx, system: str, payload: str, schema: dict, *, images=()):
-        """A tool-less review/revision call; its caller validates the separate schema (VER-042). `images` are PNG
+    def structured(self, ctx, system: str, payload: str, schema: dict, *, images=(), phase: str | None = None):
+        """A tool-less review, revision or run-planning call; its caller validates the separate schema (VER-042,
+        VER-084). `phase` names it in the run's time and cost. `images` are PNG
         bytes the caller has cleared for a model; a host that cannot take them never receives them."""
         from .technical_review import QA_SCHEMA
 
         ctx.guard.check_window()
         return self._request(ctx, system, payload, schema=schema, review=True,
-                             phase="Technical QA" if schema is QA_SCHEMA else "Evidence QA",
+                             phase=phase or ("Technical QA" if schema is QA_SCHEMA else "Evidence QA"),
                              images=tuple(images) if self.supports_images else ())
 
     def _request(self, ctx, system: str, payload: str, *, phase, schema=None, review=False, images=()):

@@ -1129,6 +1129,7 @@ def _verify(args: argparse.Namespace, invocation: str | None, default_yes: bool,
         hinted = {p.id for p in probed if evidence_id(p) not in skipped and plan_key(p) in earlier}
         earlier_note = f"an earlier confirmation to start from for {_count(len(hinted), 'finding')}" if hinted else None
 
+    planning = contact and not getattr(args, "no_plan", False)      # VER-084
     summary = _assessment_summary(doc)
     st = Style.for_stream(sys.stdout)
     out = Path(args.output)
@@ -1146,6 +1147,8 @@ def _verify(args: argparse.Namespace, invocation: str | None, default_yes: bool,
         ("Callback", listener_note),
         ("Marker file", _marker_note(scope, sel)),
         ("Earlier runs", earlier_note),
+        ("Run plan", "made by the model before the first test, one more model call (--no-plan turns it off)"
+         if planning else "not made (--no-plan)" if contact else None),
         ("Report", report_note),
     )
     if not args.test_all:  # what is missing is said once, in the test plan
@@ -1307,6 +1310,33 @@ def _verify(args: argparse.Namespace, invocation: str | None, default_yes: bool,
                     file=sys.stderr,
                 )
                 listener = None
+        run_plan = None
+        if contact:
+            from . import run_plan as planner
+
+            to_test = [p for p in probed if evidence_id(p) not in skipped]
+            if planning:
+                count = _count(len({p.id for p in to_test}), "finding")
+                model = short_model(str(agent_info.get("model") or "")) or "the model"
+                print(f"\n{st('Run plan', 'bold')}      {st(f'{model} plans {count} …', 'muted')}", flush=True)
+                spent = budget.cost
+                run_plan = planner.make(
+                    planner_factory(), to_test, doc, guard=guard, budget=budget, sessions=sessions, progress=progress,
+                    marker=(scope.get("marker_file") or {}).get("content"),
+                    run={
+                        "identities": [{"role": i["role"], **({"privileged": True} if i.get("privileged") else {})}
+                                       for i in identities],
+                        "writes": "asked per finding" if may_ask else "not allowed" if safe or read_only else "allowed",
+                        "proof_browser": browser is not None, "callback_listener": listener is not None,
+                        "marker_file": bool(scope.get("marker_file")), "source_readable": source is not None,
+                        "steps_per_finding": limits.max_attempts, "findings_in_parallel": parallel,
+                        "minutes_left": round((budget.remaining_time() or 0) / 60) or None,
+                    })
+                sel = planner.apply(run_plan, sel, to_test)
+                print("\n".join(_run_plan(st, run_plan, to_test, quiet=args.quiet,
+                                          cost=budget.cost - spent if priced else None)), flush=True)
+            else:
+                run_plan = planner.RunPlan("off")
         doc = run_verification(
             assessment_path=assessment,
             scope=scope,
@@ -1340,6 +1370,7 @@ def _verify(args: argparse.Namespace, invocation: str | None, default_yes: bool,
             on_failure=(lambda partial: setattr(kept, "doc", partial)) if contact else None,
             parallel=parallel,
             earlier_hints=earlier,
+            run_plan=run_plan.meta() if run_plan is not None else None,
             confirmed_before=[r for r in (existing or {}).get("results") or []
                               if r["verdict"] == "confirmed" and checked_verdict(r)],
         )
@@ -2180,6 +2211,50 @@ def _left_out(st, contradicted) -> list[str]:
     return ["", f"{st('Contradicted in code', 'bold')}  {_count(len(ids), 'finding')} not tested; the weakness may "
                 "still exist (--test-all or --only ID tests anyway)",
             *(f"  {piece}" for piece in _wrap_whole(", ".join(ids), max(columns() - 3, 30)))]
+
+
+def _run_plan(st, plan, plans, *, quiet=False, cost=None) -> list[str]:
+    """The model's plan as the run uses it (VER-084): how long it took, its summary, what several findings need
+    alike, then each finding in test order with its approach, what must be in place and what it builds on. Without a
+    usable plan one line says why and that the usual order holds. `quiet` leaves out the findings. All text passes
+    `printable`."""
+    took = duration(plan.seconds) + (f" · ${cost:.2f}" if cost is not None else "")
+    if plan.status != "used":
+        return [f"  {st('no plan', 'warn')}: {printable(plan.reason)} ({took})",
+                "  " + st("The run continues in the order of the test plan above.", "muted")]
+    room = max(columns() - 1, 40)
+
+    def text(lead: str, value: str, indent: int, role: str | None = None) -> list[str]:
+        rows = _wrap_whole(printable(value), max(room - indent, 20)) if st.enabled else [printable(value)]
+        return [(lead if n == 0 else " " * indent) + (st(row, role) if role else row) for n, row in enumerate(rows)]
+
+    lines = [f"  {st('planned', 'ok')} in {took}"]
+    if plan.summary:
+        lines += text("  ", plan.summary, 2)
+    if plan.unplanned:
+        lines += text("  ", "Without an entry, tested where they stood before: " + ", ".join(plan.unplanned), 2,
+                      "muted")
+    if quiet:
+        return lines
+    if plan.shared:
+        lines += ["", "  " + st("Shared preparation", "bold")]
+        for shared in plan.shared:
+            lines += text("  · ", f"{shared['preparation']} ({', '.join(shared['findings'])})", 4)
+    lines += ["", "  " + st("Order and approach", "bold")]
+    by_id = {p.id: p for p in reversed(plans)}
+    num_w, id_w = len(str(len(plan.findings))), max(len(printable(fid)) for fid in plan.findings)
+    sev_w = max(len(printable(by_id[fid].severity)) for fid in plan.findings)
+    indent = 2 + num_w + 2 + id_w + 2
+    for n, (fid, part) in enumerate(plan.findings.items(), 1):
+        p = by_id[fid]
+        lead = (f"  {n:>{num_w}}  {st(f'{printable(fid):<{id_w}}', 'bold')}  "
+                f"{st(f'{printable(p.severity).lower():<{sev_w}}', 'muted')}  ")
+        lines += text(lead, p.title or p.cwe, indent + sev_w + 2, "bold")
+        for label, value in (("", part.get("approach")), ("needs ", " · ".join(part.get("needs", []))),
+                             ("after ", ", ".join(part.get("builds_on", [])))):
+            if value:
+                lines += text(" " * indent + st(label, "muted"), value, indent + len(label))
+    return lines
 
 
 def _test_cases(st, plans, blocked: dict[str, tuple[str, str]], hints: dict[str, list[str]] | None = None,
@@ -3058,6 +3133,11 @@ def _add_run_options(vf: argparse.ArgumentParser, *, guided: bool) -> None:
     )
     _add_account_options(src)
     src.add_argument("--source", metavar="DIR", help="checkout of the application's source code, read by the agent")
+    src.add_argument(
+        "--no-plan",
+        action="store_true",
+        help="do not let the model plan the run before the first test; the findings run in the order of the test plan",
+    )
     src.add_argument(
         "--no-earlier-hints",
         action="store_true",

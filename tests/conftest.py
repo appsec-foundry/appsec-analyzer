@@ -55,6 +55,16 @@ def _plain_console(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_implicit_run_plan(request, monkeypatch):
+    """`verify` asks the model for a plan first (VER-084). The scripted planners of the other tests answer steps
+    only, so there the run goes on without a plan, as after a failed call; test_run_plan.py runs the real one."""
+    if request.node.path.name != "test_run_plan.py":
+        from appsec_verifier import run_plan
+
+        monkeypatch.setattr(run_plan, "make", lambda *a, **k: run_plan.RunPlan("none", "not planned in this test"))
+
+
+@pytest.fixture(autouse=True)
 def _temporary_data_directory(tmp_path_factory):
     """A run without --output writes below the user data directory (VER-058); tests get a temporary one. Its own
     MonkeyPatch, so a test's monkeypatch.undo() cannot send a run into the developer's home."""

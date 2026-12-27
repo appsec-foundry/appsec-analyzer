@@ -922,7 +922,41 @@ def to_markdown(doc: dict, assessment: dict | None = None, *, analyzer_report: s
                 lines += ["", f'<a id="details-{anchor}"></a>']
             for title, body in folds:
                 lines += ["<details>", f"<summary>{title}</summary>", *body, "", "</details>"]
+    lines += _run_plan(doc)
     return "\n".join(lines) + "\n"
+
+
+def _run_plan(doc: dict) -> list[str]:
+    """The model's plan of the run (VER-084): its summary and, in test order, each finding's part. A resumed report
+    also lists the parts of the runs it continues, first."""
+    plan = doc["meta"].get("run_plan") or {}
+    rows: dict[str, dict] = {}
+    for r in doc["results"]:
+        if isinstance(r.get("run_plan"), dict):
+            rows.setdefault((r.get("finding_ref") or {}).get("id") or r["result_id"], r)
+    if not rows:
+        return []
+    lines = ["", '<a id="run-plan"></a>', "", "## Appendix: run plan", "",
+             "Made by the model before the first test. It set the order and gave each test agent a starting point; "
+             "it is not evidence."]
+    if plan.get("summary"):
+        lines += ["", _inline(plan["summary"], 600)]
+    shared = plan.get("shared_preparations") or []
+    if shared:
+        lines += ["", "Shared preparation:", "", *(
+            f"- {_inline(s.get('preparation'))}: {', '.join(_inline(f, 20) for f in s.get('findings') or [])}"
+            for s in shared)]
+    lines += ["", "| Finding | Approach | Needs | After |", "| --- | --- | --- | --- |"]
+    for fid, r in sorted(rows.items(), key=lambda item: (not item[1].get("retained"), item[1]["run_plan"].get(
+            "position") or 0)):
+        part = r["run_plan"]
+        title = _inline((r.get("finding_ref") or {}).get("title"), 120, cell=True)
+        lines.append(f"| {_inline(fid, 20, cell=True)} {title} | {_inline(part.get('approach'), 400, cell=True)} | "
+                     + ("; ".join(_inline(n, 160, cell=True) for n in part.get("needs") or []) or "-") + " | "
+                     + (", ".join(_inline(f, 20, cell=True) for f in part.get("builds_on") or []) or "-") + " |")
+    if plan.get("unplanned"):
+        lines += ["", "Without an entry in the plan: " + ", ".join(_inline(f, 20) for f in plan["unplanned"]) + "."]
+    return lines
 
 
 def _variant(r: dict) -> str:
@@ -1001,6 +1035,12 @@ def _run_lines(doc: dict, analyzer_report: str | None = None) -> list[str]:
         n = len(refusals["stopped"])
         lines.append(f"- **Stopped at a refusal:** {n} test{'s' if n != 1 else ''} ended because no model "
                      "answered: " + ", ".join(_inline(fid) for fid in _counted(refusals["stopped"])))
+    if isinstance(run_plan := meta.get("run_plan"), dict):      # VER-084
+        if run_plan.get("status") == "used":
+            lines.append("- **Run plan:** made by the model before the first test, see [the plan](#run-plan)")
+        else:
+            why = "turned off (--no-plan)" if run_plan.get("status") == "off" else _inline(run_plan.get("reason"))
+            lines.append(f"- **Run plan:** none, {why}; the findings ran in the usual order")
     if meta.get("previous_generated"):
         lines.append(f"- **Continues:** the report of {_when(meta['previous_generated'])}")
     if meta.get("interrupted") and meta.get("stopped_by_error"):

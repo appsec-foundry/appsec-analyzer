@@ -466,7 +466,7 @@ _FLAGS = (("verbose", "--verbose"), ("quiet", "--quiet"), ("print_results", "--p
           ("read_only", "--read-only"), ("declared_access_only", "--declared-access-only"),
           ("dry_run", "--dry-run"), ("headful", "--headful"), ("test_all", "--test-all"),
           ("show_costs", "--show-costs"), ("strict_severity", "--strict-severity"),
-          ("no_earlier_hints", "--no-earlier-hints"), ("browser_login", "--browser-login"),
+          ("no_earlier_hints", "--no-earlier-hints"), ("no_plan", "--no-plan"), ("browser_login", "--browser-login"),
           ("log_reasoning", "--log-reasoning"))
 
 

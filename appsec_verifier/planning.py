@@ -1,4 +1,4 @@
-"""Assessment relationships, bounded planning context and supplemental selection (VER-005/008/026/082)."""
+"""Assessment relationships, bounded planning context and supplemental selection (VER-005/008/026/082/084)."""
 
 from __future__ import annotations
 
@@ -244,6 +244,14 @@ def category_order(plans):
     return sorted(plans, key=lambda p: first[category(p.cls, p.technique)])
 
 
+def prerequisites(plan) -> list[str]:
+    """The findings tested before this one: those the assessment names (`verification_dependencies`) and those the
+    run's plan builds it on (VER-084)."""
+    context = getattr(plan, "context", None) or {}
+    return list(dict.fromkeys([*context.get("dependencies", []),
+                               *(context.get("run_plan") or {}).get("builds_on", [])]))
+
+
 def dependency_order(plans):
     """Stable prerequisite-first order; cyclic relationships stay explicit and unproven."""
     by_id = {p.id: p for p in plans}
@@ -264,7 +272,7 @@ def dependency_order(plans):
                 stack.append((p, True))
                 stack.extend(
                     (by_id[d], False)
-                    for d in reversed(p.context.get("dependencies", []))
+                    for d in reversed(prerequisites(p))
                     if d in by_id and d not in visiting
                 )
 
