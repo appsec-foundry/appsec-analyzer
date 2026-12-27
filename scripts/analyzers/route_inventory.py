@@ -16,13 +16,16 @@ Route extractors:
   * Connexion: the operations of an OpenAPI file the code loads with `add_api`
     (`analyzers/connexion_routes.py`); `handler_file` names the function an
     `operationId` points to, or the operation in the file when none is found
-Go, Ruby and PHP files have no route extractor. A file in one of these
-languages that registers routes in a common way, or a plain PHP page that reads
-request input, is listed under `coverage.unsupported_route_files`, so the gap
-stays visible. Test, mock and example code is not listed. So is an OpenAPI file
-that a Connexion call loads but that cannot be read. When no route and no such
-file is found, `coverage.frameworks_without_routes` names the web frameworks
-the dependency manifests declare.
+  * Laravel, Symfony, Slim and PHP pages the web server runs directly
+    (`analyzers/php_routes.py`, `analyzers/php_pages.py`)
+  * Rails and Sinatra (`analyzers/ruby_routes.py`)
+Go files have no route extractor. A Go file that registers routes in a common
+way is listed under `coverage.unsupported_route_files`, so the gap stays
+visible. So is a PHP or Ruby file whose routes could not be read completely,
+and an OpenAPI file that a Connexion call loads but that cannot be read. Test,
+mock and example code is not listed. When no route and no such file is found,
+`coverage.frameworks_without_routes` names the web frameworks the dependency
+manifests declare.
 
 Express and Koa routers mounted with `use` (in the same file or imported from
 another one, over several levels) take the joined mount prefix as their path,
@@ -75,7 +78,10 @@ from shared._path_guard import is_safe_to_read
 from analyzers import tech_stack
 from analyzers.connexion_routes import connexion_routes
 from analyzers.handler_resolver import HandlerResolver
+from analyzers.php_routes import php_routes
 from analyzers.rest_generators import _call_routes, generator_app, resource_calls
+from analyzers.ruby_routes import ruby_routes
+from analyzers.source_route import UNKNOWN as UNKNOWN_PATH_PART
 from analyzers.source_usage import METADATA_EXTS, NOT_EXECUTED, classify_paths
 
 try:
@@ -136,22 +142,8 @@ _UNSUPPORTED_ROUTE_PATTERNS: dict[str, re.Pattern[str]] = {
         r"\.(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|Any|Get|Post|Put|Patch|Delete|Head|Options"
         r"|Handle|HandleFunc|Group|Route|Mount|Static)\(\s*\"/",
     ),
-    ".rb": re.compile(
-        r"\.routes\.draw\b"
-        r"|^[ \t]*(?:get|post|put|patch|delete|options)[ \t]+['\"]/",
-        re.MULTILINE,
-    ),
-    ".php": re.compile(
-        r"\bRoute::(?:get|post|put|patch|delete|options|any|match|resource|apiResource|group|prefix"
-        r"|middleware|controller|view|redirect)\s*\("
-        r"|#\[Route\(|@Route\("
-        r"|\$(?:app|router|routes|group|r)->(?:get|post|put|patch|delete|options|any|map|add|group)"
-        r"\s*\(\s*['\"]/"
-        # A plain PHP page is its own route: the web server runs it for its URL.
-        r"|\$_(?:GET|POST|REQUEST|COOKIE|FILES)\b|php://input",
-    ),
 }
-_LINE_COMMENT = re.compile(r"^[ \t]*(?://|#(?!\[)).*$", re.MULTILINE)
+_LINE_COMMENT = re.compile(r"^[ \t]*//.*$", re.MULTILINE)
 # Test, mock and example code registers routes that production never serves.
 _NOT_SERVED_PARTS = frozenset(
     {"test", "tests", "testdata", "testing", "unittest", "spec", "mock", "mocks", "fixtures", "example", "examples"}
@@ -1816,6 +1808,8 @@ def _collect_routes(
         if usage.get(src.relative_to(repo_root).as_posix(), {}).get("kind") in NOT_EXECUTED:
             continue
         suffix = src.suffix.lower()
+        if suffix in {".php", ".rb"}:
+            continue
         if suffix in _UNSUPPORTED_ROUTE_PATTERNS:
             rel = src.relative_to(repo_root).as_posix()
             if unsupported is not None and _registers_unsupported_routes(rel, suffix, "".join(_read_lines(src))):
@@ -1864,6 +1858,67 @@ def _collect_connexion_routes(
                 confidence="low" if any("unresolved" in note for note in route.notes) else "medium",
             )
         )
+
+
+#: Files beside the sources that say where PHP and Ruby routes are mounted.
+_ROUTE_CONFIG_RE = re.compile(
+    r"(?:^|/)(?:composer\.json|Gemfile|config\.ru)$|(?:^|/)[Cc]onfig/(?:[^/]+/)*rout[^/]*\.ya?ml$"
+    r"|(?:^|/)config/routes/[^/]+\.ya?ml$"
+)
+_VIEWS = "app/views/"
+
+
+def _route_configuration(repo_root: Path) -> tuple[dict[str, str], set[str]]:
+    """Route configuration files with their text, and the server-side templates below `app/views/`."""
+    configs: dict[str, str] = {}
+    views: set[str] = set()
+    for dirpath, dirnames, filenames in os.walk(repo_root):
+        folder = Path(dirpath).relative_to(repo_root).as_posix()
+        prefix = "" if folder == "." else folder + "/"
+        dirnames[:] = [d for d in dirnames if not _is_excluded(prefix + d)]
+        for name in filenames:
+            rel = prefix + name
+            if _VIEWS in rel:
+                views.add(rel.split(_VIEWS, 1)[1])
+            elif _ROUTE_CONFIG_RE.search(rel) and _is_served(rel) and is_safe_to_read(repo_root / rel, repo_root):
+                if (repo_root / rel).stat().st_size <= _MAX_MANIFEST_BYTES:
+                    configs[rel] = "".join(_read_lines(repo_root / rel))
+    return configs, views
+
+
+def _collect_php_and_ruby_routes(
+    repo_root: Path, all_routes: list[RouteCandidate], frameworks_seen: set[str], unsupported: list[str]
+) -> None:
+    """Add the routes of PHP and Ruby files, and list the files whose routes could not be read completely."""
+    texts: dict[str, dict[str, str]] = {".php": {}, ".rb": {}}
+    for path in _walk_sources(repo_root):
+        rel = path.relative_to(repo_root).as_posix()
+        if path.suffix.lower() in texts and _is_served(rel):
+            texts[path.suffix.lower()][rel] = "".join(_read_lines(path))
+    if not any(texts.values()):
+        return
+    configs, views = _route_configuration(repo_root)
+    for found in (php_routes(texts[".php"], configs), ruby_routes(texts[".rb"], configs, views)):
+        unsupported.extend(found.unread)
+        for route in found.routes:
+            frameworks_seen.add(route.framework)
+            uncertain = UNKNOWN_PATH_PART in route.path or any("not confirmed" in note for note in route.notes)
+            all_routes.append(
+                RouteCandidate(
+                    method=route.method,
+                    path=route.path,
+                    framework=route.framework,
+                    handler_file=route.file,
+                    handler_line=route.line,
+                    authn_signal=route.authn,
+                    authz_signal=route.authz,
+                    management_surface=_detect_management_surface(route.path),
+                    notes=list(route.notes),
+                    confidence="low" if uncertain else "medium",
+                    handler_module=route.module,
+                    handler_module_line=route.module_line,
+                )
+            )
 
 
 def _frameworks_without_routes(repo_root: Path) -> list[str]:
@@ -1941,7 +1996,9 @@ def _lift_auth_signals(
         "mounts": r.mounts,
     }
     handler = resolver.route_signal(route_ref)
-    r.handler_module, r.handler_module_line = resolver.handler_site(route_ref) or (None, None)
+    # The PHP and Ruby readers have resolved the controller already.
+    if r.handler_module is None:
+        r.handler_module, r.handler_module_line = resolver.handler_site(route_ref) or (None, None)
     if r.framework in {"flask", "fastapi", "connexion"}:
         r.operation_permission_present = _scope_permission_present(resolver.handler_code(route_ref) or "")
     if handler is not None:
@@ -1995,7 +2052,10 @@ def _flag_route(r: RouteCandidate, llm_sdk_declared: bool) -> None:
     if (
         r.authn_signal in _AUTHN_PRESENT
         and r.authz_signal not in _AUTHZ_PRESENT
-        and (bool(_PATH_PARAM_RE.search(r.path or "")) or (is_graphql and gql_object_access and gql_sensitive))
+        and (
+            bool(_PATH_PARAM_RE.search((r.path or "").replace(UNKNOWN_PATH_PART, "")))
+            or (is_graphql and gql_object_access and gql_sensitive)
+        )
         and not _is_public_by_design(r.path)
     ):
         r.missing_authz_suspect = True
@@ -2402,6 +2462,7 @@ def build_inventory(repo_root: Path) -> dict:
         unsupported,
     )
     _collect_connexion_routes(repo_root, all_routes, frameworks_seen, usage, unsupported)
+    _collect_php_and_ruby_routes(repo_root, all_routes, frameworks_seen, unsupported)
     actuator = _actuator_routes(repo_root)
     if actuator:
         frameworks_seen.add("spring")

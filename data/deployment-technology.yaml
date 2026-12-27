@@ -107,8 +107,8 @@ stack:
     Kotlin: {coverage: covered}
     C#: {coverage: partial, limit: only minimal API routes are read}
     Go: {coverage: partial, limit: routes are not read}
-    PHP: {coverage: partial, limit: routes are not read}
-    Ruby: {coverage: partial, limit: routes are not read}
+    PHP: {coverage: partial, limit: 'routes only of Laravel, Symfony, Slim and plain pages'}
+    Ruby: {coverage: partial, limit: routes only of Rails and Sinatra}
     Dart: {coverage: partial, limit: only a few source checks}
     Swift: {coverage: partial, limit: only a few source checks}
     Objective-C: {coverage: partial, limit: only a few source checks}
@@ -162,11 +162,11 @@ stack:
     - {name: Tornado, side: backend, packages: {pip: [tornado]}}
     - {name: ASP.NET Core, side: backend, routes: aspnet-minimal, coverage: partial, limit: only minimal API routes are read, packages: {nuget: [Microsoft.AspNetCore.App]}}
     - {name: ASP.NET MVC, side: backend, packages: {nuget: [Microsoft.AspNet.Mvc]}}
-    - {name: Laravel, side: backend, packages: {composer: [laravel/framework]}}
-    - {name: Symfony, side: backend, packages: {composer: [symfony/framework-bundle]}}
-    - {name: Slim, side: backend, packages: {composer: [slim/slim]}}
-    - {name: Rails, side: backend, packages: {gem: [rails]}}
-    - {name: Sinatra, side: backend, packages: {gem: [sinatra]}}
+    - {name: Laravel, side: backend, routes: laravel, packages: {composer: [laravel/framework]}}
+    - {name: Symfony, side: backend, routes: symfony, packages: {composer: [symfony/framework-bundle]}}
+    - {name: Slim, side: backend, routes: slim, packages: {composer: [slim/slim]}}
+    - {name: Rails, side: backend, routes: rails, packages: {gem: [rails]}}
+    - {name: Sinatra, side: backend, routes: sinatra, packages: {gem: [sinatra]}}
     - {name: Gin, side: backend, packages: {go: [github.com/gin-gonic/gin]}}
     - {name: Echo, side: backend, packages: {go: ["github.com/labstack/echo*"]}}
     - {name: Fiber, side: backend, packages: {go: ["github.com/gofiber/fiber*"]}}

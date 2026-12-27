@@ -14,9 +14,9 @@ manifest, else the repository root):
   entry files are the runtime source files below that root.
 
 Test, fixture, example, documentation, mock, vendored and build-output paths
-never form or feed a unit. Languages without a route extractor (Go, Ruby,
-PHP) yield no ``http-api`` unit; ``adopt_remaining`` then gives their code,
-like every other file no component lists, to the closest component with code.
+never form or feed a unit. A language without a route extractor (Go) yields no
+``http-api`` unit; ``adopt_remaining`` then gives its code, like every other
+file no component lists, to the closest component with code.
 """
 
 from __future__ import annotations
@@ -83,6 +83,8 @@ _TOOLING_FILE_RE = re.compile(r"\.config\.[a-z]+$|(?:^|/)(?:test-setup|setup-?te
 _CODE_EXTS = frozenset(
     {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte", ".html", ".py", ".java", ".kt", ".cs"}
 )
+#: Languages that serve requests and never form a browser client.
+_SERVER_EXTS = _CODE_EXTS | {".php", ".rb"}
 _ENTRY_NAME_RE = re.compile(r"(?:^|/)(?:main|index|app|server)\.[a-z]+$")
 _MAX_MANIFEST_BYTES = 1_000_000
 _SCHEMA = json.loads(
@@ -137,12 +139,12 @@ def _client_framework(repo_root: Path, manifest: str) -> str | None:
     return next((name for name in _CLIENT_FRAMEWORKS if name in declared), None)
 
 
-def _package_sources(files: list[str], roots: list[str], root: str) -> list[str]:
+def _package_sources(files: list[str], roots: list[str], root: str, extensions: frozenset = _CODE_EXTS) -> list[str]:
     """Program files whose nearest manifest is `root`'s; nested packages and build tooling stay out."""
     return [
         f
         for f in files
-        if Path(f).suffix in _CODE_EXTS and _manifest_root(f, roots) == root and not _TOOLING_FILE_RE.search(f)
+        if Path(f).suffix in extensions and _manifest_root(f, roots) == root and not _TOOLING_FILE_RE.search(f)
     ]
 
 
@@ -176,7 +178,7 @@ def scan(repo_root: Path, routes: list[dict]) -> list[dict]:
                 "framework": ", ".join(sorted(frameworks.get(root, ()))) or None,
                 "entry_files": sorted(counts, key=lambda rel: (-counts[rel], rel)),
                 # Not projected: the package's own program files, for `adopt`.
-                "source_files": _package_sources(files, roots, root) if root else [],
+                "source_files": _package_sources(files, roots, root, _SERVER_EXTS) if root else [],
             }
         )
     for manifest in manifests:

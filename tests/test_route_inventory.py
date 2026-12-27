@@ -510,14 +510,9 @@ def test_read_lines_and_extract_file_handle_empty_and_unsupported_files(tmp_path
         ("router/router.go", 'r := gin.Default()\nr.GET("/health", h)\n'),
         ("cmd/server.go", 'http.HandleFunc("/login", login)\n'),
         ("internal/api.go", 'r.Route("/api", func(r chi.Router) {})\n'),
-        ("config/routes.rb", "Rails.application.routes.draw do\n  resources :users\nend\n"),
         ("app.rb", "get '/hello' do\n  'hi'\nend\n"),
-        ("routes/web.php", "<?php\nRoute::get('/home', [HomeController::class, 'index']);\n"),
-        ("src/Controller/Home.php", "<?php\nclass Home {\n    #[Route('/home')]\n    public function index() {}\n}\n"),
-        ("src/Controller/Old.php", '<?php\n/**\n * @Route("/old")\n */\nfunction old() {}\n'),
-        ("public/index.php", "<?php\n$app->post('/orders', $handler);\n"),
-        ("login.php", "<?php\n$user = $_POST['username'];\n"),
-        ("api/upload.php", "<?php\n$body = file_get_contents('php://input');\n"),
+        ("config/routes.php", "<?php\nreturn fn ($routes) => $routes->add('home', '/home');\n"),
+        ("src/Request.php", "<?php\nclass Request { function id() { return $_GET['id']; } }\n"),
     ],
 )
 def test_route_files_without_extractor_are_listed_as_unsupported(tmp_path: Path, name: str, source: str) -> None:

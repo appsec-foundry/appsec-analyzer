@@ -409,6 +409,16 @@ Without a sign, Scope names what was searched for and says that this does not sh
 
 Intended and negative cases cover each sign with its line, decoding and execution in separate steps, emoji, decoding without execution, a variable that is overwritten, a commented-out setting, other hooks, an unread file, an automatic start command alone and beside another sign, a run without a sign, a file name with control characters, a declared and an undeclared alias, two lockfiles with equal and different checksums, a patched package, a broken lockfile, and a lockfile too large for the capture.
 
+## REQ-059: Find entry points in PHP, Ruby, and Go applications
+
+Read the routes of Laravel, Symfony and Slim, PHP pages a web server runs directly, Rails and Sinatra from source, without a model and without running the code. Go (`net/http`, Gin, Echo and Chi) follows in a later step; until then its route files are reported as a gap (REQ-003).
+
+Group, namespace and mount prefixes are part of the path. Rails `resources` and `resource` give the individual routes, and only the actions the controller or a view serves. Each route names its registration and, where the source shows it, the controller method. A path part, method or sign-in protection the source does not establish is unknown, never guessed, and the file is listed as not read completely. Middleware, attributes and callbacks are signals only; a callback that cannot end the request or runs only under a condition is none.
+
+Test and example code, include files, command-line scripts and pages that refuse direct calls are no entry points. Routes that a package adds and applications mounted from one are a gap. The authorization check does not know these frameworks and leaves their routes unresolved. Results for the languages read before stay the same.
+
+Intended and negative cases cover each framework, nested groups and prefixes, resource options, a path that is not a literal, a missing controller action, a callback that only loads the user, include files and guarded pages, a router that is not supported, and a Go file as a gap.
+
 ## REQ-055: Find your way in a result
 
 `assess` writes `README.md` into every completed result directory; no option leaves it out. Analyzer builds it from a packaged template and the saved model without a model call. The run records it with its hash like every other result file, so `review` and `export` refuse a result whose guide was changed. Saved results without a guide keep opening in `review` and `export`. A `README.md` in the output directory that Analyzer did not write stays as it is; the run then writes no guide and says so.

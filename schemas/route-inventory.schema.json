@@ -41,7 +41,7 @@
           "type": "array",
           "items": { "type": "string" },
           "uniqueItems": true,
-          "description": "Files that register routes but could not be read: a language without route extraction, an OpenAPI file Connexion loads that is unreadable or incomplete, or the Python file whose `add_api` call names a file that could not be resolved."
+          "description": "Files that register routes but could not be read: a language without route extraction, a PHP or Ruby file of which only some routes were read, an OpenAPI file Connexion loads that is unreadable or incomplete, or the Python file whose `add_api` call names a file that could not be resolved."
         },
         "frameworks_without_routes": {
           "type": "array",
@@ -114,7 +114,7 @@
         },
         "path": {
           "type": "string",
-          "description": "Route path as written in source. Not normalised; framework-shaped placeholders kept verbatim (e.g. ':id', '{id}', '<id>')."
+          "description": "Route path as written in source. Not normalised; framework-shaped placeholders kept verbatim (e.g. ':id', '{id}', '<id>'). '{unknown}' stands for a part a PHP or Ruby source does not state."
         },
         "framework": {
           "type": "string",
@@ -133,7 +133,11 @@
             "aspnet-minimal",
             "graphql",
             "rails",
+            "sinatra",
             "laravel",
+            "symfony",
+            "slim",
+            "php",
             "gin",
             "echo",
             "unknown"

@@ -47,7 +47,7 @@ Tech stack · as declared in the repository
   Checked      TypeScript, JavaScript, Express
 ```
 
-`Checked`, `Partly` and `Not checked` say how far the score covers each language and backend framework. For example, PHP appears under `Partly` because its routes are not read. A high score says little about technologies that are not checked.
+`Checked`, `Partly` and `Not checked` say how far the score covers each language and backend framework. For example, PHP appears under `Partly` because only the routes of Laravel, Symfony, Slim and plain PHP pages are read. A high score says little about technologies that are not checked.
 
 Frameworks, databases and security libraries come from dependency files such as `package.json`, `pom.xml` or `requirements.txt`. The declaration does not prove that the code uses them, and the version is the declared major version, not the installed one. Only technologies Analyzer knows are named, so this is not a complete dependency list. Language shares count source files. Tests, examples, documentation, bundled libraries, and test or development dependencies of the backend are left out. The overview does not change the score. JSON and YAML contain it as `tech_stack`.
 
@@ -55,7 +55,7 @@ Score colors are red below 25, orange below 50, yellow below 75, and green from 
 
 Each area combines its architecture-coverage checks with deductions for its scanner findings. Low-severity checks do not count, and repeated configuration checks count less. An area without applicable checks stays unscored but keeps its findings. The overall score averages the weaker half of the scored areas. The scoring version is 2.
 
-This is a limited quick check, not a risk rating or a full security analysis. It does not establish production exposure, asset importance, verified exploitability, or absence of vulnerabilities. Language coverage includes JavaScript/TypeScript, Python, Java/Spring, and parts of .NET. The route checks for authentication and access control apply only when Analyzer could read at least one route. Otherwise, as for Go, Ruby, or PHP routes, these checks do not count, so the areas are not shown as covered. Fewer than five applicable coverage checks produces `undetermined` with no headline score. A failed, missing, or invalid required scanner result produces `incomplete` with no headline score. Findings and warnings remain visible in either case.
+This is a limited quick check, not a risk rating or a full security analysis. It does not establish production exposure, asset importance, verified exploitability, or absence of vulnerabilities. Language coverage includes JavaScript/TypeScript, Python, Java/Spring, and parts of .NET. The route checks for authentication and access control apply only when Analyzer could read at least one route. Otherwise, as for Go routes, these checks do not count, so the areas are not shown as covered. Fewer than five applicable coverage checks produces `undetermined` with no headline score. A failed, missing, or invalid required scanner result produces `incomplete` with no headline score. Findings and warnings remain visible in either case.
 
 ## Sources and data use
 

@@ -858,12 +858,10 @@ def test_inventory_flag_rules_do_not_apply_when_no_route_could_be_read(tmp_path:
     repo = tmp_path / "repo"
     out = tmp_path / "out"
     (repo / "routes").mkdir(parents=True)
-    (repo / "routes" / "web.php").write_text(
-        "<?php\nRoute::post('/admin/users', [UserController::class, 'store']);\n", encoding="utf-8"
-    )
+    (repo / "routes" / "web.go").write_text('r.POST("/admin/users", store)\n', encoding="utf-8")
     _build_inventory(repo, out)
     inventory = json.loads((out / ".route-inventory.json").read_text())
-    assert inventory["routes"] == [] and inventory["coverage"]["unsupported_route_files"] == ["routes/web.php"]
+    assert inventory["routes"] == [] and inventory["coverage"]["unsupported_route_files"] == ["routes/web.go"]
     res = _run_engine(repo, out)
     for rid in ("ARCH-BOLA-001", "ARCH-AUTHN-001"):
         v = _verdict(res, rid)
