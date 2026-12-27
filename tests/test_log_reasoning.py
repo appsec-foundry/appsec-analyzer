@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -175,8 +176,30 @@ def test_the_console_shows_the_reasoning_and_the_full_reason_only_with_the_optio
 def test_without_verbose_the_option_shows_the_refused_steps_and_no_others():
     assert _console(READ, FAILED, CONTRACT, detail="compact") == []
     rows = _console(READ, FAILED, CONTRACT, detail="compact", reasoning=True)
-    assert len(rows) == 2 and "GET /admin" in rows[0] and "why: " + WHY in rows[0] and "fetch_url" in rows[1]
+    assert len(rows) == 2 and "GET /admin" in rows[0] and "Idea: " + WHY in rows[0] and "fetch_url" in rows[1]
     assert _console(READ, FAILED, CONTRACT, detail="quiet", reasoning=True) == []
+
+
+def test_a_refused_step_is_a_block_without_the_run_columns(monkeypatch):
+    monkeypatch.setenv("COLUMNS", "90")
+    out = io.StringIO()
+    progress = RunProgress(out, clock=Clock(), env={"FORCE_COLOR": "1"}, detail="compact", reasoning=True)
+    progress.begin([_plan()])
+    progress.finding(_plan())
+    before = len(_rows(out))
+    for record in (FAILED, CONTRACT, {"step": 4, "stopped": "stagnation", "reason": "x"}):
+        progress.step(record)
+    rows = [re.sub(r"\x1b\[[0-9;]*m", "", row) for row in _rows(out)[before:]]
+    assert all(len(row) < 90 for row in rows) and not any("T-1" in row or "%" in row for row in rows)
+    text = re.sub(r"\s+", " ", " ".join(rows))
+    failed, contract, stop = re.split(r" (?=\d\d:\d\d:\d\d step [34])", text)
+    assert "step 2 ✗ try the admin page" in failed
+    assert (failed.index("Idea " + WHY) < failed.index("Request GET /admin as customer-a")
+            < failed.index("Refused " + REASON.strip()))
+    assert "step 3 ✗ Proposing a step" in contract and "Proposal {" in contract
+    assert "Refused unknown action 'fetch_url'" in contract
+    assert stop.endswith("step 4 ⚠ Stopped after repeated failed actions")
+    assert sum(row == "" for row in rows) == 3
 
 
 # ── the offline analysis ──────────────────────────────────────────────────────
