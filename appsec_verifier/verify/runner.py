@@ -264,7 +264,11 @@ def run_verification(
     technical_review_budgets = {}
 
     def ctx_factory(plan: FindingPlan) -> ProbeContext:
-        related = set(plan.context.get("dependencies", []))
+        from ..planning import chain_predecessors
+
+        # Dependencies named by the assessment and the earlier steps of a known abuse case this finding builds on
+        # (VER-084): the run gives it their results as a starting point and the reason any of them failed.
+        related = set(plan.context.get("dependencies", [])) | set(chain_predecessors(plan))
         key = evidence_id(plan)
         writes = ask_writes is not None and ask_writes.covered(key)    # the operator allowed them (VER-052)
 

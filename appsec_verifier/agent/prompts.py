@@ -787,6 +787,9 @@ def _seed(ctx) -> str:
     extra = {
         "proof_limitations": proof_limitations(p),
         "analysis": summary,
+        # The known abuse cases this finding is part of and the assessment's exploitation path, both hints (VER-084).
+        **({"abuse_cases": context["abuse_cases"]} if context.get("abuse_cases") else {}),
+        **({"exploit_path": context["exploit_path"]} if context.get("exploit_path") else {}),
         "context_fields": list(context),
         "variants": variants,
         "test_resources": resources,

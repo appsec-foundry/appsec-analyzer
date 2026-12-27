@@ -85,7 +85,7 @@ def _csv(value: str | None) -> set[str] | None:
 
 def _select(args: argparse.Namespace, plans):
     """Apply the selection options of `args` (VER-026)."""
-    from .planning import category_order, dependency_order, leave_out, severity_order
+    from .planning import category_order, chain_order, dependency_order, leave_out, severity_order
 
     filters = dict(
         categories=_csv(args.category),
@@ -96,7 +96,7 @@ def _select(args: argparse.Namespace, plans):
         ids=_csv(args.only),
     )
     selected = leave_out(select(plans, **filters), named=filters["ids"], test_all=getattr(args, "test_all", False))
-    return dependency_order(category_order(severity_order(selected)))
+    return chain_order(dependency_order(category_order(severity_order(selected))))
 
 
 # ── console layout, as in AppSec Analyzer ───────────────────────────────────
@@ -2155,6 +2155,18 @@ def _readiness(st, selected, probed, needs, seconds, *, test_all=False, plan_ran
     scheduled = len(ranks) - counts[4] - (0 if test_all else counts[3])
     if scheduled:
         rows.append(("Time share", f"{seconds / scheduled:.1f}s per scheduled finding on average"))
+    if plan_ranks is None:
+        from .planning import _chain
+
+        chains, chained = set(), set()
+        for p in {p.id: p for p in selected}.values():
+            case_id, members, _ = _chain(p)
+            if case_id and len(members) > 1:
+                chains.add(case_id)
+                chained.add(p.id)
+        if chains:
+            rows.append(("Chains", f"{_count(len(chained), 'finding')} in "
+                                   f"{_count(len(chains), 'known abuse case')}, tested in chain order"))
     if test_all and needs:
         rows.append(("Test all", "includes blocked variants despite missing prerequisites", "warn"))
         for key in dict.fromkeys(key for key, _ in needs.values()):

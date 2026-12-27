@@ -233,6 +233,17 @@ def _variant_detail(plan) -> str | None:
     return f"{variant} · {route}" if route else variant
 
 
+def _chain_label(plan) -> str:
+    """``chain AC-T-002 (1 of 2)`` when the finding is tested as part of a known abuse case with several members
+    (VER-084); empty otherwise."""
+    from .planning import _chain
+
+    case_id, members, position = _chain(plan)
+    if not case_id or len(members) < 2:
+        return ""
+    return f"chain {case_id} ({position + 1} of {len(members)})"
+
+
 def _named_request(plan) -> str:
     """The request the assessment names for this test, with its inputs where it declares them, as in the test plan:
     ``GET /search · q (query)``; empty without one."""
@@ -679,7 +690,7 @@ class RunProgress:
         self._write(self._fit([("   ",), *_line(
             (severity, severity if severity in _SEVERITIES else "muted"),
             category_name(self._kinds.get(plan.id) or category(plan.cls, getattr(plan, "technique", None))),
-            "second round" if again else "", which,
+            "second round" if again else "", which, _chain_label(plan),
             where, request or "no request in the assessment")], hang=3))
 
     def activity(self, step: int, of: int, tool: str | None = None, args: dict | None = None) -> None:
