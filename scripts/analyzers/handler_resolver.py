@@ -66,6 +66,8 @@ from pathlib import Path
 
 from shared._path_guard import is_safe_to_read
 
+from analyzers.source_route import FRAMEWORKS as SOURCE_FRAMEWORKS
+
 SIGNALS = ("verified", "decode_only", "none", "unresolved")
 DECODE_ONLY_SCOPE = "token decoded without signature verification"
 
@@ -1396,6 +1398,10 @@ class HandlerResolver:
 
     def handler_site(self, route: dict) -> tuple[str, int] | None:
         """(file, line) defining the route's own handler, or None; ``handler_module`` names its file."""
+        if route.get("framework") in SOURCE_FRAMEWORKS:
+            # The PHP and Ruby route readers record the handler in the inventory.
+            module, line = route.get("handler_module"), route.get("handler_module_line")
+            return (module, line) if module and line else None
         if route.get("framework") in _CALL_FRAMEWORKS:
             found = self._js_registration(route)
             return self._js_handler_site(found[0], found[4][-1].strip()) if found else None

@@ -11,7 +11,7 @@ import yaml
 from appsec_analyzer import cli, resource_root
 
 cli._engine_imports()
-from analyzers import tech_stack
+from analyzers import source_route, tech_stack
 
 
 def _write(root, files):
@@ -221,4 +221,6 @@ def test_vocabulary_claims_match_the_scanners():
         assert technology["side"] in {"frontend", "backend", "fullstack", "data"}
         assert set(technology["packages"]) <= set(tech_stack._ECOSYSTEM_LANGUAGES)
         if "routes" in technology:
-            assert f'framework="{technology["routes"]}"' in source or f'framework = "{technology["routes"]}"' in source
+            name = technology["routes"]
+            named = f'framework="{name}"' in source or f'framework = "{name}"' in source
+            assert named or name in source_route.FRAMEWORKS

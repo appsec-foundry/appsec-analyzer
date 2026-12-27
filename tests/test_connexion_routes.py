@@ -276,6 +276,6 @@ def test_no_gap_without_a_web_framework_or_with_a_route_or_a_listed_file(tmp_pat
     for case, files in {
         "library": {"requirements.txt": "pyyaml\n", "main.py": "print('hello')\n"},
         "routes": {"requirements.txt": "flask\n", "app.py": "@app.get('/x')\ndef x():\n    pass\n"},
-        "listed": {"Gemfile": "gem 'rails'\n", "config/routes.rb": "Rails.application.routes.draw do\nend\n"},
+        "listed": {"go.mod": "module x\nrequire github.com/gin-gonic/gin v1.9.0\n", "main.go": 'r.GET("/x", h)\n'},
     }.items():
         assert "frameworks_without_routes" not in _inventory(tmp_path / case, files)["coverage"], case

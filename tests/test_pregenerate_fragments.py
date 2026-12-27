@@ -224,7 +224,7 @@ class TestSystemOverview:
             {"reason": "unsupported-routes", "files": 1, "examples": ["config/routes.rb"]},
         ]
         assert (
-            "**Not analysed:** 1 route file that Analyzer cannot read, so its routes were not "
+            "**Not analysed:** 1 route file that Analyzer cannot read completely, so routes in it were not "
             "checked (`config/routes.rb`)." in pf.gen_system_overview(minimal_yaml_data)
         )
 

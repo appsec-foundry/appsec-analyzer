@@ -813,7 +813,7 @@ def test_route_files_without_route_extraction_become_a_coverage_info():
     info = controller._unsupported_route_info(inventories, lambda rid, path: f"{rid}:{path}")
     assert info["unsupported_routes"]["files"] == 13
     assert info["unsupported_routes"]["examples"] == [f"api:r{i}.go" for i in range(10)]
-    assert info["text"] == "13 route files could not be read, so their routes had no route checks"
+    assert info["text"] == "13 route files could not be read completely, so routes in them had no route checks"
     assert controller._unsupported_route_info({"api": {"routes": []}}, lambda rid, path: path) is None
 
 

@@ -2281,7 +2281,7 @@ def _unsupported_route_info(route_inventories: dict, qualify) -> dict | None:
         return None
     return {
         "unsupported_routes": {"files": len(files), "examples": files[:10]},
-        "text": f"{_count_noun(len(files), 'route file')} could not be read, so their routes had no route checks",
+        "text": f"{_count_noun(len(files), 'route file')} could not be read completely, so routes in them had no route checks",
     }
 
 

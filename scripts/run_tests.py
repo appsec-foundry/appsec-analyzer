@@ -164,6 +164,8 @@ GROUPS = {
         repo_profile
         repo_scan
         connexion_routes
+        php_routes
+        ruby_routes
         route_inventory
         source_usage
         source_usage_delegated
@@ -5480,6 +5482,7 @@ SOURCE_TESTS = {
         check_target_specificity
     """),
     "scripts/model/case_candidates.py": _tests("""
+        php_routes
         case_candidates
         case_fixtures
         case_postchecks
@@ -5607,6 +5610,8 @@ SOURCE_TESTS = {
     """),
     "scripts/analyzers/route_inventory.py": _tests("""
         connexion_routes
+        php_routes
+        ruby_routes
         spring_security
         spring_flows
         authentication_uncertainty
@@ -5632,6 +5637,33 @@ SOURCE_TESTS = {
         assessment_posture
         source_usage
         source_usage_delegated
+    """),
+    "scripts/analyzers/php_pages.py": _tests("""
+        php_routes
+    """),
+    "scripts/analyzers/php_routes.py": _tests("""
+        php_routes
+    """),
+    "scripts/analyzers/php_source.py": _tests("""
+        php_routes
+    """),
+    "scripts/analyzers/ruby_routes.py": _tests("""
+        ruby_routes
+    """),
+    "scripts/analyzers/ruby_source.py": _tests("""
+        ruby_routes
+    """),
+    "scripts/analyzers/source_handlers.py": _tests("""
+        php_routes
+        ruby_routes
+        case_candidates
+    """),
+    "scripts/analyzers/source_route.py": _tests("""
+        php_routes
+        ruby_routes
+        route_inventory
+        handler_resolver
+        authz_confirm
     """),
     "scripts/analyzers/connexion_routes.py": _tests("""
         connexion_routes

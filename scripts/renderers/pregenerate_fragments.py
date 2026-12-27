@@ -438,8 +438,8 @@ _UNANALYSED_REASONS = {
         "TypeScript files the build leaves out, so their routes and code sites were not checked",
     ),
     "unsupported-routes": (
-        "route file that Analyzer cannot read, so its routes were not checked",
-        "route files that Analyzer cannot read, so their routes were not checked",
+        "route file that Analyzer cannot read completely, so routes in it were not checked",
+        "route files that Analyzer cannot read completely, so routes in them were not checked",
     ),
     "no-routes": (
         "declared web framework without any route found, so no route was checked",

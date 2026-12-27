@@ -3690,6 +3690,50 @@ requirements:
       - tests/test_compose_threat_model.py::test_the_register_counts_runtime_test_details_once_per_card
       - tests/test_compose_threat_model.py::test_an_empty_register_shows_no_runtime_test_count
 
+  REQ-059:
+    applies_to:
+      - scripts/analyzers/php_pages.py
+      - scripts/analyzers/php_routes.py
+      - scripts/analyzers/php_source.py
+      - scripts/analyzers/route_inventory.py
+      - scripts/analyzers/ruby_routes.py
+      - scripts/analyzers/ruby_source.py
+      - scripts/analyzers/source_handlers.py
+      - scripts/analyzers/source_route.py
+      - scripts/model/case_candidates.py
+      - schemas/route-inventory.schema.json
+      - schemas/architecture-route-context.schema.json
+    decisions: []
+    documents:
+      - docs/security-assessment.md
+      - docs/security-score.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/php-ruby-routes/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_php_routes.py::test_laravel_groups_give_their_prefix_and_middleware_to_the_route
+      - tests/test_php_routes.py::test_laravel_resources_become_single_routes_of_existing_actions
+      - tests/test_php_routes.py::test_laravel_route_file_takes_the_prefix_it_is_loaded_with
+      - tests/test_php_routes.py::test_an_unstated_path_part_is_unknown_and_the_file_a_gap
+      - tests/test_php_routes.py::test_routes_a_package_registers_stay_a_gap
+      - tests/test_php_routes.py::test_symfony_attributes_and_annotations_with_class_and_configuration_prefix
+      - tests/test_php_routes.py::test_symfony_route_configuration_in_php_is_a_gap
+      - tests/test_php_routes.py::test_slim_groups_middleware_and_foreign_get_calls
+      - tests/test_php_routes.py::test_pages_the_web_server_runs_directly
+      - tests/test_php_routes.py::test_only_files_below_the_document_root_are_pages
+      - tests/test_php_routes.py::test_a_page_that_routes_by_itself_is_a_gap
+      - tests/test_php_routes.py::test_a_framework_front_controller_is_no_page
+      - tests/test_php_routes.py::test_code_a_route_reaches_is_linked_to_it
+      - tests/test_php_routes.py::test_the_authorization_check_leaves_php_routes_open
+      - tests/test_ruby_routes.py::test_rails_resources_nest_with_member_collection_concern_and_shallow
+      - tests/test_ruby_routes.py::test_rails_scopes_and_namespaces
+      - tests/test_ruby_routes.py::test_rails_actions_exist_and_their_callbacks_are_signals
+      - tests/test_ruby_routes.py::test_a_callback_that_only_loads_the_user_or_is_conditional_proves_nothing
+      - tests/test_ruby_routes.py::test_rails_routes_of_other_files_engines_and_libraries
+      - tests/test_ruby_routes.py::test_sinatra_routes_with_namespace_and_rack_mount
+      - tests/test_ruby_routes.py::test_verbs_of_another_router_stay_a_gap
+      - tests/test_route_inventory.py::test_route_files_without_extractor_are_listed_as_unsupported
+
   REQ-058:
     applies_to:
       - appsec_analyzer/compromise_check.py

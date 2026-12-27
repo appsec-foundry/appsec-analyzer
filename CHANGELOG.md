@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- The assessment and the scanners [read the routes](docs/security-assessment.md#configure-verification) of PHP (Laravel, Symfony, Slim and plain pages) and Ruby (Rails and Sinatra) applications. Findings, scores and the cost of a run can change for these repositories compared with earlier runs.
 - `assess` and `scan-sources` look for [signs of a compromised repository](docs/security-assessment.md#signs-of-a-compromised-repository), such as hidden characters, encoded code that is executed, or lockfile entries that load another package. A hit adds one finding that asks you to check the locations, so finding totals and SARIF results can rise by one. If you validate results against a saved copy of a schema, update it.
 - `assess --sca` [checks dependencies](docs/security-assessment.md#check-dependencies-for-known-problems) for known vulnerabilities and malware and writes an SBOM as `sbom.cdx.json`. It adds at most two findings, names the most important CVEs, points out late updates, unmaintained packages and a missing dependency scan or update tool, makes no model calls, and downloads OSV-Scanner and its database on first use.
 - At `standard` and `thorough` depth, the assessment [looks again](docs/security-assessment.md#follow-up-on-open-findings) at findings its evidence review could not decide or whose attack path has a gap. This adds model calls and can change finding counts and ratings.

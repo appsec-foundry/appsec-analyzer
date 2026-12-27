@@ -64,6 +64,7 @@ from shared._source_lex import code_only, without_comments  # noqa: E402
 
 from analyzers.handler_resolver import RESOLVED_FRAMEWORKS, HandlerResolver  # noqa: E402
 from analyzers.source_auth_scanner import _source_type_for  # noqa: E402  (reuse ext→enum map)
+from analyzers.source_route import FRAMEWORKS as UNREAD_FRAMEWORKS  # noqa: E402
 
 # --- handler-body extraction ------------------------------------------------
 
@@ -337,6 +338,9 @@ def _handler_body(repo_root: Path, resolver: HandlerResolver, route: dict) -> st
         return ""
     # A call-registered route's line is its registration, not its handler: read the
     # handler through the shared resolver, and emit nothing when it does not resolve.
+    # The ownership and object-access rules below do not know PHP or Ruby, so their routes stay unresolved.
+    if route.get("framework") in UNREAD_FRAMEWORKS:
+        return ""
     if route.get("framework") in RESOLVED_FRAMEWORKS:
         return without_comments(resolver.handler_code(route) or "", python=path.suffix == ".py")
     return extract_body(lines, hl, path)
