@@ -9,7 +9,7 @@ from threading import Lock
 
 from ..static_evidence import contradicted_no_result, left_out, no_runtime_result, weakness_no_result
 
-PHASES = ("Test agent", "Technical QA", "Presentation", "Evidence QA")
+PHASES = ("Run planning", "Test agent", "Technical QA", "Presentation", "Evidence QA")
 
 
 @dataclass

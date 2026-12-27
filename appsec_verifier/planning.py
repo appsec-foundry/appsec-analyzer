@@ -1,4 +1,4 @@
-"""Assessment relationships, bounded planning context and supplemental selection (VER-005/008/026/082)."""
+"""Assessment relationships, bounded planning context and supplemental selection (VER-005/008/026/082/084)."""
 
 from __future__ import annotations
 
@@ -63,10 +63,7 @@ def _ids(value, depth=0):
 
 def enrich(plans, doc):
     """Resolve only related report objects; report text never supplies run authority."""
-    from .abuse_cases import abuse_memberships, exploit_path
-
     known = {p.id for p in plans}
-    memberships = abuse_memberships(doc, known)
     threats = {t["id"]: t for t in doc["threats"]}
     chains = doc.get("compound_chains", [])
     chains = chains.get("chains", []) if isinstance(chains, dict) else chains
@@ -95,73 +92,14 @@ def enrich(plans, doc):
             if isinstance(c, dict)
             and p.id in (_ids(c.get("findings")) | _ids(c.get("keystones")) | _ids(c.get("contributors")))
         ]
-        cases = [m.summary for m in memberships.get(p.id, [])]
         extra = {
             "architecture": architecture,
             "dependencies": dependencies,
             "attack_chains": bounded(related_chains),
             "walkthrough": bounded(threat.get("attack_walkthrough", {})),
         }
-        if cases:
-            extra["abuse_cases"] = cases
-        if (path := exploit_path(threat)) is not None:
-            extra["exploit_path"] = path
         p.context = {**p.context, **extra}
     return plans
-
-
-def _chain(plan) -> tuple[str | None, list[str], int]:
-    """A finding's abuse-case grouping for ordering (VER-084): the id of the one multi-finding case that groups it
-    (the smallest, for stability), that case's member plan ids in chain order, and this finding's place among them.
-    Read from the context `enrich` attached. Returns ``(None, [], 0)`` when no case it belongs to has several
-    members of the run."""
-    multi = [c for c in (plan.context.get("abuse_cases") or []) if len(c.get("members") or []) > 1 and c.get("id")]
-    if not multi:
-        return None, [], 0
-    case = min(multi, key=lambda c: c["id"])
-    members = [str(m) for m in case["members"]]
-    return case["id"], members, (members.index(plan.id) if plan.id in members else 0)
-
-
-def chain_predecessors(plan) -> list[str]:
-    """The plan ids that come before this finding in any known abuse case it belongs to (VER-084): the chain steps
-    it builds on, so the run gives it their results as a starting point (`verify/runner.py`)."""
-    before: list[str] = []
-    for case in plan.context.get("abuse_cases") or []:
-        members = [str(m) for m in (case.get("members") or [])]
-        if plan.id in members:
-            for pid in members[: members.index(plan.id)]:
-                if pid not in before:
-                    before.append(pid)
-    return before
-
-
-def chain_order(plans):
-    """Keep the findings of one known abuse case together and in chain order, the earlier step before the later one
-    (VER-084), without moving findings that belong to no chain. The cluster sits where its earliest member stood,
-    so the category and severity order of VER-026 still decides where each chain begins. Ordering only, never
-    selection; runs after `dependency_order`."""
-    present = {p.id: p for p in plans}
-    chains: dict[str, list[str]] = {}
-    for p in plans:
-        case_id, members, _ = _chain(p)
-        if case_id and case_id not in chains:
-            chains[case_id] = [m for m in members if m in present]
-    emitted: set[str] = set()
-    out = []
-    for p in plans:
-        if p.id in emitted:
-            continue
-        case_id, _, _ = _chain(p)
-        members = chains.get(case_id) if case_id else None
-        if members and len(members) > 1:
-            for mid in members:
-                out.append(present[mid])
-                emitted.add(mid)
-        else:
-            out.append(p)
-            emitted.add(p.id)
-    return out
 
 
 def management_candidate(plan):
@@ -306,6 +244,14 @@ def category_order(plans):
     return sorted(plans, key=lambda p: first[category(p.cls, p.technique)])
 
 
+def prerequisites(plan) -> list[str]:
+    """The findings tested before this one: those the assessment names (`verification_dependencies`) and those the
+    run's plan builds it on (VER-084)."""
+    context = getattr(plan, "context", None) or {}
+    return list(dict.fromkeys([*context.get("dependencies", []),
+                               *(context.get("run_plan") or {}).get("builds_on", [])]))
+
+
 def dependency_order(plans):
     """Stable prerequisite-first order; cyclic relationships stay explicit and unproven."""
     by_id = {p.id: p for p in plans}
@@ -326,7 +272,7 @@ def dependency_order(plans):
                 stack.append((p, True))
                 stack.extend(
                     (by_id[d], False)
-                    for d in reversed(p.context.get("dependencies", []))
+                    for d in reversed(prerequisites(p))
                     if d in by_id and d not in visiting
                 )
 
@@ -350,7 +296,7 @@ def _needs_write(variant) -> bool:
 _OF_LOCATION = ("cwe", "instance", "status", "cls", "reason", "technique", "endpoints", "preparation", "brief",
                 "verification_context", "location")
 # What enrich() adds to a finding's context; it holds for each of its locations.
-_OF_FINDING = ("architecture", "dependencies", "attack_chains", "walkthrough", "abuse_cases", "exploit_path")
+_OF_FINDING = ("architecture", "dependencies", "attack_chains", "walkthrough")
 
 
 def _by_location(p):

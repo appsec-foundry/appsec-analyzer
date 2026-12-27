@@ -1,6 +1,6 @@
 """Orchestrate a verification run over already-selected findings (VER-008,
-VER-020, VER-027, VER-037, VER-046, VER-051, VER-065, VER-068, VER-073, VER-075, VER-076, VER-082). Pure, injectable
-logic:
+VER-020, VER-027, VER-037, VER-046, VER-051, VER-065, VER-068, VER-073, VER-075, VER-076, VER-082, VER-084). Pure,
+injectable logic:
 the probe registry, HTTP client, budget and clock are injected for offline testing. An optional
 `progress` (progress.RunProgress) shows each finding with a probe, its
 steps, its proof and, once its last variant is done, a changed rating
@@ -137,6 +137,7 @@ def _result_entry(idx: int, plan: FindingPlan, res: ProbeResult) -> dict:
         **({"weakness_in_code": True} if plan.weakness_in_code else {}),
         **({"contradicted_in_code": plan.contradicted_in_code} if plan.contradicted_in_code else {}),
         "selection_reason": plan.selection_reason,
+        **({"run_plan": part} if (part := plan.context.get("run_plan")) else {}),      # VER-084
         "target_location": res.target_location
         or ({"source_file": plan.instance.rsplit(":", 1)[0], "source_line": None} if plan.instance else None),
     }
@@ -211,6 +212,7 @@ def run_verification(
     parallel: int = 1,
     earlier_hints: dict | None = None,
     confirmed_before: list[dict] | None = None,
+    run_plan: dict | None = None,
 ) -> dict:
     """`skipped` maps a finding id to why this run cannot confirm it; such a
     finding is not tested and reports that reason (not-attempted).
@@ -227,10 +229,11 @@ def run_verification(
     `earlier_hints` maps a finding variant (earlier.plan_key) to the hint of an earlier run's confirmation its test
     agent starts from (VER-068); None when the operator turned them off, which the report's meta records.
     `confirmed_before` are the confirmed results of the report a resumed run continues: what is left of their
-    findings, other locations, is tested last (VER-082)."""
+    findings, other locations, is tested last (VER-082).
+    `run_plan` is what the report's meta records of the run's plan (VER-084); `plans` are already in its order."""
     now = now or datetime.now(timezone.utc)
     from ..auth.model_data import model_data
-    from ..planning import evidence_id
+    from ..planning import evidence_id, prerequisites
     from .earlier import plan_key, provenance
 
     skipped = skipped or {}
@@ -264,11 +267,7 @@ def run_verification(
     technical_review_budgets = {}
 
     def ctx_factory(plan: FindingPlan) -> ProbeContext:
-        from ..planning import chain_predecessors
-
-        # Dependencies named by the assessment and the earlier steps of a known abuse case this finding builds on
-        # (VER-084): the run gives it their results as a starting point and the reason any of them failed.
-        related = set(plan.context.get("dependencies", [])) | set(chain_predecessors(plan))
+        related = set(prerequisites(plan))
         key = evidence_id(plan)
         writes = ask_writes is not None and ask_writes.covered(key)    # the operator allowed them (VER-052)
 
@@ -414,7 +413,7 @@ def run_verification(
             plan, shown = entries[n]
             if plan.id in busy or waits(n):
                 continue
-            needs = set(plan.context.get("dependencies", []))
+            needs = set(prerequisites(plan))
             if needs and any(m < n and entries[m][0].id in needs and entries[m][0].id not in deferred
                              for m in (*pending, *running)):
                 continue
@@ -768,6 +767,7 @@ def run_verification(
         "interrupted": interrupted,
         **({"stopped_by_error": type(failed).__name__} if failed is not None else {}),
         "earlier_hints": earlier_hints is not None,    # VER-068: False when the operator turned them off
+        **({"run_plan": run_plan} if run_plan is not None else {}),
     }
     for row in results:
         row["tested_build"] = {k: meta["target"][k] for k in ("detected_build", "build_match")}

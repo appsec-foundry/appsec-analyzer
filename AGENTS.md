@@ -66,6 +66,7 @@ Only the maintainer releases a version. Coding agents do not change `ENGINE_VERS
 | `loader.py`, `matchkey.py`, `locations.py` | read the assessment, classify and select findings, narrow a grouped finding to each location (VER-082) (offline) |
 | `scope/guard.py` | `ScopeGuard`: allows or refuses each host, port, path and scheme |
 | `preflight.py` | confirmation gate (VER-002) and the pre-flight checks before the first finding (VER-032) |
+| `run_plan.py` | the model's plan of the run before the first test: its input, the check of the answer, the order and each finding's part (VER-084) |
 | `limits.py`, `budget_prompt.py` | `RunBudget`: request, model-call, cost and time caps, raises `LimitExceeded`; in an interactive run the question for a higher cost ceiling (VER-015) |
 | `write_prompt.py` | in an interactive run the question for write requests safe mode does not send (VER-052) |
 | `problem.py` | the message for an unexpected error and the address for reporting a possible defect |

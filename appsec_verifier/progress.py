@@ -1,6 +1,6 @@
 """The progress of a `verify` run on the console, in the look of AppSec Analyzer (VER-005, VER-013, VER-015,
 VER-016, VER-017, VER-024, VER-026, VER-039, VER-042, VER-046, VER-065, VER-066, VER-072, VER-073, VER-076,
-VER-079, VER-081).
+VER-079, VER-081, VER-084).
 
 A grouped finding shows its result at its first confirmation and again after its other locations (VER-082).
 Compact progress heads each test with the finding's title and code location in a rule and, under it, its severity,
@@ -231,17 +231,6 @@ def _variant_detail(plan) -> str | None:
     path = request.get("path")
     route = f"{request.get('method', 'GET')} {path}" if path else None
     return f"{variant} · {route}" if route else variant
-
-
-def _chain_label(plan) -> str:
-    """``chain AC-T-002 (1 of 2)`` when the finding is tested as part of a known abuse case with several members
-    (VER-084); empty otherwise."""
-    from .planning import _chain
-
-    case_id, members, position = _chain(plan)
-    if not case_id or len(members) < 2:
-        return ""
-    return f"chain {case_id} ({position + 1} of {len(members)})"
 
 
 def _named_request(plan) -> str:
@@ -668,7 +657,8 @@ class RunProgress:
     def _heading(self, plan, again: bool) -> None:
         """Compact progress before a test (VER-073): the finding, its title and code location in a rule across the
         grid's width, under it its severity, category and the request the assessment names. A finding with several
-        locations says which one is tested, and a test after the other findings that it is the second round."""
+        locations says which one is tested, and a test after the other findings that it is the second round. Last comes
+        the approach of the run's plan (VER-084), once per finding."""
         title = _clip(self._text(plan.title or plan.cwe or "")) or "-"
         code = self._text(getattr(plan, "location", None) or getattr(plan, "instance", None) or "").replace("\\", "/")
         spot = _clip(code.rsplit("/", 1)[-1], 60)
@@ -690,8 +680,11 @@ class RunProgress:
         self._write(self._fit([("   ",), *_line(
             (severity, severity if severity in _SEVERITIES else "muted"),
             category_name(self._kinds.get(plan.id) or category(plan.cls, getattr(plan, "technique", None))),
-            "second round" if again else "", which, _chain_label(plan),
+            "second round" if again else "", which,
             where, request or "no request in the assessment")], hang=3))
+        part = (getattr(plan, "context", None) or {}).get("run_plan") or {}     # VER-084
+        if part.get("approach") and not again:
+            self._write(self._fit([("   ",), ("Plan  ", "muted"), (_clip(self._text(part["approach"]), 400),)], hang=9))
 
     def activity(self, step: int, of: int, tool: str | None = None, args: dict | None = None) -> None:
         """What runs now, for the status line and the heartbeat: a model call or a tool call."""

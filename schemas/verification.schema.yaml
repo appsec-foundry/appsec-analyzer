@@ -97,7 +97,7 @@ properties:
       model_phases:
         type: object
         description: Model measurements for this invocation only (VER-075).
-        propertyNames: { enum: [Test agent, Technical QA, Presentation, Evidence QA] }
+        propertyNames: { enum: [Run planning, Test agent, Technical QA, Presentation, Evidence QA] }
         additionalProperties:
           type: object
           required: [calls, seconds, usd]
@@ -213,6 +213,29 @@ properties:
         description: >-
           VER-068: whether the test agent could start from earlier runs' confirmations;
           false when the operator turned them off with --no-earlier-hints.
+      run_plan:
+        type: object
+        description: >-
+          VER-084: the model's plan of the run. `none` with a reason when there was no usable plan, `off` with
+          --no-plan; absent when nothing was tested. Each finding's part is in its result. Never evidence.
+        required: [status]
+        additionalProperties: true
+        properties:
+          status: { enum: [used, none, "off"] }
+          reason: { type: string }
+          summary: { type: string }
+          shared_preparations:
+            type: array
+            items:
+              type: object
+              required: [preparation, findings]
+              properties:
+                preparation: { type: string }
+                findings: { type: array, items: { type: string } }
+          unplanned:
+            type: array
+            description: Findings the model's plan left out; they were tested where they stood before.
+            items: { type: string }
 
   results:
     type: array
@@ -267,6 +290,19 @@ properties:
                 other (VER-082).
             title: { type: [string, "null"] }
             cwe:   { type: [string, "null"], pattern: "^CWE-\\d+$" }
+
+        run_plan:
+          type: object
+          description: >-
+            VER-084: this finding's part of the run's plan, a starting point for the test agent and never evidence;
+            absent without one.
+          required: [position, approach]
+          properties:
+            position: { type: integer, minimum: 1 }
+            approach: { type: string }
+            needs: { type: array, items: { type: string } }
+            builds_on: { type: array, items: { type: string } }
+            shared_preparations: { type: array, items: { type: object } }
 
         class:
           type: [string, "null"]
