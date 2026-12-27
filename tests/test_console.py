@@ -245,6 +245,27 @@ def test_facts_strip_escapes_and_colour_by_role():
                                                           "  Mode       : safe"]
 
 
+@pytest.mark.parametrize("sep, start", [("/", "/home/runner/work/"), ("\\", "C:\\work\\")])
+def test_a_path_too_long_for_a_row_breaks_after_a_separator_in_a_log_and_stays_whole_in_a_terminal(
+        monkeypatch, sep, start):
+    """A log viewer broke it back at column 0. In a terminal it can be copied, and a URL is never broken."""
+    monkeypatch.setenv("COLUMNS", "120")
+    path = start + sep.join(["some-project", "some-project", ".work", "runs", "app", "standard", "20261227-163618",
+                             "assessment", "appsec-assessment-app-standard.yaml"])
+    url = "https://app.example/" + "a/" * 60
+    rows = [("Assessment", f"{path} · app · 2026-12-27T17:20:48Z"), ("Report", url)]
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    first, second, report = [SGR.sub("", line) for line in cli._facts(Style(True), rows)]
+    column = first.index(start)
+    assert len(first) <= 119 and first.endswith(sep) and second[:column].isspace()
+    assert first[column:] + second[column:] == f"{path} · app · 2026-12-27T17:20:48Z"
+    assert report.endswith(url)
+    assert "\x1b[90m" not in cli._facts(Style(True), rows)[1]             # the path keeps its colour
+    monkeypatch.setattr(sys, "stdout", Tty())
+    whole = [SGR.sub("", line) for line in cli._facts(Style(True), rows)]
+    assert whole[0].endswith(path) and whole[1].strip() == "app · 2026-12-27T17:20:48Z"
+
+
 def test_a_list_value_wraps_between_its_parts_under_its_column(monkeypatch):
     monkeypatch.setenv("COLUMNS", "60")
     st = Style(True)

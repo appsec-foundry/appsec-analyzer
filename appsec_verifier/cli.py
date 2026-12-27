@@ -63,7 +63,7 @@ from .static_evidence import (
     review_reason,
 )
 from .static_evidence import LABEL as IN_CODE_LABEL
-from .term_style import Style, columns, logo
+from .term_style import Style, break_path, columns, is_terminal, logo, trim_break
 from .verify import build_annotations, run_verification, write_reports
 from .verify.effort import short_reason
 from .verify.report import annotate_assessment, checked_verdict, read_report, review_flags, write_text_atomically
@@ -123,7 +123,10 @@ def _facts(st: Style, rows: list[tuple]) -> list[str]:
     the value up to ` (` takes the role, the rest is muted. A value given as
     [(text, role), …] is joined with ` · `. On a terminal a long value wraps
     under its own column, a list between its parts; a path or URL is never
-    split. Values pass `printable` before they are coloured."""
+    split there, so it can be copied. Where output is no terminal, as in a CI
+    log, a path too long for a row breaks after a separator instead: the viewer
+    would break it back at column 0. Values pass `printable` before they are
+    coloured."""
     width = max([11, *(len(row[0]) + 1 for row in rows)])
     fit = columns() - 1 - (2 + width + 2) if st.enabled else 0
     lines = []
@@ -144,11 +147,17 @@ def _facts(st: Style, rows: list[tuple]) -> list[str]:
             lines += [f"  {'':<{width}}  {row}" for row in joined[1:]]
             continue
         value = printable(value)
-        pieces = (textwrap.wrap(value, fit, break_long_words=False, break_on_hyphens=False)
-                  if fit > 20 and len(value) > fit else [value])
-        head, sep, tail = pieces[0].partition(" (")
-        lines.append(f"  {label} {st(head, role)}{st(sep + tail, 'muted')}".rstrip())
-        lines += [f"  {'':<{width}}  {st(piece, 'muted')}" for piece in pieces[1:]]
+        if fit > 20 and not is_terminal(sys.stdout):
+            # A broken path's pieces are joined by spaces here, so that what follows the path fills its last row.
+            value = " ".join(piece for word in value.split(" ") for piece in (
+                break_path(word, fit, fit) if len(word) > fit and "://" not in word else [word]))
+        spans = _spans_whole(value, fit) if fit > 20 else [(0, len(value))]
+        plain = value.find(" (")
+        plain = len(value) if plain < 0 else plain
+        for n, (a, b) in enumerate(spans):
+            a, b = trim_break(value, a, b)
+            lead = f"  {label} " if n == 0 else f"  {'':<{width}}  "
+            lines.append((lead + st(value[a:min(b, plain)], role) + st(value[max(a, plain):b], "muted")).rstrip())
     return lines
 
 
@@ -2271,8 +2280,15 @@ def _test_cases(st, plans, blocked: dict[str, tuple[str, str]], hints: dict[str,
         if ranks and ranks.get(fid) in (1, 2):
             tail = " · ".join(filter(None, (tail, _READINESS[ranks[fid]])))
         text = title + ((" · " + tail) if tail else "")
-        spans = _spans_whole(text, max(columns() - 1 - width, 20)) if st.enabled else [(0, len(text))]
+        room = max(columns() - 1 - width, 20)
+        if not st.enabled or len(text) <= room:
+            spans = [(0, len(text))]
+        else:       # the title on rows of its own, then the requests
+            below = len(title) + 3
+            spans = _spans_whole(title, room)
+            spans += [(a + below, b + below) for a, b in _spans_whole(text[below:], room)] if tail else []
         for n, (a, b) in enumerate(spans):      # the title, then the requests in grey
+            a, b = trim_break(text, a, b)
             lead = (f"  {printable(p.id):<{id_w}}  {st(f'{printable(p.severity).lower():<{sev_w}}', 'muted')}  "
                     if n == 0 else indent)
             rest = text[max(a, len(title)):b]

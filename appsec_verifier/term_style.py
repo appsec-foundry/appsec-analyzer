@@ -62,10 +62,7 @@ def color_enabled(stream: IO[str] | None, env: Mapping[str, str] | None = None) 
         return True
     if env.get("TERM") == "dumb":
         return False
-    try:
-        return bool(stream is not None and stream.isatty())
-    except (AttributeError, ValueError):
-        return False
+    return is_terminal(stream)
 
 
 # The widest a console line gets, as AppSec Analyzer's DEFAULT_COLUMNS: longer lines are hard to read on a wide
@@ -87,6 +84,37 @@ def columns() -> int:
         except (AttributeError, ValueError, OSError):
             width = 0
     return width if width > 0 else UNKNOWN_COLUMNS
+
+
+def is_terminal(stream: IO[str] | None) -> bool:
+    try:
+        return bool(stream is not None and stream.isatty())
+    except (AttributeError, ValueError):
+        return False
+
+
+def break_path(word: str, first: int, rest: int) -> list[str]:
+    """A path in pieces of at most ``first``, then ``rest`` characters, each but the last ending in its separator.
+    A name wider than a row stays whole."""
+    pieces, width = [], first
+    while len(word) > width:
+        cut = max(word.rfind("/", 0, width), word.rfind("\\", 0, width)) + 1
+        if cut <= 1:
+            cut = next((i + 1 for i, ch in enumerate(word) if ch in "/\\" and i > 0), 0)
+        if not cut or cut == len(word):
+            break
+        pieces.append(word[:cut])
+        word, width = word[cut:], rest
+    return [*pieces, word]
+
+
+def trim_break(text: str, start: int, end: int) -> tuple[int, int]:
+    """A row's span of ``text`` without the ``·`` left at its edge where a line breaks between two parts."""
+    if start and text.startswith("· ", start):
+        start += 2
+    if end < len(text) and text.endswith(" ·", start, end):
+        end -= 2
+    return start, end
 
 
 class Style:
