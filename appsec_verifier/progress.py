@@ -103,7 +103,7 @@ from .static_evidence import (
     review_reason,
 )
 from .term_style import MAX_COLUMNS as _WIDEST
-from .term_style import Style, columns
+from .term_style import Style, columns, trim_break
 from .verify.effort import RunEffort, short_reason
 from .verify.probes import proof_shown
 from .verify.report import (
@@ -190,7 +190,7 @@ def _line(*parts) -> list[tuple]:
 
 def _spans(text: str, first: int, rest: int) -> list[tuple[int, int]]:
     """Where ``text`` breaks into rows of at most ``first``, then ``rest`` characters: at the last space
-    that fits, which is dropped, or inside a word longer than the row."""
+    that fits, which is dropped with a ``·`` beside it, or inside a word longer than the row."""
     spans, start, width = [], 0, first
     while len(text) - start > width:
         cut = text.rfind(" ", start, start + width + 1)
@@ -202,7 +202,7 @@ def _spans(text: str, first: int, rest: int) -> list[tuple[int, int]]:
             start = cut + 1
         width = rest
     spans.append((start, len(text)))
-    return spans
+    return [trim_break(text, a, b) for a, b in spans]
 
 
 def _minutes(seconds: float) -> str:

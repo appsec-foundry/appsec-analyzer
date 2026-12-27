@@ -165,7 +165,7 @@ The output is in colour on a terminal. `NO_COLOR` turns colour off, and `FORCE_C
 
 With `--log-reasoning` the test agent states with each step what it concludes from the results so far and why it takes the step. The text stands under the step as `why:` and in `agent-log.jsonl`; a refusal's reason is then shown in full, and steps the Verifier refused appear without `--verbose` too. Use it to see why the agent chose a test and how it reacted to a refusal. It makes each step cost more model output, changes no verdict and does not enter the report. The reasoning is what the agent writes, redacted like every log; it can quote what the agent saw of the target.
 
-In colour, long lines wrap at spaces under their own column, at most 140 columns wide. Paths stay whole, except that a preflight check that did not fail shortens a path too long for one line at the front (`…/sources/app`). On a narrow terminal an event's details start on the next row, under the time. Without a terminal to read the width from, for example `docker run` without `-t` or a CI log, the Verifier assumes 120 columns. `COLUMNS` sets another width.
+In colour, long lines wrap at spaces under their own column, at most 140 columns wide. Paths stay whole, with two exceptions: a preflight check that did not fail shortens a path too long for one line at the front (`…/sources/app`), and where the output is no terminal, such as a CI log, the run settings and the closing summary break such a path after a `/`. On a narrow terminal an event's details start on the next row, under the time. Without a terminal to read the width from, for example `docker run` without `-t` or a CI log, the Verifier assumes 120 columns. `COLUMNS` sets another width.
 
 | Exit code | Meaning |
 | --- | --- |

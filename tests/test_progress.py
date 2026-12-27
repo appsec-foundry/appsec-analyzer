@@ -975,7 +975,7 @@ def test_on_a_terminal_findings_are_set_apart_and_the_tested_request_stands_unde
     assert all(row.startswith(" " * hang) and not row[hang].isspace() for row in tested)
     assert tested[0][hang:].startswith("GET /rest/products/search?q=x'))")
     assert all(len(row) <= 119 for row in rows)
-    assert " ".join(row.strip() for row in tested).endswith("→ 500 · 942 B · run $0.04")
+    assert " ".join(row.strip() for row in tested).endswith("→ 500 · 942 B run $0.04")    # no · at the break
     grey = [st(piece, "muted") for piece in tested[0].strip().split(" → ")]                # request and status
     assert _rows(out)[note + 1].strip().startswith(grey[0]) and tested[1].strip() == "run $0.04"
     assert st("$0.04", "accent") in out.getvalue()
