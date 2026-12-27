@@ -461,11 +461,21 @@ def test_on_a_terminal_a_test_plan_line_wraps_under_its_title_and_keeps_a_path_w
     for full in (False, True):
         lines = cli._test_cases(st, [plan], {}, full=full)[-2:]
         assert [sgr.sub("", line) for line in lines] == [
-            "  T-1  high  Missing ownership check on records · GET /a, GET",
-            " " * 13 + "/a/very/long/path/to/a/record/:id"]
-        assert lines[0].endswith(st(" · GET /a, GET", "muted")) and lines[1].endswith(st("/a/very/long/path/to/a/"
-                                                                                         "record/:id", "muted"))
+            "  T-1  high  Missing ownership check on records",
+            " " * 13 + "GET /a, GET /a/very/long/path/to/a/record/:id"]      # the requests on a row of their own
+        assert lines[1].endswith(st("GET /a, GET /a/very/long/path/to/a/record/:id", "muted"))
     assert cli._test_cases(cli.Style(False), [plan], {}, full=False)[-1].endswith("/record/:id")   # not a terminal
+
+
+def test_a_long_title_and_long_requests_wrap_each_on_rows_of_their_own(monkeypatch):
+    monkeypatch.setenv("COLUMNS", "60")
+    plan = _plan("access-control", *(Endpoint("GET", f"/some/longer/path/number/{n}", True) for n in range(2)))
+    plan.title = "Missing ownership check on the records of every other account"
+    sgr = __import__("re").compile(r"\x1b\[[0-9;]*m")
+    rows = [sgr.sub("", line) for line in cli._test_cases(cli.Style(True), [plan], {}, full=False)][-4:]
+    assert all(len(row) <= 59 for row in rows)
+    assert " ".join(row.strip() for row in rows[:2]).endswith(plan.title)
+    assert " ".join(row.strip() for row in rows[2:]) == "GET /some/longer/path/number/0, GET /some/longer/path/number/1"
 
 
 def test_a_finding_with_declared_variants_groups_them_under_one_header(monkeypatch):
