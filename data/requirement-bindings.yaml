@@ -3183,6 +3183,11 @@ requirements:
       - tests/test_model_secrets.py::test_a_short_value_copied_into_framed_data_is_still_withheld
       - tests/test_model_secrets.py::test_the_rest_of_a_value_beside_a_known_prefix_is_masked_with_it
       - tests/test_model_secrets.py::test_masking_twice_changes_nothing
+      - tests/test_model_secrets.py::test_a_value_another_job_learns_while_a_request_is_built_does_not_withhold_it
+      - tests/test_model_secrets.py::test_a_request_that_masking_cannot_make_safe_is_still_withheld
+      - tests/test_model_secrets.py::test_a_json_escape_before_a_word_is_no_copy_of_a_known_value
+      - tests/test_model_secrets.py::test_the_value_an_escaped_literal_stands_for_is_masked_too
+      - tests/test_assessment_jobs.py::test_a_request_withheld_for_a_secret_replaces_an_optional_job_and_stops_a_required_one
       - tests/test_provider_backends.py::test_routed_model_requests_mask_credentials_in_the_final_wire_body
       - tests/test_api_hosts.py::test_generation_handoff_keeps_credentials_out_of_the_wire_body
       - tests/test_analyst_controller.py::test_explore_and_resumed_answers_share_the_source_secret_check

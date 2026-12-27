@@ -127,6 +127,22 @@ class FramedPrompt(str):
     """A prompt whose framing, its text without data values, `ModelSecrets.frame` recorded."""
 
     framing: str
+    # The state of the known values the data was masked with; see `ModelSecrets.request`.
+    known: tuple[int, int]
+
+
+# One backslash escape of a JSON string; source literals use the same ones and more.
+_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|(.))", re.S)
+_CONTROL = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f"}
+# A shorter decoded form, such as a lone quote, is ordinary text and no copy of a secret.
+_MIN_DECODED = 4
+
+
+def _unescaped(text: str) -> str:
+    """`text` with its backslash escapes decoded, as a reader of the JSON or the literal sees it."""
+    if "\\" not in text:
+        return text
+    return _ESCAPE.sub(lambda m: chr(int(m[1], 16)) if m[1] else _CONTROL.get(m[2], m[2]), text)
 
 
 def _blank(data):
@@ -169,8 +185,8 @@ def _fields(data):
 
 
 def detected_values(text: str):
-    """The secret values the detectors find in `text`; a blank match, such as a test's password ' ', is none."""
-    return (value for value in _detections(text) if value.strip())
+    """The secret values the detectors find in `text`; a blank match, such as a test's password ' ' or '\\t', is none."""
+    return (value for value in _detections(text) if _unescaped(value).strip())
 
 
 def _detections(text: str):
@@ -189,6 +205,10 @@ def _detections(text: str):
         standalone = line_prefix in ("", "const", "let", "var", "export", "val")
         if value and (standalone or len(value) >= 8) and not _marker(value) and not _INTERPOLATION.fullmatch(value):
             yield value
+            # Other text can hold the value the literal stands for, without its escapes.
+            decoded = _unescaped(value)
+            if decoded != value and len(decoded) >= _MIN_DECODED and re.search(r"\w", decoded):
+                yield decoded
     assignment_prefixes = set()
     for hit in scan_text(text):
         if not hit.value:
@@ -508,7 +528,9 @@ class ModelSecrets:
         check then treats a known value as copied from data only when the prompt
         holds it more often than its framing does.
         """
-        clean = self.protect(data)
+        with self._lock:
+            clean = self.protect(data)
+            known = self._state()
         if project is not None:
             clean = project(data, clean)
         prompt = render(clean)
@@ -516,6 +538,7 @@ class ModelSecrets:
         if type(prompt) is str:
             prompt = FramedPrompt(prompt)
         prompt.framing = skeleton
+        prompt.known = known
         return prompt
 
     def check_request(self, system, prompt, schema):
@@ -536,10 +559,38 @@ class ModelSecrets:
         # one source line would otherwise pair with a quote lines later. Known values in the
         # data are counted below.
         self.require_trusted([system, schema, framing])
+        # Compare what the model reads, not its JSON spelling: a line break before "one" is written
+        # as a backslash and "none", which is no copy of a known value "none".
         with self._lock:
-            sent, own = self._counts(text), self._counts(framing)
+            sent, own = self._counts(_unescaped(text)), self._counts(_unescaped(framing))
         if any(count > own.get(value, 0) for value, count in sent.items()):
             raise ModelSecretError()
+
+    def request(self, build):
+        """The checked ``(system, prompt, schema)`` that `build` returns.
+
+        Jobs that run at the same time share this set. A value another job learns
+        between building a prompt and checking it would stand unmasked in the prompt
+        and withhold a call that masking makes safe. Building and checking therefore
+        see one state of the set. `build` can itself teach a value after it rendered
+        the prompt; the request is then built once more, with that value masked.
+        """
+        with self._lock:
+            for _ in range(2):
+                request = build()
+                known = self._state()
+                try:
+                    self.check_request(*request)
+                    return request
+                except ModelSecretError:
+                    built = getattr(request[1], "known", None)
+                    if self._uncheckable or built is None or built == known:
+                        raise
+        raise ModelSecretError()
+
+    def _state(self) -> tuple[int, int]:
+        """Changes whenever a value is added or matched more widely; both sets only grow during a run."""
+        return len(self.values), len(self._anywhere)
 
     def invoke(self, transport, system, prompt, schema, timeout_s, should_stop):
         self.check_request(system, prompt, schema)
