@@ -961,6 +961,8 @@ class _AssessmentConsole:
         self.results: dict[str, str] = {}
         self.review_coverage: dict[str, dict[str, str]] = {}
         self.headed, self.shown = False, None
+        # Per phase, the methods whose heading was shown, in the order of their step numbers.
+        self.heading_steps: dict[str, list[str]] = {}
         # Whether method rows stand under a heading, which the next phase row ends.
         self.under_heading = False
         # Whether the Pre-run checks block stands open above the grid.
@@ -1023,10 +1025,17 @@ class _AssessmentConsole:
     def _heading(self, method: str) -> str:
         """A method's heading: a blank line, its title in a rule across the line, and what it does.
 
+        The title starts with ``Step 5.1``: the phase's number as its rows show it, then the method's place in that
+        phase. Methods count in the order they start, so one that a run skips leaves no gap.
         Only the title takes the models' colour; the rule and the position already set the explanation apart.
         """
         width = (self.columns() if self.wraps() else self.UNKNOWN_COLUMNS) - 1
         name = self.HEADINGS[method]
+        if self.phase in self.plan:
+            steps = self.heading_steps.setdefault(self.phase, [])
+            if method not in steps:
+                steps.append(method)
+            name = f"Step {self.plan.index(self.phase) + 1}.{steps.index(method) + 1} · {name}"
         rule = "─" * max(2, width - len(name) - 4)
         text = textwrap.wrap(self.EXPLANATIONS[method], max(20, width - 3), break_on_hyphens=False)
         title = f"{self.st('──', 'muted')} {self.st(name, 'agent', 'bold')} {self.st(rule, 'muted')}"
