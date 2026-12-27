@@ -133,6 +133,8 @@ _VERDICT_ROLES = {"confirmed": "critical", "shown-without-exploit": "critical", 
 # What a checked negative verdict's proof showed, on the proof line (VER-013).
 _NEGATIVE_SHOWN = {"blocked-by-control": "the application refused the attack",
                    "not-reproducible": "the attack showed no effect"}
+# The results compact progress sets on a background (VER-073): proven at runtime, and confirmed by static analysis.
+_BADGE_ROLES = {"confirmed": "verified_badge", IN_CODE: "code_badge"}
 _VERDICT_MARKS = {"confirmed": "●", "shown-without-exploit": "◐", "not-reproducible": "○", "blocked-by-control": "⊘",
                   IN_CODE: "◆", WEAKNESS_IN_CODE: "◇", CONTRADICTED_IN_CODE: "◌", SUPPORTING: "?", "inconclusive": "?"}
 _EVENT_ROLES = {"start": "accent", "agent": "agent", "rating": "accent", "↻": "warn", "⚠": "warn"}
@@ -1040,9 +1042,12 @@ class RunProgress:
             mark = _VERDICT_MARKS.get(group, "–")
             severity = _clip(self._text(plan.severity or "unknown"), 20).lower()
             confidence = _clip(lead.get("confidence") or "unavailable", 12)
-            roles = (role,) if group == "shown-without-exploit" else (role, "bold")
-            parts = [(severity, severity if severity in _SEVERITIES else "muted"),
-                     (f"{mark} {_VERDICT_LABEL[group]}", *roles),
+            # The verdict leads and carries the colour; the severity stands in its own under the heading (VER-073).
+            verdict = (f"{mark} {_VERDICT_LABEL[group]}", *((role,) if group == "shown-without-exploit"
+                                                           else (role, "bold")))
+            if self.st.enabled and (badge := _BADGE_ROLES.get(group)):
+                verdict = (f" {verdict[0]} ".replace(" ", _NBSP), badge, "bold")
+            parts = [verdict, severity,
                      *([f"confidence {confidence}"] if group not in CODE_STANDS else []), duration(seconds)]
             if self._spent is not None:
                 parts.append([("run" + _NBSP,), *self._spend()])
@@ -1065,7 +1070,7 @@ class RunProgress:
             parts.extend((flag, "warn") for flag in review_flags(rows))
             # The last sibling may have been blocked and had no start event of its own.
             self._id, self.number = _clip(plan.id, 16), self._numbers[plan.id]
-            self._record("done", _line(*parts), role=role)
+            self._record("done", _line(*parts), role="bold")
             if rating.get("changed"):
                 self._rating(rating)
 
