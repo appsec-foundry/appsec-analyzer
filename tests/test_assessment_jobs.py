@@ -1432,3 +1432,19 @@ def test_retry_warning_distinguishes_measured_ceiling_and_api_equivalent_usage()
     assert "transient" not in text and "paid" not in text
     assert "USD 0.50 at API prices (included in the total)" in text
     assert "USD" not in _assessment_retry_warning(rows, show_costs=False, api_prices=True)
+
+
+def test_a_request_withheld_for_a_secret_replaces_an_optional_job_and_stops_a_required_one(tmp_path):
+    """The affected call is stopped, not the run: the gap names the job, and no request was sent."""
+    from runtime.model_secrets import ModelSecretError
+
+    jobs, host, kwargs, _ = setup(tmp_path)
+    # A key cannot be masked without breaking the structure, so this request is withheld.
+    kwargs["context"] = {**kwargs["context"], "glpat-" + "x" * 22: "value"}
+    with pytest.raises(ModelSecretError):
+        jobs.execute(**{**kwargs, "selector": "required"})
+    result = jobs.execute(**{**kwargs, "selector": "optional"}, on_failure=lambda reason: {"result": "not reviewed"})
+    assert result == {"result": "not reviewed"}
+    (gap,) = jobs.gaps
+    assert gap["selector"] == "optional" and "withheld" in gap["reason"] and "glpat" not in json.dumps(gap)
+    assert host.calls == 0 and not list(jobs.directory.glob("*.receipt.json"))

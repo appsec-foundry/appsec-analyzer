@@ -500,3 +500,124 @@ def test_analyzer_words_and_repository_names_are_never_learned_from_source():
     merged = ModelSecrets()
     merged.merge(secrets)
     assert "strapiprojectname" in merged.public and "strapiprojectname" not in merged.values
+
+
+def test_a_value_another_job_learns_while_a_request_is_built_does_not_withhold_it(tmp_path):
+    """2026-12-27 juice-shop: parallel jobs share the known values. One learned after a prompt was
+    rendered and before it was checked stood unmasked in the prompt, and the whole run stopped."""
+    import threading
+
+    files = {"a.ts": b"const role = customer\n"}
+    repo = RepositoryView(RID, tmp_path, "a" * 40, "b" * 64, files)
+    scope = AssessmentScope((repo,), tmp_path / "out")
+    learners = []
+
+    def constrain(schema, slices, fits):
+        # The prompt is rendered and not checked yet when the other job's answer arrives.
+        learner = threading.Thread(target=scope.model_secrets.learn, args=("password: 'customer'",))
+        learner.start()
+        learner.join(0.3)
+        learners.append(learner)
+        return schema
+
+    def run(transport):
+        return host.run_exchange(
+            transport,
+            scope,
+            instructions="Review the supplied material.",
+            context={},
+            artifact_schema=SCHEMA,
+            allowed_sources=frozenset({(RID, "a.ts")}),
+            timeout_s=30,
+            should_stop=lambda: False,
+            preload=[(RID, "a.ts", 1, 1)],
+            constrain_response=constrain,
+        )
+
+    first = RecordingHost("accepted")
+    assert run(first).artifact == {"summary": "accepted"}
+    learners[0].join(5)
+    assert "customer" in scope.model_secrets.values
+    # Every request built from then on masks the value.
+    second = RecordingHost("accepted")
+    run(second)
+    assert "customer" not in second.requests[0][1] and "[REDACTED]" in second.requests[0][1]
+
+
+def test_a_value_learned_while_the_schema_is_built_is_masked_in_the_prompt_that_is_sent(tmp_path):
+    def constrain(schema, slices, fits):
+        fits(schema, ["password: 'customer'"])
+        return schema
+
+    transport = RecordingHost("accepted")
+    exchange(
+        tmp_path,
+        transport,
+        files={"a.ts": b"const role = customer\n"},
+        preload=[(RID, "a.ts", 1, 1)],
+        constrain_response=constrain,
+    )
+    ((_, prompt, _),) = transport.requests
+    assert "customer" not in prompt and "[REDACTED]" in prompt
+
+
+def test_a_request_that_masking_cannot_make_safe_is_still_withheld():
+    from runtime.assessment_host import _prompt
+
+    long_value = "fixture-long-value-0123456789"
+    guard = ModelSecrets()
+    guard.learn(f'password = "{long_value}"\n')
+    built = []
+
+    def build():
+        built.append(1)
+        return f"Never mention {long_value}.", _prompt({"context": {"note": "plain"}}, secrets=guard), {}
+
+    with pytest.raises(ModelSecretError):
+        guard.request(build)
+    assert len(built) == 1
+
+
+@pytest.mark.parametrize(
+    "value, text",
+    [("none", "first\none second"), ("test", "\test"), ("refresh", "a\refresh"), ("new", "is\new")],
+)
+def test_a_json_escape_before_a_word_is_no_copy_of_a_known_value(value, text):
+    # JSON writes a line break as a backslash and "n", so "one" on a new line reads "none" there.
+    from runtime.assessment_host import _prompt
+
+    guard = ModelSecrets()
+    guard.learn(f"password = '{value}'\n")
+    prompt = _prompt({"context": {"note": text}, "source_slices": []}, secrets=guard)
+    assert json.loads(prompt.split("DATA\n", 1)[1].rsplit("\n", 2)[0])["context"]["note"] == text
+    guard.check_request("instructions", prompt, {"type": "object"})
+    # A real copy on its own line, added to the prompt after masking, is still found.
+    forged = type(prompt)([block.replace(json.dumps(text)[1:-1], f"x\\n{value}") for block in prompt.blocks])
+    forged.framing = prompt.framing
+    with pytest.raises(ModelSecretError):
+        guard.check_request("instructions", forged, {"type": "object"})
+
+
+@pytest.mark.parametrize(
+    "literal, value",
+    [('"abcd\\"efgh12"', 'abcd"efgh12'), ("'ab\\\\cd1234'", "ab\\cd1234"), ("'it\\'s1234'", "it's1234")],
+)
+def test_the_value_an_escaped_literal_stands_for_is_masked_too(literal, value):
+    from runtime.assessment_host import _prompt
+
+    guard = ModelSecrets()
+    guard.learn(f"password = {literal}\n")
+    prompt = _prompt({"context": {"note": f"login {value} now"}, "source_slices": []}, secrets=guard)
+    assert "login [REDACTED] now" in prompt
+    guard.check_request("instructions", prompt, {"type": "object"})
+
+
+@pytest.mark.parametrize("literal", ["'\\t'", "'\\n'", "'\\\"'"])
+def test_a_password_of_only_an_escape_does_not_withhold_ordinary_text(literal):
+    from runtime.assessment_host import _prompt
+
+    guard = ModelSecrets()
+    guard.learn(f"password = {literal}\n")
+    prompt = _prompt({"context": {"note": 'a\t"b"\nc'}, "source_slices": []}, secrets=guard)
+    guard.check_request("instructions", prompt, {"type": "object"})
+    assert "[REDACTED]" not in prompt
