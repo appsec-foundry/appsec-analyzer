@@ -369,3 +369,15 @@ appsec-verifier update
 ```
 
 Reinstalls the Verifier with pipx from the source you installed it from, after you confirm. Like a fresh `pipx install`, it takes the newest dependency versions allowed, not the pinned ones of `requirements.lock`. An installation without pipx is not changed; update it the way you installed it. `appsec-verifier --version` shows the installed version with its commit and date.
+
+## Install with pinned dependencies
+
+`pipx install` and `appsec-verifier update` take the newest dependency versions allowed. To install from a checkout with every package pinned and hash-checked in [`requirements.lock`](../requirements.lock), including the proof browser and the `anthropic` SDK:
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install --require-hashes -r requirements.lock
+.venv/bin/pip install --no-deps --no-build-isolation .
+```
+
+In a checkout, `make install` replaces your pipx installation with the latest `main` from GitHub and `make install-dev` with the latest `dev`. Neither installs the checkout itself.
