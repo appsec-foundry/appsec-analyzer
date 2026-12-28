@@ -2,9 +2,9 @@
 
 This directory holds example inputs to copy into your own setup and a sample report from the requirements audit.
 
-## Threat model reports
+## Assessment reports
 
-Complete threat model reports live in the companion repository [appsec-advisor-examples](https://github.com/appsec-foundry/appsec-advisor-examples). Its README lists the runs by target application and assessment depth, with the exported artifacts of each run. Use them to see the report structure, depth levels, and export formats before you run an assessment.
+Complete reports live in the companion repository [appsec-analyzer-examples](https://github.com/appsec-foundry/appsec-analyzer-examples). Its README lists the assessed applications with findings, runtime, and cost, and links the HTML report of each assessment, with and without the test results of AppSec Verifier. The latest standard assessment of OWASP Juice Shop is always at [the same address](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.html).
 
 ## Threat model inputs
 
