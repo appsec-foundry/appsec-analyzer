@@ -8,7 +8,10 @@
 > [!NOTE]
 > **Alpha.** Early version under active development. Feedback from real projects is welcome.
 
-AppSec Verifier checks which findings of an [AppSec Analyzer](https://github.com/appsec-foundry/appsec-analyzer) assessment can be reproduced in a running application you are authorised to test. For each finding, a language model, the test agent, plans the requests, and the Verifier sends them within your scope and limits. It confirms a finding only when its own checks find the proof the weakness requires; the agent's verdict alone does not count. The Verifier does not look for new weaknesses and stops once it has the proof.
+AppSec Verifier checks which findings of an AppSec Analyzer assessment can be reproduced in a running application you are authorised to test. For each finding, a language model, the test agent, plans the requests, and the Verifier sends them within your scope and limits. It confirms a finding only when its own checks find the proof the weakness requires; the agent's verdict alone does not count. The Verifier does not look for new weaknesses and stops once it has the proof.
+
+> [!IMPORTANT]
+> **You need an assessment from [AppSec Analyzer](https://github.com/appsec-foundry/appsec-analyzer) first.** The Analyzer looks for weaknesses in the source code and writes them to `appsec-assessment.yaml`, the file the Verifier reads.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-sqli-dark.png">
@@ -17,7 +20,7 @@ AppSec Verifier checks which findings of an [AppSec Analyzer](https://github.com
 
 ## Quick start
 
-Verification has two stages: [AppSec Analyzer](https://github.com/appsec-foundry/appsec-analyzer) first assesses the source code statically and writes its findings to `appsec-assessment.yaml`, then the Verifier tests these findings in the running application. This example does both for [OWASP Juice Shop](https://github.com/juice-shop/juice-shop) on your machine. You need Python 3.12+, [pipx](https://pipx.pypa.io/stable/), Docker, and a signed-in Claude CLI (`claude`).
+Verification has two stages: the Analyzer assesses the source code, then the Verifier tests the findings in the running application. This example does both for [OWASP Juice Shop](https://github.com/juice-shop/juice-shop) on your machine. You need Python 3.12+, [pipx](https://pipx.pypa.io/stable/), Docker, and a signed-in Claude CLI (`claude`).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/analyzer-verifier-dark.svg">
