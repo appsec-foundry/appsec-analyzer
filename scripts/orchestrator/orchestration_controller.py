@@ -7447,11 +7447,6 @@ def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> N
         text = value[len(mark) :]
         pieces = _AssessmentConsole._wrap_parts(text, room, room) if 20 < room < len(text) else [text]
         roles = (role,) if role else ()
-        if overview and key == "Abuse cases" and len(pieces) == 1:
-            # The confirmed cases are the ones to act on.
-            confirmed, dot, others = text.partition(" · ")
-            if confirmed.endswith(" confirmed"):
-                pieces = [out(f" {confirmed} ", "critical_badge", "bold") + (f" {others}" if dot else "")]
         print(f"  {out(f'{key:<{label_width}}', 'muted')} {out(mark + pieces[0], *roles)}", file=stream)
         for piece in pieces[1:]:
             print(" " * (indent + len(mark)) + out(piece, *roles), file=stream)
@@ -7469,36 +7464,40 @@ def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> N
 
 # The rows of `completion_rows` that `_completion_overview_lines` draws instead.
 _OVERVIEW_ROWS = ("Verdict", "Findings", "Risks", "Mitigations")
-_VERDICT_BADGES = {"red": "critical_badge", "yellow": "medium_badge", "green": "ok_badge"}
+_VERDICT_ROLES = {"red": "critical", "yellow": "warn", "green": "ok"}
 
 
 def _completion_overview_lines(head: str, overview: dict, out: Style, label_width: int) -> list[str]:
-    """The top of the coloured closing block: the verdict as a badge, the findings per severity as bars."""
-    mark, _, title = head.partition(" ")
-    lines = [f"{out(f' {mark} done ', 'ok_badge', 'bold')} {out(title, 'bold')}", ""]
+    """The top of the coloured closing block: the verdict, then the findings per severity with bars.
+
+    Only the verdict and the severity names carry colour, so they stand out from the numbers.
+    """
+
+    def row(label: str, value: str) -> str:
+        return f"  {out(f'{label:<{label_width}}', 'muted')} {value}"
+
+    lines = [out(head, "ok", "bold"), ""]
     if overview["verdict"]:
-        badge = _VERDICT_BADGES.get(overview["level"], "muted_badge")
-        lines += ["  " + out(f" {overview['verdict'].upper()} ", badge, "bold"), ""]
+        lines.append(row("Verdict", out(overview["verdict"], _VERDICT_ROLES.get(overview["level"], "bold"), "bold")))
     findings, risks = overview["findings"], overview["risks"]
     # Risks count a practice found in several places once, and design risks without a finding too.
     differ = risks != findings
     note = f" · {_count_noun(sum(risks.values()), 'risk')}" if differ else ""
     if note and _AssessmentConsole.columns() > 70:
         note += ", counting a repeated practice once"
-    lines.append(f"  {out(_count_noun(sum(findings.values()), 'finding'), 'bold')}{out(note, 'muted')}")
+    lines.append(row("Findings", f"{out(str(sum(findings.values())), 'bold')}{out(note, 'muted')}"))
     peak = max([*findings.values(), 1])
-    room = min(36, max(8, _AssessmentConsole.columns() - 32))
+    room = min(24, max(8, _AssessmentConsole.columns() - label_width - 32))
     for severity, count in findings.items():
         if not count and not risks.get(severity):
             continue
         role = severity.lower() if severity in ("Critical", "High", "Medium", "Low") else "muted"
         label = "Info" if severity == "Informational" else severity
-        bar = "█" * (max(1, round(count * room / peak)) if count else 0)
-        line = f"  {out(f' {label:<8} ', f'{role}_badge', 'bold')} {out(f'{count:>3}', 'bold')}  {out(bar, role)}"
+        bar = "━" * (max(1, round(count * room / peak)) if count else 0)
+        line = f"{out(f'{label:<8}', role)} {count:>3}  {out(bar, 'muted')}"
         if differ:
             line += " " * (room - len(bar)) + out(f"  {_count_noun(risks.get(severity, 0), 'risk'):>9}", "muted")
-        lines.append(line.rstrip())
-    lines.append("")
+        lines.append(row("", line).rstrip())
     if overview["mitigations"]:
         bands = overview["priorities"]
         later = " · ".join(f"{bands[band]} {band}" for band in ("P2", "P3") if bands.get(band))
@@ -7507,9 +7506,7 @@ def _completion_overview_lines(head: str, overview: dict, out: Style, label_widt
             later = later and f"then {later}"
         else:
             label, value = "Mitigations", str(overview["mitigations"])
-        lines.append(
-            f"  {out(f'{label:<{label_width}}', 'muted')} {value}{out(f' · {later}' if later else '', 'muted')}"
-        )
+        lines.append(row(label, f"{value}{out(f' · {later}' if later else '', 'muted')}"))
     return lines
 
 

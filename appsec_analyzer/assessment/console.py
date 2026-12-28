@@ -428,7 +428,6 @@ class _HtmlConsole:
 
     def __init__(self):
         self.colour: tuple[int, ...] | None = None
-        self.back: tuple[int, ...] | None = None
         self.bold = self.dim = False
 
     def __call__(self, text: str) -> str:
@@ -445,7 +444,7 @@ class _HtmlConsole:
         while index < len(codes):
             code = codes[index]
             if code in ("", "0"):
-                self.colour, self.back, self.bold, self.dim = None, None, False, False
+                self.colour, self.bold, self.dim = None, False, False
             elif code == "1":
                 self.bold = True
             elif code == "2":
@@ -454,41 +453,20 @@ class _HtmlConsole:
                 self.bold = self.dim = False
             elif code == "39":
                 self.colour = None
-            elif code == "49":
-                self.back = None
             elif code == "38" and codes[index + 1 : index + 2] == ["2"] and len(codes) >= index + 5:
                 self.colour = tuple(min(int(part or 0), 255) for part in codes[index + 2 : index + 5])
                 index += 4
             elif code == "38" and codes[index + 1 : index + 2] == ["5"]:
-                self.colour = self._indexed(codes[index + 2 : index + 3]) or self.colour
-                index += 2
-            elif code == "48" and codes[index + 1 : index + 2] == ["2"] and len(codes) >= index + 5:
-                self.back = tuple(min(int(part or 0), 255) for part in codes[index + 2 : index + 5])
-                index += 4
-            elif code == "48" and codes[index + 1 : index + 2] == ["5"]:
-                self.back = self._indexed(codes[index + 2 : index + 3])
                 index += 2
             elif code in self._BASE:
                 self.colour = self._BASE[code]
             index += 1
-
-    @staticmethod
-    def _indexed(code: list[str]) -> tuple[int, int, int] | None:
-        """A colour of the 256-colour table's cube and grey ramp; None for its first 16, which viewers define."""
-        index = int(code[0]) if code and code[0].isdigit() else 0
-        if 232 <= index <= 255:
-            return (8 + 10 * (index - 232),) * 3
-        if not 16 <= index <= 231:
-            return None
-        index -= 16
-        return tuple(55 + 40 * part if part else 0 for part in (index // 36, index // 6 % 6, index % 6))
 
     def _span(self, text: str) -> str:
         style = ";".join(
             part
             for part in (
                 self.colour and "color:rgb({},{},{})".format(*self.colour),
-                self.back and "background:rgb({},{},{})".format(*self.back),
                 self.bold and "font-weight:bold",
                 self.dim and "opacity:.7",
             )

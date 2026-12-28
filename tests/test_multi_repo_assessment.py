@@ -6310,10 +6310,10 @@ def test_the_coloured_closing_block_draws_the_same_numbers_as_the_plain_one(tmp_
     plain, coloured = shown(Style(False)), shown(Style(True, True))
     assert "Findings     123 · Critical 4 · High 51 · Medium 68" in plain and "\x1b" not in plain
     st, lines = Style(True, True), _ANSI.sub("", coloured).splitlines()
-    assert lines[0].startswith(" ✓ done  Security assessment of demo written in 1m")
-    assert st(" CRITICAL SECURITY CONCERNS ", "critical_badge", "bold") in coloured
-    assert "  123 findings · 59 risks" + ", counting a repeated practice once" * (width == 120) in lines
-    bars = [re.fullmatch(r"   (\w+) +(\d+)  (█+) +(\d+) risks?", line) for line in lines]
+    assert lines[0].startswith("✓ Security assessment of demo written in 1m")
+    assert st("critical security concerns", "critical", "bold") in coloured
+    assert "  Findings     123 · 59 risks" + ", counting a repeated practice once" * (width == 120) in lines
+    bars = [re.fullmatch(r" {15}(\w+) +(\d+)  (━+) +(\d+) risks?", line) for line in lines]
     assert [(bar[1], bar[2], bar[4]) for bar in bars if bar] == [
         ("Critical", "4", "3"),
         ("High", "51", "24"),
@@ -6321,7 +6321,8 @@ def test_the_coloured_closing_block_draws_the_same_numbers_as_the_plain_one(tmp_
     ]
     assert "  Fix first    9 mitigations (P1) · then 44 P2 · 99 P3" in lines
     # The rows the overview draws do not come twice; the others stay as in the plain block.
-    assert not any(re.match(r"  (Verdict|Findings|Risks|Mitigations) ", line) for line in lines)
+    assert not any(re.match(r"  (Risks|Mitigations) ", line) for line in lines)
+    assert sum(line.startswith(("  Verdict ", "  Findings ")) for line in lines) == 2
     assert any(line.startswith("  Key concerns ") for line in lines)
     assert any(line.startswith("  Next steps ") for line in lines)
     assert all(len(line) < width for line in lines[1:] if str(tmp_path) not in line)

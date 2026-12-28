@@ -56,20 +56,6 @@ def test_html_shows_the_console_colours_on_a_page_without_script(tmp_path):
     )
 
 
-def test_html_shows_the_background_of_a_badge(tmp_path):
-    from renderers.term_style import Style
-
-    path = tmp_path / "console.html"
-    with console_log(mode="html") as log:
-        log.start(path)
-        print(Style(True, True)(" High ", "high_badge"), Style(True)(" High ", "high_badge"), "after")
-    body = path.read_text(encoding="utf-8").split("<body><pre>", 1)[1]
-    assert body == (
-        '<span style="color:rgb(255,255,255);background:rgb(168,80,31)"> High </span> '
-        '<span style="color:rgb(255,255,255);background:rgb(175,95,0)"> High </span> after\n'
-    )
-
-
 def test_html_keeps_text_from_repositories_and_models_as_text(tmp_path):
     path = tmp_path / "console.html"
     with console_log(mode="html") as log:
