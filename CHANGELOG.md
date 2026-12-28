@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; move them under a dated heading at release. -->
 
+- The plan of the run keeps ordinary words and routes readable when the password of a test account is a plain word such as `user`, instead of showing `[redacted]`.
+
 ## 0.1.0 (2026-12-28)
 
 First release of AppSec Verifier, still alpha.

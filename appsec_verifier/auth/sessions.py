@@ -62,6 +62,7 @@ import functools
 import json
 import math
 import re
+import secrets
 import threading
 import time
 from dataclasses import dataclass
@@ -377,6 +378,17 @@ class SessionManager:
 
     def redact_model(self, value):
         return self.redact(value, for_model=True)
+
+    @_locked
+    def word_stand_ins(self) -> dict[str, str]:
+        """A stand-in for each secret that is a plain word, such as `[word-9f3a-1]`, for text a model reads and
+        whose answer is shown to the operator. `redact_model` masks such a word everywhere as `[redacted]`, which
+        would also stay in the answer; a stand-in tells the model no more and can be turned back into the word,
+        which `redact` then masks where it stands as a value (VER-016). The random part keeps text of the
+        assessment from naming one."""
+        tag = secrets.token_hex(2)
+        words = sorted(form for form in self._placeholders() if plain_word(form))
+        return {word: f"[word-{tag}-{n}]" for n, word in enumerate(words, 1)}
 
     @_locked
     def origin_for(self, role: str) -> str | None:

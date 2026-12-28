@@ -8,7 +8,8 @@ ids it invents are dropped, and nothing in it reaches scope, permissions, limits
 the proof checks. Without a usable plan the run keeps the order it had.
 
 The input holds text of the assessment, roles and which tools the run has, no
-source files, code excerpts of the assessment or credential values. The assessment's
+source files, code excerpts of the assessment or credential values; a password that
+is a plain word, such as `user`, reaches the model as a stand-in. The assessment's
 text and the answer are data: both pass the credential filter, and the answer is
 cut to fixed lengths before it is shown, stored or given to a test agent.
 """
@@ -68,7 +69,7 @@ Return every finding of the input exactly once, in the order they should be test
 Order: a finding after those it builds on; severe findings with a clear request early, since time or cost can end
 the run; findings that need the same preparation next to each other; those the run can hardly test last.
 Use the abuse cases to see how findings combine. Plan only within the run's mode and identities: with writes not
-allowed, propose reads. Write plainly and claim no result."""
+allowed, propose reads. Copy placeholders in square brackets as they stand. Write plainly and claim no result."""
 
 
 @dataclass
@@ -212,6 +213,22 @@ def check(answer, known: list[str]) -> RunPlan:
                    findings={fid: parts.get(fid, {}) for fid in order})
 
 
+def _swap(value, pairs: dict[str, str]):
+    """`value` with each key of `pairs` replaced by its value in every string, the longest key first."""
+    if not pairs:
+        return value
+    pattern = re.compile("|".join(map(re.escape, sorted(pairs, key=len, reverse=True))))
+
+    def walk(v):
+        if isinstance(v, str):
+            return pattern.sub(lambda m: pairs[m[0]], v)
+        if isinstance(v, dict):
+            return {k: walk(x) for k, x in v.items()}
+        return [walk(x) for x in v] if isinstance(v, list) else v
+
+    return walk(value)
+
+
 def make(planner, plans, doc: dict, *, run: dict, guard, budget, sessions=None, progress=None,
          marker: str | None = None) -> RunPlan:
     """Ask the model for the plan of `plans`, the variants the run tests, within the run's limits. A failed call,
@@ -221,14 +238,18 @@ def make(planner, plans, doc: dict, *, run: dict, guard, budget, sessions=None, 
 
     known = list(dict.fromkeys(p.id for p in plans))
     ctx = SimpleNamespace(guard=guard, budget=budget, sessions=sessions, progress=progress)
+    words = sessions.word_stand_ins() if sessions is not None else {}
     began = time.monotonic()
     remaining = budget.remaining_time()
     timeout = TIMEOUT_S if remaining is None else min(TIMEOUT_S, remaining * TIME_SHARE)
     try:
         with execution_deadline(timeout, kind="plan-time"):
             answer = planner.structured(ctx, SYSTEM, prompt_json(
-                model_data(payload(plans, doc, run), sessions, marker=marker)), SCHEMA, phase=PHASE)
-        plan = check(model_data(answer, sessions, marker=marker), known)
+                model_data(_swap(payload(plans, doc, run), words), sessions, marker=marker)), SCHEMA, phase=PHASE)
+        answer = _swap(answer, {stand_in: word for word, stand_in in words.items()})
+        if sessions is not None:        # as other text the operator reads; for a test agent it is masked again
+            answer = sessions.redact(answer)
+        plan = check(model_data(answer, marker=marker), known)
     except LimitExceeded as exc:
         plan = RunPlan("none", "the planning call took too long" if exc.kind == "plan-time"
                        else f"the run's {exc.kind} limit was reached")
