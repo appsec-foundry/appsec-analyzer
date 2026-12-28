@@ -42,7 +42,9 @@ Check the model cost of a change to what reaches the model or how often: prompts
 
 ## Branches
 
-Before the first edit to a tracked file for a change, ask whether to work on a feature branch from `main` or directly on `main`, and wait for the answer. Recommend one with a short reason, for example a branch for a feature built over several steps and `main` for a self-contained change of a few files. If the request names the branch, use it. The answer covers that change only. Create a feature branch in a separate git worktree, because other sessions may use the shared checkout at the same time. The choice does not authorise commits, merges or pushes.
+Development happens on `dev`. `main` carries only releases and changes only through a release merge from `dev` or a hotfix; never commit to it directly. Start branches from `dev` and target pull requests at `dev`, whatever base a tool offers. A hotfix branches from `main`, targets `main` and is merged back into `dev` right after its tag.
+
+Before the first edit to a tracked file for a change, ask whether to work on a feature branch from `dev` or directly on `dev`, and wait for the answer. Recommend one with a short reason, for example a branch for a feature built over several steps and `dev` for a self-contained change of a few files. If the request names the branch, use it. The answer covers that change only. Create a feature branch in a separate git worktree, because other sessions may use the shared checkout at the same time. The choice does not authorise commits, merges or pushes.
 
 ## Dependencies
 
@@ -56,7 +58,9 @@ For offline analysis of real output, such as an Analyzer assessment, Verifier ve
 
 ## Versions and releases
 
-Only the maintainer releases a version. Coding agents do not change `ENGINE_VERSION` or `INTERFACE_VERSION`, whatever the change (feature, fix or breaking change), and do not create tags or push, unless the maintainer asks for exactly that. If a change seems to need a new version, say so in the summary instead.
+Only the maintainer releases a version. Coding agents do not change `ENGINE_VERSION` or `INTERFACE_VERSION`, whatever the change (feature, fix or breaking change), and do not create tags or push, unless the maintainer asks for exactly that. If a change seems to need a new version, say so in the summary instead. A release follows the [release runbook](docs/releasing.md).
+
+Add a [changelog](CHANGELOG.md) entry under `Unreleased` only for changes users notice in what they can do, results, compatibility, cost or reliability; update an existing bullet for the same outcome instead of adding a second one.
 
 ## Layout
 
@@ -96,6 +100,7 @@ The Verifier reads the Analyzer's `appsec-assessment.yaml` and mirrors parts of 
 | `--profile` selection, cost limit and cost display in `cli.py` | `appsec_analyzer/cli.py` |
 | `term_style.py`, `progress.py` | `scripts/renderers/term_style.py`, `appsec_analyzer/assessment/console.py` |
 | `budget_prompt.py` | `scripts/runtime/interactive_budget.py` |
+| `docs/releasing.md`, `scripts/check_release_meta.py`, `.github/workflows/release.yml` | the files of the same name: same branches, version formats and tag |
 | `run_dirs.py` | `data_base` and `_slug` in `scripts/shared/assessment_location.py`: same platform data directories and name rule |
 | `Dockerfile`, `container/`, `docs/container.md` | `Dockerfile`, `container/`, `docs/container.md`: same base image, Claude CLI pin and hardening |
 | `export`, `schemas/analyzer-annotations.schema.yaml` (VER-021) | no reader yet |
@@ -129,7 +134,7 @@ Changes to these controls need tests that cover the refused case (out of scope, 
 - Module docstrings name the VER-IDs they implement. Keep that up to date.
 - `anthropic` (`[agent]`) and `playwright` (`[browser]`, pinned) are optional and imported lazily. `scope` and `export` must work without them.
 - Runtime files are found with `version_info.resource_root()`. A new runtime directory must be added to `RUNTIME_DIRS` in `setup.py`, `_RUNTIME_DIRS` in `version_info.py`, and `MANIFEST.in`.
-- The version is defined once: `ENGINE_VERSION` in `version_info.py`.
+- The version is defined in `ENGINE_VERSION` in `version_info.py`; the README version badge repeats it, and `tests/test_check_release_meta.py` checks that they agree.
 - Before removing code that looks unused, check lazy imports (`anthropic`, `playwright`), the host registry (`agent/registry.py`) and profiles, tests, packaging and documented interfaces. An import search alone does not prove it is dead.
 - If you change behaviour or flags, update `docs/specification.md` in the same change, and `README.md` and `docs/cli.md` where users do or see something different. Mark flags that are documented but not implemented as such.
 

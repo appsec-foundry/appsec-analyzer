@@ -1,6 +1,6 @@
 # Security policy
 
-AppSec Verifier is an early alpha version. Fixes go into `main`; there are no maintained older versions.
+AppSec Verifier is an early alpha version. Fixes go into `dev` and reach `main` with the next release; there are no maintained older versions.
 
 ## Report a vulnerability
 
