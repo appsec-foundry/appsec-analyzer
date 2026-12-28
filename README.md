@@ -1,6 +1,6 @@
 # AppSec Verifier
 
-[![Version](https://img.shields.io/badge/version-0.1.0a1-orange.svg)](appsec_verifier/version_info.py)
+[![Version](https://img.shields.io/badge/version-0.1.1.dev0-orange.svg)](appsec_verifier/version_info.py)
 [![Status](https://img.shields.io/badge/status-alpha-orange.svg)](#limitations)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](setup.py)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
@@ -8,7 +8,10 @@
 > [!NOTE]
 > **Alpha.** Early version under active development. Feedback from real projects is welcome.
 
-AppSec Verifier checks which findings of an [AppSec Analyzer](https://github.com/appsec-foundry/appsec-analyzer) assessment can be reproduced in a running application you are authorised to test. For each finding, a language model, the test agent, plans the requests, and the Verifier sends them within your scope and limits. It confirms a finding only when its own checks find the proof the weakness requires; the agent's verdict alone does not count. The Verifier does not look for new weaknesses and stops once it has the proof.
+AppSec Verifier checks which findings of an AppSec Analyzer assessment can be reproduced in a running application you are authorised to test. For each finding, a language model, the test agent, plans the requests, and the Verifier sends them within your scope and limits. It confirms a finding only when its own checks find the proof the weakness requires; the agent's verdict alone does not count. The Verifier does not look for new weaknesses and stops once it has the proof.
+
+> [!IMPORTANT]
+> **You need an assessment from [AppSec Analyzer](https://github.com/appsec-foundry/appsec-analyzer) first.** The Analyzer looks for weaknesses in the source code and writes them to `appsec-assessment.yaml`, the file the Verifier reads.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-sqli-dark.png">
@@ -17,7 +20,7 @@ AppSec Verifier checks which findings of an [AppSec Analyzer](https://github.com
 
 ## Quick start
 
-Verification has two stages: [AppSec Analyzer](https://github.com/appsec-foundry/appsec-analyzer) first assesses the source code statically and writes its findings to `appsec-assessment.yaml`, then the Verifier tests these findings in the running application. This example does both for [OWASP Juice Shop](https://github.com/juice-shop/juice-shop) on your machine. You need Python 3.12+, [pipx](https://pipx.pypa.io/stable/), Docker, and a signed-in Claude CLI (`claude`).
+Verification has two stages: the Analyzer assesses the source code, then the Verifier tests the findings in the running application. This example does both for [OWASP Juice Shop](https://github.com/juice-shop/juice-shop) on your machine. You need Python 3.12+, [pipx](https://pipx.pypa.io/stable/), Docker, and a signed-in Claude CLI (`claude`).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/analyzer-verifier-dark.svg">
@@ -26,10 +29,10 @@ Verification has two stages: [AppSec Analyzer](https://github.com/appsec-foundry
 
 1. **Create the assessment** with the [AppSec Analyzer quick start](https://github.com/appsec-foundry/appsec-analyzer#quick-start). It writes `~/assessments/juice-shop/appsec-assessment.yaml`.
 
-2. **Install the Verifier** from GitHub (preview). XSS findings also need the [proof browser](#install).
+2. **Install the Verifier** from GitHub. XSS findings also need the [proof browser](#install).
 
    ```sh
-   pipx install git+https://github.com/appsec-foundry/appsec-verifier.git
+   pipx install git+https://github.com/appsec-foundry/appsec-verifier.git@main
    ```
 
 3. **Start Juice Shop**, reachable only from your machine:
@@ -189,18 +192,18 @@ Ctrl-C stops the run and still writes the report. `--resume` continues a run tha
 ## Install
 
 ```sh
-pipx install git+https://github.com/appsec-foundry/appsec-verifier.git
+pipx install git+https://github.com/appsec-foundry/appsec-verifier.git@main
 # proof browser, needed for XSS
 pipx inject appsec-verifier playwright==1.64.1
 # only for --profile anthropic-api
 pipx inject appsec-verifier 'anthropic>=0.87,<1'
 ```
 
-If pipx reports that the package requires a different Python, pipx is using an older interpreter; pass a newer one, for example `pipx install --python python3.12 git+https://github.com/appsec-foundry/appsec-verifier.git`.
+If pipx reports that the package requires a different Python, pipx is using an older interpreter; pass a newer one, for example `pipx install --python python3.12 git+https://github.com/appsec-foundry/appsec-verifier.git@main`.
 
 The proof browser uses the installed Google Chrome and starts it without network access, which needs Linux with `unshare` (util-linux) and unprivileged user namespaces. Elsewhere XSS findings cannot be confirmed. For the CLI profiles, install the CLI and log in (`claude`, `codex login`, `copilot login`).
 
-In a checkout, `make install` replaces your pipx installation with the latest `main` from GitHub, using Python 3.12; `appsec-verifier update` then follows `main`. It does not install the checkout itself.
+`main` carries the releases ([changelog](CHANGELOG.md)), `dev` the development version; `appsec-verifier update` follows the branch you installed. In a checkout, `make install` replaces your pipx installation with the latest `main` from GitHub, `make install-dev` with the latest `dev`, using Python 3.12. Neither installs the checkout itself.
 
 `pipx install` and `appsec-verifier update` take the newest dependency versions allowed ([details](docs/cli.md#update)). To install from a checkout with every package pinned and hash-checked in [`requirements.lock`](requirements.lock), including the proof browser and the `anthropic` SDK:
 

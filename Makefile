@@ -17,10 +17,9 @@
 install:  ## Install the latest release (main) from GitHub with pipx; appsec-verifier update then follows main
 	@pipx install --force --python python3.12 git+https://github.com/appsec-foundry/appsec-verifier.git@main
 
-# Enable once the dev branch exists.
-# .PHONY: install-dev
-# install-dev:  ## Install the latest dev branch from GitHub with pipx; appsec-verifier update then follows dev
-# 	@pipx install --force --python python3.12 git+https://github.com/appsec-foundry/appsec-verifier.git@dev
+.PHONY: install-dev
+install-dev:  ## Install the latest dev branch from GitHub with pipx; appsec-verifier update then follows dev
+	@pipx install --force --python python3.12 git+https://github.com/appsec-foundry/appsec-verifier.git@dev
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Model probe
@@ -57,6 +56,19 @@ model-probe-copilot:  ## As model-probe, plus the Copilot models in COPILOT_MODE
 model-probe-add:  ## Add a run's calls to the corpus: RUN=path/to/failed-findings.json
 	@test -n "$(RUN)" || { echo "usage: make model-probe-add RUN=path/to/failed-findings.json"; exit 2; }
 	@python3 e2e/model_probe.py "$(RUN)" --merge-into $(PROBE_CORPUS)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Release (docs/releasing.md)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Use .venv if present, otherwise the system python3
+PYTHON ?= $(if $(wildcard .venv/bin/python3),.venv/bin/python3,python3)
+
+.PHONY: release-check
+release-check:  ## Offline gate before a release: version and changelog, lint, all tests; no model calls
+	@$(PYTHON) scripts/check_release_meta.py
+	@ruff check .
+	@$(PYTHON) -m pytest -q
 
 .PHONY: help
 help:  ## Show this help

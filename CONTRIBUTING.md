@@ -4,7 +4,7 @@ Report failed runs as described in [Report a problem](README.md#report-a-problem
 
 ## Propose a change
 
-- Fixes, tests and documentation: open a pull request against `main`. Say what users notice and which checks you ran.
+- Fixes, tests and documentation: open a pull request against `dev`; `main` receives only releases and hotfixes ([release runbook](docs/releasing.md)). Say what users notice and which checks you ran.
 - New or changed features: open an issue first. A feature starts with an agreed entry in [requirements.md](requirements.md), before any code. [AGENTS.md](AGENTS.md#requirements-and-features) describes the steps.
 
 ## Set up and check

@@ -4,7 +4,8 @@ VER-079, VER-081, VER-084).
 
 A grouped finding shows its result at its first confirmation and again after its other locations (VER-082).
 Compact progress heads each test with the finding's title and code location in a rule and, under it, its severity,
-category and request, and combines all variants once their shared review is complete. Its duration
+category and request, shows a refused step or a stop as a block without the grid's columns (VER-079), and combines
+all variants once their shared review is complete. Its duration
 sums the time spent on that finding, including reviews and excluding unrelated work.
 With --verbose each event is one grid entry, ``TIME  FINDING  EVENT  PROGRESS  ELAPSED  ETA  BUDGET  DETAIL``.
 FINDING is the finding under test with its position among the findings that get a probe. EVENT is
@@ -133,6 +134,8 @@ _VERDICT_ROLES = {"confirmed": "critical", "shown-without-exploit": "critical", 
 # What a checked negative verdict's proof showed, on the proof line (VER-013).
 _NEGATIVE_SHOWN = {"blocked-by-control": "the application refused the attack",
                    "not-reproducible": "the attack showed no effect"}
+# The results compact progress sets on a background (VER-073): proven at runtime, and confirmed by static analysis.
+_BADGE_ROLES = {"confirmed": "verified_badge", IN_CODE: "code_badge"}
 _VERDICT_MARKS = {"confirmed": "●", "shown-without-exploit": "◐", "not-reproducible": "○", "blocked-by-control": "⊘",
                   IN_CODE: "◆", WEAKNESS_IN_CODE: "◇", CONTRADICTED_IN_CODE: "◌", SUPPORTING: "?", "inconclusive": "?"}
 _EVENT_ROLES = {"start": "accent", "agent": "agent", "rating": "accent", "↻": "warn", "⚠": "warn"}
@@ -755,9 +758,21 @@ class RunProgress:
                 reason = f"{stop}: {_clip(record.get('reason', ''), 240)}"
                 if self.detail != "verbose" and record.get("stopped") == "stagnation":
                     reason = "Stopped after repeated failed actions"
-                self._record("⚠", _line(head, note, action, reason, cost))
+                if self.detail == "compact":
+                    said = "".join(text for text, *_ in _line(note, action, reason))
+                    self._step_block(head, [(f"⚠ {said}", "warn")], cost)
+                else:
+                    self._record("⚠", _line(head, note, action, reason, cost))
             elif record.get("refused"):
                 # The step contract refused what the planner proposed; the proposal names what was attempted.
+                if self.detail == "compact":
+                    if self.reasoning:
+                        proposal = record.get("proposal")
+                        self._step_block(head, [("✗ ", "warn"), (note or "Proposing a step", "bold")],
+                                         _line(took, cost), record.get("reasoning"),
+                                         proposal if proposal not in ("", "{}", "null") else "", record["refused"],
+                                         named="Proposal")
+                    return
                 attempted = (_line(f"attempted: {_clip(record['proposal'], full)}")
                              if isinstance(record.get("proposal"), str) and record["proposal"] not in ("", "{}", "null")
                              else [])
@@ -792,6 +807,12 @@ class RunProgress:
                 # First what the step does in plain words and what it showed for the proof, or that it failed; on
                 # a grey row under it the request, its status and size, the model's time and the run's spend.
                 tool = str(record["tool"])
+                if self.detail == "compact":
+                    if self.reasoning and result.get("error_kind") in ("refused", "schema"):
+                        self._step_block(head, [("✗ ", "warn"), (note or _DOING.get(tool, tool), "bold")],
+                                         _line(took, cost), record.get("reasoning"),
+                                         action if tool in _DESCRIBED else "", result.get("error"))
+                    return
                 said = [("failed", "warn")] if result.get("error") else _line(*_proof_words(result))
                 first = _line(head, [(note or _DOING.get(tool, tool),), *([(" → ",), *said] if said else [])])
                 status = ([(f"error: {_clip(result['error'], full)}",)] if result.get("error")
@@ -805,6 +826,30 @@ class RunProgress:
                     self._record(event, first, hang=len(head) + 3, below=[tail, *why])
                 else:
                     self._record(event, _line(first, tail), below=why)
+
+    def _step_block(self, head: str, title: list[tuple], spent: list[tuple], idea=None, action=None, refused=None,
+                    *, named: str = "Request") -> None:
+        """A refused step or a stop in compact progress (VER-079), under the finding's heading and so without its ID
+        and the run's columns: time, step and what was attempted, then on labelled rows the agent's reasoning, the
+        request or proposal and the reason for the refusal. Without colour and terminal one line, as each entry."""
+        now = self._clock()
+        meta = [(text, "muted") for text, *_ in spent]
+        rows = [(label, _clip(text, _REASONING), role) for label, text, role in (
+            ("Idea", idea, "muted"), (named, action, "muted"), ("Refused", refused, "warn"))
+            if isinstance(text, str) and text]
+        lead = [(f"  {time.strftime('%H:%M:%S', time.localtime(now))}  ", "muted"), (f"{head:<7}  ",)]
+        first = [*lead, *title, *([("  ",), *meta] if meta else [])]
+        if self.st.enabled or self.live:
+            left = sum(len(text) for text, *_ in lead)
+            label_width = max((len(label) for label, *_ in rows), default=0) + 2
+            self._write("")
+            self._write(self._fit(first, hang=left + 2))
+            for label, text, role in rows:
+                self._write(self._fit([(" " * left,), (f"{label:<{label_width}}", "muted"), (text, role)],
+                                      hang=left + label_width))
+        else:
+            self._write(self._fit(_line(first, *(f"{label}: {text}" for label, text, _ in rows))))
+        self.last = now
 
     def _control(self, head: str, label: str, record: dict) -> None:
         """One control the Verifier generated and sent for the accepted plan (agent/loop.py), in the plan's block:
@@ -1040,9 +1085,12 @@ class RunProgress:
             mark = _VERDICT_MARKS.get(group, "–")
             severity = _clip(self._text(plan.severity or "unknown"), 20).lower()
             confidence = _clip(lead.get("confidence") or "unavailable", 12)
-            roles = (role,) if group == "shown-without-exploit" else (role, "bold")
-            parts = [(severity, severity if severity in _SEVERITIES else "muted"),
-                     (f"{mark} {_VERDICT_LABEL[group]}", *roles),
+            # The verdict leads and carries the colour; the severity stands in its own under the heading (VER-073).
+            verdict = (f"{mark} {_VERDICT_LABEL[group]}", *((role,) if group == "shown-without-exploit"
+                                                           else (role, "bold")))
+            if self.st.enabled and (badge := _BADGE_ROLES.get(group)):
+                verdict = (f" {verdict[0]} ".replace(" ", _NBSP), badge, "bold")
+            parts = [verdict, severity,
                      *([f"confidence {confidence}"] if group not in CODE_STANDS else []), duration(seconds)]
             if self._spent is not None:
                 parts.append([("run" + _NBSP,), *self._spend()])
@@ -1065,7 +1113,7 @@ class RunProgress:
             parts.extend((flag, "warn") for flag in review_flags(rows))
             # The last sibling may have been blocked and had no start event of its own.
             self._id, self.number = _clip(plan.id, 16), self._numbers[plan.id]
-            self._record("done", _line(*parts), role=role)
+            self._record("done", _line(*parts), role="bold")
             if rating.get("changed"):
                 self._rating(rating)
 

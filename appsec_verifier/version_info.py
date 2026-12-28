@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 INTERFACE_VERSION = 1
-ENGINE_VERSION = "0.1.0a1"
+ENGINE_VERSION = "0.1.1.dev0"
 
 _RUNTIME_DIRS = ("schemas", "data")
 
