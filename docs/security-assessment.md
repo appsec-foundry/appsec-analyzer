@@ -8,7 +8,7 @@
 | Understand how findings are made | [Survey and verification](#survey-and-verification) |
 | Know how far to trust a finding | [How reliable a finding is](#how-reliable-a-finding-is) |
 | Continue an interrupted run | [Output and continuation](#output-and-continuation) |
-| Find out why a run stopped | [Progress and diagnostics](#progress-and-diagnostics) |
+| Find out why a run stopped | [Find out why a run stopped](#find-out-why-a-run-stopped) |
 
 ## Run an assessment
 
@@ -82,202 +82,195 @@ Assessments from earlier versions can lack these fields.
 
 ### Directories without Git
 
-`assess`, `scan-sources`, `score`, and `audit-requirements` accept a local directory without Git. `authnz-review` and `analyze-threats` still need a Git checkout.
+`assess`, `scan-sources`, `score`, and `audit-requirements` accept a local directory that lies in no Git repository. `authnz-review` and `analyze-threats` need a Git checkout. A subdirectory of a checkout is rejected, and so is a directory with a damaged `.git`. An empty `.git` directory is fine.
 
-A directory counts as without Git when it lies in no Git repository and has no `.git`, or only an empty `.git` directory. A subdirectory of a Git checkout is rejected, and so is a `.git` that has content but cannot be read. Repair or remove such a `.git`.
+- **Set `--output`** to a directory outside the selected one. Analyzer writes nothing into your source directory.
+- **Add a `.gitignore` first.** Without one, build output and dependencies count as source too. That raises the cost and sends more to the model. Files with secret names, such as `.env` or `*.pem`, always stay out.
+- **Leave the content unchanged** if you want to continue with `--resume`.
 
-- **Result directory:** `--output` is required and must be outside the selected directory. Analyzer writes nothing into the selected directory.
-- **Which files count:** A `.gitignore` applies as in a Git checkout. Without one, Analyzer prints a notice and nearly every readable file counts as source, including build output and dependencies. This raises cost and sends more to the model. Add a `.gitignore` before you start. Files with secret names, such as `.env` or `*.pem`, stay out in every case.
-- **Temporary copy:** Analyzer copies the files into a private temporary directory and removes the copy after the run. After a hard stop the copy stays, and the next run says so.
-- **State of the source:** The assessment covers the directory as it was at the start. Later edits do not reach the run. `--resume` continues only if the content is unchanged.
-- **Report:** The report names the source as a directory without Git and shows no commit.
-- **Limits:** The limits for checkouts apply: 20,000 files and 64 MiB of captured source.
+Analyzer works on a private temporary copy and deletes it after the run. After a hard stop the copy stays, and the next run tells you. The report shows no commit.
 
 ### Git URLs
 
-`assess` also accepts HTTPS and SSH Git URLs. Analyzer clones the repository and analyzes only that copy. For private repositories, see [Git repository access](configuration.md#git-repository-access).
+Analyzer clones HTTPS and SSH URLs into a private temporary directory. For private repositories, see [Git repository access](configuration.md#git-repository-access).
 
-- **Result directory:** Without `--output`, results go to the same private directory as a local clone of that repository would use. An HTTPS URL and an SSH URL of one repository share it. A run on the URL and a run in your own clone therefore continue the same assessment. Pass `--output` to keep them apart.
-- **What is cloned:** Only the latest commit of the default branch, without Git history. You cannot choose another branch, tag, or commit. To assess one, clone it yourself and pass the local checkout to `--repo`.
-- **Temporary copy:** The clone goes into a private temporary directory and is removed after the run. After a hard stop the clone stays. The next run with the same URL and result directory then stops and names the directory to remove.
-- **Which commit:** In the console, the `Checkout` row under `Pre-run checks` shows the cloned commit. The report names the commit and the URL.
-- **Continuing a run:** `--resume` clones the repository again. If the default branch has changed by then, the run starts over and repeats every model step. For a repository that changes often, clone it yourself and assess the local checkout, so that a paused run can continue.
+- **Only the latest commit of the default branch is assessed.** For another branch, tag, or commit, clone the repository yourself and pass the local checkout.
+- **`--resume` clones again.** If the default branch has changed, the run starts over and repeats every model step. For a busy repository, use your own clone.
+- **Results** go to the same directory as for a local clone of that repository, so both continue the same assessment. Use `--output` to keep them apart.
+
+The console and the report name the assessed commit. The clone is deleted after the run. After a hard stop it stays, and the next run stops and names the directory to remove.
 
 ### Rate limits and connection failures
 
-Provider rate limits, connection failures and server errors pause all new model calls together. Calls already running may finish. After the wait and those calls have settled, one pending model call checks recovery before the other workers restart. This uses an existing job, without an extra test call. Failures without a charge allow up to three shared retries, after 15, 60, and 180 seconds or the provider's valid `Retry-After` delay. Concurrent failures share that allowance and can exhaust it sooner. Calls that incurred a charge have stricter limits. CLI providers that give no reset information use the default delays.
+If the provider limits requests or can't be reached, Analyzer pauses new model calls and tries again up to three times, after 15, 60, and 180 seconds or when the provider says so. It retries less often if the failed call cost money.
 
-The run pauses with exit code 3 if a wait would exceed three minutes, time runs short, or the retries are used up. This also applies to optional jobs: a persistent outage pauses the run instead of creating coverage gaps. Accepted work is saved; unfinished jobs get no accepted result and can be retried. Check your connection or wait for provider capacity, then repeat the command with `--resume`. The original time limit and compatibility checks still apply; the wait does not count against the time limit.
+If that doesn't help, the run pauses with exit code 3 and keeps its finished steps. Wait or check your connection, then repeat the command with `--resume`. The pause doesn't count toward the time limit.
 
-If rate limits keep returning, run fewer jobs in parallel. Repeat the command without `--resume` and with the smaller `--max-parallel` value that the pause message names. A changed `max_parallel` cannot resume the paused run, but the new run reuses its accepted jobs.
+If rate limits keep returning, repeat the command **without** `--resume` and with the smaller `--max-parallel` value from the message. The new run reuses the finished steps.
 
-Claude host diagnostics distinguish explicit DNS failures such as `EAI_AGAIN` from connection errors, connection timeouts and server errors. A server error alone does not establish a network outage. Analyzer cannot interrupt the CLI's internal connection retries before it reports a failure, so the first warning can still take several minutes. Login, quota, certificate, configuration, request and unknown errors are not retried. Invalid model answers retain their separate correction and fallback rules.
+Problems with login, quota, certificates, or configuration are not retried. With Claude CLI, the first warning can take several minutes, because the CLI retries by itself first.
 
 ### Progress and diagnostics
 
-Below the verdict, the closing summary names up to five key security concerns from the report’s Management Summary with their finding IDs. The order does not express severity. These lines name concrete weaknesses, so restrict access to CI logs and a saved `console.log` as you would for the report.
+While `assess` runs, it shows the current phase, each model call, and the time used. The percentage estimates completed work, not time. `No progress update` means that a call is still running and has sent nothing recently. It doesn't point to an error.
 
-The closing summary uses the same finding counts as the report’s Management Summary. When the findings register has different counts, it lists those separately: the summary counts insecure-practice sites under their weakness and includes each design risk once. Verification counts check results, rather than findings, and distinguishes component checks from repository rule checks. Its outcome counts include checks without findings, inapplicable checks, and disabled checks.
+| Option | Effect |
+| --- | --- |
+| `--quiet` | Hides live progress |
+| `--verbose` | Adds call details, reasons for corrections, and sample files that belong to no component |
+| `--console-log` | Also saves the output as `console.log` in the result directory. `--console-log color` keeps the colors, and `--console-log html` writes `console.html`. |
 
-If the budget cannot cover an optional model job, progress shows a `Coverage gap` warning with the role and the reservation. Failures that use a fallback are also shown without `--verbose`. Progress percentages estimate completed work, rather than elapsed time; the remaining-time estimate changes as jobs finish. Phase totals separate work that was checked, left unresolved, or skipped. A checked abuse case can still be inconclusive. The closing summary repeats review coverage, including unchecked abuse cases; partial verification and a partially blocked attack are separate results. The final summary lists concrete omissions and unresolved checks once under `Coverage`. Notes about importing an earlier assessment appear separately under `Run notes`. A published report does not mean that every optional check ran, even at thorough depth. `--quiet` hides live progress.
+The abuse-case phase groups its cases into `Technical`, `Business`, and `Custom`.
 
-The abuse-case phase lists its cases, and later their results, in up to three groups. `Technical` holds the built-in technical cases. `Business` holds the built-in business cases and the ones the model derived. `Custom` holds cases from your organization, your repository, or the files you selected, whatever they check. A group without cases is left out. All cases run side by side, so the groups do not show an order of checks.
+#### Read the closing summary
 
-Progress shows the role, elapsed time, and activity of each model call. `No progress update` means that the call is still running but has sent no recent update. It does not show that the model is idle or that the API has a problem. Hosts without activity events say so. On an interactive terminal, such messages stay in the one refreshed status row. Plain logs print the notice once until the call changes state. Connection interruptions and timeouts are shown as separate warnings. Codex transport failures are described in [Codex CLI setup and recovery](profiles.md#use-your-chatgpt-plan-with-codex-cli).
+The summary names up to five key security concerns with their finding IDs. Their order doesn't express severity.
 
-`--verbose` adds job, repository, and call IDs and the reasons for corrections. For program files outside all components, which the final summary counts in every run, it also shows sample files from the ten largest directories. The report keeps directory counts.
+A finished report doesn't mean that every check ran. Look under `Coverage` for checks that were skipped, failed, or stayed open. A `Coverage gap` warning during the run means that the budget didn't cover an optional check. To repeat the assessment, use a new output directory so that you keep this report. `--resume` may not run only the missing checks.
 
-`--console-log` also saves what the run prints as `console.log` in the output directory, readable only by you. The file starts once the run has accepted the output directory, so a refused start writes none, and the closing summary names it in a `Console` row. It leaves out the live status line and what you type at a question. By default it has no colour codes. With `--console-log color` it keeps the colour the console shows, which `less -R console.log` displays. `--console-log html` writes `console.html` instead, a page that shows the same colours in a browser; it runs no script and loads nothing from elsewhere. Colour needs a terminal or `FORCE_COLOR=1`. `--resume` continues the file, and every other run with the option replaces it. If a link or anything other than a regular file has that name, Analyzer writes no log and says so, and the run continues. Check the log before you share it, as you would the console output.
+Console output and logs name concrete weaknesses. Protect CI logs, `console.log`, and `console.html` like the report.
 
-If optional jobs finish without accepted results, the closing status says that some checks are incomplete. Warnings group those jobs by role and failure cause and give the number of affected jobs and components. `--verbose` also lists each job. The private `.run-issues.json` file keeps every affected job, without repeating its entry in the default closing output. Distinct errors remain visible. Coverage counts follow the existing source-assignment exclusions: vendored libraries, test mocks and type declarations excluded by those rules are not unassigned application code.
+#### Raise the budget during a run
 
-For a completed assessment with missing checks, inspect the diagnostics before repeating work. A new assessment makes additional model calls; use a new output directory to preserve this report. A generic `--resume` hint does not guarantee that only the missing checks will run, especially after the Analyzer version or settings change.
+In an interactive terminal, `assess` asks before a missing budget skips or stops work. Enter a higher total, such as `40` for USD 40, or press Enter to keep the limit. Analyzer never raises it by itself. If you decline, it doesn't ask again during that run. You can raise it up to 16 times, and waiting for your answer doesn't use up the time limit.
 
-Every assessment writes private diagnostics to `.assessment-work/diagnostics/attempt-*/events.jsonl` in the output directory. They record job outcomes, call timing, failure codes, and validation reasons. They contain no prompts, source excerpts, model answers, or raw stderr. Warnings that scanners and other steps printed although they finished, such as entries they skipped, are in `step-warnings.log` in the same directory. That file can name source files; recognizable secrets are masked. Each file stops at 8 MiB. `--resume` keeps earlier diagnostics in separate attempt directories, and `--rebuild` removes the working directory. Diagnostics explain failures of execution. They do not show that a finding is correct. Check them before you share them.
+There is no question in CI, without a terminal, or with `--quiet` or `--non-interactive`.
 
-When an analysis job fails, the assessment also writes a private debug file, `failed-jobs.json`, in the same attempt directory. The stop message or the closing summary names it. It covers every failed job, whether the run stopped or finished with missing checks. For each job it holds the exact requests, every model answer, each rejection with the Analyzer check behind it and that check's code, and, for calls that stopped, the failure code, timing and host message. It also names the Analyzer version, profile, models and analyzed commit. You can give it to a coding assistant to find out whether Analyzer, the model, or the host caused the failure. When the cause can be a defect in Analyzer, the stop message also has a `Report bug` row with the installed version and a link to [Report a problem](../README.md#report-a-problem), which says what to include and what to leave out. Do not attach the debug file to an issue.
+#### Find out why a run stopped
 
-The same file is written when a scanner, another step or Analyzer itself fails and stops the run. Its `run_error` entry then holds the error with its message, the full traceback and the end of the scanner's output. An error before the run holds its output directory, for example during the start checks, leaves no file.
+The stop message names the cause, the affected component, and the check that failed. The private directory `.assessment-work/diagnostics/attempt-*/` in the result directory holds more:
 
-When the model provider or a gateway rejects a call and the run stops, the stop message names the failure code, the HTTP status and the host's exit code. With Claude CLI it also shows the provider's own error message in a `Provider` row, for example `API Error: 422 Budget has been exceeded!`. Analyzer removes control characters, masks recognizable secrets and shows at most 300 characters. The message can still contain account names, cost figures or parts of the request, so check it before you share console output or CI logs. It appears only in the stop message and the debug file, not in the diagnostics, reports or saved results. Other hosts show the code only. If the run replaced optional checks, repeated model calls or used answers of a fallback model before it stopped, `Earlier` rows in the stop message say so.
+| File | Content |
+| --- | --- |
+| `failed-jobs.json` | The error, and for failed model jobs the requests, answers, and rejection reasons. Contains source code. |
+| `events.jsonl` | Times, results, and error codes of all jobs. Contains no source code or model answers. |
+| `step-warnings.log` | Warnings from scanners and other steps. Can name source files. |
 
-Unlike the diagnostics, the debug file contains requests with source excerpts and model answers. Secrets are masked, and Analyzer sends the file nowhere. If you give it to a different model provider than the one that ran the assessment, that provider receives your source code. A job too large for the 16 MiB file moves complete into its own `failed-jobs.<job>.json` file next to it; requests and answers are never shortened. A cancelled job and a spent budget are not failures and write no debug file. Without private diagnostics there is no debug file either.
+You can give `failed-jobs.json` to a coding assistant to find the cause. Its provider then receives the source code in the file. Recognized secrets are masked. Very large jobs have their own `failed-jobs.<job>.json`. The file is missing if the run was cancelled, ran out of budget, or failed during the start checks.
 
-An analysis job usually allows up to six exchanges with the model, including source requests, the result and corrections. At thorough depth, an evidence review that includes injection findings and every [follow-up on open findings](#follow-up-on-open-findings) allow up to nine. A valid result ends the job at once. If no result passes validation, the job stops. The error message names the analysis role, the component, and the batch, and gives the number of exchanges, source-read rounds, and rejected results. A source-coverage failure says whether a source line was not read or a decision cited the wrong source. Each `Attempts` row names the Analyzer check that rejected the result, as file, line and function, and the correction that followed. A correction is either a full new result or a fix of only the cited lines. The diagnostics record the same under `attempt_trail`. Other stops name the Analyzer check in a `Check` row. A schema violation names the field, the rule and the schema rule path. A larger overall call budget does not raise the limit per job.
+If Analyzer itself may be at fault, the message has a `Report bug` row with a link to [Report a problem](../README.md#report-a-problem). Don't attach the debug file to an issue. The `Provider` row can contain account names or costs, so check it before you share it.
 
-Accepted steps stay saved. With unchanged source and settings and enough time left, repeat the command with `--resume`, not `--rebuild`. If the same rejection repeats, find the cause before you try again.
+Then continue:
 
-Discovery accepts claims about interfaces only if the cited source supports them. Repeated invalid answers can stop the run even when the provider responds normally. See the [orchestration contract](internal/contracts/orchestration-actions.md) for the execution rules.
+1. If nothing in the source or settings changed, repeat the command with `--resume`. Finished steps are kept.
+2. If the same error returns, find the cause first. A higher budget doesn't help when model answers are rejected, because each job has a fixed number of attempts.
 
-If Analyzer code or analysis resources change during a run, a warning says that results may combine versions and that the run continues. If the version check cannot finish, the warning says that a consistent version cannot be confirmed. Do not change the installation during an assessment. Afterwards, `--rebuild` with a stable installation regenerates the results from one version. It discards earlier model work and makes new model calls against your budget or subscription allowance.
-
-In an interactive terminal outside CI, Analyzer asks before a budget shortfall skips or stops work:
-
-- Enter a higher **total budget in USD**, for example `40` to raise a limit of USD 30 to USD 40, or press Enter to keep the limit. Analyzer never raises it on its own.
-- Keys pressed before the question appears are discarded. They neither raise nor keep the limit.
-- Three invalid answers or the end of input keep the limit. After you decline, no further budget question appears in that process.
-- A run permits at most 16 approved increases. More budget does not guarantee completion, and the time spent waiting for your answer does not count toward the time limit.
-- An evidence review or its [follow-up](#follow-up-on-open-findings) that does not fit while component analysis is still running is postponed without a question and retried afterwards. Analyzer first waits for running calls to finish and pauses new calls.
-
-There is no budget question without a terminal, in CI, with `--non-interactive`, or with `--quiet`. The approved limit is saved before more is spent. `--resume` with the original command restores it, also when it runs non-interactively. A new run uses its configured budget. Time and call limits are never raised by this question.
-
-Report writing completes the required Security Architecture section first. It then uses the remaining allowance for the Management Summary, before the requirements commentary. If cost, time, call limits, or invalid model output prevent the summary, the report keeps its deterministic verdict, and the run summary names the replacement.
+Don't update Analyzer during a run. If you did, a warning says that the results may combine versions. `--rebuild` creates them again with one version, at the full cost.
 
 ### Output and continuation
 
-Directories without Git require `--output`. For local Git checkouts and Git URLs without `--output`, results go to the private user-data directory under `appsec-analyzer/assessments`. An explicit output directory must be outside the selected checkouts and private (mode 0700). A missing directory is created that way, unless its path leads through a link or into a source checkout. The main files are `appsec-assessment.html`, `appsec-assessment.md`, and `appsec-assessment.yaml`; the completion message names the HTML report first. Each result also gets `README.md`, a short guide for people and coding assistants. Analyzer builds it from the model without a model call. It lists the files, counts findings and mitigations, explains how the IDs in the model link, and ends with tables of Critical and High findings, P1 and P2 mitigations, and abuse cases. If the output directory already holds a `README.md` that Analyzer did not write, the run keeps that file and says so. The HTML report needs no additional program. `--pdf` needs WeasyPrint; if it is missing or does not start, `assess` stops before any model call, also on `--resume`, and names the install command. `--no-html` skips the HTML report for one run; a report left out can be created later with [`export`](#exports-and-compatibility) without model calls. `--no-markdown` leaves out `appsec-assessment.md` and its figure files for one run; the HTML report embeds the figures. If the HTML report cannot be written, the run keeps the Markdown report and says so. `--no-markdown` cannot be combined with `--no-html`. Optional exports run after model and report validation.
+Without `--output`, results go to `appsec-analyzer/assessments` in your private user-data directory. A directory you choose must be private (mode 0700) and outside the assessed source. Analyzer creates it if it doesn't exist.
 
-Recognized tool metadata may already exist in the output directory: directories named `.git`, `.claude`, `.codex`, `.cursor`, `.vscode`, or `.idea`, and regular files named `.git`, `.gitignore`, `.gitattributes`, `.editorconfig`, `AGENTS.md`, or `CLAUDE.md`. Analyzer leaves these entries untouched and does not use their contents as analysis input. The `.git` file form supports Git worktrees. Links and entries of the wrong type do not qualify. This applies to a first run, a new scan, and `--rebuild`. Other unrelated files and edited reports still block a new scan; move the named conflicts or choose another `--output`.
+| File | Content |
+| --- | --- |
+| `appsec-assessment.html` | The report. Open this one first. |
+| `appsec-assessment.md` | The report in Markdown |
+| `appsec-assessment.yaml` | All results for tools |
+| `README.md` | A short guide to the files and the most important results |
 
-`--requirements` adds requirements checking to this assessment. It takes a file or an HTTPS URL with an Analyzer YAML catalog or an OSCAL catalog (see [catalog formats](security-requirements-audit-skill.md#catalog-formats)). A catalog that needs more than 32 context rows per component is refused before the first model call. Repeat `--requirements` to map up to eight catalogs as one set, such as guidelines and blueprints in separate files (see [several catalogs](security-requirements-audit-skill.md#several-catalogs)). It does not run the separate requirements audit. `assess` also accepts the export options `--pentest-tasks`, `--pentest-format strix`, `--pentest-target URL`, and `--slug NAME`. `--keep-runtime-files` keeps intermediate files for debugging.
+`--no-html` and `--no-markdown` each leave out one report, but you can't combine them. `--pdf` adds a PDF and needs WeasyPrint. You can also [create other formats later](#exports-and-compatibility) without model calls.
 
-An interrupted run keeps its accepted steps:
+Analyzer doesn't overwrite unrelated files or reports you edited. It stops and names them. Common tool files such as `.git`, `.vscode`, or `AGENTS.md` may stay in the directory.
 
-- `--resume` continues the unfinished run in the output directory. If only the Analyzer runtime changed, the run continues with its original limits, recorded costs, and elapsed time. The time limit counts only the time the run worked, so the run continues with the time it had left when it stopped. Accepted steps are checked again, and a step is redone only if its question to the model changed or it no longer passes the current checks. The closing Cost rows name the redone calls and their cost. If the source, settings, limits, or time limit changed too, it starts a new run with the limits of your command and reuses the accepted steps that still match. The header row `Resumed` names the cause. A completed run needs a run without `--resume`.
-- `--rebuild` discards earlier model work.
-- Without either flag, a new run can reuse compatible accepted steps from an unfinished run in the same output directory. In an interactive terminal, Analyzer shows how the earlier run ended and how many accepted steps it left, then asks whether to continue, start a new run with reuse, or rebuild. If the run left no accepted steps and no history, Analyzer says so in one line and starts a new run without asking. Enter or the end of input chooses the new run. Continuing is offered only while the earlier limits allow it and time is left. Keys pressed before the question do not answer it. Non-interactive, quiet, JSON, and CI runs do not ask.
+#### Continue or repeat a run
 
-Once Security Architecture is written, Analyzer saves a private checkpoint before Management Summary. With unchanged source, context, settings and Analyzer version, `--resume` verifies the saved artifacts and accepted jobs and continues at Management Summary, skipping analysis and report preparation. Quality and publication checks still run. Missing checkpoint files use the normal replay; changed or linked checkpoint files stop the resume. Earlier runs without a checkpoint also use normal replay.
+| Command | What happens |
+| --- | --- |
+| `--resume` | Continues an unfinished run with its limits and remaining time. If the source or settings changed, it starts a new run and reuses the steps that still match. |
+| No option | Starts a new run and reuses matching steps of an unfinished one. In a terminal, `assess` asks first. |
+| `--rebuild` | Discards earlier model work and starts over |
 
-During normal replay, every phase runs again, but only steps without a matching accepted result call a model. A step whose model request changed runs again at additional cost, and the cost of its earlier answer stays counted. The cost or call count of reused steps counts toward the new limit. The header shows the earlier time and spending, and progress marks reused steps and includes their time and cost in the totals. Earlier deliverables stay until the new run completes and removes the files it did not replace. Scanner results for identical source and Analyzer are reused, so the first phases of a repeated start go faster.
+Reused steps cause no new calls, but their earlier cost counts toward the limit. A step runs again, at additional cost, if its question to the model changed or its result no longer passes the checks. Earlier reports stay until the new run finishes. To repeat a completed assessment, leave out `--resume`.
 
-Use `status` or `progress` with the output directory to inspect a run, `stop` to cancel it, and `results` to verify the published files. The deterministic `scan-sources` command has its [own result schema](../schemas/deterministic-scan-result.schema.json) and no assessment status.
+To manage a run, pass its output directory to `status` or `progress` (inspect), `stop` (cancel), or `results` (check the published files).
 
-Monetary costs appear by default only with API billing. Subscription runs, including Claude CLI signed in with a Claude subscription, show call and token counts without costs. Claude CLI with an API key, a cloud provider, a gateway, or a sign-in that `claude auth status` does not report as a subscription counts as API billing. `--show-costs` shows the available costs in every billing mode. Unknown amounts are labelled unavailable, never estimated or shown as zero. When a run shows costs, the lines of finished phases, of the survey and verification, and of each of their components also show the run's total against its limit, such as `USD 9.18 of 20.00 spent`, with the amount in color on a terminal. A model call still running is not counted yet. For subscription usage valued at API prices, the closing cost and retry usage say so; retry usage is already included in the total. The flag changes no accounting, limits, or model use. Spending limits and budget questions stay visible, and `--quiet` still hides live progress. Run Statistics in the report follow the same rule and list calls and tokens per stage and per model.
+#### Cost display
 
-To use your ChatGPT plan allowance, install Codex CLI 0.163.0 or newer on Linux or macOS, sign in with `codex login`, and run:
+The console and the report show costs only if you pay per API call. With a subscription, they show calls and tokens. `--show-costs` always shows the available costs. Unknown costs are marked as unavailable, and calls still running aren't included.
+
+#### Add requirements or pentest tasks
+
+`--requirements` also checks the application against your own requirements. It takes a file or HTTPS URL in one of the [supported formats](security-requirements-audit-skill.md#catalog-formats). Repeat it for [up to eight catalogs](security-requirements-audit-skill.md#several-catalogs). A catalog that is too large is refused before the first model call. This doesn't replace the separate requirements audit.
+
+`--pentest-tasks` exports tasks for a penetration test. `--pentest-format strix`, `--pentest-target URL`, and `--slug NAME` adjust that export. `--keep-runtime-files` keeps intermediate files for debugging.
+
+#### Use a ChatGPT plan
+
+Install Codex CLI 0.163.0 or newer on Linux or macOS and sign in with `codex login`. Then run:
 
 ```sh
 appsec-analyzer assess --repo /path/to/project --profile codex-cli --max-calls 1000 --max-duration 14400
 ```
 
-This experimental profile defaults to four parallel jobs, rejects USD budgets, and reports monetary cost as unavailable. A plan limit stops the run and keeps accepted work. Wait for allowance, then resume with the same output. See [Codex CLI setup and recovery](profiles.md#use-your-chatgpt-plan-with-codex-cli) for model access, data use, local limits, and qualification status.
+This profile is experimental. It accepts no USD budget and shows no costs. If your plan limit is reached, the run stops and keeps its finished steps. Resume it later with the same output directory. See [Codex CLI setup and recovery](profiles.md#use-your-chatgpt-plan-with-codex-cli).
 
 ### Stop after a phase
 
-`--pause-after PHASE` stops the run before the phase that follows PHASE. Use it to check at low cost whether a repository gets through the first phases, for example before you assess many repositories in a row:
+`--pause-after` stops the run after a phase you name. Use it to check at low cost whether a repository gets through the first phases:
 
 ```sh
 appsec-analyzer assess --repo /path/to/project --output ~/assessments/project --pause-after controls
 ```
 
-PHASE is one of `reconnaissance`, `architecture`, `trust-boundaries`, `controls`, `threat-analysis`, `consolidation`, or `abuse-cases`. `controls` is the last phase that runs once for the whole system. From `threat-analysis` on, work and cost grow with the number of components. In Juice Shop standard runs, the phases up to `controls` cost about a tenth of the complete run.
+The phases are `reconnaissance`, `architecture`, `trust-boundaries`, `controls`, `threat-analysis`, `consolidation`, and `abuse-cases`. In Juice Shop standard runs, everything up to `controls` cost about a tenth of the full run. From `threat-analysis` on, the cost grows with the number of components.
 
-The run stops between two phases, never inside a model call. It writes no report and exits with code 4. The start checks run as for a complete run. Accepted steps stay in the output directory. To continue, run the same command with `--resume` and without `--pause-after`, or with a later phase. The finished phases are not paid again. If the run skips the named phase, for example abuse cases when they are not checked, the message names the last phase that ran.
-
-A run that pauses has passed the phases up to PHASE. That does not show that the rest will finish: the survey, verification, rate limits, and the report can still stop it.
+The run exits with code 4 and writes no report. To continue, repeat the command with `--resume` and without `--pause-after`, or with a later phase. You don't pay for finished phases again. A successful pause doesn't show that the later phases will finish.
 
 ### Source-read failures
 
-Survey jobs receive the exact repository IDs and repository-relative paths they may read. If a required file is not on that list, they must report missing evidence. A file named in an import or an earlier analysis grants no permission to read it.
+A model may read only the files selected for its job. If it asks for another file, Analyzer refuses and the model has to work without it.
 
-When a model asks for a well-formed path outside its selection, Analyzer refuses it without reading the file. It asks the model to use permitted sources or to report the evidence as unresolved, within the existing call, time, and read limits. Repeated invalid requests can exhaust the job, but they never widen its source selection.
-
-The message `Model requested a source outside this task's selection` stops the run for unsafe paths, unknown repository IDs, or a path paired with the wrong repository. Diagnostics name the category but not the path.
-
-Accepted jobs stay in the output directory. After you correct the cause, repeat the original command with the same output and `--resume`. If nothing changed, the run continues with its original limits and the time it had left; the pause does not count. If the time limit is used up or the settings changed, `--resume` starts a new attempt that reuses compatible accepted jobs. Changed survey inputs make those jobs run again. Resuming alone does not fix an unchanged model request.
+`Model requested a source outside this task's selection` means that the model asked for an unsafe path or an unknown repository, and the run stopped. Repeat the command with the same output directory and `--resume`. If the message returns, resuming alone won't fix it. See [Find out why a run stopped](#find-out-why-a-run-stopped).
 
 ## Preflight checks
 
-Before `assess` clones a repository or calls a model, it checks that it can read your repositories and that the provider is set up. A failed check stops the run with exit code 2. The checks run again on `--resume`, because earlier access can be revoked. `--quiet` hides progress, but failures and notices about data use and spending stay visible.
+Before `assess` clones a repository or calls a model, it checks that it can read your repositories and reach the model provider. If a check fails, the run stops with exit code 2. The checks also run with `--resume`.
 
-`assess --skip-preflight` skips the repository, link, and provider checks for one run. Errors then appear at the clone or at the first model call. Source admission, the clone's credential and destination controls, and the host CLI version and isolation checks still run.
-
-To run the same checks without an assessment, use `preflight`. It needs no output directory. With `--json`, the result goes to stdout and progress to stderr.
+You can run them on their own:
 
 ```sh
 appsec-analyzer preflight --repo /path/to/project --profile claude
 appsec-analyzer preflight --repo https://github.com/your-org/your-project.git --profile codex --json
 ```
 
-Repository checks:
+`assess --skip-preflight` skips them. Errors then appear later, at the clone or the first model call. Security checks of the source and the model connection still run.
 
-- A local selection must be a top-level Git checkout or a [directory without Git](#directories-without-git). A `.git` that has content but cannot be read fails the check.
-- Remote repositories are checked with `git ls-remote` for `HEAD`. This needs Git 2.34 or later, times out after 30 seconds, and downloads no source. It uses the same credentials, destination restrictions, TLS checks, and trusted SSH host keys as cloning.
-- An empty repository, or one without a commit on the default branch, fails.
-- A failed check names the cause when Git reports one: a host name that cannot be resolved, an unreachable host, a refusing proxy, a rejected TLS certificate or SSH host key, a refused SSH login, a rejected token, a missing login, a missing repository, refused access, a redirect, a request limit, or a server error.
-- If an HTTPS URL without `.git` fails, the check tries it once with `.git` and shows the URL that worked. See [Configuration](configuration.md) for when it skips this attempt.
-- Git often reports a missing private repository and missing permission in the same way, so Analyzer cannot always tell them apart. A later clone can still fail.
+### Repository checks
 
-Links between several repositories:
+- A local path must be the top level of a Git checkout or a [directory without Git](#directories-without-git).
+- For a URL, Analyzer runs `git ls-remote` with the credentials it would use for the clone. This downloads no source and needs Git 2.34 or later.
+- The repository needs at least one commit on its default branch.
 
-When you select several repositories, `assess` checks after cloning, and before the run starts, whether each repository connects to the others, directly or through another selected repository. It reads only the selected source, makes no model call, and sends nothing. These signals count as a link:
+The message names the cause if Git reports one. Git often gives the same answer for a missing repository and missing access, so check both. If an HTTPS URL fails, Analyzer tries it once with `.git` at the end.
 
-- a host that one repository names and another declares as its repository, package, service, workload, or image name,
-- a route that one repository serves and another requests,
-- a dependency on another repository's package,
-- a queue or topic name that both use.
+### Checks between several repositories
 
-If a repository has no link, Analyzer names it. A missing link does not prove that the repositories are unrelated, and the run still writes one combined report. In an interactive terminal, only `yes` continues. Any other answer stops before the run starts and leaves nothing to resume. In CI, without a terminal, and with `--non-interactive` or `--quiet`, Analyzer shows a warning with the start checks and continues.
+If you select several repositories, `assess` looks for links between them after cloning: a shared host name, a route that one serves and another calls, a package dependency, or a shared queue. This helps you notice a wrong repository. It uses no model.
 
-The check does not run for one repository or with `--skip-preflight`, `--resume`, or `--rebuild`. Repository text can create or hide a link, so the check guards against selecting the wrong repositories by mistake. It does not prove that they belong together.
+If a repository has no link, `assess` names it. In a terminal, only `yes` continues. In CI or with `--quiet` or `--non-interactive`, it shows a warning and continues. A missing link doesn't prove that the repositories are unrelated, and a link doesn't prove that they belong together. The check is skipped with `--skip-preflight`, `--resume`, and `--rebuild`.
 
-Provider checks:
+### Provider checks
 
-- **OpenAI** requests the [metadata](https://developers.openai.com/api/reference/resources/models/methods/retrieve) of each configured role model.
-- **LiteLLM** reads the gateway's `/v1/models` list, including a configured endpoint prefix.
-- **Bedrock** checks the credential format and a verified TLS connection to the regional endpoint.
-- **Claude CLI** checks the login status, or that API or OAuth credentials are present.
-- **Codex CLI** checks its minimum version base, required isolation options and features, and the local ChatGPT login.
+| Connection | What is checked |
+| --- | --- |
+| OpenAI | Access to the [details](https://developers.openai.com/api/reference/resources/models/methods/retrieve) of each configured model |
+| LiteLLM | The gateway's list of models |
+| Bedrock | Format of the credentials and a secure connection to the regional endpoint |
+| Claude CLI | Login, or API or OAuth credentials |
+| Codex CLI | Version, required features, and ChatGPT login |
 
-The OpenAI and LiteLLM requests send model names and credentials to the provider, but no source and no generation request. Missing models, rejected credentials, unreadable metadata, malformed replies, and connection failures stop the start. None of these checks proves that you may run a model, that quota is left, or that the assessment will be good. The output says what was not verified.
+These checks send no source code. They don't show whether you have quota left or may use a model.
 
-`assess` does not run a separate generation test before the analysis.
+### Test the model
 
-To test real generation, `preflight --test-model` sends one short synthetic message to the survey model (the primary model). You authorize it with a separate limit:
+`preflight --test-model` sends one short message without source code to the main model. It needs its own limit:
 
 ```sh
 appsec-analyzer preflight --repo /path/to/project --profile claude --test-model --budget 0.10
 appsec-analyzer preflight --repo /path/to/project --profile codex-cli --test-model --max-calls 1
 ```
 
-- `--test-model` exists only on `preflight`.
-- Profiles with a USD budget need an explicit `--budget` of at least USD 0.01. The default budget does not count. Codex CLI needs `--max-calls 1` and uses one exchange of your ChatGPT plan allowance.
-- The message contains no source and no project context, and grants no tools. It uses the primary model and its reasoning effort.
-- The exchange has a 30-second limit and is not retried. API tests cap the output at 1,024 tokens. A very small budget or token limit can keep the test from finishing.
-- The test budget does not raise the budget of an assessment. Other role models, assessment quality, and future quota stay unverified. `--json` prints `assessment_status: not_run`, and no assessment state or report is created.
-
-Keys that cannot read model metadata can still use this test to diagnose the primary model. Other roles then get only TLS checks. Starting an assessment automatically still needs metadata access.
+The budget must be at least USD 0.01. A very small one can be too low for the test to finish. Codex CLI uses one call of your ChatGPT plan instead. The test stops after 30 seconds, isn't retried, and doesn't check the other models. It creates no assessment.
 
 ## Survey and verification
 
@@ -366,188 +359,191 @@ Before verification starts, `assess` estimates its cost and says whether the bud
 
 ### Configure verification
 
-Analyzer avoids server-route checks for source files it recognizes as text read into a JSON response. This currently covers simple module-relative reads in Express and Flask handlers. Imports and program entry points keep the file eligible for route checks, as do dynamic loading and cases the analysis cannot resolve. File and directory names alone do not exclude code. These files remain available to scanners and source review. This reduces unnecessary route candidates in supported cases; it does not establish that a file can never execute or guarantee lower model costs.
-
-In JavaScript and TypeScript, this includes short local helper chains that return UTF-8 file text, with literal file-name arguments and simple string-built paths. Helpers without arguments can also be imported by name and keep text in a private cache. A flat directory read can supply several text files when the directory and each read are module-relative and every observed consumer returns the result as JSON. Other import forms, recursive directory walks, keyed caches and paths that depend on the working directory remain unresolved. Unclear loaders, launch commands or untraced expressions inside JavaScript template strings anywhere in the selected sources still keep the route candidates.
-
-Verification also skips TypeScript files that the build leaves out of the program production starts. Analyzer accepts this only when the `start` script in `package.json` runs `node` on the compiled output, a script runs `tsc`, and the root `tsconfig.json` excludes the file's folder by name. An import, a script that names the folder, or another `tsconfig` for that folder keeps the file in the checks. These files stay in their component, scanners still read them, and the survey can still examine them. The report lists them under "Not analysed". A project that starts from TypeScript source, for example with `tsx`, is not affected.
-
-README files and common JSON, YAML or TOML configuration do not prevent this classification merely by being present. Their file references still count as evidence of other uses, including unquoted launch paths. Grouping candidates by source locality falls back to the previous packing when it would add jobs for the same candidates.
-
-The route inventory includes these documentation and configuration files when checking source use. If it cannot read them within its limits, it keeps the route candidates. Absolute JavaScript import paths, URL imports other than `node:` built-ins, encoded paths, URL queries or fragments, and package aliases beginning with `#` also keep candidates because their targets remain unresolved. Relative imports must resolve within the selected sources too.
-
-The route inventory reads routes from JavaScript and TypeScript, Python, Java, Kotlin, Scala, C#, PHP, Ruby and GraphQL. For FastAPI, it combines the prefixes of `APIRouter(prefix=...)` and of every `include_router` call above it. A prefix that is not a literal or a constant set once in the repository, such as one read from an environment variable, is marked as unresolved. For Connexion, it reads the OpenAPI or Swagger file that `add_api()` loads and links each operation to its Python function. A `security` entry in that file counts as declared, not as proof that the login is enforced. An OpenAPI file that no `add_api()` call loads adds no routes. For PHP, it reads Laravel, Symfony and Slim routes and pages that a web server runs directly, such as `login.php`. For Ruby, it reads Rails and Sinatra routes. Group prefixes and nested Rails `resources` are part of the path. A path part or method the code does not state is marked as unknown, and a sign-in check counts only as a hint. Routes that a package adds, such as Rails `devise_for`, are not read. The inventory cannot read routes from Go. Go files that register routes in a common way, such as Gin or Chi routers, have no routes in the inventory. The same applies to PHP and Ruby files that use another router, and to an OpenAPI file that Connexion loads but Analyzer cannot find or read completely. Checks that work route by route do not cover the unread routes. The report names them under "Not analysed", and the closing message of `assess` gives their count. If Analyzer finds neither routes nor such files, both name the web frameworks it recognizes in the dependency files, such as Micronaut or Tornado. Test, mock and example code is left out of this list. `scan-sources` and `score` do not name these files.
-
-The inventory also lists the routes that `finale-rest` and `epilogue` create with `resource()` calls, at the line of the call. It reads the endpoint paths from the call, also when a `for ... of` loop over a list in the same file fills in the names. A path built from values the file does not state as plain strings is left out. A route the file also registers itself keeps that registration's row. Guards that `app.use()` attaches to a path before the call count for these routes, as for other Express routes. Guards are recognized by common names such as `isAuthorized` or `requireAuth`; a guard with another name, such as a role check, leaves authentication unknown.
-
-You choose the verified aspects per depth in a scan profile, and an organization can set its own defaults in an organization profile. Analyzer starts from the shipped file, applies the organization profile, and then the scan profile. There is no command-line option for it.
-
-To check every route's authentication and data protection as well at standard depth, and authorization already at quick depth, add this to a scan profile:
+Choose the areas per depth in a [scan profile](profiles.md#verification-settings). There is no command-line option for it. This example adds `AuthNRoutes` and `DataProt` at `standard` depth and checks access rights at `quick` depth:
 
 ```yaml
 schema_version: 1
 depths:
   standard:
-    verify: [AuthN, AuthNRoutes, AuthZ, InputVal, DataProt, AI]
+    verify: [AuthN, AuthNRoutes, SessionMgmt, AuthZ, InputVal, DataProt, AI]
   quick:
     verify: [AuthZ]
 ```
 
-`verify: []` runs the survey only at that depth. `test_cases: false` does the same for every depth whose `verify` the profile does not set. To leave out a single item, list it under `test_cases.disable` with a reason, and the report shows it as disabled with that reason. An organization profile can make aspects mandatory with `test_cases.required_aspects`, and a scan profile cannot remove them. Profiles inside an assessed repository are rejected, so repository content cannot select or disable verification. [Verification settings](profiles.md#verification-settings) describes every field, and [what each depth does](profiles.md#what-each-depth-does) the other depth settings.
+| Setting | Effect |
+| --- | --- |
+| `verify: []` | Runs only the survey at that depth |
+| `test_cases: false` | Runs only the survey at every depth without its own `verify` |
+| `test_cases: true` | Answers only the nine questions that scanner rules can answer, without model jobs |
+| `test_cases.disable` | Leaves out single questions. Give a reason, which the report shows. |
+| `test_cases.required_aspects` | In an organization profile, makes areas mandatory |
 
-`test_cases: true` records the catalog without model jobs. Only the nine rule-based items then receive an outcome, from the recorded results of their scanner rules, and the other items are listed as not examined. A rule-based item reports a control only when every applicable rule is satisfied and the scanner recorded a result for each. A control here means that the examined files contain the expected configuration. It does not show that the control works in production.
+An organization profile sets defaults, and a scan profile overrides them except for mandatory areas. Profiles inside an assessed repository are rejected. See [what each depth does](profiles.md#what-each-depth-does) for the other settings.
+
+### Which routes are read
+
+Verification can check only the routes that Analyzer finds in the source:
+
+| Language | Routes |
+| --- | --- |
+| JavaScript, TypeScript, Java, Kotlin, Scala, C#, GraphQL | Read from the source, including those that `finale-rest` and `epilogue` create |
+| Python | Including FastAPI with its prefixes, and Connexion if `add_api()` loads the OpenAPI file |
+| PHP | Laravel, Symfony, Slim, and pages that a web server runs directly |
+| Ruby | Rails and Sinatra, but not routes that a package adds, such as `devise_for` |
+| Go | Not read |
+
+Some parts can stay unknown, such as a prefix from an environment variable or an access check with an unusual name.
+
+**Check "Not analysed" in the report.** It names files whose routes couldn't be read. Route checks don't cover them. If no routes were found at all, it names the web frameworks that Analyzer recognized. `scan-sources` and `score` don't show this.
+
+Analyzer skips route checks for source files that the application only returns as text, and for TypeScript files that the production build leaves out. If it isn't sure, it checks the file. Scanners still read these files, and the survey can too.
 
 ### How reliable a finding is
 
-Every finding card has a **Reliability** line. It says how sure the report is that the weakness is real and not a false positive. Severity is a separate question: a Critical with low reliability is serious if it turns out to be real.
+The **Reliability** line on each finding says how likely the weakness is real. Severity says how bad it would be. A Critical finding with low reliability is serious if it turns out to be real.
 
 | Level | Meaning |
 | --- | --- |
-| High | A model review confirmed the finding, and the survey and verification each found it. |
-| Medium | A model review confirmed the finding, but the survey and verification did not both find it, or an automatic check confirmed part of the claim. |
-| Low | Nothing confirmed the finding, or a review or check contradicts it. The card gives the review's reason when there is one. |
+| High | A model review confirmed the finding, and the survey and verification both found it. |
+| Medium | A model review confirmed the finding, but only one method found it, or an automatic check confirmed part of it. |
+| Low | Nothing confirmed the finding, or a review contradicts it. |
 
-The level is a judgement, not a probability. High is not proof: the same model family reviews what it found, and even a review can confirm a false claim. Check low findings before you act on them, and check high ones before you rely on them for a release decision.
+High is not proof, because the model can confirm a false claim. Check low findings before you act on them, and high ones before you base a release decision on them.
 
 ### How injection findings are rated
 
-An injection finding inserts a value into a query, command, expression, template, page, URL, or file path, for example SQL injection, NoSQL injection, command injection, SpEL injection, cross-site scripting, server-side request forgery, or path traversal. Its rating depends on where the inserted values come from:
+Injection means that a value ends up in a query, command, template, page, URL, or file path and changes what it does. Examples are SQL injection, cross-site scripting, and path traversal. The rating depends on where the value comes from:
 
-| Source of the values | Result |
+| Source of the value | Result |
 | --- | --- |
-| From outside the system: request data, stored or database values, uploaded files, messages, other services, or configuration that administrators or tenants can change in the application | The finding keeps its rating. Confirmation requires evidence that an external input reaches the affected code along a path where protection is absent or ineffective. |
-| Unknown, for example a parameter whose callers the review could not read | The finding is rated at most Medium. Its card says **Check first** and asks you to check whether a value from outside reaches it. |
-| Only constants in the code, or configuration that users cannot change, such as a property file, an `@Value` property, or an environment variable | No finding. The place is listed under **Insecure practices without a finding** in the Weakness Register, with the cited constant or configuration. |
+| Outside, such as a request, the database, an uploaded file, another service, or settings that users can change | The finding keeps its rating. It counts as confirmed only if the code shows an unprotected path from the input to the affected code. |
+| Unknown | Rated Medium at most and marked **Check first**. Check whether a value from outside can get there. |
+| Fixed in the code or in configuration that users can't change | No finding. The place is listed under **Insecure practices without a finding**. |
 
-The source scanner recognizes selected patterns. The survey and verification can also identify injections that the scanner misses. Once a finding enters review, Analyzer looks for assignments, callers and writes to stored fields in the same repository. The examples below describe the coverage of those checks.
+A fixed value can change in a later commit, so parameterized queries remain the better fix.
 
-| Language | Examples of scanner candidates | Clues for the input review |
-| --- | --- | --- |
-| Python | SQL including SQLAlchemy `text`, shell commands, outbound requests and file paths | Functions with return annotations, f-strings, concatenation, `%` and `.format` arguments |
-| JavaScript and TypeScript, including JSX, TSX, MJS and CJS | SQL templates and calls such as `query` and `execute`, shell commands, outbound requests and file paths | Functions, arrow functions, template substitutions and method calls |
-| Java | Spring JDBC and JPA queries, shell commands, outbound requests and file paths | Methods, concatenation, getters and setters |
-| Go and C# | SQL, commands, outbound requests and file paths | Go receivers, `:=` and `fmt.Sprintf` arguments, C# methods and interpolated strings |
-| PHP and Ruby | SQL, commands, outbound requests and file paths | PHP object access and string concatenation, Ruby methods and string interpolation |
-| Kotlin and Dart | Selected mobile SQL calls | Function declarations, concatenation and string templates |
-| C, C++, Rust, Scala and Swift | No dedicated scanner rule in this group | Simple function definitions and calls with parentheses |
+#### Follow the data flow
 
-The Node.js scanner also follows request fields and database reads into executable NoSQL predicates, code evaluation and template compilation. These checks cover JS, TS, MJS and CJS files within one handler and up to 120 lines. For Python, JavaScript and TypeScript, including JSX and TSX, separate checks follow model output into uses such as HTML rendering, SQL execution and outbound requests.
+If the review could trace the input, the finding shows it under **Data flow**:
 
-For simple Python and JavaScript SQL assignments the scanner also checks the next line for a call using that variable. During review, Analyzer can look further back for assignments. It parses short Python expressions with the Python syntax parser and uses text patterns for other languages. It can miss aliases, dynamic calls, generated queries and writes through a framework. A matching name can also refer to unrelated code. The reviewer must check each connection against the source.
+- **Entry:** the route, and whether it needs a login. Whether the internet can reach it depends on your deployment.
+- **Parameter:** the request field that carries the input.
+- **Safeguard:** whether protection is missing, ineffective, or bypassed, and why.
 
-The scanner can flag a literal, a constant or a configuration read in the same file for the reviewer. To exclude a finding, the reviewer must identify each inserted value and cite both its fixed source and where the operation uses it. If the review leaves out a recognizable input, Analyzer requests a correction within the existing review limits. If the review cannot run or leaves a source unresolved, the finding stays visible with **Check first** and no CVSS score.
+One query can contain several values, and each is checked separately. A bound customer ID, for example, doesn't protect a sort field in the same query. Analyzer reads the code only. If the attack isn't verified, the card marks its steps as assumed.
 
-A matching pattern alone shows an insecure practice. Even a Critical attack chain cannot raise an unconfirmed injection to Critical.
+On the console, `Dataflow` shows this review and its results.
 
-In **Threat analysis**, progress shows the taint review, which traces where a value inserted into a query or command comes from, as its own step, **Dataflow**, next to Scanners, Survey and Verify. It runs during each component's evidence review, while other components are still in the survey, so it has no phase number of its own. Its first line says in plain words what it does. When a component's injection candidates are reviewed, a line names the component, the number of candidates, and how the review decided their values: from outside input, of unknown origin, only constants or fixed configuration, refuted, or not reviewed. The line also shows the duration. At the end of the phase, a **Dataflow** line sums up all components. While a review runs, the component's bar says **Dataflow review** with the number of candidates in its active review batches. A retry can check the same candidate again, so a component can get a second line.
+#### What the review covers
 
-At the end of **Consolidation**, the console shows **Injection** when there are injection findings or excluded sites. It counts each finding once. **Check first** flags unknown sources. External input alone does not confirm exploitation. The summary also counts distinct locations excluded because all inserted values were fixed.
+Scanner rules look for unsafe SQL, commands, outbound requests, and file paths in Python, JavaScript, TypeScript, Java, Go, C#, PHP, and Ruby. For Kotlin and Dart, they cover selected mobile SQL calls. C, C++, Rust, Scala, and Swift have no rules of this kind, but the survey and verification can still find such weaknesses.
 
-The overview shows the result of the code check. **Check first** identifies findings that need manual review even when the cards are closed. Injection cards separate each reviewed input and its safeguards from who can reach the operation. For example, binding a customer ID protects that value. A sort field in the same query needs its own check. The injection summary counts findings separately from locations excluded for fixed inputs. When several registrations share a method and URL, the card shows the login requirement and location for the linked registration. Earlier results can lack registration or source details. The report distinguishes missing details from a review that left an input unresolved.
+The review then follows the value through the code. The depth limits how far:
 
-The SARIF export keeps one code flow per reviewed input path with cited locations. Each step retains the order of the citations and, in combined assessments, the repository it belongs to. A single citation can show just one step. Exporting a saved assessment does not repeat the review or reconstruct missing steps.
-
-Each review starts with the affected code and can follow leads only in the files it is allowed to read.
-
-| Depth | What the reviewer follows | Extra read rounds per review job | Total extra excerpts per job |
+| Depth | What the review follows | Extra read rounds per job | Extra code excerpts per job |
 | --- | --- | ---: | ---: |
-| Quick | Nearby code and direct callers | 1 | 12 |
-| Standard | Calls across files and writes to stored values | 3 | 24 |
-| Thorough | Alternative callers, transformations, safeguards and write paths | 6 | 48 |
+| `quick` | Nearby code and direct callers | 1 | 12 |
+| `standard` | Calls across files and writes to stored values | 3 | 24 |
+| `thorough` | Other callers, transformations, and safeguards | 6 | 48 |
 
-These are upper limits shared by the findings in a job. The reviewer requests more code only for open questions. A complete answer ends the review. Deeper reviews can send more source to the selected model, take longer and use more of the authorized budget. Missing code or an exhausted budget can leave paths unresolved. The same source and severity rules apply at every depth, including when an abuse case first identifies the finding.
-
-Every finding card has a [**Code check** line](#does-a-confirmed-finding-still-need-a-runtime-test) with the result of reading the code. No attack was carried out. If the attack is not verified, the attack walkthrough of the finding says so and marks its steps and diagram as assumed. When the finding has a traced data flow, the card also shows it under **Data flow**. The first line says whether the evidence review checked the flow in the code. Analyzer reads code and never tests the running system, so the card says that too. In HTML and PDF, follow the arrows from the entry point to the affected code. Alternative entry points appear together. The highlighted note explains the failed safeguard. Markdown lists the same details.
-
-- **Entry:** the HTTP method and path from the route inventory, whether a login is required, and where the route is registered. A route without a login is reachable from the internet only if the application is exposed there, which the repository does not show. If no route matches, the card says so.
-- **Parameter:** the request fields that carry the input, as the finding and its verification plan name them. These names come from the model.
-- Where the input is read and where it reaches the affected code. One location shared by these steps is named once.
-- **Safeguard:** whether it is missing, ineffective, or bypassed, and why. SARIF reports the evidence tier and, when available, the input source. If the evidence review contradicts a finding, SARIF records the reason as information without a fix.
-
-These rules do not prove that a value is safe at runtime. A constant can still be changed in a later commit, so parameterized queries remain the better fix.
+It can miss dynamic calls, generated queries, and writes through a framework. If a source stays open, the finding is marked **Check first** and has no CVSS score.
 
 ### Does a confirmed finding still need a runtime test?
 
-The **Code check** line of each finding and the column of the same name in the findings overview show what reading the code found. The Management Summary counts each result.
+Yes, if you need to be sure. The **Code check** line shows what reading the code found:
 
-| Shown in the report | Meaning |
+| Result | Meaning |
 | --- | --- |
-| ✅ Verified in code | The code shows the attacker's access, the effect, and the missing or ineffective protection. The review named nothing specific that remains open. |
-| 🔶 Verified in code, depends on … | The same, but something the card names can still decide whether the attack works, such as a setting, library behavior, generated code, the deployment, or code the review did not read. |
-| ⚪ Weakness only | The weakness is in the code, but the review found no attack that works with it alone. If an attacker first needs something else, such as script execution in the page or a copy of the database, the card names it. Something the application itself reveals, such as an ID in a response, does not count. |
-| ❔ Not decided | The code the review read does not decide the finding. The card names what is missing. |
-| ❌ Contradicted | The code speaks against the finding. It counts toward no rating. |
+| ✅ Verified in code | The code shows how an attacker gets in, what they gain, and that protection is missing or doesn't work. |
+| 🔶 Verified in code, depends on … | The same, but the attack also depends on something the finding names, such as a setting or the deployment. |
+| ⚪ Weakness only | The weakness exists, but the review found no attack that works with it alone. The finding names what an attacker needs first. |
+| ❔ Not decided | The code that was read isn't enough. The finding names what is missing. |
+| ❌ Contradicted | The code speaks against the finding. It doesn't count toward the rating. |
 
-Start runtime tests with 🔶 findings and check the named condition. All results are the judgment of a model that read the code, not a test result. If you skip the runtime test for a verified finding, a wrong judgment can go unnoticed. The result does not change the severity or order of findings, but only verified findings can have a CVSS score.
+Start runtime tests with 🔶 findings and check the named condition. All results are a model's judgment. They don't change the severity, but only verified findings can have a CVSS score.
 
-"Conditions not recorded" means that the review did not say whether anything remains open. This applies to verified findings in results from earlier versions. "Not at every location" means that a combined finding also holds locations without a shown attack; the card names them.
+"Not at every location" means that the attack wasn't shown for all places of a combined finding. "Conditions not recorded" means that the review didn't say whether anything stays open, for example in results from earlier versions.
 
-In the YAML result, `code_check` holds the result as `verified`, `verified-with-condition`, `weakness-only`, `not-decided` or `contradicted`. For verified findings, `code_proof` holds `status` (`settled` or `open`), the cited code locations in `evidence`, and each condition with its `kind` and `reason`. `exploit_prerequisite` names what an attacker needs first. Results from earlier versions do not have `code_check`. SARIF does not contain these fields.
+In the YAML result, see `code_check`, `code_proof`, and `exploit_prerequisite`.
 
 ### How a finding could be exploited
 
-A finding can have a **How it could be exploited** list. This includes confirmed findings with a traced data flow. The evidence review fills it in after deciding the finding, in three parts: who can reach the weakness and how (access), what an attacker gains (effect), and which control should stop it and why it does not (controls). The entry points and parameters follow the access part, as on the **Data flow** card. A part the review could show cites its source lines. A part it could not show says *not shown in the reviewed source* and names what was missing, such as middleware whose registration the review did not see.
+The list **How it could be exploited** answers three questions with links to the code:
 
-The list never changes the finding's reliability. If it shows all three parts and the attacker needs no other weakness, the finding counts as verified in code. It is only as complete as the source the review received, and it does not prove that the attack works in the running system. The YAML result holds the same path as `exploit_path`.
+- **Access:** Who can reach the weakness, and how?
+- **Effect:** What does an attacker gain?
+- **Controls:** What should stop the attack, and why doesn't it?
+
+*Not shown in the reviewed source* means that the review couldn't find the answer. The entry then names what is missing. The list doesn't prove that the attack works in the running system. In the YAML result, it is stored as `exploit_path`.
 
 ### Where to find the results
 
-With verification on:
+- **In the report:** Each finding says which method found it. The appendix Verification Items lists the answers to all questions: problems first, then open questions and confirmed protections. It also names questions that were not examined.
+- **On the console:** The `Verification` row of the closing summary counts the results.
+- **In SARIF:** `ruleId` is the ID of the verification question, if there is one. The finding ID is in the property `findingId`.
+- **In `appsec-assessment.yaml`:**
 
-- Findings from scanner rules carry `rule_ids` and `test_case_ids` in `appsec-assessment.yaml`, and their details link the verification items and rules.
-- A configuration rule hit counts as an insecure practice, not as a confirmed exploitable weakness, because a setting alone does not show how it is exploited where the system runs. A hit in a file that serves only local development, such as `compose.dev.yaml`, is marked "Development only" when no build or deployment definition of the repository refers to the file. Such a finding stays in the findings register but does not raise the verdict.
-- `appsec-assessment.yaml` gains a `test_case_results` block, with `incomplete_aspects` when the budget ended verification early.
-- Every finding names the methods that found it in `found_by`: `survey`, `scanners`, or `verification`. Findings that hold verification findings carry `verification` with their `TCF-` IDs and verification items, and survey or scanner findings that verification contradicts carry `verification_contradicted`. A finding of verification alone or an injection from an abuse case that the evidence review refuted, or any finding its [follow-up](#follow-up-on-open-findings) refuted, carries `evidence_review_contradicted` with the review's reason. `meta.evidence_follow_up` holds the follow-up's counts and is absent when there was none. It stays in the findings register, but the verdict, the risk distribution, weaknesses, and fix recommendations leave it out; only a manual review task names it.
-- The report gains the appendix Verification Items. It shows problems and partial protection first, followed by questions the source could not settle and the evidenced controls. Each result names the component and links its findings or explains what remains open. Mixed results keep the counts of protected, unresolved and unexamined locations. Items this run did not examine, disabled items with their reason, and items with neither a finding nor a control have their own tables. Results that are not applicable are only counted; `appsec-assessment.yaml` lists them. The appendix shows each result once, without repeating the catalog's inspection guidance. Full candidate counts, rule results and post-check data stay in `appsec-assessment.yaml`.
-- The completion summary shows a Verification row with the outcome counts.
-- In SARIF, a linked finding uses the verification item ID as `ruleId`. The finding ID moves to the result property `findingId`.
+| Field | Content |
+| --- | --- |
+| `found_by` | `survey`, `scanners`, or `verification` |
+| `rule_ids`, `test_case_ids` | Scanner rules and verification questions behind a finding |
+| `verification` | Verification results merged into a finding, with their `TCF-` IDs |
+| `verification_contradicted`, `evidence_review_contradicted` | Set if verification or the evidence review contradicts a finding |
+| `test_case_results` | All answers. `incomplete_aspects` names areas that the budget cut short. |
+| `meta.evidence_follow_up` | Counts of the [follow-up](#follow-up-on-open-findings) |
 
-The aspect `AuthN` (authentication) checks how users and services sign in: token checks, passwords, account recovery, SSO and OAuth integration, and insecure methods such as credentials in URLs. The aspect `AuthNRoutes` checks that every sensitive route, operation, and channel requires authentication. On Juice Shop `AuthN` needs four verification jobs and `AuthNRoutes` six. The aspect `SessionMgmt` checks how session tokens are renewed, protected, and ended, and whether requests are protected against cross-site request forgery. The [orchestration contract](internal/contracts/orchestration-actions.md#verification-jobs) describes how the places to check are chosen and how outcomes are decided.
+A risky setting counts as an insecure practice, not as a confirmed weakness, because a setting alone doesn't show an attack. A setting in a file used only for local development is marked "Development only" and doesn't raise the verdict.
+
+The [orchestration contract](internal/contracts/orchestration-actions.md#verification-jobs) describes how places are chosen and answers are checked.
 
 ## Spring Boot control coverage
 
-Analyzer reconstructs annotated Java MVC and WebFlux routes from class and method mappings. It reads literal security-chain selectors, ordering, HTTP-method matchers, authenticated fallbacks and enabled class or method authorization. Form-login credentials and sessions, HTTP Basic, configured resource servers and a supported verified-JWS service/filter pattern provide separate authentication evidence for Figure 1. The control analysis receives the exact admitted enforcement files for those routes.
+For Spring MVC and WebFlux, Analyzer reads routes and access rules from the source:
 
-| Source pattern | Deterministic coverage |
+| What | Coverage |
 | --- | --- |
-| Class and method mappings, empty method paths and literal path arrays | Combined endpoint and HTTP method |
-| Ordered filter chains, literal request matchers and fallback rules | First applicable chain and first matching request rule |
-| Enabled `@PreAuthorize`, `@Secured` and JSR-250 roles | Class rules and method overrides, within supported literal expressions |
-| Form login, Basic and evidenced bearer checks | Separate credential alternatives in architecture |
-| Servlet form-login processing | Framework-provided POST endpoint, when its active chain matches the login URL |
-| Actuator dependency and `management.endpoints.web.*` settings in `application` properties or YAML files | Exposed Actuator endpoints as management routes, with the profile that exposes them |
-| Profiles, conditional beans, custom matchers and custom authorization expressions | Unresolved when activation or meaning cannot be established |
-| Global web-security customizers and legacy security adapters | Unresolved until their effect on the selected chain is reviewed |
+| Class and method mappings | Read, including lists of literal paths |
+| Security filter chains | The first chain and rule that match a route, for literal paths |
+| `@PreAuthorize`, `@Secured`, and JSR-250 roles | Read if enabled and written as simple expressions |
+| Form login, HTTP Basic, and bearer tokens | Shown as separate ways to sign in, including the login route that Spring adds |
+| Actuator endpoints | Read from `application` properties or YAML files, with the profile that exposes them |
+| Custom matchers, conditional beans, global customizers, and legacy security adapters | Unresolved if their effect isn't clear from the source |
 
-These are static checks, not a complete Spring interpreter. Functional router DSLs, composed application annotations and external configuration are not comprehensively resolved. Actuator exposure set by environment variables, command-line arguments or a configuration server is not read. A configured check does not prove password quality, token lifecycle, object ownership, input validation or production behavior. The survey and selected verification items still examine those concerns separately. Tests use secure and insecure examples; they do not establish complete framework coverage. Spring's [filter-chain endpoint documentation](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html#_securityfilterchain_endpoints) explains the login endpoint and chain-matching constraint.
+Functional routes and composed annotations are covered only in part. Actuator settings from environment variables, the command line, or a configuration server aren't read.
 
-Analysis version 6 records unresolved route authentication as `auth_required: null` in YAML and lists it separately in the report. Earlier boolean models remain readable. Update external consumers that assume this field is always a boolean. Re-exporting an old result does not repeat source analysis or repair its recorded route evidence.
+A configured rule doesn't prove that access is safe in production. The survey and verification check topics such as record ownership and input handling separately.
+
+If Analyzer can't tell whether a route needs a login, `auth_required` in the YAML result is `null`. Tools that read this field must accept that value.
 
 ## Outbound service calls
 
-Analyzer retains source-observed HTTP, WebSocket and RPC destinations even when the architecture model omits them or they fall outside its bounded context. Supported REST patterns include multiline calls, local URL constants, Axios instances, Requests sessions, HTTPX clients, injected Angular HTTP clients, Spring RestTemplate and WebClient, .NET HttpClient, Go HTTP requests, Ruby Net::HTTP and PHP cURL. The scanner follows bounded local assignments; custom wrappers, dynamic factories and unsupported syntax can still leave an integration unrecognized. An unused client configuration or a dependency alone adds no service.
+Analyzer finds external services from HTTP, WebSocket, and RPC calls in the code. It recognizes common clients such as Axios, Requests, HTTPX, Spring RestTemplate and WebClient, .NET HttpClient, Go, Ruby Net::HTTP, and PHP cURL. It never contacts the services.
 
-Independent configured destinations and different explicit ports stay separate. Existing evidenced flows and reviewed connections between selected repositories take precedence. A connection added from a call alone leaves authentication unknown and states that deployment activation and payload sensitivity are unverified. Its `Internal` data label is a placeholder, not evidence about the payload. Relative calls without a known external client base, loopback addresses, example domains and excluded source files add no external service. The scanner never contacts a detected endpoint.
+Custom wrappers and dynamically built clients can be missed. A dependency or an unused client configuration alone doesn't count. Local addresses and example domains are left out.
+
+If only a call shows the connection, its authentication is unknown and it isn't clear whether it is used in production. The data label `Internal` is then only a placeholder.
 
 ## Sign-in through an identity provider
 
-When users sign in through an OAuth 2.0 or OpenID Connect provider, Figure 1 shows each step the code evidences: the sign-in at the provider, the token request, and the requests that carry the provider's access token to your application. Each numbered hexagon names the method and, where the code states it, the grant: authorization code with or without PKCE, client credentials, or the legacy implicit and password grants. A bearer check reads "access token from" followed by the provider when the check and the provider's configuration sit in the same source file or in the component's configuration file.
+If users sign in through OAuth 2.0 or OpenID Connect, Figure 1 of the report shows the steps that the code contains: the sign-in, the token request, and the requests with the access token. Numbered hexagons name the method, such as authorization code with PKCE. A grey `0` marks public data, such as the provider's signing keys.
 
-Recognition works the same for every provider product, such as Keycloak, Microsoft Entra ID, Okta, Auth0, Google or Amazon Cognito. It reads endpoint paths, configuration keys, settings objects and client-library calls, never dependency names. A provider that runs inside your system, for example a Keycloak container, appears as that component when its service name is the provider's host name. Fetching the provider's discovery document or signing keys appears as a grey `0`, because these are public.
+This works for any provider, such as Keycloak, Microsoft Entra ID, Okta, or Auth0. Analyzer looks at paths, settings, and library calls. Recognized libraries include:
 
-Recognized client setups include Spring Security, ASP.NET Core, passport strategies, openid-client, Authlib, Go `oauth2.Config`, oidc-client-ts, MSAL, angular-oauth2-oidc and keycloak-js. Recognized token and session checks include express-jwt, express-oauth2-jwt-bearer, express-openid-connect, keycloak-connect, `passport.authenticate` with a registered strategy, and a `jwtVerify` that rejects invalid tokens.
+- **Clients:** Spring Security, ASP.NET Core, passport, openid-client, Authlib, Go `oauth2.Config`, oidc-client-ts, MSAL, angular-oauth2-oidc, and keycloak-js
+- **Token and session checks:** express-jwt, express-oauth2-jwt-bearer, express-openid-connect, keycloak-connect, `passport.authenticate`, and `jwtVerify`
+- **Other sign-in methods in JavaScript and TypeScript:** HTTP Basic with express-basic-auth, API keys in `x-api-key`, passwords checked with bcrypt, bcryptjs, or Argon2 or in a SQL lookup, session lookups, and one-time codes with otplib
 
-For JavaScript and TypeScript handlers, recognized methods also include HTTP Basic through express-basic-auth, explicit comparisons of an `x-api-key` header with an environment variable, and checked password comparisons through bcrypt, bcryptjs or Argon2. Password comparisons must use a synchronous result or an awaited result and reject a mismatch. A supported SQL account-and-password lookup with a rejected missing account is also shown as password login. A session-cache lookup qualifies when a missing entry causes a rejected request. A checked TOTP code through otplib keeps its own description; that step alone does not establish multiple independent factors. These checks follow bounded code patterns, including imported aliases. Unsupported forms remain unknown, and recognizing a method does not establish that it is secure.
-
-Limits: an issuer that only an environment variable supplies is not recognized, so the architecture analysis has to model it. Token checks in Java and C# routes stay unknown, because their handlers are not resolved. A hexagon describes the method, not whether its implementation is correct, for example whether audience and issuer are checked.
+A provider address that comes only from an environment variable isn't recognized this way, and token checks in Java and C# routes stay unknown. The figure shows which method is used, not whether it is implemented correctly.
 
 ## Known threats
 
-Place prior findings in `docs/known-threats.yaml`, using the [example](../examples/known-threats.yaml) and [schema](../schemas/known-threats.schema.yaml). The engine validates this declaration and records its repository provenance. A prior finding or accepted-risk statement is input to analysis; it does not establish that an attack works or that a control is effective. `--skip-context` skips business context but keeps known threats available.
+List earlier findings and accepted risks in `docs/known-threats.yaml` of the assessed repository. Start with the [example](../examples/known-threats.yaml) or see the [schema](../schemas/known-threats.schema.yaml).
+
+Analyzer uses them as a hint and still checks the code. `--skip-context` skips the business context but not this file.
 
 ## Custom abuse cases
 
-Save business rules as a YAML file anywhere inside the repository being assessed. Select it explicitly; a special directory is not required. For example, save this as `review/abuse-cases.yaml`:
+Describe how someone could misuse your application, and `assess` checks whether the code allows it. Save the cases as YAML in the assessed repository, for example as `review/abuse-cases.yaml`:
 
 ```yaml
 schema_version: 2
@@ -564,24 +560,27 @@ abuse_cases:
       path_patterns: ["*expense*", "*approv*"]
 ```
 
-Before sending an assessment request or correction, Analyzer checks the instructions, schema, source excerpts and other context for known credentials and recognized secret formats. A failed check stops the request before transmission. Unlabeled secrets in unfamiliar formats can escape detection.
+Don't put secrets in the file. Analyzer stops before it sends a secret it recognizes, but it can miss unusual formats.
 
-Run a model-backed assessment with an authorized budget:
+Then pass the file with its path relative to the repository root:
 
 ```sh
 appsec-analyzer assess --repo /path/to/project --budget 20 \
   --abuse-case-file review/abuse-cases.yaml
 ```
 
-The path is relative to the selected repository root, not the working directory or profile directory. Repeat `--abuse-case-file` for several files. Files must be admitted repository files with a `.yaml` or `.yml` extension; absolute paths, parent traversal, and links outside the source boundary are rejected. Keep the file in Git so it is also available when assessing a remote checkout. File selection currently supports a single repository per assessment; assess repositories separately when using these inputs.
+- Commit the file so that it is also there when you assess a Git URL.
+- Repeat the option for up to 32 files of at most 128 KiB each. It works with one repository per assessment.
+- For regular runs, set `abuse_case_files: [review/abuse-cases.yaml]` in your [scan profile](profiles.md). The option replaces that list.
+- Your cases run in addition to the built-in ones and those of your organization, also at `quick` depth. Organization settings can disable cases.
+- `--abuse-cases` turns on the built-in cases at `quick` depth.
+- A run checks up to 16 business cases you select and up to 16 others. A [scan profile](profiles.md#what-each-depth-does) can lower the second limit. Each case adds model calls.
 
-For recurring runs, put `abuse_case_files: [review/abuse-cases.yaml]` in an operator-owned [scan profile](profiles.md). CLI file selections replace that list. This selects additional cases alongside enabled built-in and organization cases, rather than restricting the whole assessment to the selected file. Organization settings can still disable cases by ID.
+Files in `docs/security/abuse-cases/` and `.appsec/abuse-cases/` are found without the option, but the depth and the application then decide which cases run.
 
-Explicit file selection enables abuse-case verification even at quick depth. `--abuse-cases` also enables it there, for technical and business cases, and at any depth whose `abuse_cases` value is 0; the limit is then 16. It adds model calls, and at quick depth no verification checks the same findings. Up to 16 explicitly requested business cases are selected per run; other applicable business cases have a separate limit of 16 at standard and thorough depth, which a [scan profile](profiles.md#what-each-depth-does) can lower. A file selection accepts at most 32 files, each up to 128 KiB. Budget and source limits still apply, and the report distinguishes unchecked or unresolved cases from supported findings and mitigated cases. The deterministic `scan-sources` command does not perform this model-backed check.
+The report shows confirmed and partly blocked attacks in detail. It lists undecided cases with the missing evidence, and cases that didn't run under "Not verified".
 
-Existing files under `docs/security/abuse-cases/` and `.appsec/abuse-cases/` remain automatically discoverable for compatibility. Automatically discovered cases follow depth and applicability limits; explicitly selecting such a file marks its cases as requested and loads them only once. See the [case schema](../schemas/abuse-cases.schema.yaml) for technical attack chains and additional fields, and [organization profiles](org-profiles.md#business-abuse-cases) for shared organization cases.
-
-The report shows confirmed and partially blocked attack scenarios in detail. Cases that were checked but remain inconclusive appear in a compact table with their unresolved evidence. Cases whose verification did not run appear separately under “Not verified”; an empty verifier result does not count as a completed check. Mitigated and inapplicable cases remain in the coverage overview. Proposed fixes address confirmed steps, but their effectiveness still needs validation; a review task is not a fix.
+See the [case schema](../schemas/abuse-cases.schema.yaml) for all fields and [organization profiles](org-profiles.md#business-abuse-cases) for shared cases.
 
 ## Check dependencies for known problems
 
@@ -612,7 +611,7 @@ If the check fails, the assessment continues with a warning. `--fail-on` ignores
 
 ## Signs of a compromised repository
 
-Every `assess` and `scan-sources` run looks for traces that known attacks leave in repositories. The check uses fixed rules, makes no model calls, runs no code from the repository and sends nothing.
+Every `assess` and `scan-sources` run looks for traces that known attacks leave in repositories. It uses fixed rules without a model, runs no code from the repository, and sends nothing.
 
 | Sign | Why it is suspicious |
 | --- | --- |
@@ -624,62 +623,65 @@ Every `assess` and `scan-sources` run looks for traces that known attacks leave 
 | Lockfiles with different checksums for the same package version | One of them points to altered content |
 | A dependency loaded over `http://` or `git://` | Others on the network can replace it |
 
-`assess` adds one finding rated High that lists the locations. It does not change the overall verdict. Each sign can have a legitimate reason, so read the locations first, without opening the project in an editor that trusts it. If nobody can explain a location, treat every machine and pipeline that ran the code as compromised and rotate its credentials.
+`assess` lists the places in one finding rated High. It doesn't change the overall verdict. An automatic start command alone is only a note under Scope, because many projects use one.
 
-The lockfile comparison covers npm, Yarn and pnpm; unencrypted sources are also found in requirements files, `poetry.lock` and `uv.lock`. It does not ask the public registry, so it cannot tell whether a checksum that all your lockfiles share is the published one. Lockfiles of tests, examples and vendored copies are left out.
+**What to do:** Each sign can have a harmless reason. Read the places first, and don't open the project in an editor that trusts it. If nobody can explain a place, treat every machine and pipeline that ran the code as compromised and replace its credentials.
 
-Scope also names dependencies loaded from Git or a web address and lockfile entries without a checksum. These are often intended and never part of the finding.
+**Limits:** No sign doesn't mean that the repository is clean, because new or well-hidden attacks can be missed. The lockfile comparison covers npm, Yarn, and pnpm, and doesn't ask the public registry. Unencrypted sources are also found in requirements files, `poetry.lock`, and `uv.lock`. Lockfiles of tests, examples, and vendored code are left out.
 
-An automatic start command alone is only a note under Scope, because many projects use one. Without a sign, Scope says what was searched for and which files could not be read. That does not show that the repository is clean: changed or well disguised attacks are not found. `scan-sources` lists the signs on the console and in `compromise_signs` and `compromise_notes` of its JSON result.
+Scope also names files that couldn't be read, dependencies from Git or a web address, and lockfile entries without a checksum. `scan-sources` shows the signs on the console and in `compromise_signs` and `compromise_notes` of its JSON result.
 
 ## Check the deployment's HTTPS settings
 
-With `--base-url URL`, `assess` also checks the TLS settings, certificate, and security headers of the deployed application at that address, and `--expected-exposure` states who should reach it. With an `http://` address, it shows whether the deployment leads to HTTPS. The check follows the rules of the [`check-https` command](../README.md#check-https-https-settings-of-a-deployment).
+With `--base-url URL`, `assess` also checks the TLS settings, certificate, and security headers of your deployed application. It sends one anonymous GET request, follows no redirect, and doesn't read the page body. No model sees the result. The [`check-https` command](../README.md#check-https-https-settings-of-a-deployment) does the same check on its own.
 
-- It runs once per run, after the sources are admitted and before the first model call. The Scope group of the startup header names the address without its query and what the check covers. The start checks show first whether the address answered this machine, then the response, TLS version, remaining certificate days, and how many headers are weak or missing. Without `--base-url`, the start checks show the HTTPS check as skipped and send nothing.
-- It sends one anonymous GET to the given path and follows no redirect.
-- The Management Summary shows the results in the table Platform & Deployment Checks: for each area, what is in place and what is open or unknown. For an `https://` address this includes the TLS version, the certificate and HSTS. A redirect or an error page shows only how the connection is protected. Values, reasons and limits are in the appendix Platform and Deployment Checks, and Scope names the result in one line. Both appear in Markdown and HTML. YAML holds it in `meta.deployment`. The appendix lists open protections first and says for each observation why it is no finding. The result describes the deployment, not a commit or one repository of a combined assessment.
-- If a representative response lacks an expected protection, the report adds one finding for the deployment, rated Medium at most. It lists all open protections and shows the recorded request and response and, for HTTPS, the negotiated TLS version and cipher suite. A missing redirect to HTTPS counts with `--expected-exposure internal` too, because others on the same network can read or change the traffic. A missing `Referrer-Policy` and disclosed versions stay observations in the appendix. The check does not test which other cipher suites or TLS versions the server accepts.
-- The finding counts in the totals and appears in all formats. In YAML its `source` is `deployment-check`. It cites no source file, so SARIF names the path `deployment` and the address. No model sees the result, and no other finding, severity, ranking or score changes.
-- For a representative response, the report links the open protections of this finding to related topics. Finding cards, Top Threats groups, Operational Strengths and §6 control categories on the same topic carry a note with a link to the check, and each open protection in the appendix lists the related findings and control categories. For example, a missing CSP is noted on cross-site scripting findings and in Browser and Cross-Origin Controls. The topics come from a fixed table of finding CWEs, strength groups and control categories, so a note can occasionally sit next to a finding the observation does not affect.
-- If the check fails, the assessment continues. The start and closing warnings remain visible with `--quiet`. The report and `.run-issues.json` record the cause. Invalid input, such as a URL with credentials, still stops the run before the check.
-- `--resume` reuses a completed check when the scheme, host, port, full path, query and expected exposure match. A fragment change alone makes no difference. If an older run lacks the request comparison, recorded request, response context or current masking rules, Analyzer checks once more. Re-rendering and exports use the saved result.
+Add `--expected-exposure` to say who should reach the application. `--pentest-target` is a separate setting and doesn't start this check.
 
-Use the status and response type to decide whether you checked the intended page. The request prefers HTML. An API can return an HTML login page or an error from a gateway. Analyzer reads only the headers and cannot tell whether the body matches the declared type. The standalone command returns 0 for any completed response, 1 if the check failed and 2 for invalid input.
+**In the report,** the Management Summary has the table Platform & Deployment Checks, and an appendix explains the values. Missing protections become one finding rated Medium at most. Findings on related topics link to it. No other score changes. Tools find the result in `meta.deployment` of the YAML result.
 
-| Response | What the check establishes |
+**If the check fails,** the assessment continues with a warning. An invalid URL, such as one with credentials, stops the run. `--resume` reuses a completed check for the same URL.
+
+The check doesn't test which other TLS versions or cipher suites the server accepts.
+
+### Check that you tested the right page
+
+The result applies only to the response the server sent. Look at the status and type first:
+
+| Response | What it tells you |
 | --- | --- |
-| Successful HTML or XHTML | Document checks include script and framing restrictions. |
-| Successful JSON, including media types ending in `+json` | Check the declared Content-Type. For sensitive data, look for `Cache-Control: no-store`. Its absence alone is no defect. The check cannot establish what caches stored. |
-| Redirect, no content, problem details, other or unknown type | The result is limited to this response. The check cannot establish how a normal page or API result is protected. |
-| HTTP 401 or 403 | The endpoint denied anonymous access. The headers may describe a sign-in or denial page. |
-| HTTP 404, 405 or other error | Check the path, method and service. HTTP 502 and 504, or a 5xx through a configured proxy, leave application reachability unknown. |
+| HTML page (2xx) | All browser protections can be checked. |
+| JSON (2xx) | The type and caching can be checked. For sensitive data, look for `Cache-Control: no-store`. |
+| Redirect, empty, or another type | Says nothing about how a normal page is protected. |
+| 401 or 403 | Anonymous access was denied. The headers may belong to the sign-in page. |
+| 404, 405, or another error | Check the URL. With 502 or 504, or a 5xx through a proxy, it isn't clear whether the application was reached. |
 
-Only successful 2xx HTML and JSON responses with no indication of empty content or problem details count as representative for this request. Limited observations and advice stay in the appendix. In structured results, see `http.response_kind`, `http.representative`, `http.limitation` and `http.reachability`. Older reports may lack these fields.
+Only successful HTML and JSON responses can lead to a finding about missing headers. The report shows the request, the status, and the headers that were checked. It leaves out cookie values and hides query values.
 
-For a valid certificate, the check shows the full days remaining at check time. More than 30 days is OK. With 8–30 days left, a notice suggests confirming the renewal schedule. With 7 days or less, a warning calls for immediate attention. Less than a day still counts as valid until the expiry time. A certificate validation error stops the request.
+### Certificate expiry
 
-Below the results, the command and report show the evidence: the request as sent, without proxy credentials, then the status and the evaluated headers of the response, one per line. Other headers, cookies, `Location` and the body are left out. CSP nonces and hashes and URL query values appear as `…`, and long values are shortened. The start checks of `assess` show no header values. Results saved before this excerpt existed have none.
+| Days left | Result |
+| --- | --- |
+| More than 30 | OK |
+| 8–30 | Notice: confirm that the renewal is planned |
+| 7 or fewer | Warning: act now |
 
-The command and report suggest fixes for each weak, missing or unusable protection. The same guidance appears in `check-https --json` and in the report under `meta.deployment.https_check`. Look for the optional fields `http.notice`, `tls.renewal`, `headers[].recommendation` and `evidence`. Earlier reports may omit these fields.
-
-`--pentest-target` stays a separate option for pentest exports; neither option takes the other's value.
+An invalid certificate stops the request.
 
 ### Interpret browser protections
 
-The command and assessment report distinguish a setting the server sent (`observed`) from a specific behavior the policy limits (`restricted`). A policy can limit one behavior and leave another open. The totals count individual checks, including several checks of the same Content Security Policy (CSP). Older reports keep the results recorded at check time.
+`observed` means that the server sent a setting. `restricted` means that the setting limits a specific behavior. `not set` and `not checkable` aren't defects by themselves.
 
-- **CSP.** On HTML pages, Analyzer checks script elements, inline event handlers and evaluation of strings as code separately. For example, `script-src-elem 'unsafe-inline'` can permit inline scripts even with `default-src 'self'`. Enforced policies apply together. A report-only policy blocks nothing. The check also covers embedded objects, base URLs, form submissions and framing, and describes connection limits and upgrades of insecure requests. It does not assess individual trusted hosts, nonce quality or policies in the page body.
-- **HSTS.** For HTTPS domain names, Analyzer flags a lifetime below 180 days as weak. From 180 to under 365 days it shows a notice. A year meets the Analyzer target. A short lifetime can be intentional during rollout. The result says whether the rule includes subdomains. Preloading is optional.
-- **CORS.** A wildcard permits public reads without credentials. A wildcard combined with credential permission is unusable for credentialed reads. The check sends no `Origin` header, so it cannot determine whether the server reflects arbitrary origins or exposes private data.
-- **Cookies.** For each cookie the response sets, Analyzer names the cookie and its `Secure`, `HttpOnly` and `SameSite` attributes. It never shows the value. Over HTTPS, a cookie without `Secure` is weak, and `SameSite=None` without `Secure` is weak because browsers reject it. A missing `HttpOnly` is a notice, because scripts may need some cookies; session cookies should have it. Over HTTP, the redirect result covers the transport. Cookies set later, for example after sign-in or by scripts, are not part of this one anonymous request.
-- **Optional policies.** For HTML, Analyzer describes simple camera, microphone and geolocation rules in Permissions-Policy, window relationships in Cross-Origin-Opener-Policy (COOP) and embedding in Cross-Origin-Embedder-Policy (COEP). It also describes Cross-Origin-Resource-Policy (CORP) for resource responses. An absent optional policy is `not set`. Unsupported rules are `not checkable`. Neither result establishes a security defect. The assessment report lists absent optional policies in one line below the table.
+- **Content Security Policy (CSP):** On HTML pages, checks inline scripts, event handlers, and code from strings separately, so one can be blocked while another is open. It also covers embedding, forms, and base URLs. A report-only policy blocks nothing. Trusted hosts, nonce quality, and policies in the page body aren't checked.
+- **HSTS:** Below 180 days is weak, and below 365 days gives a notice. A short time can be intended during rollout. Preloading is optional.
+- **CORS:** `*` allows anyone to read public responses. Together with credentials, it doesn't work. The check can't tell whether the server accepts any origin.
+- **Cookies:** Checks `Secure`, `HttpOnly`, and `SameSite` of the cookies in this response. Over HTTPS, a missing `Secure` is weak. A missing `HttpOnly` is a notice, but session cookies should have it. Cookies set after sign-in aren't covered.
+- **Optional policies:** Permissions-Policy, COOP, COEP, and CORP are described if present.
+
+The report and `check-https` suggest a fix for each weak or missing protection.
 
 ## Review an assessment with AI
 
-Analyzer checks the launch context and the Markdown and YAML reports before opening the assistant. A report that contains a recognized secret blocks the handoff. After launch, the assistant controls its own file reads and model calls.
-
-After a scan completes, the next steps include `appsec-analyzer review` with that scan's result directory. The command opens interactive Claude Code or Codex with the existing assessment and the bundled [review skill](../skills/review-assessment/SKILL.md) for evidence-based discussion and remediation planning. No export or new scan is needed.
+`review` opens Claude Code or Codex with a finished assessment, so you can ask questions and plan fixes:
 
 ```sh
 appsec-analyzer review /path/to/assessment
@@ -687,67 +689,89 @@ appsec-analyzer review /path/to/assessment --with claude
 appsec-analyzer review /path/to/assessment --with codex --preview
 ```
 
-Install and sign in to the chosen assistant first. Analyzer uses `claude` or `codex` from an absolute directory on your PATH. Claude Code starts with the same command, environment and sign-in check as for `assess`: `APPSEC_CLAUDE_EXECUTABLE` sets another command; see [provider access](configuration.md#provider-access). Shell aliases do not apply, because Analyzer starts the command without a shell. Before it starts Claude Code, and with `--preview`, `review` shows the command and the program it found. To send Claude Code through a gateway such as LiteLLM, you can also set the gateway's variables under `env` in `~/.claude/settings.json`. A saved `claude-cli` adapter defaults to Claude Code; `codex-cli` defaults to Codex. API providers, including the `codex` API profile, and older results without adapter metadata require `--with` or an interactive selection. The assistant uses its own configured model and account, independently of the assessment's role models and budget. Further usage can incur charges or consume subscription allowance, and native session-history settings apply.
+For example, ask "Explain F-003 and its evidence," "Which mitigations should we do first?" or "Prepare a fix and tests for F-003."
 
-The result must be a private completed assessment with unchanged recorded artifacts, just as for export. Modified, incomplete, incompatible, linked, or secret-containing results are refused. Preview validates the result and shows the skill and context without launching an assistant; use `--with` if no coding assistant was recorded. Launch requires an interactive terminal and has a four-hour limit. Ctrl+C uses the native assistant's cancellation behavior; exit the assistant to return to Analyzer. Analyzer propagates its exit status; preparation errors return 2.
+**Before you start:**
 
-If a newer Analyzer created the result, an older installation cannot read it and says so. In an interactive terminal outside CI, a pipx installation asks whether to run `pipx upgrade --pip-args=--force-reinstall appsec-analyzer`, naming the installed version and the source it installs from. Nothing is installed without a yes. After the update, the message names the newly installed version, and you run `review` again. Other installations print only the hint to update.
+- Install the assistant and sign in. `APPSEC_CLAUDE_EXECUTABLE` sets another command for Claude Code; shell aliases don't work. See [provider access](configuration.md#provider-access) for gateways.
+- Use `--with` to choose the assistant. Without it, `review` picks the one that ran the assessment or asks.
+- Use `--preview` to see the instructions and context without starting the assistant.
 
-The skill is supplied to this session with a read-only facts helper for IDs, severity, components, and topics. No global skill installation is needed. Ask, for example, “Explain F-003 and its evidence,” “Which mitigations should we do first?” or “Prepare a fix and tests for F-003.” The helper reads only validated published model data; an omitted requirements catalog is not evidence of compliance. For moved or deleted checkouts, select the appropriate source before asking for implementation; report discussion remains available.
+**Cost and data:** The assistant uses its own account and model, outside the assessment's budget. It decides which files it reads and sends to its provider. `review` refuses a report that contains a recognized secret. It also refuses unfinished or modified results.
 
-The session starts in a fresh private working directory with references to the original reports. Codex starts in a read-only sandbox with approval prompts; Claude Code starts in plan mode with project settings and automatic CLAUDE.md loading excluded. Repository and result-directory hooks are excluded; native user and managed controls remain active. User and managed assistant configuration and login remain external to the assessment. This is an external assistant session, not an Analyzer job confined to the original admitted source snapshot. For implementation, explicitly request a change and use the assistant's permission workflow after checking current source against the examined revision. Preserve the saved assessment; proposed fixes or risk decisions do not automatically update findings.
+**Permissions:** Codex starts read-only and asks before changes. Claude Code starts in plan mode. Project settings, `CLAUDE.md`, and hooks from the repository aren't loaded, but your own settings are. How well the assistants enforce this hasn't been tested live. For a fix, ask for the change explicitly and make sure that the source still matches the examined version. The saved assessment doesn't change.
 
-Offline tests cover the handoff, but live interactive behavior and the assistants' own sandbox and permission enforcement have not been qualified.
+The session needs an interactive terminal and ends after four hours. Exit the assistant to return.
+
+If a newer Analyzer created the result, `review` asks you to update. With pipx, it can run the update after you confirm. Then start `review` again.
 
 ## Exports and compatibility
 
-To export a saved assessment as HTML and YAML without model calls, run
+`export` creates other formats from a finished assessment without model calls:
 
 ```sh
 appsec-analyzer export --assessment /path/to/assessment \
   --output /path/to/new-export
 ```
 
-Add `--svg` for separate diagrams, `--pdf` for a PDF, or both for all four outputs. The `--html` switch explicitly requests the HTML report. Each format is written once.
+This writes HTML and YAML. Change the selection with:
 
-Use `--formats` to replace the default selection. For example, `--formats markdown yaml` gives the previous default files. The switches also work with an explicit selection. For example, `--formats yaml --svg` writes YAML and diagrams without HTML.
+- `--svg` or `--pdf` to add diagrams or a PDF
+- `--formats` to choose the formats yourself, such as `--formats markdown yaml`
 
-`export` requires a completed `.assessment-state.json`, a model that passes the current schema, and artifacts matching every recorded digest. The source directory must be owned by the current user and private (mode 0700). The destination must not exist and must be outside Git checkouts and separate from the source; its parent must exist. Analyzer creates it with mode 0700 and publishes files with mode 0600. An interrupted or failed export is not a completed bundle; retry into a new directory. The saved assessment is left unchanged. Older standalone files without compatible state require explicit migration or reassessment.
+**Requirements:**
 
-A saved assessment can contain up to 64 MiB per published file and 128 MiB across all published files, including optional exports and stamped copies. Analyzer checks these limits before publishing and when opening the result for export or review.
+- The assessment must be complete and unchanged, and its directory must be private (mode 0700) and belong to you.
+- The output directory must not exist yet. Its parent must exist, and it must lie outside Git checkouts and the assessment.
+- Markdown, HTML, and PDF need the saved Markdown report. After a run with `--no-markdown`, use `--formats yaml svg`.
+- PDF needs WeasyPrint and shows Mermaid diagrams as code.
+- A file can have up to 64 MiB, and all files together up to 128 MiB.
 
-Markdown, HTML and PDF require the saved Markdown report. If the run used `--no-markdown`, select formats that use only YAML, such as `--formats yaml svg`. HTML needs no additional program; PDF requires WeasyPrint. Document conversion embeds only recorded local images, validated embedded SVG, and diagrams that the built-in renderer draws from shapes and encoded text; it rejects active markup and external image resources. HTML draws Mermaid diagrams with that renderer, without a browser; a diagram it cannot draw stays a code block, with a warning. PDF keeps Mermaid source as a code block, with a warning. SARIF and pentest tasks retain the existing evidence and CWE filters, and Threat Dragon is a lossy diagram projection. Keep YAML for the complete model. Missing tools, modified inputs or failed validation cause exit 2 without a success result; success returns JSON with artifact digests and `model_calls: 0`.
+If the export fails, the exit code is 2. Try again with a new output directory. The saved assessment doesn't change. Results from old versions without `.assessment-state.json` need a migration or a new assessment.
 
-`results` checks the hashes of already published files. The published model is `appsec-assessment.yaml`.
+Use YAML if you need all data. SARIF and pentest tasks contain only a selection of the findings, and Threat Dragon contains only a simplified diagram. `results` checks whether published files are unchanged.
 
 ### Export individual SVG diagrams
 
-Use `--svg` to add diagrams to the HTML and YAML export. For diagrams alone, run
+For diagrams alone, run:
 
 ```sh
 appsec-analyzer export --assessment /path/to/assessment \
   --output /path/to/new-export --formats svg
 ```
 
-The command reads the saved YAML, so it also works after `assess --no-markdown`. It leaves the report unchanged and needs no model calls or extra programs. The diagrams can contain internal file paths, routes, source code lines and case descriptions, so share them like the report.
+They go into the `diagrams` folder:
 
-The diagrams go into the `diagrams` folder of the export, apart from the reports. Files are named `data-flow-<finding-id>.svg` and `abuse-case-<case-id>_<finding-id>….svg`, and the export JSON lists them with that folder, such as `diagrams/data-flow-F-007.svg` or `diagrams/abuse-case-AC-T-002_F-005_F-013.svg`. An abuse-case name lists, after an underscore each, the findings of its steps in step order; a case without findings has none. Remove the fixed prefix, the `.svg` extension and, for an abuse case, everything from the first underscore to get the exact report ID, including its hyphens and leading zeros. A very long list ends with the number of left-out IDs, such as `_and-4-more`; the export JSON lists every finding of each abuse-case diagram under `abuse_case_findings`. The name of an abuse-case diagram changes when a later assessment links the case to other findings. When combining exports from different assessments, pair the ID with the `run_id` from the export JSON.
+| File | Shows |
+| --- | --- |
+| `data-flow-F-007.svg` | How the input of a finding reaches the affected code, why the safeguard fails, and the fix |
+| `abuse-case-AC-T-002_F-005_F-013.svg` | The steps of an attack, the result of each step, and the fix that stops it. The name lists the findings involved. |
 
-Each diagram can be read without the report. A one-sentence summary sits at the top and a legend at the bottom.
+Diagrams can contain file paths, routes, and code lines, so share them as carefully as the report. Lines that may contain a secret are left out.
 
-- `data-flow-F-007.svg` reads from top to bottom. It starts with the entry route, its method and the parameter, then crosses the trust boundary into the function that reads the input. Each step shows its code line, with the attacker-controlled value underlined in red. The safeguard is a hexagon with the reason it does not protect. The vulnerable step has a red frame, and the finding's fix stands beside it. Every injection finding in the register gets a diagram, and so does any other finding with a recorded trace or a reviewed input path with a usable source location. Alternative entry points share one step. If the review could not establish where the input comes from or how it reaches the code, the diagram shows the affected code with its file and line, an amber dashed box with the review's reason in place of the missing steps, and the safeguard as not established. No solid arrow crosses the gap, and the summary says that the flow is not fully established.
-- `abuse-case-AC-T-002.svg` is a sequence diagram. The attacker and the parts of the system involved are columns, and each step is an arrow labelled with what the attacker does. The box beside each step gives its result, the finding that makes it possible and, for an open step, why it stayed open. A green box marks the fix that breaks the chain. The header gives the goal, the actor and the overall verdict and flags incomplete checks. Catalog entries without recorded steps get no diagram.
+- An amber dashed box marks a part of the flow that the review couldn't establish.
+- P1, P2, and so on mark separate paths to the same code, each with its own safeguard.
+- Results from earlier versions and combined assessments of several repositories show the file and line instead of the code.
+- Findings without a recorded flow and abuse cases without recorded steps have no diagram. Injection findings always have one.
 
-Code lines and function names are recorded during the assessment, while the repository is still there. Results from earlier Analyzer versions, and combined assessments of several repositories, show file and line instead; the code line of an injection finding without a trace is recorded from this version on. A line that may contain a secret is never shown, and a comment at the end of a code line is left out. The function name is read from the nearest enclosing declaration and can be missing. If the finding does not name its route, the diagram uses the route whose handler contains the input and says so. Abuse cases from earlier versions show the recorded outcome of each step between the attacker and the system.
+#### Read diagrams with a tool
 
-When a review records several inputs or callers, follow the path labels (P1, P2, …) and arrows. A shared step means that the paths cite the same source location. Each path keeps its own safeguard result. The arrows show the order of the recorded evidence. A gap interrupts the arrows. The compact trace and the detailed paths appear separately in the same file when both are available. If every path passes only the lines the trace already shows, the paths are listed without repeating those steps.
+The JSON output of `export` lists the files. `abuse_case_findings` lists the findings of each abuse case. Use it instead of the file name, because the name changes with the findings and shortens long lists, such as `_and-4-more`. If you combine several assessments, use the `run_id` as well.
 
-The JSON response lists the generated files and their digests and, under `abuse_case_findings`, the findings of each abuse-case diagram. If neither kind of diagram is available, the response includes a warning.
-
-Tools can read the SVG root's `id` and `data-kind` (`data-flow` or `abuse-case`). Each step is a group with `data-step` and a stable `id`, such as `F-007-input` or `AC-T-002-step-1`. In a flow the review did not establish, the gap is the step `gap` and the safeguard carries `data-status="not-established"`. In a data flow, each connection has its own `id` and refers to the step IDs through `data-from` and `data-to`. Source references use `data-file`, `data-line` and, when available, `data-repository-id` and `data-sha256`. Abuse case steps carry `data-verdict`, `data-unverified` and any linked `data-finding-id`; each party is a group with `data-participant`, and a chain-breaking fix carries `data-mitigation-id`. These identifiers refer to the saved assessment. Use the YAML for the complete model.
-
-For each reviewed path, the group with `data-path` gives the input name (`data-name`), source kind (`data-source`), safeguard result (`data-safeguard`) and ordered step IDs (`data-steps`). Steps and connections list the path IDs they belong to in `data-paths`. These lists use spaces as separators. Follow the same path ID through a shared step to keep different callers separate. A step with `data-gap="true"` has no usable citation and no connecting arrows.
+| SVG attribute | Content |
+| --- | --- |
+| `data-kind` | `data-flow` or `abuse-case`, on the root element |
+| `data-step` | One step, with an `id` such as `F-007-input` or `AC-T-002-step-1` |
+| `data-from`, `data-to` | The steps that a connection joins |
+| `data-file`, `data-line`, `data-repository-id`, `data-sha256` | Source location. The last two can be missing. |
+| `data-status="not-established"`, `data-gap="true"` | A safeguard or step without evidence |
+| `data-path` | One path, with `data-name` (input), `data-source`, `data-safeguard`, and `data-steps` |
+| `data-paths` | The paths a step or connection belongs to, separated by spaces |
+| `data-verdict`, `data-unverified`, `data-finding-id` | Result and finding of an abuse-case step |
+| `data-participant`, `data-mitigation-id` | A party in an abuse case and the fix that stops it |
 
 ### Other workflows
 
-Interactive triage, automated code fixes, baseline installation, and plugin hooks are not part of the public Analyzer CLI. The separate [security score](security-score.md) gives a limited deterministic indication without model calls. The independent [AuthNZ review](authnz-review.md) checks authentication and authorization through Claude CLI without a prior assessment. To check a single abuse case, see the [Threat Analyst guide](threat-analyst.md).
+- [Security score](security-score.md): a quick, limited rating without model calls
+- [AuthNZ review](authnz-review.md): checks sign-in and access rights through Claude CLI, without an assessment
+- [Threat Analyst](threat-analyst.md): checks a single abuse case
