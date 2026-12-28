@@ -1,86 +1,18 @@
 # Complete security assessment
 
-Use `assess` to review a system’s architecture, source code, and configuration. It makes model calls and writes a report. Start with [Run an assessment](#run-an-assessment) for examples. [Preflight checks](#preflight-checks) describes what `assess` verifies before it starts.
+`assess` reviews the architecture, source code, and configuration of an application and writes a report. It uses a language model, so it costs money and sends source code to the model provider.
 
-## Preflight checks
-
-Before `assess` clones a repository or calls a model, it checks that it can read your repositories and that the provider is set up. A failed check stops the run with exit code 2. The checks run again on `--resume`, because earlier access can be revoked. `--quiet` hides progress, but failures and notices about data use and spending stay visible.
-
-`assess --skip-preflight` skips the repository, link, and provider checks for one run. Errors then appear at the clone or at the first model call. Source admission, the clone's credential and destination controls, and the host CLI version and isolation checks still run.
-
-To run the same checks without an assessment, use `preflight`. It needs no output directory. With `--json`, the result goes to stdout and progress to stderr.
-
-```sh
-appsec-analyzer preflight --repo /path/to/project --profile claude
-appsec-analyzer preflight --repo https://github.com/your-org/your-project.git --profile codex --json
-```
-
-Repository checks:
-
-- A local selection must be a top-level Git checkout or a [directory without Git](#directories-without-git). A `.git` that has content but cannot be read fails the check.
-- Remote repositories are checked with `git ls-remote` for `HEAD`. This needs Git 2.34 or later, times out after 30 seconds, and downloads no source. It uses the same credentials, destination restrictions, TLS checks, and trusted SSH host keys as cloning.
-- An empty repository, or one without a commit on the default branch, fails.
-- A failed check names the cause when Git reports one: a host name that cannot be resolved, an unreachable host, a refusing proxy, a rejected TLS certificate or SSH host key, a refused SSH login, a rejected token, a missing login, a missing repository, refused access, a redirect, a request limit, or a server error.
-- If an HTTPS URL without `.git` fails, the check tries it once with `.git` and shows the URL that worked. See [Configuration](configuration.md) for when it skips this attempt.
-- Git often reports a missing private repository and missing permission in the same way, so Analyzer cannot always tell them apart. A later clone can still fail.
-
-Links between several repositories:
-
-When you select several repositories, `assess` checks after cloning, and before the run starts, whether each repository connects to the others, directly or through another selected repository. It reads only the selected source, makes no model call, and sends nothing. These signals count as a link:
-
-- a host that one repository names and another declares as its repository, package, service, workload, or image name,
-- a route that one repository serves and another requests,
-- a dependency on another repository's package,
-- a queue or topic name that both use.
-
-If a repository has no link, Analyzer names it. A missing link does not prove that the repositories are unrelated, and the run still writes one combined report. In an interactive terminal, only `yes` continues. Any other answer stops before the run starts and leaves nothing to resume. In CI, without a terminal, and with `--non-interactive` or `--quiet`, Analyzer shows a warning with the start checks and continues.
-
-The check does not run for one repository or with `--skip-preflight`, `--resume`, or `--rebuild`. Repository text can create or hide a link, so the check guards against selecting the wrong repositories by mistake. It does not prove that they belong together.
-
-Provider checks:
-
-- **OpenAI** requests the [metadata](https://developers.openai.com/api/reference/resources/models/methods/retrieve) of each configured role model.
-- **LiteLLM** reads the gateway's `/v1/models` list, including a configured endpoint prefix.
-- **Bedrock** checks the credential format and a verified TLS connection to the regional endpoint.
-- **Claude CLI** checks the login status, or that API or OAuth credentials are present.
-- **Codex CLI** checks its minimum version base, required isolation options and features, and the local ChatGPT login.
-
-The OpenAI and LiteLLM requests send model names and credentials to the provider, but no source and no generation request. Missing models, rejected credentials, unreadable metadata, malformed replies, and connection failures stop the start. None of these checks proves that you may run a model, that quota is left, or that the assessment will be good. The output says what was not verified.
-
-`assess` does not run a separate generation test before the analysis.
-
-To test real generation, `preflight --test-model` sends one short synthetic message to the survey model (the primary model). You authorize it with a separate limit:
-
-```sh
-appsec-analyzer preflight --repo /path/to/project --profile claude --test-model --budget 0.10
-appsec-analyzer preflight --repo /path/to/project --profile codex-cli --test-model --max-calls 1
-```
-
-- `--test-model` exists only on `preflight`.
-- Profiles with a USD budget need an explicit `--budget` of at least USD 0.01. The default budget does not count. Codex CLI needs `--max-calls 1` and uses one exchange of your ChatGPT plan allowance.
-- The message contains no source and no project context, and grants no tools. It uses the primary model and its reasoning effort.
-- The exchange has a 30-second limit and is not retried. API tests cap the output at 1,024 tokens. A very small budget or token limit can keep the test from finishing.
-- The test budget does not raise the budget of an assessment. Other role models, assessment quality, and future quota stay unverified. `--json` prints `assessment_status: not_run`, and no assessment state or report is created.
-
-Keys that cannot read model metadata can still use this test to diagnose the primary model. Other roles then get only TLS checks. Starting an assessment automatically still needs metadata access.
+| I want to | Read |
+| --- | --- |
+| Start an assessment | [Run an assessment](#run-an-assessment) |
+| Understand how findings are made | [Survey and verification](#survey-and-verification) |
+| Know how far to trust a finding | [How reliable a finding is](#how-reliable-a-finding-is) |
+| Continue an interrupted run | [Output and continuation](#output-and-continuation) |
+| Find out why a run stopped | [Progress and diagnostics](#progress-and-diagnostics) |
 
 ## Run an assessment
 
-`appsec-analyzer assess` analyzes one or more local Git checkouts, directories without Git, or explicitly selected Git URLs as one system. It uses Claude CLI by default. Analyzer captures a fixed source copy, runs analysis roles, checks their output and evidence, and publishes a report after validation.
-
-The report covers components, data flows, trust boundaries, controls, weaknesses, abuse cases, prioritized findings, and fixes. It describes the captured source. Production behavior and business intent still need human review.
-
-Each finding card shows the affected code lines and the fix with its priority, effort, steps, and a check. A fix that several findings share stands in full on the first of their cards, and the Mitigation Register lists the fixes by priority with links to their cards. Review tasks keep their own instructions and open questions. A weakness category alone does not add an example or a check.
-
-After the findings are final, a further model step proposes a change to the vulnerable lines of each finding with a source location. The change builds on what the project already uses and, with a requirements catalog, on its requirements. The step uses the evidence-review model with one or more calls per component, reads only source of the assessed repositories with secrets masked, and adds model cost that has not been measured yet. A card shows the proposal only when its lines match the examined source and the helpers it names exist there; otherwise the card keeps the steps. Next to a proposed change, the steps without code fold away, and the card shows the check for the change. When an existing control may already prevent the finding, the card names the control and how to confirm it instead. Proposed changes are untested, so review them before you apply them.
-
-For findings that a request or other input reaches, the analysis records `verification_context` in `appsec-assessment.yaml` where the source supports it, with source-cited query construction, input processing and filter order, existing controls, prerequisites, and expected observations with control experiments. Missing facts stay explicit. If a survey, investigation or open-review response omits the context, its finding receives an empty variant list and an unresolved reason; this does not mean the finding is untestable. The findings overview counts the findings with variants, without a variant, and without details. These counts describe test plans, not test results. The details themselves, including open questions for the test, are only in the YAML. Each route or input variant keeps its own context, including in pentest-task exports. This helps a separate authorized runtime test; Analyzer does not contact the target, and these hypotheses do not establish exploitation or grant permission. Older assessments remain readable without it.
-
-Findings and their instances retain known `route_ids`, resolved through `attack_surface[].route_ids`. The published inventory includes evidenced resource-generator routes used during verification. IDs are unique across the selected repositories, and source locations retain their repository names. Unknown authentication remains unknown. Separate runtime variants do not define an executable write/read workflow; a runtime verifier must establish that proof separately.
-
-The run-statistics appendix and YAML `analysis_contributions` block compare original survey evidence with verification, including locations inside combined findings. They also show evidence-review decisions and changes made by abuse checks, alongside attributable costs. Repeated locations count once per step. Different anchors can describe the same problem, so an additional location is not a count of independent new weaknesses. Missing comparison data, subscription costs, and unavailable accounting are shown as unknown. Older saved assessments may have no contribution block; opening or exporting them does not repeat analysis.
-
-Abuse checks receive current source excerpts and valid evidence already recorded for their bound findings. They examine remaining attack prerequisites separately. Existing evidence never proves a whole chain. A previously unresolved finding changes only when an explicit finding review addresses that uncertainty with admitted evidence; a blocked step about another operation does not refute the original finding. Confirmed and unresolved model-derived cases remain in the report and YAML.
+Pass one or more repositories. Analyzer treats them as one application:
 
 ```sh
 appsec-analyzer assess --repo /path/to/project \
@@ -89,15 +21,39 @@ appsec-analyzer assess --repo /path/to/service --repo /path/to/client \
   --profile claude --budget 30 --output /private/system-assessment
 ```
 
-One assessment covers up to 16 repositories. Together they may hold at most 64 MiB of source, and each at most 20,000 files.
+`--repo` accepts a local Git checkout, a [directory without Git](#directories-without-git), or a [Git URL](#git-urls). The default model connection is Claude CLI. Analyzer works on a copy of the source taken at the start.
 
-The supported depths are `quick`, `standard`, and `thorough`. If you give no depth and no profile sets one, `assess` asks in an interactive terminal. The question shows each depth's spending limit, relative cost and runtime, and what it verifies. Enter selects `standard`. A resume keeps the saved depth unless you specify another depth. For a new run with `--non-interactive`, `--quiet`, in CI, or without a terminal, the default is `standard`.
+One assessment covers up to 16 repositories with at most 64 MiB of source in total and 20,000 files each.
 
-The depths change work limits and select the matching model configuration within `--profile claude|codex`. With the default `claude` profile, `--model` pins all roles. `--stride-model` (the survey's model), `--triage-model`, and `--merger-model` override single roles. `--reasoning-model` sets these three roles together, for example `opus-cheap` for Opus only when merging. Check [model selection](model-selection.md) before spending.
+### Choose a depth
 
-Before analysis, the startup header shows the effective settings in three groups: Run, Scope, and Workflow & results. It covers billing, budget or call limit, depth, time, parallelism, models, and output formats. `--verbose` adds the role models and budget details. Skipped trust checks are always shown. `--quiet` hides the header, but the structured progress feed keeps the scope information.
+| Depth | Default spending limit | Use it for |
+| --- | --- | --- |
+| `quick` | USD 12 | A first look, without [verification](#verification) and abuse cases |
+| `standard` | USD 20 | Most assessments, including business logic |
+| `thorough` | USD 40 | A deeper search that also covers the remaining program files |
 
-The Scope group has four rows, followed by the trust-check result. With `--base-url`, a further row after Focus names the [HTTPS check](#check-the-deployments-https-settings), and with `--sca` a row names the [dependency check](#check-dependencies-for-known-problems). For a run with three enabled cases from one selected file, it shows:
+Without a depth, `assess` asks in an interactive terminal. In CI and with `--non-interactive` or `--quiet`, it uses `standard`. A resumed run keeps its depth.
+
+The limits apply to the `claude` and `codex` profiles. Change them with `--budget USD`. `thorough` spends more early on, which can leave too little for later checks, so look for skipped work in the run summary. See [the measured comparison](model-selection.md#choosing-a-depth) for costs.
+
+### Choose the models
+
+The depth also selects the models. To change them with the `claude` profile:
+
+- `--model` sets one model for everything.
+- `--stride-model` (survey), `--triage-model`, and `--merger-model` each set one role.
+- `--reasoning-model` sets these three roles together. For example, `opus-cheap` uses Opus only for merging.
+
+For the OpenAI API, use `--profile codex`. The Claude options don't apply there. [Model selection](model-selection.md) has the details.
+
+### Run jobs in parallel
+
+Most profiles run up to four model jobs at the same time, depending on the number of components. Copilot runs one. Change it with `--max-parallel N` (1 to 16) or `max_parallel` in a [scan profile](profiles.md).
+
+### Check the settings at the start
+
+Before the analysis, `assess` shows the budget, depth, models, and scope. `--verbose` adds details and `--quiet` hides the header. The scope looks like this:
 
 ```text
 Focus: Security design, code, and configuration
@@ -106,17 +62,23 @@ Coverage: Depends on models, context, depth, and budget
 Excludes: SCA/CVE scanning, comprehensive secret scanning, and runtime testing
 ```
 
-The abuse-case row counts the enabled definitions loaded at startup, before Analyzer checks whether they apply. It separates built-in, organization, and user-supplied cases and counts each file once. It says `skipped` with the reason when the run checks no abuse cases and `None loaded` when no definitions are active. Cases that a model derives later at thorough depth are not counted. Loaded definitions do not prove that business logic was checked. The result lists completed checks, unresolved cases, and omitted work separately.
+`Abuse cases` counts the cases that were loaded, not the ones that were checked. The results list those. `--base-url` and `--sca` each add a row for the [HTTPS check](#check-the-deployments-https-settings) or [dependency check](#check-dependencies-for-known-problems).
 
-Weaknesses in supply chain and secret handling can still be found in source and configuration, and secret masking and result checks stay active. Except for the versions compared with `--sca`, these checks do not replace a dependency vulnerability scan or a full secret scan of the repository and its Git history. Apart from the one request of the HTTPS check with `--base-url`, no tests run against the application itself.
+### What the report contains
 
-Use `standard` as a starting point, also for business logic analysis. `thorough` can find additional problems, but more expensive early analysis can leave less budget for verification and for combining related findings. More findings or abuse cases do not by themselves mean better coverage. See [the measured depth comparison](model-selection.md#choosing-a-depth) for costs and limits, and check the run summary for skipped model work.
+The report describes the application's components, data flows, trust boundaries, and protections. It then lists the findings, abuse cases, and fixes by priority. It covers the source code only, so have someone who knows the production system and the business rules review it.
 
-For `claude` and `codex`, the spending limit for `assess` is USD 12, 20, or 40 by default for `quick`, `standard`, or `thorough`. Change it with `--budget USD`; `--hard-budget` is an alias. The CLI prints the selected limit before it starts. The controller reserves the cost of completion work before optional model calls, and it records an unavailable cost as a conservative charge.
+Each finding shows the affected lines and how to fix them. Where possible, the model also proposes a code change. Analyzer checks that the proposal matches the source, but doesn't test it. Review it before you apply it. These proposals add model cost that hasn't been measured yet.
 
-Control analysis, trust-boundary review, the survey, verification, and abuse-case checks each run up to four jobs in parallel by default. Codex CLI keeps four even when the number of components divides by three. Other non-subscription profiles use three in that case. The built-in Copilot profile sets one. Set `max_parallel` in a scan profile or pass `--max-parallel N` (1 to 16). The CLI value wins and applies as given. The run header shows the value, and the time reserve uses it. Near the spending limit, calls reserve what their kind of job has cost in this run instead of the full per-call amount, so jobs keep running side by side. The limit itself stays fixed.
+### Data for further tests
 
-For the OpenAI API, use `--profile codex` with `--assessment-depth`. The profile supplies the connection, model, reasoning, and output cap for that depth, so `--host` is not needed. Claude role overrides do not apply. Older `--host` and depth-profile calls still work; see [model selection](model-selection.md).
+`appsec-assessment.yaml` holds details that the report leaves out or only summarizes:
+
+- `verification_context` helps a tester check a finding in the running application. It describes the input, existing protections, and expected results. These are plans, not test results, and they don't permit you to test a system. A finding without them can still be testable.
+- `route_ids` names the routes a finding affects. The routes are listed under `attack_surface`.
+- `analysis_contributions` shows what each step found, changed, and cost. Several locations can belong to the same problem, so don't count them as separate weaknesses.
+
+Assessments from earlier versions can lack these fields.
 
 ### Directories without Git
 
@@ -255,93 +217,152 @@ The message `Model requested a source outside this task's selection` stops the r
 
 Accepted jobs stay in the output directory. After you correct the cause, repeat the original command with the same output and `--resume`. If nothing changed, the run continues with its original limits and the time it had left; the pause does not count. If the time limit is used up or the settings changed, `--resume` starts a new attempt that reuses compatible accepted jobs. Changed survey inputs make those jobs run again. Resuming alone does not fix an unchanged model request.
 
+## Preflight checks
+
+Before `assess` clones a repository or calls a model, it checks that it can read your repositories and that the provider is set up. A failed check stops the run with exit code 2. The checks run again on `--resume`, because earlier access can be revoked. `--quiet` hides progress, but failures and notices about data use and spending stay visible.
+
+`assess --skip-preflight` skips the repository, link, and provider checks for one run. Errors then appear at the clone or at the first model call. Source admission, the clone's credential and destination controls, and the host CLI version and isolation checks still run.
+
+To run the same checks without an assessment, use `preflight`. It needs no output directory. With `--json`, the result goes to stdout and progress to stderr.
+
+```sh
+appsec-analyzer preflight --repo /path/to/project --profile claude
+appsec-analyzer preflight --repo https://github.com/your-org/your-project.git --profile codex --json
+```
+
+Repository checks:
+
+- A local selection must be a top-level Git checkout or a [directory without Git](#directories-without-git). A `.git` that has content but cannot be read fails the check.
+- Remote repositories are checked with `git ls-remote` for `HEAD`. This needs Git 2.34 or later, times out after 30 seconds, and downloads no source. It uses the same credentials, destination restrictions, TLS checks, and trusted SSH host keys as cloning.
+- An empty repository, or one without a commit on the default branch, fails.
+- A failed check names the cause when Git reports one: a host name that cannot be resolved, an unreachable host, a refusing proxy, a rejected TLS certificate or SSH host key, a refused SSH login, a rejected token, a missing login, a missing repository, refused access, a redirect, a request limit, or a server error.
+- If an HTTPS URL without `.git` fails, the check tries it once with `.git` and shows the URL that worked. See [Configuration](configuration.md) for when it skips this attempt.
+- Git often reports a missing private repository and missing permission in the same way, so Analyzer cannot always tell them apart. A later clone can still fail.
+
+Links between several repositories:
+
+When you select several repositories, `assess` checks after cloning, and before the run starts, whether each repository connects to the others, directly or through another selected repository. It reads only the selected source, makes no model call, and sends nothing. These signals count as a link:
+
+- a host that one repository names and another declares as its repository, package, service, workload, or image name,
+- a route that one repository serves and another requests,
+- a dependency on another repository's package,
+- a queue or topic name that both use.
+
+If a repository has no link, Analyzer names it. A missing link does not prove that the repositories are unrelated, and the run still writes one combined report. In an interactive terminal, only `yes` continues. Any other answer stops before the run starts and leaves nothing to resume. In CI, without a terminal, and with `--non-interactive` or `--quiet`, Analyzer shows a warning with the start checks and continues.
+
+The check does not run for one repository or with `--skip-preflight`, `--resume`, or `--rebuild`. Repository text can create or hide a link, so the check guards against selecting the wrong repositories by mistake. It does not prove that they belong together.
+
+Provider checks:
+
+- **OpenAI** requests the [metadata](https://developers.openai.com/api/reference/resources/models/methods/retrieve) of each configured role model.
+- **LiteLLM** reads the gateway's `/v1/models` list, including a configured endpoint prefix.
+- **Bedrock** checks the credential format and a verified TLS connection to the regional endpoint.
+- **Claude CLI** checks the login status, or that API or OAuth credentials are present.
+- **Codex CLI** checks its minimum version base, required isolation options and features, and the local ChatGPT login.
+
+The OpenAI and LiteLLM requests send model names and credentials to the provider, but no source and no generation request. Missing models, rejected credentials, unreadable metadata, malformed replies, and connection failures stop the start. None of these checks proves that you may run a model, that quota is left, or that the assessment will be good. The output says what was not verified.
+
+`assess` does not run a separate generation test before the analysis.
+
+To test real generation, `preflight --test-model` sends one short synthetic message to the survey model (the primary model). You authorize it with a separate limit:
+
+```sh
+appsec-analyzer preflight --repo /path/to/project --profile claude --test-model --budget 0.10
+appsec-analyzer preflight --repo /path/to/project --profile codex-cli --test-model --max-calls 1
+```
+
+- `--test-model` exists only on `preflight`.
+- Profiles with a USD budget need an explicit `--budget` of at least USD 0.01. The default budget does not count. Codex CLI needs `--max-calls 1` and uses one exchange of your ChatGPT plan allowance.
+- The message contains no source and no project context, and grants no tools. It uses the primary model and its reasoning effort.
+- The exchange has a 30-second limit and is not retried. API tests cap the output at 1,024 tokens. A very small budget or token limit can keep the test from finishing.
+- The test budget does not raise the budget of an assessment. Other role models, assessment quality, and future quota stay unverified. `--json` prints `assessment_status: not_run`, and no assessment state or report is created.
+
+Keys that cannot read model metadata can still use this test to diagnose the primary model. Other roles then get only TLS checks. Starting an assessment automatically still needs metadata access.
+
 ## Survey and verification
 
-Besides scanners and abuse cases, an assessment examines the code with two methods. The survey looks at each component openly and reports any weakness it finds. Verification works through a fixed list of questions for selected security aspects, such as authorization, and answers each question at every place in the code where it applies. The survey always runs. Verification runs after it for the aspects that the assessment depth or your profiles select.
+Analyzer looks for weaknesses in two ways, in addition to scanners and [abuse cases](#custom-abuse-cases):
 
-### The survey
-
-A model reads one component at a time, such as the API server or the web frontend, and reports the weaknesses it finds. The six STRIDE categories are its checklist, and each finding carries one of them. The result is a list of weaknesses with evidence in the code, not a STRIDE threat model of possible threats.
-
-Every program file and server-side template belongs to a component, in any language or framework. Files that discovery did not read go to the component whose code lies closest in the folder tree. Tests, documentation, top-level examples, and vendored code stay out. A component without its own program code, such as a database or a build pipeline, gets no files. If code still belongs to no component, for example because no component holds program code, the final summary says how many files. The report lists them by folder. At quick and standard depth, the survey picks the files with entry points, scanner hits, or security-relevant keywords within a component. Client code has its own signals, such as raw HTML bindings, HTTP interceptors, route guards, and browser storage. The report counts, per component, the files the survey did not examine individually. At thorough depth, the survey also examines all remaining program files, in extra jobs that run after verification and side by side. These jobs send more source code to the model host and cost more. They stop first when the budget runs short: they leave a share of it for the steps after them and never ask for more. The report names the files they did not reach as unexamined.
-
-Because the survey is open, it also finds weaknesses that no list foresees. In the pilot runs on OWASP Juice Shop, it reported weaknesses that the verification catalog has no item for, such as an OAuth login without a `state` parameter and a password reset without throttling. The survey does not go through the code route by route, though. When many routes share one weakness, it often reports one finding with a few examples.
-
-### Verification
-
-The [verification catalog](../data/test-cases.yaml) lists verification items per security aspect. Each item is one question. For authorization, `TC-AUTHZ-01` asks whether access to an object checks its owner, and `TC-AUTHZ-02` whether privileged operations check the caller's role. Authorization, input handling, data protection and AI also have broader questions, such as `TC-AUTHZ-06`, which asks whether a caller can read or change data beyond their rights by any path.
-
-Verification takes two steps for each aspect:
-
-1. Without a model, Analyzer collects the places where the items apply. For authorization, these are the application's routes and the hits of the matching scanner rules. For input validation, they are code sites such as raw database queries, shell commands, or HTML output.
-2. One model job per component answers every item at every place, with the code of the handlers, middlewares, and guards involved. It records a finding, a control, or another outcome for each item, and it may add places it found itself.
-
-A place that the job could not decide records undecidable. Undecidable, partial, and no finding never count as a control, and comments or documentation are not evidence of one. Catalog IDs start with `TC-`, and settings and result fields use the name `test_cases`.
+| | Survey | Verification |
+| --- | --- | --- |
+| **Question** | What is wrong with this component? | Does this specific rule hold at every place where it applies? |
+| **Good at** | Finding weaknesses that no checklist has | Finding every affected route |
+| **Can miss** | Some of the routes that share a weakness | Weaknesses that no question covers |
+| **Runs** | Always | At `standard` and `thorough` depth |
 
 ### An example
 
-In a pilot run on Juice Shop, the survey reported that a user can change another user's basket items through `PUT /api/BasketItems/:id`. Verification checked `TC-AUTHZ-01` on every basket item route. It also found that any logged-in user can read and delete other users' basket items through `GET` and `DELETE` on the same path. In the same run, it found that any logged-in user can read every user record through `GET /api/Users/:id` and create products through `POST /api/Products`. The survey reported neither. Of the nine authorization challenges in Juice Shop, verification found eight and the survey seven. Verifying authorization took nine model jobs in that run and cost USD 4.45.
+In a test run on OWASP Juice Shop, the survey found that users can change items in someone else's basket through `PUT /api/BasketItems/:id`.
+
+Verification then checked every basket route. Users could also read and delete those items through `GET` and `DELETE`. In addition, any logged-in user could read all user records and create products. The survey hadn't reported those last two problems.
+
+Juice Shop has nine authorization challenges. Verification found eight and the survey seven. This part of verification cost USD 4.45.
+
+### The survey
+
+A model reviews one component at a time, such as the API server or the web frontend. It uses the six STRIDE categories as a checklist: spoofing, tampering, repudiation, information disclosure, denial of service, and elevation of privilege.
+
+How much code it reads depends on the depth:
+
+- **`quick` and `standard`:** files with entry points, scanner hits, or security-related keywords.
+- **`thorough`:** the remaining program files too, as long as the budget allows. This costs more and sends more code to the model provider.
+
+Tests, documentation, examples, and vendored code are left out. The report shows how many files the survey didn't examine individually.
+
+### Verification
+
+Verification works through a [list of questions](../data/test-cases.yaml). For example, `TC-AUTHZ-01` asks whether the application checks who owns a record before it returns or changes it.
+
+1. Analyzer collects the places where each question applies, such as routes, database queries, or shell commands. This needs no model.
+2. A model answers the question at each place, using the code of the handlers and access checks involved.
+
+If the code doesn't give a clear answer, the place is marked undecidable. It never counts as protected.
 
 ### How the results come together
 
-Every depth independently reviews findings against source. At `thorough` depth, the evidence verifier also requires explicit support for exploitation: findings with an input-to-operation trace must cite the input, operation, and control locations from source supplied to that review. For findings without such a trace, such as missing authorization, the review must explain and cite who can trigger the problem, what unauthorized effect follows, and why the relevant controls do not prevent it. These additional requirements apply at every severity in thorough mode. Quick and standard keep the existing review without these extra requirements.
+First, a model reviews the findings against the source code. It checks whether the weakness exists, how an attacker reaches it, and whether something prevents the attack. At `thorough` depth, it must cite code for each of these points. Findings that verification has already confirmed with an automatic check skip this review, except for injections.
 
-The reviewer still judges whether the evidence establishes the attack; incomplete evidence leaves it unproven. An observed insecure practice can be verified without confirming exploitation. The extended check uses the existing review and its source and call limits, with no separate investigation round or live exploit execution. Longer answers and corrections may consume more tokens; the additional cost has not been measured. The built-in Claude profile uses Sonnet for the evidence verifier, including thorough mode. Custom model settings can override this choice.
+Then Analyzer merges findings that name the same line and the same kind of weakness:
 
-The survey and verification work independently. Verification starts from routes and scanner results, without seeing survey findings. After both finish, Analyzer combines findings and compares source locations and CWE weakness categories:
-
-| Case | What the report shows |
+| Result | What you see in the report |
 | --- | --- |
-| Verification found the weakness on the same line as a survey or scanner finding, with the same CWE or a CWE of the same weakness family, such as CWE-639 and CWE-862 for missing authorization. | One finding. Its card's reliability line names the methods, such as "found by survey and verification", and the verification items. It keeps every location, item, and scanner rule, the severity of its most severe part, and the evidence review verdict of the survey or scanner finding. |
-| Verification found a protecting control on the line where the survey reported a weakness with the same CWE. | The survey finding stays and is marked "Contradicted by verification". Check the code before you close it. |
-| Only verification found the weakness. | A finding of its own, with an ID, a priority, and a mitigation like any other. Its card's reliability line says "found by verification". It passes the same evidence review as a survey finding if it concerns injection or if no post-check confirmed it. Confirmed there, it is scored like a survey finding. Refuted there, it stays unscored and is marked "Contradicted by the evidence review" with the review's reason; check the code before you close it. If the review leaves it open, or the budget does not cover the review, it is labelled as unproven and left unscored. |
-| Only the survey found the weakness, or verification did not examine the location. | The survey finding stays unchanged. |
+| Survey and verification found it | One finding with all locations and the highest severity, marked "found by survey and verification" |
+| Only verification found it | A separate finding, marked "found by verification" |
+| Only the survey found it | The survey finding, unchanged |
+| The survey found it, but verification found a protection there | The finding, marked "Contradicted by verification" |
+| The review speaks against a finding | The finding without a score, marked "Contradicted by the evidence review" |
+| The review couldn't decide or didn't run | The finding without a score, marked as unproven |
 
-A route registration or a matching code pattern confirms where to look. An automatic check can settle other findings when it establishes the control failure for every linked candidate. For injection findings, an independent review still checks the source of the values. This can send more source code to the selected model and use more of the assessment budget. An unresolved finding stays unscored.
+Read the code before you close a contradicted finding. The model can be wrong.
 
-When several operations share a source line, each selected operation keeps its own route ID. For client restrictions, Analyzer uses evidence of calls to the server in the same repository to start the check at the receiving route. If the sources do not establish the connection or the server check, the result can remain undecidable.
-
-Findings reported only by verification that still need review receive it during consolidation. It uses one or more calls per affected component, with the evidence-review model and the same source that verification used.
-
-Repeated verification findings share one evidence review when they identify the same component, code location, weakness family, routes and mechanism. The report retains every linked verification item and finding ID. Findings with different routes or traces stay separate. Automatically confirmed findings stay separate from unconfirmed ones, so they neither need another review nor confirm an unreviewed finding.
-
-A separate merge-review call writes a combined title, scenario, and remediation from the findings and their locations. It receives no source files. If the call fails, does not fit the budget, or omits a location, Analyzer keeps the text of the most severe part and lists every part’s remediation.
-
-Findings on neighboring lines stay separate, as do findings about different routes registered on one line. The same weakness can therefore appear twice if methods cite different lines or unrelated CWE families. A refuted survey or scanner finding never absorbs a verification finding.
+The same weakness can appear twice if the methods cite different lines.
 
 ### Follow-up on open findings
 
-The evidence review checks every finding in the code: whether the weakness is there, how an attacker reaches it, what they gain, and why no protection stops them. Sometimes the deciding source was not in front of it. At `standard` and `thorough` depth, a second round then looks for that source, both for and against the finding, most severe finding first. It covers weaknesses the review could not decide and weaknesses whose attack path has a gap. If only something the attacker needs first is missing, it checks whether the application itself supplies it. For injection findings it does so even if the attack path has another gap. It gets the code that was missing, such as the route registration, the caller, the data model, or the server code behind a page, and can read further files of the same repository that the assessment analyzes, but no tests. It looks at up to five findings at a time and makes additional model calls within your budget. `quick` has no second round.
+Sometimes the review lacks the code it needs to decide. At `standard` and `thorough` depth, Analyzer then finds that code and checks again, starting with the most severe findings. This uses more of your budget.
 
-| Result | What the report shows |
+| Result | What you see in the report |
 | --- | --- |
-| Settled | The finding shows the result of the second round in its **Code check** line. |
-| Contradicted | The finding stays in the register, marked "Contradicted by the evidence review" with the reason. It has no score and does not count toward the rating, main concerns, or fixes. It gets no proposed code change, only a manual review entry. Check the code before you close it. |
-| Still open | The finding keeps the result of the first round. Its card names the missing evidence. |
+| Settled | The new result in the finding's **Code check** line |
+| Contradicted | The finding with the reason, but without a score or proposed code change. It doesn't count toward the overall rating. |
+| Still open | The first result and what evidence is missing |
 
-A new verdict must cite source beyond the lines that left the question open. If the follow-up fails or does not fit the budget, the finding stays open.
-
-The findings overview states how many findings were settled, contradicted, still open, or not looked at again for budget reasons. These counts are from before findings were combined, so they can be higher than the number of cards. If the follow-up shows that an injection inserts only fixed values, the location is listed as an insecure practice and counted separately. If only an abuse case reported an injection and its check had confirmed the step, a contradicted finding also stays in the register, marked as contradicted. A case with only this step then refers to the finding. If the case had only an indication, or another finding shows the same weakness at that location, no finding is added and the abuse case shows the reason.
-
-The follow-up reads code with the same model as the review. It is neither a runtime test nor a second opinion, and it can be wrong. If no finding counts toward the verdict any more, the report says that no High or Critical concerns were reported and lists no main concerns.
+The findings overview counts these results before duplicates are merged, so the numbers can be higher than the number of findings. The follow-up uses the same model as the review and reads code only. It is not a second opinion or a runtime test.
 
 ### What each depth verifies
 
-| Depth | Survey | Verification |
-| --- | --- | --- |
-| quick | yes | none |
-| standard | yes | `AuthN`, `SessionMgmt`, `AuthZ`, `InputVal`, `AI` |
-| thorough | yes | `AuthN`, `SessionMgmt`, `AuthZ`, `InputVal`, `DataProt`, `AI` |
+| Area | `quick` | `standard` | `thorough` |
+| --- | :---: | :---: | :---: |
+| Sign-in (`AuthN`) | – | ✓ | ✓ |
+| Sessions, including cross-site request forgery (`SessionMgmt`) | – | ✓ | ✓ |
+| Access rights (`AuthZ`) | – | ✓ | ✓ |
+| Input handling (`InputVal`) | – | ✓ | ✓ |
+| Use of language models (`AI`) | – | ✓ | ✓ |
+| Data protection (`DataProt`) | – | – | ✓ |
 
-These defaults come from [data/assessment-depths.yaml](../data/assessment-depths.yaml). No depth verifies `AuthNRoutes`, the check of every route's authentication. In Juice Shop measurements, authorization verification reported the same unguarded routes, so almost all of its own findings repeated another finding. Standard depth also omits `DataProt`, whose findings mostly overlap the survey's, with few new findings of high severity.
+`AI` applies only to components that call a language model. No depth selects `AuthNRoutes`, which checks every route for a login. In Juice Shop, it added almost nothing to `AuthZ`. You can [change the selection](#configure-verification).
 
-`AI` verification runs only for components identified as calling a language model, through a common JavaScript or Python SDK or an architecture flow. For those components, calls through other SDKs and the source lines cited by the architecture also serve as starting points. The startup header lists the verified aspects under "Threat analysis methods".
-
-Verification adds model calls and sends more source to the model. Each component gets one job per aspect, split into several jobs above 40 locations. An aspect gets no job where none of its items applies. Costs therefore depend on the routes and relevant code locations.
-
-Before the survey, Analyzer names the components selected for verification. Before verification starts, it estimates the job costs and says whether the remaining budget covers them. Reused jobs need no new call and are left out of the estimate. Until a verification job finishes, the estimate uses the survey cost per job.
-
-Jobs that do not fit the remaining budget do not run. Their locations stay undecidable, and the summary and the report mark the aspect incomplete. Progress separates Scanners, Survey, and Verify. When a method starts, a heading, such as `Step 5.2 · Component survey` for Survey, says in plain words what it does. The first number is the phase, the second counts its steps in the order they start, without those a run skips. The evidence review has the same heading above its counts. Methods can run at the same time, so each line also names its method. The budget used so far appears when a method or phase ends and on the live status line, not on each component's line. Progress shows each component once verification finishes, with its duration unless reused, and any jobs without a result.
+Before verification starts, `assess` estimates its cost and says whether the budget covers it. Checks that don't fit are skipped, and the report marks the area as incomplete.
 
 ### Configure verification
 
@@ -481,7 +502,7 @@ With verification on:
 - The completion summary shows a Verification row with the outcome counts.
 - In SARIF, a linked finding uses the verification item ID as `ruleId`. The finding ID moves to the result property `findingId`.
 
-The aspect `AuthN` (authentication) checks how users and services sign in: token checks, passwords, account recovery, SSO and OAuth integration, and insecure methods such as credentials in URLs. The aspect `AuthNRoutes` checks that every sensitive route, operation, and channel requires authentication. On Juice Shop `AuthN` needs four verification jobs and `AuthNRoutes` six. The aspect `SessionMgmt` is accepted but not investigated yet. The [orchestration contract](internal/contracts/orchestration-actions.md#verification-jobs) describes how the places to check are chosen and how outcomes are decided.
+The aspect `AuthN` (authentication) checks how users and services sign in: token checks, passwords, account recovery, SSO and OAuth integration, and insecure methods such as credentials in URLs. The aspect `AuthNRoutes` checks that every sensitive route, operation, and channel requires authentication. On Juice Shop `AuthN` needs four verification jobs and `AuthNRoutes` six. The aspect `SessionMgmt` checks how session tokens are renewed, protected, and ended, and whether requests are protected against cross-site request forgery. The [orchestration contract](internal/contracts/orchestration-actions.md#verification-jobs) describes how the places to check are chosen and how outcomes are decided.
 
 ## Spring Boot control coverage
 
@@ -564,28 +585,30 @@ The report shows confirmed and partially blocked attack scenarios in detail. Cas
 
 ## Check dependencies for known problems
 
-With `--sca`, `assess` compares the package versions in your lockfiles with the public [OSV database](https://osv.dev/) of known vulnerabilities and reported malware:
+`--sca` compares the package versions in your lockfiles with the [OSV database](https://osv.dev/) of known vulnerabilities and malware:
 
 ```sh
 appsec-analyzer assess --repo /path/to/project --sca
 ```
 
-The report gets at most two findings, however many packages are affected:
+The report groups all affected packages into at most two findings:
 
 | Finding | What it covers | Rating |
 | --- | --- | --- |
-| Dependencies with known vulnerabilities | Packages used in production with a vulnerability rated High or Critical and an available update. Names the three most important packages with the version to update to and their most severe CVE, and counts the others. Says how many packages have a vulnerability that has been public for more than a year and whether the repository shows a dependency scan or an update tool, and recommends what is missing. | High. Does not change the overall verdict, because versions alone do not show that your application uses the vulnerable code. |
-| Malicious code in dependencies | Package versions reported as malicious, development packages included, with the ID of the report | Critical. Makes the overall verdict critical. |
+| Dependencies with known vulnerabilities | Production packages with a High or Critical vulnerability and an available update. The finding names the three most important ones and the version to update to. | High. Doesn't change the overall verdict, because your application may not use the vulnerable code. |
+| Malicious code in dependencies | Package versions reported as malware, including development packages | Critical. Makes the overall verdict critical. |
 
-Check a malware report before you act on it. Such reports can be wrong, and a private package can share its name with a reported one. If it applies, treat every machine that installed the version as compromised.
+Confirm a malware report before you act on it. It can be wrong, or a private package can share the name of a malicious one. If it is correct, treat every machine that installed the package as compromised.
 
-- `sbom.cdx.json` in the result directory is a software bill of materials in CycloneDX format. It lists every package version the check found. All affected packages are also in `meta.dependency_check` of the YAML result.
-- The check needs recorded versions. A `package.json` or `pyproject.toml` without a lockfile, a requirements entry without `==`, and a file the scanner cannot read are not checked. The Scope section of the report names them, and the SBOM is then marked as incomplete. Commit a lockfile to close the gap. Dependency files of tests, examples and vendored copies are left out.
-- The first use downloads [OSV-Scanner](https://github.com/google/osv-scanner) from GitHub and the database of the ecosystems found, about 300 MB for npm. Later runs reuse the program and update the database. Analyzer checks the program against a fixed checksum. The comparison runs on your machine; no source code, package name or version is sent. Without a connection the check uses the saved database and the report states its date.
-- The check runs before the first model call and adds no model cost. No model sees the result, and no other finding or score changes. `--fail-on` does not count its findings.
-- The start checks on the console have a `Dependencies` line that shows that the check ran, how long it took, how many packages need an update and whether malware was reported. The closing summary repeats the outcome in a `Dependencies` row with the finding IDs. Malware is also listed first under the key concerns. In the report, the outcome is in the section `Dependencies (SCA)` of the Management Summary, also when nothing was found.
-- That section starts with an overall statement on patching. It also names packages that are no longer maintained: release lines of common frameworks such as Django, Spring Boot, Rails, Angular and Vue whose support has ended, and direct npm dependencies that their maintainers marked as deprecated in `package-lock.json`. Other packages are not covered. An unmaintained package without a known vulnerability appears only there and is not a finding.
-- If the check fails, the assessment continues. The warning stays visible with `--quiet`, and the report names the cause.
+**What you get.** The section `Dependencies (SCA)` in the Management Summary shows the result, even if nothing was found. It also names direct npm dependencies marked as deprecated and common frameworks, such as Django or Spring Boot, whose support has ended. `sbom.cdx.json` lists every package found, in CycloneDX format. `meta.dependency_check` in the YAML result lists all affected packages.
+
+**What it can't check.** Analyzer needs exact versions, so commit your lockfiles. The report names files without them and marks the SBOM as incomplete. Dependencies of tests, examples, and vendored code are left out.
+
+**What it downloads.** The first run downloads [OSV-Scanner](https://github.com/google/osv-scanner) and its database, about 300 MB for npm. Later runs only update the database. Without a connection, Analyzer uses the saved database and shows its date.
+
+**Privacy and cost.** The comparison runs on your machine and sends no code, package names, or versions. It uses no model.
+
+If the check fails, the assessment continues with a warning. `--fail-on` ignores dependency findings.
 
 ## Signs of a compromised repository
 

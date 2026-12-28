@@ -196,7 +196,7 @@ For `assess` without `--budget`, a `budget` that the scan profile sets under `de
 
 The `test_cases` object supports two optional fields:
 
-- `aspects`: a nonempty selection of `AuthN`, `AuthNRoutes`, `SessionMgmt`, `AuthZ`, `InputVal`, `DataProt`, and `AI`. It applies to depths whose `verify` the scan profile does not set. Omit it to keep depth defaults. `SessionMgmt` is accepted but not investigated yet.
+- `aspects`: a nonempty selection of `AuthN`, `AuthNRoutes`, `SessionMgmt`, `AuthZ`, `InputVal`, `DataProt`, and `AI`. It applies to depths whose `verify` the scan profile does not set. Omit it to keep depth defaults.
 - `disable`: catalog items to skip, each with a unique `id` and a `reason` of 1–300 printable characters. The report marks the item `disabled` and retains linked scanner findings.
 
 Invalid settings, unknown depths or aspects, unknown catalog IDs, and invalid reasons fail before the host check or repository retrieval.

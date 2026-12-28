@@ -24,15 +24,18 @@ You can assess a single directory or several repositories as one application.
 
 ## How it works
 
-`assess` maps the application's entry points and traces how data crosses trust boundaries. Static scanners look for insecure patterns in code and configuration. A language model reviews each component using the [six STRIDE threat categories](docs/security-assessment.md#the-survey).
+`assess` reads your source code in four steps:
 
-In [one OWASP Juice Shop assessment](docs/security-assessment.md#an-example), the STRIDE review found a missing ownership check. Customers could edit items in someone else's basket.
+1. **Map the application.** Analyzer identifies the components, the entry points, and how data moves between them.
+2. **Look for weaknesses.** Scanners search code and configuration for insecure patterns. A language model then [reviews each component](docs/security-assessment.md#the-survey).
+3. **Check route by route.** The model answers [fixed questions](docs/security-assessment.md#verification) for each route, such as "Can users open records that belong to someone else?" The `quick` depth skips this step.
+4. **Review the findings.** The model checks each finding against the code again. The report [merges duplicates](docs/security-assessment.md#how-the-results-come-together) and marks what you need to check yourself.
 
-With `--standard` or `--thorough`, Analyzer [checks access controls route by route](docs/security-assessment.md#verification), including routes the STRIDE review didn't flag. That's how we found that customers could read and delete those items, too.
+**Example:** In [OWASP Juice Shop](docs/security-assessment.md#an-example), step 2 found that customers can change items in someone else's basket. Step 3 found that they can also read and delete them.
 
-An independent review checks whether the code supports each finding. Analyzer [combines matching findings](docs/security-assessment.md#how-the-results-come-together), keeps the evidence from each method, and flags unresolved cases for manual review.
+Analyzer also looks for [signs of a compromised repository](docs/security-assessment.md#signs-of-a-compromised-repository). With `--sca`, it [checks your dependencies](docs/security-assessment.md#check-dependencies-for-known-problems) for known vulnerabilities and malware and writes an SBOM.
 
-Source code alone can't show which controls are active in production or prove an attack works there. Add `--sca` to `assess` to [check dependencies](docs/security-assessment.md#check-dependencies-for-known-problems) for known vulnerabilities and malware and to write an SBOM. Every assessment also looks for [signs of a compromised repository](docs/security-assessment.md#signs-of-a-compromised-repository). Use a separate tool to scan for secrets across the project.
+**Limits:** Analyzer doesn't attack the running application. It can't tell whether an attack works in production or which protections are active there. It also doesn't replace a full secret scan.
 
 ## Quick start
 
