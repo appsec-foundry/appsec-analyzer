@@ -656,6 +656,9 @@ SOURCE_TESTS = {
         console_log console_cost_display assessment_review multi_repo_controller multi_repo_assessment
         single_repo_controller public_assessment_operations module_boundaries analyzer_distribution
     """),
+    "appsec_analyzer/assessment/sections.py": _tests("""
+        console_log console_cost_display multi_repo_assessment module_boundaries analyzer_distribution
+    """),
     "appsec_analyzer/compromise_check.py": _tests("""
         compromise_check lockfile_check public_scan_cli
     """),

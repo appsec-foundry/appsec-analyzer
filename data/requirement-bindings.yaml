@@ -645,6 +645,7 @@ requirements:
       - schemas/org-profile.schema.yaml
       - scripts/runtime/resolve_org_profile.py
       - appsec_analyzer/assessment/console.py
+      - appsec_analyzer/assessment/sections.py
       - scripts/model/merge_threats.py
       - data/finding-combination-policy.md
       - schemas/finding-combination.schema.json
@@ -2202,6 +2203,7 @@ requirements:
       - appsec_analyzer/codex_cli.py
       - appsec_analyzer/copilot_cli.py
       - appsec_analyzer/assessment/console.py
+      - appsec_analyzer/assessment/sections.py
       - appsec_analyzer/cli.py
       - docs/internal/contracts/requirement-acceptance.md
     decisions: []
@@ -2416,6 +2418,7 @@ requirements:
       - appsec_analyzer/engine.py
       - appsec_analyzer/version_info.py
       - appsec_analyzer/assessment/console.py
+      - appsec_analyzer/assessment/sections.py
       - appsec_analyzer/organization.py
       - schemas/assessment-job-receipt.schema.json
       - schemas/scan-profile.schema.yaml

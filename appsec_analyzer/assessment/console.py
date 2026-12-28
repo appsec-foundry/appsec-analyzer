@@ -30,6 +30,7 @@ from appsec_analyzer.assessment.events import (
 from appsec_analyzer.assessment.events import (
     REUSED as REUSED_SUFFIX,
 )
+from appsec_analyzer.assessment.sections import Sections
 from appsec_analyzer.engine import initialize
 from appsec_analyzer.version_info import describe
 
@@ -427,6 +428,7 @@ class _HtmlConsole:
 
     def __init__(self):
         self.colour: tuple[int, ...] | None = None
+        self.back: tuple[int, ...] | None = None
         self.bold = self.dim = False
 
     def __call__(self, text: str) -> str:
@@ -443,7 +445,7 @@ class _HtmlConsole:
         while index < len(codes):
             code = codes[index]
             if code in ("", "0"):
-                self.colour, self.bold, self.dim = None, False, False
+                self.colour, self.back, self.bold, self.dim = None, None, False, False
             elif code == "1":
                 self.bold = True
             elif code == "2":
@@ -452,20 +454,41 @@ class _HtmlConsole:
                 self.bold = self.dim = False
             elif code == "39":
                 self.colour = None
+            elif code == "49":
+                self.back = None
             elif code == "38" and codes[index + 1 : index + 2] == ["2"] and len(codes) >= index + 5:
                 self.colour = tuple(min(int(part or 0), 255) for part in codes[index + 2 : index + 5])
                 index += 4
             elif code == "38" and codes[index + 1 : index + 2] == ["5"]:
+                self.colour = self._indexed(codes[index + 2 : index + 3]) or self.colour
+                index += 2
+            elif code == "48" and codes[index + 1 : index + 2] == ["2"] and len(codes) >= index + 5:
+                self.back = tuple(min(int(part or 0), 255) for part in codes[index + 2 : index + 5])
+                index += 4
+            elif code == "48" and codes[index + 1 : index + 2] == ["5"]:
+                self.back = self._indexed(codes[index + 2 : index + 3])
                 index += 2
             elif code in self._BASE:
                 self.colour = self._BASE[code]
             index += 1
+
+    @staticmethod
+    def _indexed(code: list[str]) -> tuple[int, int, int] | None:
+        """A colour of the 256-colour table's cube and grey ramp; None for its first 16, which viewers define."""
+        index = int(code[0]) if code and code[0].isdigit() else 0
+        if 232 <= index <= 255:
+            return (8 + 10 * (index - 232),) * 3
+        if not 16 <= index <= 231:
+            return None
+        index -= 16
+        return tuple(55 + 40 * part if part else 0 for part in (index // 36, index // 6 % 6, index % 6))
 
     def _span(self, text: str) -> str:
         style = ";".join(
             part
             for part in (
                 self.colour and "color:rgb({},{},{})".format(*self.colour),
+                self.back and "background:rgb({},{},{})".format(*self.back),
                 self.bold and "font-weight:bold",
                 self.dim and "opacity:.7",
             )
@@ -612,7 +635,11 @@ class _StatusGuard:
 
 
 class _AssessmentConsole:
-    """The run's console view: every line in one fixed column grid.
+    """The run's console view: titled sections in colour, a fixed column grid without it.
+
+    In colour, `sections.Sections` lays the events out: a phase or a threat analysis method opens with a rule
+    that carries PROGRESS, ELAPSED and LEFT, and its rows show results in columns. The rest of this description
+    names the grid, whose events and texts both views share.
 
     Each line reads ``TIME  PHASE  EVENT  PROGRESS  ELAPSED  LEFT  DETAIL``.
     PHASE is numbered within this run, so a skipped phase (abuse cases)
@@ -662,7 +689,7 @@ class _AssessmentConsole:
     a terminal gets one progress line rewritten in place instead, redrawn
     every ``TICK_SECONDS`` with a spinner, a progress bar, each running model
     call's age and activity, or the running controller step's age. On a
-    terminal the columns carry colour (``renderers/term_style``); an injected
+    terminal the text carries colour (``renderers/term_style``); an injected
     writer is a log and stays plain. Each STRIDE component and each
     verified abuse case gets its own line in both. ``--verbose`` adds every
     step and model call as progress lines and keeps the terminal's status
@@ -965,6 +992,8 @@ class _AssessmentConsole:
         self.heading_steps: dict[str, list[str]] = {}
         # Whether method rows stand under a heading, which the next phase row ends.
         self.under_heading = False
+        # The coloured view's layout, made when a style with colour first needs it.
+        self._sections: Sections | None = None
         # Whether the Pre-run checks block stands open above the grid.
         self.checked = False
         # Called once a phase has started, e.g. to report a plugin change at once.
@@ -1023,23 +1052,26 @@ class _AssessmentConsole:
         return f"{', '.join(first)} and {last}" if first else last
 
     def _heading(self, method: str) -> str:
-        """A method's heading: a blank line, its title in a rule across the line, and what it does.
-
-        The title starts with ``Step 5.1``: the phase's number as its rows show it, then the method's place in that
-        phase. Methods count in the order they start, so one that a run skips leaves no gap.
-        Only the title takes the models' colour; the rule and the position already set the explanation apart.
-        """
+        """A method's heading in the grid: a blank line, its title in a rule across the line, and what it does."""
         width = (self.columns() if self.wraps() else self.UNKNOWN_COLUMNS) - 1
-        name = self.HEADINGS[method]
-        if self.phase in self.plan:
-            steps = self.heading_steps.setdefault(self.phase, [])
-            if method not in steps:
-                steps.append(method)
-            name = f"Step {self.plan.index(self.phase) + 1}.{steps.index(method) + 1} · {name}"
+        name = self._heading_title(method)
         rule = "─" * max(2, width - len(name) - 4)
         text = textwrap.wrap(self.EXPLANATIONS[method], max(20, width - 3), break_on_hyphens=False)
-        title = f"{self.st('──', 'muted')} {self.st(name, 'agent', 'bold')} {self.st(rule, 'muted')}"
-        return "\n".join(["", title, *(f"   {line}" for line in text)])
+        return "\n".join(["", f"── {name} {rule}", *(f"   {line}" for line in text)])
+
+    def _heading_title(self, method: str) -> str:
+        """A method's title with its step: ``Step 5.1 · Rule-based scanners``.
+
+        The step is the phase's number as its rows show it, then the method's place in that phase. Methods count
+        in the order they start, so one that a run skips leaves no gap.
+        """
+        name = self.HEADINGS[method]
+        if self.phase not in self.plan:
+            return name
+        steps = self.heading_steps.setdefault(self.phase, [])
+        if method not in steps:
+            steps.append(method)
+        return f"Step {self.plan.index(self.phase) + 1}.{steps.index(method) + 1} · {name}"
 
     def phase_agents(self, phase: str) -> str:
         """The models of a phase's or a threat analysis method's agents as its start line names them: ``(Sonnet 5.5)``.
@@ -1140,30 +1172,34 @@ class _AssessmentConsole:
         start = stamp + self._PHASE_WIDTH + 2 + self._EVENT_WIDTH + 2 + len(self._run(now)) + 2
         if self.columns() - 1 - start < self._LIST_MIN_WIDTH:
             start = stamp
+        margin = " " * start
+        if self.st.enabled:
+            start = Sections.LIVE_INDENT
+            margin = " " * start
         # The spinner, a space, two spaces after the name and the bar leave the rest to the name and label.
         labels = {
             key: f"Dataflow review · {_count_noun(count, 'candidate')}" for key, count in self.taint_active.items()
         }
         label_width = max(map(len, labels.values()), default=15)
-        if labels and self.columns() - 1 - start < label_width + self.BAR_WIDTH + 14:
-            start = stamp
+        if labels and not self.st.enabled and self.columns() - 1 - start < label_width + self.BAR_WIDTH + 14:
+            start, margin = stamp, " " * stamp
         width = max(8, min(self.UNIT_NAME, self.columns() - 1 - start - 2 - 2 - self.BAR_WIDTH - 2 - label_width))
 
         def name(text: str) -> str:
             return (text if len(text) <= width else text[: width - 1] + "…").ljust(width)
 
         rows = [
-            f"{'':{start}}{spin} {name(label)}  {self.st.bar(self._unit_progress(unit), 100, self.BAR_WIDTH)}  "
+            f"{margin}{spin} {name(label)}  {self.st.bar(self._unit_progress(unit), 100, self.BAR_WIDTH)}  "
             + labels.get(label, self._unit_label(unit))
             for label, unit in self.units.items()
         ]
         # Verification and deferred reviews run after the survey bars have closed.
         rows.extend(
-            f"{'':{start}}{spin} {name(label)}  {detail}" for label, detail in labels.items() if label not in self.units
+            f"{margin}{spin} {name(label)}  {detail}" for label, detail in labels.items() if label not in self.units
         )
         # A component being verified shows its aspects at work and the share of its verification finished.
         rows += [
-            f"{'':{start}}{spin} {name(unit['name'])}  "
+            f"{margin}{spin} {name(unit['name'])}  "
             f"{self.st.bar(round(100 * unit['done'] / unit['total']), 100, self.BAR_WIDTH)}  "
             f"{', '.join(sorted(unit['active']))}"
             for unit in self.verify_running.values()
@@ -1244,14 +1280,17 @@ class _AssessmentConsole:
         """
         now = self.clock() if now is None else now
         with _AssessmentConsole._lock:
-            if heading:
+            if self.st.enabled:
+                self._draw(event, detail, now, heading)
+            elif heading:
                 self.clear_status()
                 self._out(self._heading(heading))
                 self.under_heading = True
             elif self.under_heading and event in ("start", "done"):
                 self.write("", now)
                 self.under_heading = False
-            self.write(self._row(event, detail, now), now)
+            if not self.st.enabled:
+                self.write(self._row(event, detail, now), now)
         if heading:
             detail += f"\n{self.EXPLAINED}{self.EXPLANATIONS[heading]}"
         share, elapsed, left = self._run_fields(now)
@@ -1270,6 +1309,52 @@ class _AssessmentConsole:
             **({"method": self.method} if self.method and event not in ("start", "done") else {}),
             detail=detail,
         )
+
+    def sections(self) -> Sections:
+        """The layout of the coloured view, for the style in use."""
+        if self._sections is None or self._sections.st is not self.st:
+            self._sections = Sections(self.st, lambda: self.columns() - 1, self._wrap_parts, self._SPENT)
+        return self._sections
+
+    def _phase_title(self) -> str:
+        if self.phase not in self.plan:
+            return f"? {self.phase}" if self.phase else ""
+        return f"{self.plan.index(self.phase) + 1}/{len(self.plan)} {self.phase}"
+
+    def _shown_run(self, now: float) -> tuple[str, str, str]:
+        """The run's share, elapsed time with its total, and remaining time."""
+        share, elapsed, left = self._run_fields(now)
+        total = self._total(now)
+        return share, f"{elapsed} ({total})" if total else elapsed, left
+
+    def _draw(self, event: str, detail: str, now: float, heading: str) -> None:
+        """One event in the coloured view; the caller holds the console lock."""
+        view, run = self.sections(), self._shown_run(now)
+        if not self.phase:
+            lines = [(True, f"{self.st(event, self.EVENT_ROLES.get(event) or 'muted')} {detail}")]
+        elif event == "start":
+            lines = view.start(self._phase_title(), detail, self.done, run)
+        elif event == "done":
+            lines = view.done(self.phase, detail, run)
+        else:
+            lines = []
+            if heading:
+                # A start says nothing beyond its heading but what follows it, such as the components.
+                first, *more = detail.split("\n")
+                started = first == "start" or first.startswith("start · ")
+                said = "\n".join(part for part in (first[len("start · ") :], *more) if part) if started else ""
+                lines = view.heading(
+                    heading, self._heading_title(heading), self.EXPLANATIONS[heading], said, self.done, run
+                )
+                detail = "" if started else detail
+            if detail:
+                lines += view.row(event, self.method, detail, run)
+        self.clear_status()
+        for stamped, text in lines:
+            if stamped:
+                self.write(text, now)
+            else:
+                self._out(text)
 
     def notice(self, text: str) -> None:
         """A line that needs attention, in the grid of the current phase."""
@@ -1709,8 +1794,10 @@ class _AssessmentConsole:
         return share, _elapsed(elapsed), left
 
     def _row(self, event: str, detail: str = "", now: float | None = None, live: bool = False) -> str:
-        """One grid row; ``live`` marks the terminal's status line (spinner and bar)."""
+        """One grid row; ``live`` marks the terminal's status line (spinner and bar), which follows the view in use."""
         now = self.clock() if now is None else now
+        if self.st.enabled:
+            return self.sections().live(SPINNER[self.frame % len(SPINNER)], self.done, self._shown_run(now), detail)
         phase = self.phase or ""
         if phase:
             number = f"{self.plan.index(phase) + 1}/{len(self.plan)}" if phase in self.plan else "?"
@@ -1733,36 +1820,11 @@ class _AssessmentConsole:
                 label += self.BAR_WIDTH + 2
         # Free text comes last, so a long detail never shifts a column.
         row = f"{phase:<{self._PHASE_WIDTH}}  {event:<{self._EVENT_WIDTH}}  {run}  {lead}{bar}{detail}"
-        if not self.st.enabled:
-            if not self.wraps() and "\n" not in detail:
-                return row.rstrip()
-            head = row[: len(row) - len(detail)]
-            indent, pieces = self._wrap_detail(len(head), detail, now, live, label)
-            return self._join(head, indent, pieces)
-        # Colour wraps each padded column, so the grid keeps its widths.
-        st, role = self.st, ("accent" if live else self.EVENT_ROLES.get(event))
-        if event in ("start", "done"):
-            phase_cell = st(f"{phase:<{self._PHASE_WIDTH}}", role, "bold")
-        else:
-            phase_cell = st(f"{phase:<{self._PHASE_WIDTH}}", "accent")
-        event_cell = st(f"{event:<{self._EVENT_WIDTH}}", role or "muted")
-        run_cell = st(run if detail or bar else run.rstrip(), "muted")
-        # Some terminals draw an event mark such as ✓ or ⚠ two cells wide; the cursor then moves to the
-        # progress column, so the rest of the row stays in the grid.
-        column = len(self._stamp(now)) + 2 + self._PHASE_WIDTH + 2 + self._EVENT_WIDTH + 2
-        head = f"{phase_cell}  {event_cell}  \033[{column + 1}G{run_cell}  {st(lead, 'bold') if lead else ''}{bar}"
-        # A long detail wraps under its own column instead of at the screen edge.
-        # The budget figure stays whole across a wrap, which splits only at plain spaces.
-        kept = self._SPENT.sub(lambda found: found[0].replace(" ", "\xa0"), detail)
-        indent, pieces = self._wrap_detail(len(ANSI_RE.sub("", head)), kept, now, live, label)
-        # The amount's colour ends with a reset, so a warning line takes its colour up again after it.
-        rest = ("warn",) if event == "⚠" else ()
-        cells = [
-            self._SPENT.sub(lambda found: st(found[1], "accent") + st(found[2], *rest), p.replace("\xa0", " "))
-            for p in pieces
-        ]
-        cells = [st(piece, "warn") if event == "⚠" and piece else piece for piece in cells]
-        return self._join(head, indent, cells)
+        if not self.wraps() and "\n" not in detail:
+            return row.rstrip()
+        head = row[: len(row) - len(detail)]
+        indent, pieces = self._wrap_detail(len(head), detail, now, live, label)
+        return self._join(head, indent, pieces)
 
     def _wrap_detail(
         self, head: int, detail: str, now: float, live: bool = False, label: int = 0
@@ -1844,6 +1906,9 @@ class _AssessmentConsole:
             self.clear_status()
             if self.checked:
                 self._out("")
+            if self.st.enabled:
+                # Titles name what follows them, so this view needs no column titles.
+                return
             self._out(
                 self.st(
                     f"{'TIME':<8}  {'PHASE':<{self._PHASE_WIDTH}}  {'EVENT':<{self._EVENT_WIDTH}}  "

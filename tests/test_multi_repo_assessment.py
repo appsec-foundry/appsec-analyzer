@@ -1358,7 +1358,7 @@ def test_a_blank_line_ends_the_last_method_before_the_next_phase_row():
 
 
 @pytest.mark.parametrize("width", [120, 60])
-def test_a_method_heading_colours_only_its_name_and_fits_the_line(monkeypatch, width):
+def test_a_method_heading_names_its_step_and_the_runs_progress_and_fits_the_line(monkeypatch, width):
     monkeypatch.setattr(controller._AssessmentConsole, "max_columns", width)
     lines = []
     console = controller._AssessmentConsole(False, lines.append, clock=_Clock(), live=False)
@@ -1367,13 +1367,15 @@ def test_a_method_heading_colours_only_its_name_and_fits_the_line(monkeypatch, w
     console.st = Style(True)
     console.plan_components(1)
     console.step("Running deterministic source scanners")
-    heading = next(line for line in lines if "── " in _ANSI.sub("", line))
-    blank, title, *text = heading.split("\n")
+    index = next(index for index, line in enumerate(lines) if _ANSI.sub("", line).startswith("── "))
+    blank, title, *text = lines[index - 1 :]
     assert blank == "" and console.st("Step 5.1 · Rule-based scanners", "agent", "bold") in title
-    # The explanation keeps the normal text colour under the name and wraps only in a narrower window.
-    assert not any(_ANSI.search(line) for line in text)
+    # The explanation steps back under the name and wraps only in a narrower window.
+    text = [_ANSI.sub("", line) for line in text]
+    assert " ".join(line.strip() for line in text) == console.EXPLANATIONS["Scanners"]
     assert all(re.match(r"   \S", line) for line in text) and (len(text) == 1) == (width == 120)
-    assert len(_ANSI.sub("", title)) == width - 1
+    # The rule ends with the run's share and times, which the rows below do not repeat.
+    assert len(_ANSI.sub("", title)) == width - 1 and re.search(r"~\d+% · <1m · ~\d+m left$", _ANSI.sub("", title))
     assert all(len(line) < width for line in text)
 
 
@@ -1678,8 +1680,10 @@ def test_the_models_of_a_phase_start_line_leave_the_explanation_colour_to_the_ex
     console.step("Discovering every selected repository")
     console.step("Surveying component: API (1/2)")
     console.close()
-    start = next(row for row in rows if "start · 2 components" in _ANSI.sub("", row))
-    head = start.split("\n")[0]
+    heading = next(index for index, row in enumerate(rows) if "Step 5.1 · Component survey" in _ANSI.sub("", row))
+    index = next(index for index in range(heading, len(rows)) if "2 components" in rows[index])
+    head = "\n".join(rows[index : index + 2])
+    assert "survey: Opus 5.5" in _ANSI.sub("", head)
     for name in ("Opus 5.5", "Sonnet 5.5", "Haiku"):
         assert name in head and console.st(name, "agent") not in head
 
@@ -4847,41 +4851,102 @@ def test_every_model_of_the_compact_lineup_is_coloured(monkeypatch):
     assert _ANSI.sub("", line) == "gpt-6-luna (recon_scanner) · gpt-6.1-sol (14 roles)"
 
 
-def test_colour_changes_no_column_of_the_console(monkeypatch, capsys):
-    """Colour wraps each padded column; without it the grid is what it was."""
+def test_colour_shows_the_same_run_in_sections_and_plain_output_keeps_the_grid(monkeypatch, capsys):
+    """A log without colour keeps rows that stand on their own; colour names the phase and progress once."""
     plain = _coloured_console_output(monkeypatch, capsys)
     assert "\x1b" not in plain
     coloured = _coloured_console_output(monkeypatch, capsys, FORCE_COLOR="1", COLORTERM="truecolor")
     assert "\x1b[" in coloured
     stripped = _ANSI.sub("", coloured).splitlines()
     plain_lines = plain.splitlines()
-    # On a terminal the logo replaces the title line; every fact and row stays.
+    # On a terminal the logo replaces the title line; every fact stays.
     assert "   ╭  ▄█▄  ╮  appsec-analyzer" in stripped
     assert "   │ █████ │  Code-based application threat assessment" in stripped
     assert "LLM-backed code assessment (alpha)" in coloured
     assert "▶ appsec-analyzer — LLM-backed code assessment (alpha)" in plain
     facts = lambda lines: [line for line in lines if " : " in line]  # noqa: E731
     assert facts(stripped) == facts(plain_lines)
-    assert _rows(stripped) == _rows(plain_lines)
+    assert [row[:2] for row in _rows(plain_lines)][:2] == [("4/8 Controls", "start"), ("4/8 Controls", "done")]
+    assert not _rows(stripped) and not any("PROGRESS" in line for line in stripped)
+    titles = [line.split(" ━")[0].split(" ─")[0] for line in stripped if re.match("[━─]{2} ", line)]
+    assert titles == ["━━ 4/8 Controls", "━━ 5/8 Threat analysis", "── Step 5.1 · Component survey"]
+    text = [line[10:].split("  ")[0] for line in stripped if re.match(r"\d\d:\d\d:\d\d  \S", line)]
+    assert [line for line in text if line[0] in "✓⚠"] == [
+        "✓ Controls done",
+        "⚠ model call stalled",
+        "✓ Threat analysis done",
+    ]
 
 
-def test_a_terminal_row_moves_to_the_progress_column_after_its_event_mark():
-    """A terminal may draw ✓ or ⚠ two cells wide; the row then still continues in its grid column."""
+def _section_rows(width, *steps):
+    """The coloured view of a survey whose two components end, without colour codes."""
+    from renderers.term_style import Style
+
     lines = []
     console = controller._AssessmentConsole(False, lines.append, clock=_Clock(), live=False)
-    from renderers.term_style import ANSI_RE, Style
-
-    console.st = Style(True)
-    console.plan_components(1)
+    console.st, console.columns = Style(True), lambda: width
+    console.plan_components(2)
     console.step("Running deterministic source scanners")
-    console.step("Surveying component: API (1/1)")
-    console.step("Analyzed component: API · 2 findings (1/1)")
-    for event in ("·", "✓"):
-        row = next(line for line in lines if f"  {event}  " in _ANSI.sub("", line))
-        # The move counts from the line's start, time stamp included, and lands after the event column.
-        plain = _ANSI.sub("", row)
+    for step in steps:
+        console.step(step)
+    console.close()
+    return lines, [_ANSI.sub("", line) for line in lines]
+
+
+def test_result_rows_stand_in_columns_and_say_their_method_only_away_from_its_heading():
+    from appsec_analyzer.assessment.events import TaintProgress
+
+    _, lines = _section_rows(
+        120,
+        "Surveying component: API (1/2)",
+        "Surveying component: Web (2/2)",
+        "Analyzed component: API · 12 findings (1/2)",
+        TaintProgress("Web", 1, True),
+        "Analyzed component: Web · 0 findings (2/2)",
+        "Survey done · 12 findings",
+        "Evidence · 14 checked · 9 confirmed · 3 unclear\n2 refuted (2 scanner hits)",
+    )
+    api, web, survey, evidence = (
+        next(line for line in lines if text in line) for text in ("1/2 API", "2/2 Web", "Survey done", "14 checked")
+    )
+    # Counts end in one column, whatever their digits; no finding reads as none.
+    assert api.index(" 12 findings") == web.index("  – none") == survey.index(" 12 findings")
+    assert "✓ 1/2 API " in api and "✓ Survey · 2/2 Web " in web
+    assert re.search(r" 0s +~\d+%$", api) and re.search(r" 0s +~\d+%$", web)
+    assert "9 confirmed · 3 unclear" in evidence and any("2 refuted" in line for line in lines)
+    assert not any("start" == line[12:] or "5/8 Threat analysis" in line[10:] for line in lines if line[:2].isdigit())
+
+
+@pytest.mark.parametrize("width", [60, 80, 100, 120, 140])
+def test_no_section_row_is_wider_than_the_window_or_loses_text(width):
+    name = "Payment and Settlement Reconciliation Gateway for Partner Banks"
+    _, lines = _section_rows(
+        width,
+        f"Surveying component: {name} (1/2)",
+        f"Analyzed component: {name} · 3 findings (1/2)",
+        "Survey done · 3 findings",
+        "Verify start · 1 component for AuthZ · the remaining budget covers the planned jobs · 1 job",
+        "AuthZ · 38 findings · ≈ USD 3.10 · 54 component check results (6 items across 9 components): 7 with findings",
+    )
+    assert all(len(line) < width for line in lines)
+    text = " ".join(" ".join(lines).split())
+    for shown in (name, "3 findings", "the remaining budget covers the planned jobs", "38 findings", "54 checks"):
+        assert shown in text
+    assert "≈ USD 3.10" in text
+
+
+def test_a_terminal_row_moves_to_its_text_after_its_event_mark():
+    """A terminal may draw ✓ or ⚠ two cells wide; the row then still continues in its column."""
+    from renderers.term_style import ANSI_RE
+
+    lines, _ = _section_rows(
+        120, "Surveying component: API (1/1)", "Analyzed component: API · 2 findings (1/1)", "Coverage gap: a file"
+    )
+    for event in ("·", "✓", "⚠"):
+        row = next(line for line in lines if _ANSI.sub("", line)[10:12] == f"{event} ")
+        # The move counts from the line's start, time stamp included.
         jump = re.search(r"\x1b\[(\d+)G", row)
-        assert jump and int(jump[1]) - 1 == plain.index(f"  {event}  ") + 2 + console._EVENT_WIDTH + 2
+        assert jump and int(jump[1]) - 1 == 12
         # Neither a plain log nor a width check counts the move as text.
         assert "\x1b" not in ANSI_RE.sub("", row)
 
@@ -5009,7 +5074,7 @@ def test_without_width_a_terminal_wraps_every_line_at_140_columns(monkeypatch, c
     assert max(len(line) for line in lines) > 100
 
 
-def test_forced_colour_off_a_terminal_keeps_every_line_in_the_detail_column(monkeypatch, capsys):
+def test_forced_colour_off_a_terminal_fits_every_line_into_120_columns(monkeypatch, capsys):
     """Piped output in forced colour wraps as on a terminal: at 120 columns where no width is known, not at 80.
 
     A viewer of piped output breaks a longer line at its own width, back at column 0; 120 columns fit a usual one.
@@ -5035,11 +5100,9 @@ def test_forced_colour_off_a_terminal_keeps_every_line_in_the_detail_column(monk
     # The heading fills one line and its explanation another; the row follows.
     assert lines[0].startswith("── Step 5.1 · Rule-based scanners ─") and len(lines[0]) == 119
     assert lines[1].startswith("   fixed rules")
-    column = lines[2].index("start")
-    # The budget figure stands under the detail text, not after the time stamp or at column 0.
     survey = next(index for index, line in enumerate(lines) if "1/9 SQLite" in line)
-    assert lines[survey + 1].startswith(" " * column) and lines[survey + 1][column] != " "
-    assert lines[survey + 1].endswith("USD 1.59 of 20.00 used at API prices")
+    # The budget figure stands in the results column, not after the time stamp or at column 0.
+    assert "– none · USD 1.59 of 20.00 used at API prices" in lines[survey]
     assert all(len(line) <= 119 for line in lines)
 
 
@@ -5226,9 +5289,10 @@ def test_a_long_status_line_wraps_whole_and_a_shorter_redraw_leaves_no_row_behin
         r"management summary \(Sonnet 5\.5\) 3m2\ds model is thinking \(~12,345 tokens\)", rows[-1].strip()
     )
     assert len(rows) > 1 and "…" not in "".join(rows) and all(len(row) < columns for row in rows)
-    # The text starts after the bar and continues under it; a narrow window moves it after the time stamp.
-    assert ("report section" in rows[0]) is (columns == 140)
-    column = re.search("[━─]", rows[0]).start() if columns == 140 else 10
+    # The text starts after the bar and continues under it; in the grid, a narrow window moves it after the time stamp.
+    beside = colour or columns == 140
+    assert ("report section" in rows[0]) is beside
+    column = re.search("[━─]", rows[0]).start() if beside else 10
     assert all(len(row) - len(row.lstrip()) == column for row in rows[1:])
 
     # The call ends and the line shrinks; a key press the terminal echoed goes with the rows above it.
@@ -6224,6 +6288,43 @@ def test_a_failed_evidence_review_keeps_the_exception_out_of_the_reason():
     artifact = controller._unreviewed_evidence({"source_scope_sha256": "0" * 64}, [finding])
     assert artifact["decisions"][0]["verdict"] == "ambiguous"
     assert artifact["decisions"][0]["reason"] == "The independent evidence review did not run."
+
+
+@pytest.mark.parametrize("width", [60, 120])
+def test_the_coloured_closing_block_draws_the_same_numbers_as_the_plain_one(tmp_path, monkeypatch, width):
+    from renderers.term_style import Style
+
+    recorded = "tests/fixtures/full-run/juice-shop-20261209/assessment/appsec-assessment.yaml"
+    source = Path(__file__).parents[1] / recorded
+    (tmp_path / "appsec-assessment.yaml").write_bytes(source.read_bytes())
+    outcome = dict(
+        repositories=["demo"], output=str(tmp_path), deliverables=["appsec-assessment.yaml"], calls=1, spent_usd=0.1
+    )
+    monkeypatch.setattr(controller._AssessmentConsole, "max_columns", width)
+
+    def shown(style):
+        stream = io.StringIO()
+        controller._print_completion(outcome, "1m", style, stream)
+        return stream.getvalue()
+
+    plain, coloured = shown(Style(False)), shown(Style(True, True))
+    assert "Findings     123 · Critical 4 · High 51 · Medium 68" in plain and "\x1b" not in plain
+    st, lines = Style(True, True), _ANSI.sub("", coloured).splitlines()
+    assert lines[0].startswith(" ✓ done  Security assessment of demo written in 1m")
+    assert st(" CRITICAL SECURITY CONCERNS ", "critical_badge", "bold") in coloured
+    assert "  123 findings · 59 risks" + ", counting a repeated practice once" * (width == 120) in lines
+    bars = [re.fullmatch(r"   (\w+) +(\d+)  (█+) +(\d+) risks?", line) for line in lines]
+    assert [(bar[1], bar[2], bar[4]) for bar in bars if bar] == [
+        ("Critical", "4", "3"),
+        ("High", "51", "24"),
+        ("Medium", "68", "32"),
+    ]
+    assert "  Fix first    9 mitigations (P1) · then 44 P2 · 99 P3" in lines
+    # The rows the overview draws do not come twice; the others stay as in the plain block.
+    assert not any(re.match(r"  (Verdict|Findings|Risks|Mitigations) ", line) for line in lines)
+    assert any(line.startswith("  Key concerns ") for line in lines)
+    assert any(line.startswith("  Next steps ") for line in lines)
+    assert all(len(line) < width for line in lines[1:] if str(tmp_path) not in line)
 
 
 @pytest.mark.parametrize("width", [70, 100, 140])
