@@ -349,3 +349,39 @@ def test_clean_weakness_leaves_no_dangling_words_when_files_go():
     title = "Systemic IDOR: missing ownership checks in routes/payment.ts:41 and routes/basketItems.ts:68"
     assert clean_weakness(title) == "Systemic IDOR: missing ownership checks"
     assert clean_weakness("Weak hash in a.ts, b.ts or c.ts") == "Weak hash"
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("DOM XSS via bypassSecurityTrustHtml", "DOM XSS via trust HTML bypass"),
+        ("XXE via noent:true", "XXE via external entity resolution"),
+        ("DOM XSS", "DOM XSS (CWE-79)"),
+        ("XSS", "XSS (CWE-79)"),
+        ("'x'", "Unclassified security weakness (CWE-79)"),
+    ],
+)
+def test_the_title_the_builder_accepted_never_breaks_the_contract_again(raw, expected):
+    """2026-12-28 juice-shop: the builder's valid title was replaced by the bare class "DOM XSS",
+    and the gate after the emitters stopped the run once the whole analysis was paid for."""
+    from model.build_threat_model_yaml import _conform_title
+
+    threat = {**_multi_instance(raw), "cwe": "CWE-79"}
+    _conform_title(threat)
+    assert _schema_violation(threat["title"]) is None
+    ecf.apply({"threats": [threat]})
+    assert threat["title"] == expected and _schema_violation(expected) is None
+    assert threat["_title_source"] == raw
+    # A rebuild runs the emitter again on its own output.
+    ecf.apply({"threats": [threat]})
+    assert threat["title"] == expected
+
+
+@pytest.mark.parametrize(
+    "raw", ["?", "'x'", "()", "@@", "\u4e2d\u6587", "7", "a", "alg:none", "(CVE-2020-1)", "x" * 300]
+)
+@pytest.mark.parametrize("cwe", ["CWE-79", "", None, "n/a (none)"])
+def test_no_source_title_yields_an_invalid_one(raw, cwe):
+    threat = {**_multi_instance(raw), "cwe": cwe}
+    out = ecf.build_clean_title(raw, threat)
+    assert _schema_violation(out) is None, f"{raw!r} → {out!r}"

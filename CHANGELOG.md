@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+### Fixed
+
+- An assessment no longer stops after the analysis because a finding at several places has a very short name such as “DOM XSS”.
+
 ## 0.2.4 (2026-12-28)
 
 ### Added
