@@ -192,13 +192,13 @@ def test_a_refused_step_is_a_block_without_the_run_columns(monkeypatch):
     rows = [re.sub(r"\x1b\[[0-9;]*m", "", row) for row in _rows(out)[before:]]
     assert all(len(row) < 90 for row in rows) and not any("T-1" in row or "%" in row for row in rows)
     text = re.sub(r"\s+", " ", " ".join(rows))
-    failed, contract, stop = re.split(r" (?=\d\d:\d\d:\d\d step [34])", text)
-    assert "step 2 ✗ try the admin page" in failed
+    failed, contract, stop = re.split(r" (?=\d\d:\d\d:\d\d [✗⚠])", text.strip())
+    assert "✗ try the admin page step 2" in failed
     assert (failed.index("Idea " + WHY) < failed.index("Request GET /admin as customer-a")
             < failed.index("Refused " + REASON.strip()))
-    assert "step 3 ✗ Proposing a step" in contract and "Proposal {" in contract
+    assert "✗ Proposing a step step 3" in contract and "Proposal {" in contract
     assert "Refused unknown action 'fetch_url'" in contract
-    assert stop.endswith("step 4 ⚠ Stopped after repeated failed actions")
+    assert stop.endswith("⚠ Stopped after repeated failed actions step 4")
     assert sum(row == "" for row in rows) == 3
 
 

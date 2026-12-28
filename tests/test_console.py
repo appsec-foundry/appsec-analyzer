@@ -122,12 +122,28 @@ def test_the_verdicts_after_done_have_the_names_and_colours_of_the_results_above
         for n, verdict in enumerate(("confirmed", "not-reproducible", "blocked-by-control", "inconclusive"))]}
     paths = {"md": "r.md", "html": "r.html", "yaml": "r.yaml", "evidence": "/nonexistent-evidence"}
     st = Style(True)
-    verdicts = next(line for line in cli._verify_summary(st, doc, paths, []) if "Verdicts" in line)
+    verdicts = "\n".join(cli._verify_summary(st, doc, paths, []))
     for verdict, n in (("confirmed", 1), ("not-reproducible", 1), ("blocked-by-control", 1), ("inconclusive", 1)):
         from appsec_verifier.verify.report import _VERDICT_LABEL
 
         assert st(f"{n} {_VERDICT_LABEL[verdict]}", cli._VERDICT_MARK[verdict][1]) in verdicts, verdict
     assert st("1 not verified: blocked by a control", "muted") in verdicts
+
+
+def test_the_coloured_summary_gives_the_verdicts_first_and_the_files_last():
+    doc = {"meta": {}, "results": [{"finding_ref": {"id": "T-1"}, "verdict": "confirmed"},
+                                   {"finding_ref": {"id": "T-2"}, "verdict": "inconclusive"}]}
+    paths = {"md": "r.md", "html": "r.html", "yaml": "r.yaml", "evidence": "/nonexistent-evidence"}
+    extra = [("Run", "1m05s · 3 model calls · 7 requests"), ("Coverage", "2/2"), ("Guide", "README.md")]
+    rows = [SGR.sub("", row) for row in cli._verify_summary(Style(True), doc, paths, extra)]
+    assert rows[1] == "Verification finished in 1m05s" and not any("Done" in row for row in rows)
+    assert [row.split(maxsplit=1) for row in rows[3:]] == [
+        ["Verdicts", "1 verified"], ["1", "undecided"], ["Usage", "3 model calls · 7 requests"], ["Coverage", "2/2"],
+        ["Report", "r.html (HTML; Markdown: r.md)"], ["Data", "r.yaml (YAML, for --resume and export)"],
+        ["Guide", "README.md"]]
+    doc["meta"]["interrupted"] = True
+    assert "interrupted after 1m05s" in cli._verify_summary(Style(True), doc, paths, extra)[1]
+    assert "Done" in cli._verify_summary(Style(False), doc, paths, extra)
 
 
 def test_results_strip_escapes_from_assessment_and_model_text(capsys):
@@ -430,7 +446,7 @@ def test_the_console_log_is_plain_unless_color(tmp_path, monkeypatch, capsys):
     _verify(tmp_path, monkeypatch, "--url", URL, "--console-log")
     assert SGR.search(capsys.readouterr().out)          # the console keeps its colour
     log = (tmp_path / "out" / "console.log").read_text()
-    assert "\x1b" not in log and "Done" in log
+    assert "\x1b" not in log and "Verification finished in " in log
 
     _verify(tmp_path, monkeypatch, "--url", URL, "--console-log", "color", "--overwrite")
     assert SGR.search(capsys.readouterr().out) and SGR.search((tmp_path / "out" / "console.log").read_text())

@@ -18,7 +18,7 @@ from appsec_verifier import cli
 from appsec_verifier.agent import AgentProbe
 from appsec_verifier.limits import Limits, RunBudget
 from appsec_verifier.loader import FindingPlan
-from appsec_verifier.progress import RunProgress, _StatusGuard, duration, short_model
+from appsec_verifier.progress import ParallelProgress, RunProgress, _StatusGuard, duration, short_model
 from appsec_verifier.scope import ScopeGuard
 from appsec_verifier.verify.probes import ProbeContext, ProbeRegistry, ProbeResult
 from appsec_verifier.verify.runner import run_verification
@@ -1576,11 +1576,73 @@ def test_compact_sets_verified_and_confirmed_in_code_on_a_background(depth, red,
         progress.finished(plan, ProbeResult(verdict))
         progress.finding_result(plan, [{"verdict": verdict, "confirmed_in_code": plan.confirmed_in_code}], {})
     progress.close()
-    verified, in_code, undecided = [row for row in _rows(out) if "done " in row]
+    verified, in_code, undecided = [row for row in _rows(out) if re.match(r"\d\d:\d\d:\d\d", SGR.sub("", row))]
     assert f"{red};1m ● verified \x1b[0m" in verified and teal not in verified
     assert f"{teal};1m ◆ confirmed in code \x1b[0m" in in_code and red not in in_code
     assert ";48;" not in undecided and "? undecided" in undecided
-    assert all(re.search(r"\x1b\[0m · high\b", row) for row in (verified, in_code, undecided))
+    assert all("mhigh\x1b[0m" in row for row in (verified, in_code, undecided))        # grey, not in its own colour
+    # the marks stand in one column, with and without a background
+    assert {re.search("[●◆?]", SGR.sub("", row)).start() for row in (verified, in_code, undecided)} == {10}
+
+
+def _coloured(monkeypatch, *, width=120, parallel=False, live=False, remaining=1500):
+    """Two findings in compact progress with colour: its rows without colour codes, and the progress."""
+    monkeypatch.setenv("COLUMNS", str(width))
+    clock, out = Clock(), Tty() if live else io.StringIO()
+    start, plans = clock(), [_plan("T-1"), _plan("T-2")]
+    progress = inner = RunProgress(out, clock=clock, env={"FORCE_COLOR": "1"}, detail="compact", live=live,
+                                   spent=lambda: 0.42, cost_limit=10,
+                                   timing=lambda: (clock() - start, remaining - (clock() - start)))
+    if parallel:
+        progress = ParallelProgress(inner, 2)
+    progress.begin(plans)
+    for plan in plans:
+        if parallel:
+            progress.start_unit()
+        progress.finding(plan)
+        clock.now += 65
+        if live and plan is plans[1]:
+            progress.activity(3, 12)
+            inner.tick()
+        progress.finished(plan, ProbeResult("inconclusive"))
+        progress.finding_result(plan, [{"verdict": "inconclusive", "confidence": "low"}], {})
+        if parallel:
+            progress.end_unit()
+    progress.close()
+    return [SGR.sub("", row) for row in _rows(out)]
+
+
+def test_colour_shows_sections_instead_of_the_grid(monkeypatch):
+    rows = _coloured(monkeypatch)
+    text = "\n".join(rows)
+    assert not any(word in text for word in ("PROGRESS", "DETAIL", " done ", "%"))
+    assert rows[2].startswith("   high · Access control") and rows[2].endswith("  0s · budget 25m")
+    assert re.fullmatch(r"\d\d:\d\d:\d\d  \? undecided  high · confidence low +1m05s    \$0\.42", rows[3])
+    assert rows[4].startswith(" " * 12) and rows[4].strip()
+    second = next(n for n, row in enumerate(rows) if "2/2 T-2" in row)
+    assert rows[second - 1] == "" and rows[second + 1].endswith("  1m05s · ~1m left · budget 23m")
+    assert {len(rows[n]) for n in (2, 3, second + 1, second + 2)} == {119}      # one right edge
+
+
+def test_findings_tested_together_show_no_run_times_in_their_headings(monkeypatch):
+    rows = _coloured(monkeypatch, parallel=True)
+    assert sum("2 findings are tested at the same time" in row for row in rows) == 1
+    assert not any("budget" in row for row in rows) and sum("? undecided" in row for row in rows) == 2
+
+
+def test_the_sections_fit_a_narrow_window(monkeypatch):
+    rows = _coloured(monkeypatch, width=50)
+    assert all(len(row) < 50 for row in rows) and "budget 25m" in " ".join(rows)
+
+
+def test_the_sections_say_when_the_time_will_not_suffice(monkeypatch):
+    text = "\n".join(_coloured(monkeypatch, remaining=100))
+    assert "exceeds the remaining time budget" in text and "short by 30s" in text
+
+
+def test_the_status_line_names_its_times_without_column_titles(monkeypatch):
+    text = "\n".join(_coloured(monkeypatch, live=True))
+    assert re.search(r"2/2 T-2  ━+─+ 50% · 2m10s · <1m left · budget 22m · Access control 2 of 2 · \$0\.42 of", text)
 
 
 def test_compact_deferred_sibling_keeps_the_confirmation_and_skips_do_not_count_as_attempts():
