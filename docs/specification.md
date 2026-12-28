@@ -522,7 +522,7 @@ appsec-verifier update
 - Shows the installed version and the source, then asks `[Y/n]`. Enter or `y` confirms; anything else, or closed input, installs nothing.
 - Runs `pipx upgrade --pip-args=--force-reinstall appsec-verifier`, which you can also run yourself. `--force-reinstall` reinstalls even when the version number is unchanged, as is usual between GitHub commits. Like a new `pipx install`, it takes the newest dependency versions `setup.py` allows, not the pins of `requirements.lock`; packages added with `pipx inject` stay.
 - Hides the pipx output and shows it only when the update fails (exit 2).
-- Afterwards shows the new version as `appsec-verifier --version` prints it from the new installation: the engine version with commit and date of the build, e.g. `0.1.0a1 (a26a8e10, 2026-11-07)`. `(unchanged)` means the source had nothing newer.
+- Afterwards shows the new version as `appsec-verifier --version` prints it from the new installation: the engine version with commit and date of the build, e.g. `0.1.0 (a26a8e10, 2026-12-28)`. `(unchanged)` means the source had nothing newer.
 - Needs an interactive terminal outside CI (`CI` set); no option skips the question. Otherwise it exits 2 and names the pipx command to run yourself.
 - An installation without pipx (a venv from `requirements.lock`, an editable checkout) is not changed; update it the way you installed it.
 
