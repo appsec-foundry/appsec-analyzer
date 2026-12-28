@@ -1,6 +1,6 @@
 # appsec-analyzer
 
-[![Version](https://img.shields.io/badge/version-0.2.3-orange.svg)](engine.json)
+[![Version](https://img.shields.io/badge/version-0.2.4-orange.svg)](engine.json)
 [![Status](https://img.shields.io/badge/status-alpha-orange.svg)](#appsec-analyzer)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](setup.py)
 [![Codecov](https://codecov.io/gh/appsec-foundry/appsec-analyzer/branch/main/graph/badge.svg)](https://app.codecov.io/gh/appsec-foundry/appsec-analyzer)
@@ -10,6 +10,9 @@
 AppSec Analyzer uses static scanners and language models to find security flaws in source code. The HTML report traces data flows, points to the affected code, and suggests fixes.
 
 You can assess a single directory or several repositories as one application.
+
+> [!TIP]
+> **Test the findings in the running application:** [AppSec Verifier](https://github.com/appsec-foundry/appsec-verifier) reads the finished assessment, sends test requests to an application you are authorized to test, and shows which findings it could reproduce. See the [Juice Shop comparison](#reports-and-exports).
 
 [OWASP Juice Shop report](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.html) · [Quick start](#quick-start) · [Cost limits](#cost-limits) · [Commands](#commands)
 
@@ -24,15 +27,18 @@ You can assess a single directory or several repositories as one application.
 
 ## How it works
 
-`assess` maps the application's entry points and traces how data crosses trust boundaries. Static scanners look for insecure patterns in code and configuration. A language model reviews each component using the [six STRIDE threat categories](docs/security-assessment.md#the-survey).
+`assess` reads your source code in four steps:
 
-In [one OWASP Juice Shop assessment](docs/security-assessment.md#an-example), the STRIDE review found a missing ownership check. Customers could edit items in someone else's basket.
+1. **Map the application.** Analyzer identifies the components, the entry points, and how data moves between them.
+2. **Look for weaknesses.** Scanners search code and configuration for insecure patterns. A language model then [reviews each component](docs/security-assessment.md#the-survey).
+3. **Check route by route.** The model answers [fixed questions](docs/security-assessment.md#verification) for each route, such as "Can users open records that belong to someone else?" The `quick` depth skips this step.
+4. **Review the findings.** The model checks each finding against the code again. The report [merges duplicates](docs/security-assessment.md#how-the-results-come-together) and marks what you need to check yourself.
 
-With `--standard` or `--thorough`, Analyzer [checks access controls route by route](docs/security-assessment.md#verification), including routes the STRIDE review didn't flag. That's how we found that customers could read and delete those items, too.
+**Example:** In [OWASP Juice Shop](docs/security-assessment.md#an-example), step 2 found that customers can change items in someone else's basket. Step 3 found that they can also read and delete them.
 
-An independent review checks whether the code supports each finding. Analyzer [combines matching findings](docs/security-assessment.md#how-the-results-come-together), keeps the evidence from each method, and flags unresolved cases for manual review.
+Analyzer also looks for [signs of a compromised repository](docs/security-assessment.md#signs-of-a-compromised-repository). With `--sca`, it [checks your dependencies](docs/security-assessment.md#check-dependencies-for-known-problems) for known vulnerabilities and malware and writes an SBOM.
 
-Source code alone can't show which controls are active in production or prove an attack works there. Use separate tools to check dependencies for known vulnerabilities and scan for secrets across the project.
+**Limits:** Analyzer doesn't attack the running application. It can't tell whether an attack works in production or which protections are active there. It also doesn't replace a full secret scan.
 
 ## Quick start
 
@@ -193,9 +199,18 @@ The check sends one anonymous GET without a model call. It follows no redirects 
 - [Configuration](docs/configuration.md) and [organization profiles](docs/org-profiles.md)
 - [All guides and maintainer references](docs/README.md)
 
-## Contributing
+## Report a problem
 
-AppSec Analyzer is in alpha. [Report bugs](https://github.com/appsec-foundry/appsec-analyzer/issues) or [disclose vulnerabilities privately](SECURITY.md#version-and-reporting).
+AppSec Analyzer is in alpha, and reports of failed runs help improve it. When a run stops because of a possible defect, the message links here. Fill in the [Run failed form](https://github.com/appsec-foundry/appsec-analyzer/issues/new?template=run-failure.yml) with:
+
+- the Analyzer version, the command and the complete error message
+- for a public repository, its URL and commit, which are usually enough to repeat the run
+
+Issues are public. Replace private paths, host names and repository names, and leave out credentials, source code, findings, reports and `failed-jobs.json`. Findings can describe an unpatched vulnerability, even in a public repository. Keep the output directory in case a maintainer asks for details. Analyzer sends nothing by itself.
+
+For ideas and questions, open a [blank issue](https://github.com/appsec-foundry/appsec-analyzer/issues/new). Report vulnerabilities in Analyzer itself [privately](SECURITY.md#version-and-reporting).
+
+## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and tests. The [product requirements](requirements.md) describe intended behavior. Read [AGENTS.md](AGENTS.md) before changing runtime behavior or report contracts.
 

@@ -1,10 +1,13 @@
-"""Standalone, model-free SVGs for finding traces and abuse cases in a validated assessment (REQ-014).
+"""Standalone, model-free SVGs for finding data flows and abuse cases in a validated assessment (REQ-014).
 
 Each diagram explains itself without the report. A data flow reads from top to bottom: the entry route and
 parameter, the code lines the input passes inside their functions, the safeguard and why it fails, the
-vulnerable code with the attacker-controlled value marked, and the fix. An abuse case is a sequence diagram:
+vulnerable code with the attacker-controlled value marked, and the fix. Every injection finding (REQ-009) gets
+one; without a trace or cited input paths it shows the affected code and marks the input, the path and the
+safeguard as not established, without bridging the gap. An abuse case is a sequence diagram:
 one column per party, one arrow per attacker step, and a note per step with its result, the finding that makes
-it possible, why an open step is open, and the fix that breaks the chain.
+it possible, why an open step is open, and the fix that breaks the chain. Its file name carries the case ID
+and, after an underscore each, the findings of its steps.
 
 All text is model or repository text and stays plain SVG text; ElementTree escapes it.
 """
@@ -20,6 +23,7 @@ from renderers import finding_flow
 from renderers._severity_rollup import display_id, register_threats
 from shared import _finding_state
 from shared._finding_locator import strip_trailing_locator
+from shared._injection import is_injection
 
 from exporters.input_paths import InputPath, Location, Step, reviewed_paths, steps
 
@@ -44,6 +48,9 @@ _LANE = 32
 _COLORS = (_BLUE, "#067560", "#7546a4", "#985012", "#335e75")
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 _SEVERITY = {"Critical": _RED, "High": "#c4320a", "Medium": _AMBER, "Low": _BLUE}
+# Abuse-case file names stay below this length; left-out finding IDs are counted (REQ-014).
+_MAX_NAME = 199
+_FINDING_ID = re.compile(r"F-[0-9]{3,100}")
 # Words of a recorded input name that never name the value itself.
 _NOT_VALUES = {"and", "body", "from", "header", "in", "into", "of", "params", "query", "req", "request", "res", "the"}
 
@@ -291,6 +298,24 @@ def _site(location: dict | None) -> tuple[str, int] | None:
     return (location["file"], line) if type(line) is int else None
 
 
+def _anchor(finding: dict) -> dict | None:
+    """The finding's primary evidence location: the affected code of a finding without a trace."""
+    evidence = finding.get("evidence")
+    row = evidence[0] if isinstance(evidence, list) and evidence else evidence
+    if not isinstance(row, dict) or not isinstance(row.get("file"), str) or not row["file"].strip():
+        return None
+    line = row.get("line")
+    keys = ("repository_id", "sha256")
+    return {"file": row["file"], "line": line if type(line) is int and line > 0 else None} | {
+        key: row[key] for key in keys if row.get(key) is not None
+    }
+
+
+def _established(finding: dict, paths: list[InputPath]) -> bool:
+    """Whether the review recorded a trace or an input path with a cited location."""
+    return bool(finding.get("mechanism_trace")) or any(any(path.locations) for path in paths)
+
+
 def _route_by_handler(finding: dict, surface: list) -> list[finding_flow.Entry]:
     """The route whose recorded handler starts nearest above the trace input in the same file.
 
@@ -334,6 +359,12 @@ def _marks(finding: dict, parameters: list[tuple[str, str]], code: list[str]) ->
 
 def _flow_caption(finding: dict, paths: list[InputPath], parameters: list[tuple[str, str]]) -> str:
     trace = finding.get("mechanism_trace")
+    if not _established(finding, paths):
+        anchor = _anchor(finding)
+        file = anchor["file"].rsplit("/", 1)[-1] if anchor else ""
+        site = (f"{file}:{anchor['line']}" if anchor["line"] else file) if file and len(file) <= 40 else ""
+        target = site or "the affected code"
+        return f"The flow to {target} is not fully established; the steps the review could not show are marked."
     if not trace:
         if len(paths) == 1:
             name = paths[0].name.strip()
@@ -379,7 +410,7 @@ class _Flow:
         sites = [
             _site(trace.get("input")),
             _site((trace.get("control") or {}).get("location")),
-            _site(trace.get("sink")),
+            _site(trace.get("sink") or _anchor(finding)),
         ]
         code = [str(self.lines[s].get("code") or "") for s in sites if s in self.lines]
         self.marks = _marks(finding, parameters, code)
@@ -565,7 +596,7 @@ class _Flow:
         top = c.y
         c.y += 18
         heading_color = {"vulnerability": _RED, "safeguard": _RED}.get(kind, _MUTED)
-        site = location["file"] + f":{location['line']}" if location else ""
+        site = location["file"] + f":{location['line']}" if location and location.get("line") else ""
         y = c.y
         c.text(
             group,
@@ -727,6 +758,65 @@ class _Flow:
             file = sites[0][0] if sites[0] else ""
             self.frame(frame_top, functions[0], file)
 
+    def unestablished(self) -> None:
+        """The affected code of an injection finding whose input and path the review did not establish.
+
+        Nothing connects the entry to the affected code with a solid edge: a dashed gap stands for the steps the
+        review could not show, with its reason, and the safeguard is marked as not established.
+        """
+        c = self.c
+        self.previous = ""  # The entry route is recorded, its connection to this code is not.
+        self._gap_arrow()
+        source = self.finding.get("input_source") or {}
+        reason = _clean(source.get("reason")) or "The review did not establish where the inserted values come from."
+        group = ET.SubElement(
+            c.root, "g", {"id": f"{c.identifier}-gap", "data-step": "gap", "data-status": "not-established"}
+        )
+        top = c.y
+        c.y += 18
+        c.text(
+            group,
+            "step",
+            "NOT ESTABLISHED · INPUT AND PATH",
+            x=self.LEFT + 14,
+            width=self.LEFT_W - 28,
+            size=11,
+            color=_AMBER,
+            bold=True,
+        )
+        c.y += 2
+        c.text(group, "explanation", reason, x=self.LEFT + 14, width=self.LEFT_W - 28, size=12, limit=6)
+        self._box(group, top, stroke=_AMBER, fill=_AMBER_BG, width="1.5")
+        group[0].set("stroke-dasharray", "6 4")
+        c.y += 16
+        self._gap_arrow()
+
+        cwe = str(self.finding.get("cwe") or "")
+        label = "⚠ AFFECTED CODE" + (f" · {cwe}" if re.fullmatch(r"CWE-[0-9]{1,6}", cwe) else "")
+        group, top = self.step("sink", label, _anchor(self.finding), kind="vulnerability")
+        note = ET.SubElement(group, "g", {"id": f"{c.identifier}-control", "data-status": "not-established"})
+        c.text(
+            note,
+            "safeguard",
+            "Safeguard · not established",
+            x=self.LEFT + 14,
+            width=440,
+            size=12,
+            color=_AMBER,
+            bold=True,
+        )
+        note_bottom = 0
+        if fix := self.fix():
+            note_bottom = self._note(group, top, fix[0], fix[1], _GREEN, _GREEN_BG)
+        self.end("sink", group, top, note_bottom, "vulnerability")
+
+    def _gap_arrow(self) -> None:
+        """A dashed arrow that marks a gap, not a recorded connection."""
+        c = self.c
+        gap = ET.SubElement(c.root, "g", {"data-role": "gap-connection"})
+        _arrow(gap, 285, c.y - 8, 285, c.y + 22, _AMBER, dashed=True)
+        c.y += 30
+
     def legend(self, paths: bool) -> None:
         c = self.c
         c.y += 8
@@ -737,6 +827,7 @@ class _Flow:
             "blue frame: function": root.find("./*[@data-role='function']") is not None,
             "hexagon: safeguard": root.find("./*[@data-step='control']") is not None,
             "dashed line: trust boundary": root.find("./*[@data-role='trust-boundary']") is not None,
+            "amber dashed: not established by the review": root.find("./*[@data-step='gap']") is not None,
             "P1, P2: reviewed input paths": paths,
         }
         parts = [label for label, shown in drawn.items() if shown]
@@ -897,6 +988,12 @@ def _flow(identifier: str, finding: dict, model: dict, paths: list[InputPath]) -
         flow.boundary()
         flow.trace()
         covered = {_site(trace["input"]), _site(trace["sink"]), _site(trace["control"]["location"])} - {None}
+    elif not _established(finding, paths):
+        # Paths without a valid citation show nothing the gap does not already say.
+        flow.entry()
+        flow.boundary()
+        flow.unestablished()
+        paths = []
     lanes = bool(paths) and _input_paths(canvas, flow, paths, covered)
     flow.legend(lanes)
     return canvas.finish()
@@ -1367,13 +1464,44 @@ def _case(case: dict, model: dict, titles: dict[str, str], severities: dict[str,
     return canvas.finish()
 
 
+def case_findings(case: dict) -> list[str]:
+    """The distinct findings of a case's steps, in step order."""
+    found = []
+    for step in case.get("steps") or []:
+        identifier = step.get("finding_id") if isinstance(step, dict) else None
+        if isinstance(identifier, str) and _FINDING_ID.fullmatch(identifier) and identifier not in found:
+            found.append(identifier)
+    return found
+
+
+def case_file_name(case: dict) -> str:
+    """``abuse-case-<case-id>_<finding-id>….svg``; the case ID is the part before the first underscore.
+
+    A name that would reach the length bound keeps the leading finding IDs and counts the rest.
+    """
+    base, findings = f"abuse-case-{case['id']}", case_findings(case)
+    full = base + "".join(f"_{f}" for f in findings) + ".svg"
+    if len(full) <= _MAX_NAME:
+        return full
+    for kept in range(len(findings) - 1, -1, -1):
+        name = base + "".join(f"_{f}" for f in findings[:kept]) + f"_and-{len(findings) - kept}-more.svg"
+        if len(name) <= _MAX_NAME:
+            return name
+    raise ValueError("invalid SVG abuse case ID")
+
+
+def abuse_case_findings(model: dict) -> dict[str, list[str]]:
+    """Every finding ID of each abuse-case diagram, by its file name, for the export result."""
+    return {case_file_name(case): case_findings(case) for case in model.get("abuse_case_analysis", {}).get("cases", [])}
+
+
 def diagrams(model: dict) -> Iterator[tuple[str, bytes]]:
-    """Only recorded cases with steps and findings with traces get files. Never use titles as paths."""
+    """Every injection finding, other findings with traces and recorded cases get files. Never use titles as paths."""
     qualified = model.get("meta", {}).get("schema_version") == 2
     findings = register_threats(model)
     for finding in findings:
         paths = reviewed_paths(finding, qualified)
-        if not finding.get("mechanism_trace") and not any(any(path.locations) for path in paths):
+        if not _established(finding, paths) and not (is_injection(finding) and _anchor(finding)):
             continue
         identifier = display_id(finding["id"])
         if not re.fullmatch(r"F-[0-9]{3,100}", identifier):
@@ -1385,7 +1513,7 @@ def diagrams(model: dict) -> Iterator[tuple[str, bytes]]:
         identifier = case["id"]
         if not re.fullmatch(r"(?:AC-T|AC-B|AC|ORG-AC|REPO-AC|MODEL-AC)-[0-9]{3,100}", identifier):
             raise ValueError("invalid SVG abuse case ID")
-        yield f"abuse-case-{identifier}.svg", _case(case, model, titles, severities)
+        yield case_file_name(case), _case(case, model, titles, severities)
 
 
-__all__ = ["Location", "diagrams"]
+__all__ = ["Location", "abuse_case_findings", "case_file_name", "diagrams"]

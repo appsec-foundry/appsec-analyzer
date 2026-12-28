@@ -37,7 +37,7 @@ The optional `meta.report_attributes` field contains at most 32 operator-supplie
 
 ## Platform security settings
 
-The optional `meta.platform_security_settings` field lists, per repository selection in order, a `checked`, `skipped`, or `failed` entry. A checked entry holds platform, repository name, visibility, access level, check time, and per check an ID, title, state, and reason, all from fixed value lists or validated patterns. A skipped or failed entry holds only a reason code. The field never holds local paths, URLs, credentials, or text returned by the platform. States describe the platform at check time; `not checkable` is unknown. The field changes no finding, severity, or control, and models without it remain valid. The composer renders it as the unnumbered `### Platform Security Settings` section below Trust Boundaries only when the field is present.
+The optional `meta.platform_security_settings` field lists, per repository selection in order, a `checked`, `skipped`, or `failed` entry. A checked entry holds platform, repository name, visibility, access level, check time, and per check an ID, title, state, and reason, all from fixed value lists or validated patterns. A skipped or failed entry holds only a reason code. The field never holds local paths, URLs, credentials, or text returned by the platform. States describe the platform at check time; `not checkable` is unknown. The field changes no finding, severity, or control, and models without it remain valid. The composer names the outcome under Scope when the field is present and lists the settings in `## Appendix: Platform and Deployment Checks` when at least one repository was checked.
 
 ## Actor registration evidence
 
@@ -133,6 +133,13 @@ findings, unsafe-practice locations, or absent-control evidence. Its
 weakness scope: `scripts/model/merge_threats.py` may group evidence only when it
 shares one concrete control scope. Management Summary and §7 links point to W,
 while W links to its supporting findings.
+
+When a producer observed the mechanism at concrete sites, a confirmed finding
+elsewhere joins only if its evidence is established and
+`data/weakness-classes.yaml` marks the mechanism `cwe_identifies_mechanism`.
+Other mechanisms list the confirmed findings at their observed sites only.
+Confirmed findings set the severity of their weakness; without one it comes
+from the design signals.
 
 Every W-NNN has a required `title` of at most 80 characters. It is the short,
 reader-facing heading and must not contain CWE IDs, source paths, routes, or
@@ -261,6 +268,8 @@ Critical-criteria gate. The finding must not be `refuted` or `ambiguous`;
 multiple eligible references still cause one step. Every actual change is
 persisted as a `severity_reconciliation` flag carrying the eligible `tb-N`
 IDs, and removing the cause clears the elevation and flag.
+
+The report table in §1 derives its results per condition in `renderers/boundary_conditions.py` and writes nothing back: no `boundary_refs`, because a reference can raise effective severity, and no change to `assumption_verdict`. It shows a condition as violated only when an established finding reaches that crossing and the condition's own text speaks about what the finding's weakness class breaks (`proof_terms` in `data/cwe-boundary-legs.yaml`). Only violated conditions stand open. Every other boundary has one collapsed row that names the findings to check, a control rating at its cited line, or "Not checked", and never says that the boundary holds.
 
 The field ownership matrix is:
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -1220,15 +1221,62 @@ def test_report_block_validates_against_the_output_schema():
 
 def test_section_renders_checked_and_skipped_selections_and_is_absent_without_a_block(tmp_path):
     from renderers import compose_threat_model as compose
+    from renderers import platform_deployment_checks as checks_beyond
 
     from appsec_analyzer.platform_settings.projection import report_block
     from tests.test_compose_threat_model_cov import _mk_ctx
 
+    def render(document):
+        block = report_block(document) if document else None
+        ctx = _mk_ctx(tmp_path, yaml_data={"meta": {"platform_security_settings": block} if block else {}})
+        return compose._render_appendix_platform_deployment(ctx, None, {}), " ".join(checks_beyond.scope_lines(ctx))
+
+    def summary(document):
+        ctx = _mk_ctx(tmp_path, yaml_data={"meta": {"platform_security_settings": report_block(document)}})
+        table = checks_beyond.summary(ctx)
+        return [re.findall(r"<td[^>]*>(.*?)</td>", line) for line in table.splitlines() if line.startswith("<tr><td")]
+
     document = _checked(_result())
     document["repositories"].append({"source": "x", "status": "skipped", "code": "local_repository"})
-    ctx = _mk_ctx(tmp_path, yaml_data={"meta": {"platform_security_settings": report_block(document)}})
-    out = compose._render_platform_security_settings(ctx, None, {})
-    assert out.startswith("### Platform Security Settings")
-    assert "| PLATSEC-001 |" in out and "Repository selection 2: skipped (local repository" in out
-    assert "unknown, not missing protection" in out
-    assert compose._render_platform_security_settings(_mk_ctx(tmp_path, yaml_data={"meta": {}}), None, {}) == ""
+    out, scope = render(document)
+    checked, others = summary(document)
+    assert checked[1].startswith("✅ ") and checked[1].count(", ") == 6 and checked[2] == "–"
+    assert others[1:] == ["–", "❔ 1 of 2 repositories not checked"]
+    assert "## Appendix: Platform and Deployment Checks" in out and "### Deployment" not in out
+    assert "✅ 7 set. A setting that is set is configured, not proven to work." in out and "PLATSEC-007 ·" in out
+    assert "**Repository selection 2:** not checked (local repository" in out
+    assert "7 set of 7 settings; 1 of 2 repositories not checked; see [" in scope
+
+    mixed = _checked(_result())
+    rows = mixed["repositories"][0]["result"]["checks"]
+    rows[0].update(state=checks.NOT_CHECKABLE, reason="missing permission")
+    rows[1].update(state=checks.NOT_SET)
+    out, scope = render(mixed)
+    assert "⚠️ 1 not set · ❔ 1 not checkable · ✅ 5 set" in out and "unknown, not missing" in out
+    # What needs attention comes first.
+    assert out.index("PLATSEC-002 ·") < out.index("PLATSEC-001 ·") < out.index("PLATSEC-003 ·")
+    assert "Missing permission." in out and "administrator access" in out
+    ((area, in_place, rest),) = summary(mixed)
+    assert "repository" in area and rest.startswith("⚠️ Not set: Force pushes blocked on the default branch<br/>")
+    assert "❔ Not checkable: Required reviews on the default branch" in rest and "Required reviews" not in in_place
+    assert "**Platform settings:** 1 not set, 1 not checkable, 5 set of 7 settings; see [" in scope
+
+    unknown = _checked(_result())
+    unknown["repositories"][0]["result"]["access"] = "anonymous"
+    for row in unknown["repositories"][0]["result"]["checks"]:
+        row.update(state=checks.NOT_CHECKABLE, reason="missing permission")
+    out, scope = render(unknown)
+    assert "None of the 7 settings could be read (missing permission). That is neither a gap nor a protection." in out
+    assert "--platform-token-env NAME" in out and "<details><summary>The 7 settings that could not be read" in out
+    assert "unknown, because none of the 7 settings could be read without a token; see [" in scope
+
+    ((_, in_place, rest),) = summary(unknown)
+    assert in_place == "–" and rest == "❔ Not checkable: 7 of 7 settings; needs a read-only token"
+
+    # A run that only skipped the check has nothing to list, but says so under Scope.
+    out, scope = render({**document, "repositories": document["repositories"][1:]})
+    assert (
+        out == "" and scope.startswith("**Platform settings:** not checked (local repository") and "see [" not in scope
+    )
+    assert summary({**document, "repositories": document["repositories"][1:]}) == []
+    assert render(None) == ("", "")

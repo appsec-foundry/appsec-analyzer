@@ -96,12 +96,168 @@ properties:
                       title: {type: string, maxLength: 120}
                       state: {enum: [set, not set, not checkable]}
                       reason: {enum: [missing permission, feature not offered by the platform or plan, platform error, null]}
+      compromise_check:
+        type: object
+        description: >-
+          Signs that known attacks leave in repositories (REQ-058), found by fixed rules without a model. A sign is a
+          reason to look, never proof. It adds at most one finding with the source compromise-check. The list holds
+          one row per file and sign, up to 500; signs_total counts all. notes holds dependency sources that are often
+          intended. A dependency row names the first package and how many are affected; lockfile names a lockfile too
+          large to cite, whose manifest is cited instead.
+        additionalProperties: false
+        required: [files, signs_total, signs, notes_total, notes, unchecked_total, unchecked]
+        properties:
+          files: {type: integer, minimum: 0}
+          signs_total: {type: integer, minimum: 0}
+          signs:
+            type: array
+            maxItems: 500
+            items:
+              type: object
+              additionalProperties: false
+              required: [sign, file, line]
+              properties:
+                sign: {enum: [hidden-text, decoded-code, workflow-secrets, automatic-start, other-package, other-checksum, unencrypted-download]}
+                file: {type: string}
+                line: {type: integer, minimum: 1}
+                package: {type: string, maxLength: 214}
+                packages: {type: integer, minimum: 1}
+                lockfile: {type: string}
+                repository_id: {type: string, pattern: "^repo-[a-f0-9]{16}$"}
+                sha256: {type: string, pattern: "^[a-f0-9]{64}$"}
+          notes_total: {type: integer, minimum: 0}
+          notes:
+            type: array
+            maxItems: 50
+            items:
+              type: object
+              additionalProperties: false
+              required: [sign, file, line]
+              properties:
+                sign: {enum: [direct-source, missing-checksum]}
+                file: {type: string}
+                line: {type: integer, minimum: 1}
+                package: {type: string, maxLength: 214}
+                packages: {type: integer, minimum: 1}
+                lockfile: {type: string}
+                repository_id: {type: string, pattern: "^repo-[a-f0-9]{16}$"}
+                sha256: {type: string, pattern: "^[a-f0-9]{64}$"}
+          unchecked_total: {type: integer, minimum: 0}
+          unchecked:
+            type: array
+            maxItems: 50
+            items:
+              type: object
+              additionalProperties: false
+              required: [path, reason]
+              properties:
+                path: {type: string}
+                reason: {type: string, maxLength: 60}
+      dependency_check:
+        type: object
+        description: >-
+          The check of dependency versions against public vulnerability and malware reports (REQ-057), run only
+          on request. No model role uses it. It adds at most two findings with the source dependency-check;
+          the packages behind them are listed here. An sbom.cdx.json next to this file lists every package.
+        additionalProperties: false
+        required: [checked_at, outcome, reason, scanner, database, lockfiles, unchecked, packages, malicious, outdated, counts]
+        properties:
+          checked_at: {type: string, pattern: '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$'}
+          outcome: {enum: [completed, not_checked, failed]}
+          reason: {type: [string, "null"], maxLength: 200}
+          scanner:
+            type: [object, "null"]
+            additionalProperties: false
+            required: [name, version]
+            properties:
+              name: {type: string, maxLength: 40}
+              version: {type: string, maxLength: 20}
+          database:
+            type: [object, "null"]
+            description: current is false when the run could not update the database and used the saved one.
+            additionalProperties: false
+            required: [updated_at, current]
+            properties:
+              updated_at: {type: [string, "null"], pattern: '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$'}
+              current: {type: boolean}
+          lockfiles: {type: array, items: {type: string}}
+          unchecked_total: {type: integer, minimum: 0}
+          unchecked:
+            type: array
+            maxItems: 50
+            items:
+              type: object
+              additionalProperties: false
+              required: [path, reason]
+              properties:
+                path: {type: string}
+                reason: {enum: [no lockfile, too large, not readable by the scanner, no exact version]}
+                packages: {type: integer, minimum: 1}
+          packages: {type: integer, minimum: 0}
+          counts: {type: object, additionalProperties: {type: integer, minimum: 0}}
+          malicious:
+            type: array
+            maxItems: 500
+            items:
+              type: object
+              required: [name, version, ecosystem, lockfile, reports]
+              properties: &dependency_package
+                name: {type: string, maxLength: 200}
+                version: {type: string, maxLength: 100}
+                ecosystem: {type: string, maxLength: 40}
+                lockfile: {type: string}
+                reports: {type: array, minItems: 1, items: {type: string, pattern: '^MAL-[A-Za-z0-9-]+$'}}
+                severity: {enum: [High, Critical]}
+                score: {type: number, minimum: 0, maximum: 10}
+                fixed_version: {type: string, maxLength: 100}
+                vulnerabilities: {type: integer, minimum: 1}
+                advisories: {type: array, maxItems: 5, items: {type: string}}
+                cwes: {type: array, maxItems: 3, items: {type: string, pattern: '^CWE-\d+$'}}
+                worst:
+                  type: object
+                  description: The most severe counted vulnerability of this version, with its CVE if it has one.
+                  additionalProperties: false
+                  required: [id, osv_id]
+                  properties:
+                    id: {type: string, maxLength: 80}
+                    osv_id: {type: string, maxLength: 80}
+                    title: {type: string, maxLength: 120}
+                public_since:
+                  type: string
+                  description: The day the oldest counted vulnerability of this version was published.
+                  pattern: '^\d{4}-\d\d-\d\d$'
+                evidence: {type: object}
+          outdated:
+            type: array
+            maxItems: 500
+            items:
+              type: object
+              required: [name, version, ecosystem, lockfile, severity, fixed_version, vulnerabilities]
+              properties: *dependency_package
+          unsupported:
+            type: array
+            maxItems: 500
+            description: >-
+              Production packages whose release line is out of support, and packages the project names itself that
+              their maintainers marked as deprecated. Absent in results saved before this was checked.
+            items:
+              type: object
+              additionalProperties: false
+              required: [name, version, ecosystem, lockfile, status]
+              properties:
+                name: {type: string, maxLength: 200}
+                version: {type: string, maxLength: 100}
+                ecosystem: {type: string, maxLength: 40}
+                lockfile: {type: string}
+                status: {enum: [end_of_life, deprecated]}
+                since: {type: string, pattern: '^\d{4}-\d\d-\d\d$'}
       deployment:
         type: object
         description: >-
           The deployment address given with --base-url and, after its check, one HTTPS observation of it
           (REQ-053). Fixed values only. It describes the deployment at check time, not a commit or one of the
-          assessed repositories, and no model role, finding, severity, or score uses it.
+          assessed repositories, and no model role uses it. Open protections add at most one finding with the
+          source deployment-check; no other finding, severity, or score depends on it.
         additionalProperties: false
         required: [base_url, expected_exposure]
         properties:
@@ -192,6 +348,12 @@ properties:
                 additionalProperties: false
                 required: [status_line, headers]
                 properties:
+                  request:
+                    type: array
+                    description: The one GET as sent, one line each, without proxy credentials. Older records have none.
+                    minItems: 1
+                    maxItems: 6
+                    items: {type: string, maxLength: 400, pattern: '^(GET |(Host|User-Agent|Accept|Accept-Encoding|Connection): )[^`\x00-\x1f\x7f]+$'}
                   status_line: {type: string, pattern: '^HTTP [1-5][0-9][0-9]$'}
                   headers:
                     type: array
@@ -233,14 +395,15 @@ properties:
           Source that reached no analysis, by reason, with at most ten example paths: files over the
           size limit, text not in UTF-8, files without read permission, configuration a structured check could not
           parse, post-processing steps that failed (examples are then script names), files the build leaves
-          out, whose routes and code sites were not checked, and route files in languages without route
-          extraction, whose routes were not checked; rendered in §1 Scope as a coverage gap.
+          out, whose routes and code sites were not checked, route files that could not be read, whose
+          routes were not checked, and declared web frameworks for which no route was found (examples are
+          then framework names); rendered in §1 Scope as a coverage gap.
         items:
           type: object
           additionalProperties: false
           required: [reason, files, examples]
           properties:
-            reason: {enum: [oversized, non-utf8-text, unreadable, unparsed-config, failed-step, not-built, unsupported-routes]}
+            reason: {enum: [oversized, non-utf8-text, unreadable, unparsed-config, failed-step, not-built, unsupported-routes, no-routes]}
             files: {type: integer, minimum: 1}
             examples:
               type: array
@@ -259,6 +422,20 @@ properties:
           properties:
             component: {type: string, minLength: 1}
             target: {type: string, minLength: 1, maxLength: 300}
+      evidence_follow_up:
+        type: object
+        description: >-
+          REQ-056: findings the evidence review looked at a second time because the weakness or its attack path was
+          not settled, counted before findings are combined, by what that round made of them. fixed_inputs counts locations that left the findings because every
+          inserted value has a fixed source. Absent when nothing was left open, at quick depth, and in earlier results.
+        additionalProperties: false
+        required: [confirmed, contradicted, open, not_followed_up]
+        properties:
+          confirmed: {type: integer, minimum: 0}
+          contradicted: {type: integer, minimum: 0}
+          open: {type: integer, minimum: 0}
+          fixed_inputs: {type: integer, minimum: 1}
+          not_followed_up: {type: integer, minimum: 0}
       unowned_source:
         type: object
         description: >-
@@ -1553,8 +1730,21 @@ properties:
               line: { type: integer, minimum: 1 }
         evidence_review_contradicted:
           description: >-
-            REQ-040: the evidence review refuted this finding, which only verification reported. The threat
+            REQ-040, REQ-056: the evidence review refuted this finding, which only verification reported or which
+            the review had left open before its follow-up. The threat
             stays in the report, unscored, so that a reader can check it; the reason is the review's.
+          type: object
+          additionalProperties: false
+          required: [reason]
+          properties:
+            reason: { type: string, minLength: 1, maxLength: 300 }
+        code_check:
+          description: >-
+            REQ-008: the result of checking this finding in the code. verified: access, effect and missing or ineffective protection are in the code. verified-with-condition: the same, and code_proof names what still decides. weakness-only: the weakness is in the code, but no attack of its own. not-decided: the code read does not decide it. contradicted: the code speaks against it. No runtime result.
+          enum: [verified, verified-with-condition, weakness-only, not-decided, contradicted]
+        exploit_prerequisite:
+          description: >-
+            REQ-056: the other weakness or position an attacker needs before this one is of use, as the evidence review named it.
           type: object
           additionalProperties: false
           required: [reason]
@@ -2023,6 +2213,9 @@ properties:
             - config-scan
             # Static source-auth scanner — see threats-merged.schema.yaml.
             - source-scan
+            - deployment-check
+            - dependency-check
+            - compromise-check
             # M-3: Implementation-defect — see threats-merged.schema.yaml.
             - configuration-defect
         rule_id:

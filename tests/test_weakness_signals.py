@@ -281,6 +281,51 @@ def test_same_cwe_elsewhere_does_not_join_observed_mechanism(tmp_path):
     assert [i["id"] for i in weaknesses[0]["instances"]] == ["T-001"]
 
 
+@pytest.mark.parametrize(
+    ("cwe", "observed", "elsewhere"),
+    [
+        ("CWE-915", "record.update(params)", "app.post('/accounts', validateAccount())"),
+        ("CWE-94", "const output = eval(expression)", "return renderFormula(cell)"),
+        ("CWE-943", "db.orders.find({ $where: filter })", "return repository.lookup(filter)"),
+    ],
+)
+def test_confirmed_finding_joins_the_mechanism_its_cwe_names(tmp_path, cwe, observed, elsewhere):
+    """An observed Low site must not lock out a confirmed Critical of the same mechanism."""
+    (tmp_path / "observed.ts").write_text(observed + "\n")
+    (tmp_path / "elsewhere.ts").write_text(elsewhere + "\n")
+    low = {
+        "t_id": "T-001",
+        "source": "stride",
+        "cwe": cwe,
+        "risk": "Low",
+        "component_id": "service",
+        "evidence_check": "verified",
+        "evidence_tier": "insecure-practice",
+        "evidence": {"file": "observed.ts", "line": 1},
+    }
+    critical = {
+        **low,
+        "t_id": "T-002",
+        "risk": "Critical",
+        "evidence_tier": "confirmed-exploitable",
+        "evidence": {"file": "elsewhere.ts", "line": 1},
+    }
+    signals = finding_signals([low, critical], tmp_path)
+    assert [s["instance_ids"] for s in signals] == [["T-001"]]
+    (weakness,) = merger.build_weakness_register([low, critical], signals)
+    assert [i["id"] for i in weakness["instances"]] == ["T-002"]
+    assert (weakness["severity"], weakness["severity_basis"]) == ("Critical", "confirmed")
+    # Without established evidence the finding neither joins nor raises the severity.
+    for status in ("ambiguous", "unchecked", "refuted"):
+        (weakness,) = merger.build_weakness_register([low, {**critical, "evidence_check": status}], signals)
+        assert not weakness.get("instances")
+        assert (weakness["severity"], weakness["severity_basis"]) == ("Low", "observed-practice")
+    # An unconfirmed finding is listed as a practice site and does not raise it either.
+    (weakness,) = merger.build_weakness_register([low, {**critical, "evidence_tier": "insecure-practice"}], signals)
+    assert not weakness.get("instances")
+    assert weakness["severity"] == "Low"
+
+
 def test_bounded_source_sample_does_not_replace_architecture_scope():
     threat = {
         "t_id": "T-001",

@@ -55,6 +55,9 @@ def _reusable(path: Path, target: str, exposure: str, fingerprint: str) -> dict 
         return None
     if target.startswith("https://") and not observed["tls"]:
         return None
+    # A record from before the request was kept cannot show it as evidence.
+    if not (observed.get("evidence") or {}).get("request"):
+        return None
     return {**observed, "schema_version": SCHEMA_VERSION, "expected_exposure": exposure}
 
 

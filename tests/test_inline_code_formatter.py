@@ -296,3 +296,13 @@ def test_prose_backticks_do_not_turn_words_or_symbols_into_known_tokens() -> Non
 def test_known_tokens_without_letters_never_match() -> None:
     prose = "Combine the flaws (see [scope](#scope)) and read / write."
     assert formatter.format_inline_code(prose, {")", "/", "//", "401"}) == (prose, 0)
+
+
+def test_emphasis_around_a_path_is_not_a_glob():
+    from renderers.inline_code_formatter import format_inline_code
+
+    # The closing asterisks of bold or italic text are no wildcard and stay outside any code span.
+    assert format_inline_code("**github/acme/shop** (public)")[0] == "**github/acme/shop** (public)"
+    assert format_inline_code("*lib/a/b* x")[0] == "*lib/a/b* x"
+    assert format_inline_code("**src/**/*.ts** x")[0] == "**`src/**/*.ts`** x"
+    assert format_inline_code("glob src/**/*.ts and a/b/** here")[0] == "glob `src/**/*.ts` and `a/b/**` here"

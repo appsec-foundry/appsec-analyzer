@@ -110,6 +110,21 @@ CONFIG_DEFECT_SOURCES: frozenset[str] = frozenset(
 distinguished from STRIDE for clustering."""
 
 
+DEPLOYMENT_SOURCES: frozenset[str] = frozenset({"deployment-check"})
+"""One observation of the running deployment (REQ-053), without a source location.
+NOT eligible for CVSS or pentest tasks; SARIF names the deployment instead of a file."""
+
+
+DEPENDENCY_SOURCES: frozenset[str] = frozenset({"dependency-check"})
+"""Summary findings of the dependency check (REQ-057), anchored in dependency files.
+NOT eligible for CVSS or pentest tasks: each stands for many packages."""
+
+
+COMPROMISE_SOURCES: frozenset[str] = frozenset({"compromise-check"})
+"""The one finding for signs of a compromised repository (REQ-058).
+NOT eligible for CVSS or pentest tasks: it asks for a check and describes no attack."""
+
+
 DESIGN_LEVEL_SOURCES: frozenset[str] = (
     frozenset(
         {
@@ -124,7 +139,14 @@ Pentest-tasks generator filters these out; SARIF emitter handles them
 under the rule-id family."""
 
 
-ALL_SOURCES: frozenset[str] = CODE_LEVEL_SOURCES | CONFIG_DEFECT_SOURCES | DESIGN_LEVEL_SOURCES
+ALL_SOURCES: frozenset[str] = (
+    CODE_LEVEL_SOURCES
+    | CONFIG_DEFECT_SOURCES
+    | DEPLOYMENT_SOURCES
+    | DEPENDENCY_SOURCES
+    | COMPROMISE_SOURCES
+    | DESIGN_LEVEL_SOURCES
+)
 """Every recognised ``threats[].source`` value."""
 
 

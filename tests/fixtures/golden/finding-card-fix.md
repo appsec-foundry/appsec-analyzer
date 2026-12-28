@@ -2,9 +2,9 @@
 
 **Severity:** critical  ·  **Component:** —  ·  **Location:** `routes/search.ts:23`
 
-**Reliability:** Low · not confirmed, this may be a false positive
+**Code check:** ❔ Not decided · no review of the code decided this finding
 
-**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited
+**Reliability:** Low · not confirmed, this may be a false positive
 
 **Check first:** <a id="m-002"></a>◑ [M-002](#m-002) — Review the remaining query paths
 

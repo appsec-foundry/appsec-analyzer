@@ -535,6 +535,13 @@ class_guidance:
 # evidence; it does not need a proven exploit path. `cwes` only controls which
 # concrete findings may be attached as evidence to that mechanism.
 #
+# `cwe_identifies_mechanism: true` marks a mechanism whose CWEs describe exactly
+# this mechanism. Once the mechanism is observed, every confirmed finding with
+# such a CWE and established evidence belongs to it, wherever its cited line is.
+# Without the mark, a confirmed finding joins an observed mechanism only when
+# its own cited source shows it: a CWE-922 finding about a backup file says
+# nothing about session credentials in browser storage.
+#
 # `team_question` is the decision the structural fix depends on and that the
 # code alone cannot settle — which cross-user access is intended, which
 # deployment still accepts a secret, which endpoints are meant to be public. It
@@ -555,6 +562,7 @@ mechanism_guidance:
   unrestricted-attribute-binding:
     weakness_name: "Privileged attributes lack an enforced write allowlist"
     cwes: [CWE-915]
+    cwe_identifies_mechanism: true
     description: >-
       Model binding accepts caller-selected attributes across a privileged write
       boundary. The affected binding path does not separate fields callers may
@@ -577,6 +585,7 @@ mechanism_guidance:
   application-data-as-code:
     weakness_name: "Application data crosses into executable code"
     cwes: [CWE-94, CWE-95]
+    cwe_identifies_mechanism: true
     description: >-
       An interpreter evaluates application values as code. The affected path
       mixes data processing with executable program construction instead of
@@ -600,6 +609,7 @@ mechanism_guidance:
   application-data-as-command:
     weakness_name: "Application data builds operating-system commands"
     cwes: [CWE-77, CWE-78]
+    cwe_identifies_mechanism: true
     description: >-
       A command line is assembled from application values and handed to a
       shell. Shell syntax in those values runs as further commands with the
@@ -715,6 +725,7 @@ mechanism_guidance:
   database-query-concatenation:
     weakness_name: "Database access relies on concatenated queries"
     cwes: [CWE-89]
+    cwe_identifies_mechanism: true
     description: >-
       Database queries are assembled from application values instead of passing
       those values through an enforced parameterised data-access path. This
@@ -732,6 +743,7 @@ mechanism_guidance:
   document-query-construction:
     weakness_name: "Document-database queries take their structure from application values"
     cwes: [CWE-943]
+    cwe_identifies_mechanism: true
     description: >-
       Document-store queries take operators or JavaScript predicates from
       application values instead of fixed query structures with typed values.

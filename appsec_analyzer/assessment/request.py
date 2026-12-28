@@ -59,6 +59,8 @@ class AssessmentOptions:
     # REQ-053: the deployment address, checked once per run, and the operator's expected exposure.
     base_url: str | None = None
     expected_exposure: str | None = None
+    # REQ-057: check the dependencies for known vulnerabilities and malware.
+    sca: bool = False
 
     def __post_init__(self):
         from appsec_analyzer.execution_limits import validate_max_parallel
@@ -115,6 +117,7 @@ _FLAGS = frozenset(
         "--show-costs",
         "--json",
         "--test-cases",
+        "--sca",
     }
 )
 

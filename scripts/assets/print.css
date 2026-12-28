@@ -170,6 +170,12 @@ a[href^="#cwe-"] {
   word-break: keep-all;
   hyphens: none;
 }
+/* A link that shows an item's title instead of its ID (export_pdf.mark_title_links) wraps like text. */
+a.title-link {
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
 
 img {
   max-width: 100%;

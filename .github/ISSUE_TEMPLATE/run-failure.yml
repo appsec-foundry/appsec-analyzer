@@ -1,0 +1,62 @@
+name: Run failed
+description: A run stopped or gave no usable result, and you suspect a defect in AppSec Analyzer.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Do not include credentials, private source code, internal host names, findings, reports or `failed-jobs.json`. Findings can describe an unpatched vulnerability, even when the assessed repository is public.
+        To report a vulnerability in AppSec Analyzer itself, follow the [security policy](https://github.com/appsec-foundry/appsec-analyzer/security/policy) instead.
+  - type: input
+    id: version
+    attributes:
+      label: Analyzer version
+      description: The `Report bug` line of the message or `appsec-analyzer --version` shows it.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The complete command, with private paths, URLs and names replaced. Name the model profile if you set it elsewhere, for example in a configuration file.
+      placeholder: appsec-analyzer assess --repo https://github.com/WebGoat/WebGoat --quick
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: message
+    attributes:
+      label: Error message
+      description: The complete stop message, including the `Detail`, `Attempts` and `Check` rows. Replace private names, but keep the rest, because the same command can succeed the next time.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Assessed source
+      options:
+        - Public repository
+        - Private or internal source
+    validations:
+      required: true
+  - type: input
+    id: repository
+    attributes:
+      label: Repository and commit
+      description: Only for a public repository. The URL and the commit are usually enough to repeat the run.
+      placeholder: https://github.com/WebGoat/WebGoat at 1a2b3c4
+  - type: dropdown
+    id: debug_file
+    attributes:
+      label: Do you still have the debug file?
+      description: The stop message names `failed-jobs.json` in its `Debug file` row. Keep it, but do not attach it. If it is needed, we will ask here and agree on a private way to share it.
+      options:
+        - "Yes"
+        - "No"
+        - The message named none
+  - type: textarea
+    id: details
+    attributes:
+      label: Anything else
+      description: For example the operating system, a container or CI, and whether the failure happens again with the same command.

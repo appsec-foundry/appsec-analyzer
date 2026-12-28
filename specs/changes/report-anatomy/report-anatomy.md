@@ -58,6 +58,8 @@ Covers the overall verdict, the systemic weaknesses, the most important threats,
     - Table, only when one component carries the AI risks: `| OWASP LLM risk | Meaning | Findings |`
     - Table, only when several components carry the AI risks: `| OWASP LLM risk | Meaning | Component | Findings |`
   - `### Requirements Compliance` — only when a requirements catalog was checked. The overall result: **Baseline**, **Overall status**, and **Result**. The per-requirement detail is in §7b.
+  - `### Platform & Deployment Checks` — only when the deployment or a repository's platform settings were checked. One row per area with what is in place, open, or unknown; an open protection links its finding. Values and reasons are in the appendix.
+    - Table: `| Area | In place | Open or unknown |`
   - `### Operational Strengths` — always, closing with a **Bottom line**.
     - Table, only when no strength has an open gap: `| Strength | What's in Place | Effectiveness |`
     - Table, only when a strength has open gaps: `| Strength | What's in Place | Effectiveness | Open gaps |`
@@ -73,13 +75,13 @@ Covers which weakness each Critical finding traces back to and which structural 
 Covers what the system is, what was analyzed and what was not, who interacts with it, and where trust changes.
 
 - `## 1. System Overview` — always.
-  - `### Scope` — always. Number of components, how many were analyzed, what is out of scope, and the basis of the assessment.
+  - `### Scope` — always. Number of components, how many were analyzed, what was checked beyond the source code (one line each for the deployment and the platform settings, only when requested), what is out of scope, and the basis of the assessment.
   - `### Identified Actors` — only when actors were identified.
     - Table, only when actor roles were resolved: `| Actor | Type | Access | Findings |`
     - Table, only when no actor role was resolved: `| Actor | Role | Reach | Findings | Components |`
   - `### Trust Boundaries` — only when trust boundaries were derived.
-    - Table: `| Crossing | Required condition | Control | Status and findings |`
-  - `### Platform Security Settings` — only when the hosting platform's settings were checked, or skipped, for a selected repository.
+    - Table, only when a finding proves a broken assumption: `| Trust boundary | Broken assumption | Proven by |`
+    - Table, only when other boundaries remain (collapsed): `| Trust boundary | What must hold | Open points |`
 
 ## §2 Architecture Diagrams
 
@@ -174,7 +176,7 @@ Covers, per requirement of the checked catalog, whether it is met, violated, or 
 Covers every finding with location, attack, evidence, and its fix. Each fix stands in full on one card only, the first in this order that it applies to; other cards name it and link there.
 
 - `## 8. Findings Register` — always. An intro, **Risk Distribution**, **STRIDE Coverage**, and the **Findings overview**, then the findings grouped by severity. The overview has one row per finding card with its threat number, fix priority, and reliability; Critical and High rows stay open, lighter ones fold under their count.
-  - Table, only when there are findings: `| ID | Finding | Location | Threat | Fix | Reliability |` One table per severity.
+  - Table, only when there are findings: `| ID | Finding | Location | Code check | Threat | Fix | Reliability |` One table per severity.
   - `### 🔴 Critical (n)` — only when there are Critical findings.
   - `### 🟠 High (n)` — only when there are High findings.
   - `### 🟡 Medium (n)` — only when there are Medium findings.
@@ -186,20 +188,20 @@ Each finding is a card `#### F-NNN · <title>`. The title names the weakness, no
 |---|---|---|
 | `**Severity:**` | Severity, component, and source location on one line. An unproven finding is marked as unproven. | always |
 | `**Development only:**` | The file serves only local development, so the finding does not raise the verdict. | only when no build or deployment definition refers to the file |
+| `**Code check:**` | What reading the code showed: verified in code, verified under a named condition, weakness only, not decided, or contradicted, and what the result rests on or lacks. | always |
 | `**Reliability:**` | High, Medium, or Low, and the reason; the analysis methods that found it when verification found it or more than one method did. | always |
-| `**Exploitation:**` | Whether the evidence confirms that the weakness can be exploited, or shows only the insecure practice. | always |
 | `**Check first:**` | A review or investigation to do before changing code, with its steps; for an undecided evidence review, the code to read and the choice to keep, downgrade, or remove the finding; for an injection whose values have an unknown source, that it is rated at most Medium and what to check. | only when the analysis recorded one for the finding or the source of an injection's values is unknown |
 | `**Risk decision:**` | A risk the team is asked to accept or fix, with its reasoning. | only when the analysis recorded one for the finding |
-| `**Input sources and safeguards:**` | For each inserted value: its name, whether it is externally influenced, constant, fixed configuration, or unknown, the safeguard outcome at its use, how it flows, and its locations. Without reviewed values: the source, a missing safeguard, and a reachability gap, each when the evidence leaves it open. | only when the finding is an injection or has a recorded input source, and the evidence review did not contradict a finding without one |
 | `**Contradicted by verification:**` | A control that verification evidenced at the finding's location. | only when verification evidenced one |
 | `**Contradicted by the evidence review:**` | Why the evidence review contradicts the finding. | only when the review contradicted it |
 | `**Violates:**` | The violated catalog requirements. | only when a checked requirement is violated |
 | `**Trust boundary gap:**` | The trust boundary whose assumption fails. | only when one applies |
-| `**Deployment check:**` | The open results of the deployment HTTPS check on the finding's topic, with a link to the check; the rating stays unchanged. | only when an assessment with `--base-url` found an open result on the topic of the finding's CWE |
+| `**Deployment check:**` | The open protections of the deployment HTTPS check on the finding's topic, with a link to the check; the rating stays unchanged. | only when an assessment with `--base-url` found an open protection on the topic of the finding's CWE |
 | `**Instances (n):**` | Further locations, grouped by file. | only when there is more than one location |
 | `**Issue:**` | What the attacker does and achieves. | always |
-| `**Data flow:**` | Whether the evidence review checked the flow in the code, then the entry point with its login requirement, the request parameters, where the input is read and where it reaches the affected code and how, and which safeguard fails there, each with its location. A location shared by these steps is named once. | only when the finding has a traced data flow |
 | `**How it could be exploited:**` | Access, effect, and controls as the evidence review established them, each with its locations or the gap. The entry points and request parameters follow the access part. | only when the review recorded an exploitation path |
+| `**Data flow:**` | Whether the evidence review checked the flow in the code, then the entry point with its login requirement, the request parameters, where the input is read and where it reaches the affected code and how, and which safeguard fails there, each with its location. A location shared by these steps is named once. | only when the finding has a traced data flow |
+| `**Input sources and safeguards:**` | For each inserted value: its name, whether it is externally influenced, constant, fixed configuration, or unknown, the safeguard outcome at its use, how it flows, and its locations. Without reviewed values: the source, a missing safeguard, and a reachability gap, each when the evidence leaves it open. | only when the finding is an injection or has a recorded input source, the evidence review did not contradict a finding without one, and the data flow does not already show its only value |
 | `**Evidence review:**` | What the evidence review found in the code, or that the finding was carried over unverified. | only when the review wrote a reason or the finding was carried over |
 | `**Evidence:**` | What the code shows. | only when evidence was recorded and no code excerpt or proposed change shows it |
 | **code excerpt** | The source lines with line numbers, the flagged line marked, secrets redacted; up to three locations. | only when the finding has a source location whose lines are available and no proposed change shows them |
@@ -237,11 +239,19 @@ Covers which abuse scenarios were checked against the code and with what outcome
 
 Covers every mitigation, ordered by urgency. A fix stands in full on its finding card in §8, so this chapter links to it.
 
-- `## 10. Mitigation Register` — always. A short intro, then four priority groups. Each group lists its mitigations as links, each followed by the findings whose cards name it. An empty group shows a one-line note.
+- `## 10. Mitigation Register` — always. A short intro with the number of mitigations per priority, then four priority groups. Each group has one table row per mitigation with a link to its card and the findings whose cards name it, worst finding first. Reviews and risk decisions stand in a table of their own after the fixes. An empty group shows a one-line note.
   - `### P1 — Immediate` — always.
+    - Table, only when a finding card names a fix of this priority: `| Fix | Resolves | Effort |`
+    - Table, only when a finding card names a review or risk decision of this priority: `| Check first | Finding |`
   - `### P2 — This Sprint` — always.
+    - Table, only when a finding card names a fix of this priority: `| Fix | Resolves | Effort |`
+    - Table, only when a finding card names a review or risk decision of this priority: `| Check first | Finding |`
   - `### P3 — Next Quarter` — always.
+    - Table, only when a finding card names a fix of this priority: `| Fix | Resolves | Effort |`
+    - Table, only when a finding card names a review or risk decision of this priority: `| Check first | Finding |`
   - `### P4 — Backlog` — always.
+    - Table, only when a finding card names a fix of this priority: `| Fix | Resolves | Effort |`
+    - Table, only when a finding card names a review or risk decision of this priority: `| Check first | Finding |`
 
 A mitigation that no finding card names is a block `#### M-NNN — <title>` in its priority group. The title names the action. The fields appear in this order:
 
@@ -279,16 +289,26 @@ Covers the findings that verification reported but the survey did not report at 
 
 ## Appendices
 
-Covers the outcome of each verification item, how the run went, and the attack-vector vocabulary used in the findings.
+Covers the outcome of each verification item, the checks of the deployment and the hosting platform, how the run went, and the attack-vector vocabulary used in the findings.
 
-- `## Appendix: Verification Items` — only when verification ran.
+- `## Appendix: Verification Items` — only when verification ran. Not applicable results are only counted.
   - `### Results that need attention` — always. Items that failed or partly failed, by risk; results without Critical or High findings fold into a second table of the same form.
     - Table, only when an item failed or partly failed: `| Verification item | Where | Result | Findings |`
+  - `### Not examined` — only when this run left items of the catalog unexamined.
+    - Table: `| Verification item | Aspect |`
   - `### Not decided` — only when an item has no result for a component.
     - Table: `| Verification item | Where | Why it stayed open |`
   - `### Controls evidenced` — only when verification evidenced a control.
     - Table: `| Verification item | Where | Result |`
-  - `### Other items` — only when further items were not applicable or disabled.
+  - `### Disabled items` — only when the scan profile disabled items.
+    - Table: `| Verification item | Where | Reason |`
+  - `### No finding, no control` — only when verification found neither a weakness nor a control for an item.
+    - Table: `| Verification item | Where |`
+- `## Appendix: Platform and Deployment Checks` — only when the deployment or a repository's platform settings were checked. States what these checks change and that they describe the time of the check.
+  - `### Deployment` — only when an assessment with `--base-url` ran the HTTPS check. Address, response, a result line that counts open protections as the deployment finding does, and for HTTPS the TLS version and certificate; other headers, the recorded request and response, and the limits fold.
+    - Table, only when a response or certificate was read: `| Protection | Status | Result and next step |`
+  - `### Hosting Platform` — only when the settings of a selected repository were checked. The result per repository, and the next step when the access did not suffice.
+    - Table, only when settings were recorded for the repository, folded when none could be read: `| Setting | Status | Reason |`
 - `## Appendix: Run Statistics` — always.
   - Table: `| Field | Value |`
   - `### Per-Stage Breakdown` — only when stage statistics were recorded. A column whose values were not recorded is left out.

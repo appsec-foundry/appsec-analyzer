@@ -122,6 +122,62 @@ def is_confirmed(threat: dict | None) -> bool:
     return evidence_established(threat)
 
 
+PROOF_NOT_REVIEWED = {
+    "kind": "not-reviewed",
+    "reason": "The evidence review did not record whether the source settles the complete attack path.",
+}
+CHECK_VERIFIED = "verified"
+CHECK_CONDITIONAL = "verified-with-condition"
+CHECK_WEAKNESS = "weakness-only"
+CHECK_UNDECIDED = "not-decided"
+CHECK_CONTRADICTED = "contradicted"
+CODE_CHECKS = (CHECK_VERIFIED, CHECK_CONDITIONAL, CHECK_WEAKNESS, CHECK_UNDECIDED, CHECK_CONTRADICTED)
+_PROOF_CONTRADICTED = {"kind": "other", "reason": "Verification evidenced a control at this location."}
+
+
+def code_proof(threat: dict | None) -> dict | None:
+    """Whether the code alone settles a confirmed finding, or which conditions stay open (REQ-008).
+
+    ``None`` for a finding that is not confirmed. A finding without a record, such as one of an earlier
+    assessment or one only an abuse-case step confirmed, is open: a missing statement is never proof.
+    """
+    if not isinstance(threat, dict) or not is_confirmed(threat) or is_review_contradicted(threat):
+        return None
+    recorded = threat.get("code_proof")
+    proof = dict(recorded) if isinstance(recorded, dict) else {}
+    settled = proof.get("status") == "settled" and bool(proof.get("evidence"))
+    conditions = [row for row in proof.get("open_conditions") or [] if isinstance(row, dict)]
+    if not settled and not conditions:
+        conditions = [dict(PROOF_NOT_REVIEWED)]
+    if threat.get("verification_contradicted") and _PROOF_CONTRADICTED not in conditions:
+        conditions.append(dict(_PROOF_CONTRADICTED))
+    proof["status"] = "open" if conditions else "settled"
+    if conditions:
+        proof["open_conditions"] = conditions
+    return proof
+
+
+def code_check(threat: dict | None) -> str | None:
+    """The one result of checking a finding in the code (REQ-008, REQ-056), or ``None`` where no code was checked.
+
+    ``verified``: access, effect and missing or ineffective protection are in the code. ``verified-with-condition``:
+    the same, and something named in ``code_proof`` still decides. ``weakness-only``: the weakness is in the code,
+    but no attack of its own. ``not-decided``: the code read so far does not decide it. ``contradicted``: the code
+    speaks against it.
+    """
+    if not isinstance(threat, dict) or threat.get("source") in (
+        "deployment-check",
+        "dependency-check",
+        "compromise-check",
+    ):
+        return None
+    if is_review_contradicted(threat) or is_refuted(threat):
+        return CHECK_CONTRADICTED
+    if proof := code_proof(threat):
+        return CHECK_VERIFIED if proof["status"] == "settled" else CHECK_CONDITIONAL
+    return CHECK_WEAKNESS if evidence_established(threat) else CHECK_UNDECIDED
+
+
 def is_carried_from_prior(threat: dict | None) -> bool:
     """The finding keeps the evidence verdict of an earlier assessment of the same source."""
     return evidence_basis(threat) == PRIOR_BASIS
@@ -141,10 +197,12 @@ def review_before_fix(threat: dict | None, open_decision: dict | None) -> bool:
 
 
 def is_review_contradicted(threat: dict | None) -> bool:
-    """The evidence review refuted a finding that only verification reported (REQ-040).
+    """The evidence review refuted a finding that stays in the register (REQ-040, REQ-056).
 
-    Such a finding stays in the register with the review's reason, unlike a
-    refuted survey finding, because the review reads only bounded windows.
+    That holds for a finding that only verification reported and for one the
+    review's second round refuted after the first had left it open. Both keep
+    the review's reason, unlike a survey finding the first round refuted,
+    because the review reads only bounded windows.
     """
     return isinstance(threat, dict) and bool(threat.get("evidence_review_contradicted"))
 
@@ -160,6 +218,13 @@ def reliability(threat: dict | None) -> str:
     """
     if not isinstance(threat, dict) or is_review_contradicted(threat) or threat.get("verification_contradicted"):
         return "low"
+    if threat.get("source") == "deployment-check":
+        return "high"  # REQ-053: the recorded response shows it; no claim about the source needs a second method.
+    if threat.get("source") == "compromise-check":
+        return "medium"  # REQ-058: the pattern is in the source, but it can have a legitimate reason.
+    if threat.get("source") == "dependency-check":
+        # REQ-057: the versions are in the source. A malware report can be wrong, or mean another package.
+        return "medium" if threat.get("cwe") == "CWE-506" else "high"
     if evidence_basis(threat) == POST_CHECK_BASIS:
         return "medium"
     if not evidence_established(threat):
@@ -175,7 +240,15 @@ def counts_toward_assessment(threat: dict | None) -> bool:
 
 def raises_verdict(threat: dict | None) -> bool:
     """The finding may raise the verdict: it counts, and it is not in configuration
-    that serves only local development (REQ-009, REQ-040)."""
+    that serves only local development (REQ-009, REQ-040).
+
+    Outdated dependencies count as a finding but leave the verdict alone, because the check does not
+    show that the application uses the vulnerable code; malware raises it (REQ-057). Signs of a compromise
+    leave it alone too, because they ask for a check and prove nothing (REQ-058)."""
+    if isinstance(threat, dict) and threat.get("source") == "compromise-check":
+        return False
+    if isinstance(threat, dict) and threat.get("source") == "dependency-check" and threat.get("cwe") != "CWE-506":
+        return False
     return counts_toward_assessment(threat) and not (
         isinstance(threat, dict) and threat.get("development_only") is True
     )

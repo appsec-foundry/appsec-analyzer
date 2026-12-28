@@ -275,3 +275,44 @@ def test_repository_emphasis_is_inline_preserves_identity_and_hides_url_credenti
     assert ANSI_RE.sub("", repository_line) == f"Repository: {plain}"
     assert style(prefix, "muted") + style(name, "accent", "bold") in repository_line
     assert "artificial" not in header + summary and "test-user" not in header + summary
+
+
+def test_tech_stack_precedes_areas_and_names_what_is_not_covered(result):
+    express = {"name": "Express", "version": "4", "coverage": "covered", "routes": 1}
+    rails = {"name": "Rails", "version": None, "coverage": "partial", "limit": "routes are not read"}
+    result["tech_stack"] = {
+        "languages": [
+            {"name": "TypeScript", "share": 90.0, "files": 90, "coverage": "covered"},
+            {"name": "Rust", "share": 9.6, "files": 9, "coverage": "not_covered"},
+            {"name": "Lua", "share": 0.4, "files": 1, "coverage": "not_covered"},
+        ],
+        "components": [
+            {"side": "frontend", "directory": "ui", "technologies": [{"name": "Angular", "version": "17"}]},
+            *(
+                {"side": "backend", "directory": d, "technologies": [express], "runtime": "Node.js 20"}
+                for d in ("a", "b", "c")
+            ),
+            {"side": "backend", "directory": ".", "technologies": [rails]},
+        ],
+        "databases": ["SQLite"],
+        "security_libraries": ["helmet"],
+        "deployment": [],
+    }
+    before = deepcopy(result)
+    text = render_text(result)
+    assert text.index("Findings:") < text.index("Tech stack") < text.index("Areas · weakest first")
+    rows = [" ".join(line.split()) for line in text.splitlines()]
+    assert "Languages TypeScript 90% · Rust 10%" in rows
+    assert "Frontend Angular 17 (ui/)" in rows
+    assert "Backend Express 4 · Node.js 20 · 3 routes read (a/, b/, +1 more)" in rows and "Rails" in rows
+    assert "Checked TypeScript, Express" in rows
+    assert "Partly Rails (routes are not read)" in rows and "Not checked Rust" in rows
+    assert "Deployment" not in text and "Lua" not in text
+    assert result == before
+    assert ANSI_RE.sub("", render_text(result, style=Style(True, False))) == text
+
+
+def test_area_rows_show_what_the_checks_observed(result):
+    result["categories"][2]["signals"] = {"hypothesis": 1, "control": 2}
+    row = next(line for line in render_text(result).splitlines() if "Output Handling" in line)
+    assert row.endswith("2 in place, 1 not proven")

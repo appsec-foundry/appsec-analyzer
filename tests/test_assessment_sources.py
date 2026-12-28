@@ -10,7 +10,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+from appsec_analyzer.https_check.phase import deployment_block
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from model import deployment_finding
 from runtime.multi_repo_scope import AssessmentScope, RepositoryView
 from shared import assessment_sources as sources
 from validators.validate_intermediate import validate_threat_model_output
@@ -269,3 +272,38 @@ def test_a_citation_without_repository_gets_the_one_admitted_repository_that_hol
         {"file": "gone.py", "line": 1},
         {"repository_id": second, "file": "src/only.py", "line": 1},
     ]
+
+
+def test_only_a_deployment_finding_may_name_no_component_and_then_cites_no_source(tmp_path):
+    document, evidence = fixture(tmp_path)
+    row = {"id": "hsts", "header": "Strict-Transport-Security", "state": "missing", "summary": "missing: x"}
+    http = {
+        "status": 200,
+        "content_type": "text/html",
+        "redirect": None,
+        "representative": True,
+        "ignored_header_lines": 0,
+    }
+    check = {
+        "schema_version": 1,
+        "target": "https://app.test/",
+        "checked_at": "2026-12-05T10:00:00Z",
+        "expected_exposure": "public",
+        "route": {"kind": "direct", "address": "203.0.113.10"},
+        "outcome": "completed",
+        "failure": None,
+        "tls": None,
+        "http": http,
+        "headers": [row],
+        "limits": "limits",
+    }
+    document["meta"]["deployment"] = deployment_block("https://app.test/", "public", check)
+    assert deployment_finding.add(document) == "T-001"
+    (finding,) = document["threats"]
+    sources.validate_portable_model(document)
+    finding["evidence"] = [evidence[0]]
+    with pytest.raises(ValueError, match="cites source it did not examine"):
+        sources.validate_portable_model(document)
+    document["threats"] = [{**finding, "source": "stride", "evidence": []}]
+    with pytest.raises(ValueError, match="unknown component"):
+        sources.validate_portable_model(document)

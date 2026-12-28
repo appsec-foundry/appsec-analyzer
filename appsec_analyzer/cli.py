@@ -732,6 +732,15 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
         choices=("public", "internal", "unknown"),
         help="Who should reach --base-url, by your statement (default: unknown)",
     )
+    scope_group.add_argument(
+        "--sca",
+        action="store_true",
+        help=(
+            "Check the dependency versions in the source for known vulnerabilities and malware, and write an SBOM. "
+            "Downloads OSV-Scanner and its database on first use (about 300 MB for npm) and compares on this "
+            "machine. Adds at most two findings and makes no model calls"
+        ),
+    )
     provider_group.add_argument(
         "--host",
         choices=("claude-cli", "openai", "gateway", "codex-cli", "copilot-cli", "lite", "bedrock"),
@@ -1077,9 +1086,12 @@ def _score(ns: argparse.Namespace) -> int:
             os.dup2(sink.fileno(), sys.stdout.fileno())
         return 1
     except Exception:  # noqa: BLE001 — public CLI boundary; never expose raw internal exceptions
+        from appsec_analyzer.terminal import report_hint
+
         print(
             "appsec-analyzer: error: Security score could not finish. "
-            "Retry the command; if it persists, check the Analyzer installation and report the failing stage.",
+            "Retry the command; if it persists, check the Analyzer installation and report the failing stage.\n"
+            f"Report bug: {report_hint()}",
             file=sys.stderr,
         )
         return 1
@@ -1277,6 +1289,7 @@ def _scan_summary(result: dict, *, output: str | None) -> str:
             location = f"{path}:{line}" if type(line) is int else path
             title = _terminal_field(finding.get("title", finding.get("check_id", "Finding")))
             lines.append(f"  {severity}: {location}: {title}")
+        lines.extend(_compromise_lines(repository.get("compromise_signs"), repository.get("compromise_notes") or []))
     if output:
         lines.append(f"\nComplete JSON result: {_terminal_field(Path(output) / 'scan-result.json')}")
     lines.extend(
@@ -1286,6 +1299,36 @@ def _scan_summary(result: dict, *, output: str | None) -> str:
         ]
     )
     return "\n".join(lines) + "\n"
+
+
+def _compromise_lines(signs: list[dict] | None, notes: list[dict]) -> list[str]:
+    """The signs of a compromised repository (REQ-058); a result without a hit names what was searched for."""
+    if signs is None:
+        return []
+    names = {
+        "hidden-text": "Invisible characters that can carry hidden code",
+        "decoded-code": "Encoded text is decoded and executed",
+        "workflow-secrets": "Workflow hands over all secrets at once",
+        "automatic-start": "Command starts when the project is opened (note; often legitimate)",
+        "other-package": "Lockfile loads another package under this name",
+        "other-checksum": "Lockfiles record different checksums for the same version",
+        "unencrypted-download": "Dependency is loaded over an unencrypted connection",
+        "direct-source": "Dependency comes from Git or a web address (note; often intended)",
+        "missing-checksum": "Lockfile entry has no checksum (note)",
+    }
+    heading = (
+        f"Signs of a compromise: {len(signs)} to check; each can have a legitimate reason"
+        if signs
+        else "Signs of a compromise: none found (hidden characters, encoded code that is executed, workflows that hand "
+        "over all secrets, automatic start commands, altered lockfile entries). This does not show that the repository "
+        "is clean."
+    )
+    lines = [heading]
+    for row in [*signs, *notes]:
+        package = f" ({_terminal_field(row['package'])})" if row.get("package") else ""
+        more = f" and {row['packages'] - 1} more" if row.get("packages", 1) > 1 else ""
+        lines.append(f"  {_terminal_field(row['file'])}:{row['line']}: {names[row['sign']]}{package}{more}")
+    return lines
 
 
 def _write_result(directory: Path, payload: str) -> None:
@@ -2125,10 +2168,11 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
     except Exception as exc:  # noqa: BLE001 - a defect ends the command with a message, not a traceback
         import traceback
 
-        from appsec_analyzer.terminal import error_summary
+        from appsec_analyzer.terminal import error_summary, report_hint
 
         print(
-            f"appsec-analyzer: internal error: {error_summary(exc)}; this is a defect in appsec-analyzer",
+            f"appsec-analyzer: internal error: {error_summary(exc)}; this is a defect in appsec-analyzer\n"
+            f"Report bug: {report_hint()}",
             file=sys.stderr,
         )
         if os.environ.get("APPSEC_PLUGIN_DEV") == "1":

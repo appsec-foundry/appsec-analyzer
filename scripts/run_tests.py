@@ -48,6 +48,7 @@ GROUPS = {
         walkthrough_renderer
     """),
     "report": _tests("""
+        boundary_conditions
         compact_tables
         mitigation_register
         report_markup
@@ -116,6 +117,7 @@ GROUPS = {
         render_pentest_tasks
         render_properties
         render_requirements_banner
+        result_guide
         render_review_report
         render_threat_model
         run_invariants
@@ -161,6 +163,9 @@ GROUPS = {
         recon_patterns
         repo_profile
         repo_scan
+        connexion_routes
+        php_routes
+        ruby_routes
         route_inventory
         source_usage
         source_usage_delegated
@@ -211,6 +216,8 @@ GROUPS = {
         assessment_stage2
         assessment_state
         evidence_exploit_conditions
+        code_proof
+        evidence_follow_up
         injection_depth
         injection_paths
         multi_repo_analysis
@@ -369,6 +376,7 @@ GROUPS = {
         emit_review_mitigations
         emit_sca_practice
         emit_severity_rationale
+        emit_source_lines
         emit_threat_vektors
         emit_verdict_to_model
         enforce_control_taxonomy
@@ -487,6 +495,7 @@ GROUPS = {
         url_guard
     """),
     "shared": _tests("""
+        local_time
         atomic_io
         boundary_interface
         finding_locator
@@ -545,6 +554,10 @@ GROUPS = {
         organization_distribution
         platform_security_settings
         platform_settings_controller
+        dependency_check
+        compromise_check
+        lockfile_check
+        dependency_check_controller
         https_check
         https_check_controller
         profiles
@@ -561,6 +574,7 @@ GROUPS = {
         review_sources
         score_summary
         startup_preflight
+        tech_stack
         threat_analysis_cli
         verification_budget
     """),
@@ -642,8 +656,14 @@ SOURCE_TESTS = {
         console_log console_cost_display assessment_review multi_repo_controller multi_repo_assessment
         single_repo_controller public_assessment_operations module_boundaries analyzer_distribution
     """),
+    "appsec_analyzer/compromise_check.py": _tests("""
+        compromise_check lockfile_check public_scan_cli
+    """),
+    "appsec_analyzer/lockfile_check.py": _tests("""
+        compromise_check lockfile_check
+    """),
     "appsec_analyzer/scanners/service.py": _tests("""
-        public_scan_cli remote_repositories plain_directory module_boundaries organization_distribution
+        compromise_check public_scan_cli remote_repositories plain_directory module_boundaries organization_distribution
         runtime_doc_cli_contract claude_token_env
     """),
     "appsec_analyzer/scanners/snapshot.py": _tests("""
@@ -658,7 +678,7 @@ SOURCE_TESTS = {
         "multi_repo_assessment single_repo_controller assessment_context assessment_review assessment_posture check_target_specificity"
     ),
     "scripts/orchestrator/assessment_stage2.py": _tests(
-        "assessment_stage2 assessment_checkpoint check_target_specificity"
+        "evidence_follow_up assessment_stage2 assessment_checkpoint check_target_specificity"
     ),
     "scripts/orchestrator/assessment_checkpoint.py": _tests("assessment_checkpoint assessment_state assessment_stage2"),
     "scripts/orchestrator/assessment_review.py": _tests("injection_depth assessment_review check_target_specificity"),
@@ -671,7 +691,7 @@ SOURCE_TESTS = {
     "scripts/model/assessment_scanner_findings.py": _tests(
         "assessment_scanner_findings assessment_posture multi_repo_controller check_target_specificity"
     ),
-    "scripts/model/fix_proposals.py": _tests("fix_proposals multi_repo_assessment"),
+    "scripts/model/fix_proposals.py": _tests("evidence_follow_up fix_proposals multi_repo_assessment"),
     "scripts/model/assessment_posture.py": _tests(
         "assessment_posture assessment_declarations check_target_specificity"
     ),
@@ -686,7 +706,7 @@ SOURCE_TESTS = {
     ),
     "tests/e2e/fake_claude.py": _tests("controller_e2e"),
     "scripts/runtime/assessment_jobs.py": _tests(
-        "injection_depth assessment_jobs failure_debug multi_repo_controller check_target_specificity finding_state gate_preconditions shared_paths stride_outputs"
+        "evidence_follow_up injection_depth assessment_jobs failure_debug multi_repo_controller check_target_specificity finding_state gate_preconditions shared_paths stride_outputs"
     ),
     "schemas/assessment-job-receipt.schema.json": _tests(
         "assessment_jobs multi_repo_controller schemas check_target_specificity"
@@ -695,10 +715,10 @@ SOURCE_TESTS = {
         "assessment_sources multi_repo_analysis multi_repo_boundaries multi_repo_controller check_target_specificity finding_state gate_preconditions shared_paths stride_outputs multi_repo_builder multi_repo_figures multi_repo_exports portable_model_readers threat_fixture"
     ),
     "schemas/threat-model.output-v2.schema.yaml": _tests(
-        "assessment_sources multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas schema_integrity check_target_specificity multi_repo_builder multi_repo_figures multi_repo_exports"
+        "code_proof evidence_follow_up assessment_sources multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas schema_integrity check_target_specificity multi_repo_builder multi_repo_figures multi_repo_exports"
     ),
     "scripts/contexts/multi_repo_analysis.py": _tests(
-        "injection_paths injection_depth multi_repo_analysis evidence_exploit_conditions serving_units multi_repo_boundaries multi_repo_controller check_target_specificity finding_state gate_preconditions shared_paths stride_outputs multi_repo_builder multi_repo_exports threat_fixture"
+        "code_proof injection_paths injection_depth multi_repo_analysis evidence_exploit_conditions evidence_follow_up serving_units multi_repo_boundaries multi_repo_controller check_target_specificity finding_state gate_preconditions shared_paths stride_outputs multi_repo_builder multi_repo_exports threat_fixture"
     ),
     "schemas/multi-repo-architecture.schema.json": _tests(
         "multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
@@ -710,10 +730,10 @@ SOURCE_TESTS = {
         "multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
     ),
     "schemas/multi-repo-evidence-review.schema.json": _tests(
-        "multi_repo_analysis evidence_exploit_conditions multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
+        "code_proof multi_repo_analysis evidence_exploit_conditions evidence_follow_up multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
     ),
     "schemas/threats-merged-v2.schema.json": _tests(
-        "multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
+        "code_proof multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas check_target_specificity multi_repo_builder multi_repo_exports"
     ),
     "schemas/fragments/trust-boundary-candidates-v2.schema.json": _tests(
         "multi_repo_analysis multi_repo_boundaries multi_repo_controller schemas schema_integrity check_fragment_registry fragment_registry check_target_specificity multi_repo_builder multi_repo_exports"
@@ -774,6 +794,7 @@ SOURCE_TESTS = {
         multi_repo_discovery check_target_specificity finding_state gate_preconditions shared_paths stride_outputs
     """),
     "scripts/runtime/assessment_host.py": _tests("""
+        evidence_follow_up
         injection_depth
         review_multi_repo_connections
         assessment_host multi_repo_discovery check_target_specificity finding_state gate_preconditions shared_paths stride_outputs
@@ -1242,6 +1263,7 @@ SOURCE_TESTS = {
         requirements_verification
     """),
     "data/cwe-boundary-legs.yaml": _tests("""
+        boundary_conditions
         build_threat_model_yaml
         check_target_specificity
         merge_threats
@@ -1376,6 +1398,7 @@ SOURCE_TESTS = {
     ),
     "schemas/threat-model.output.schema.yaml": _tests(
         """
+        evidence_follow_up
         actor_presentation
         build_threat_model_yaml
         check_target_specificity
@@ -2118,6 +2141,8 @@ SOURCE_TESTS = {
         threat_fixture
     """),
     "data/deployment-technology.yaml": _tests("""
+        tech_stack
+        public_score_cli
         iac_resource_checks
         check_target_specificity
         deployment_inventory
@@ -2264,6 +2289,7 @@ SOURCE_TESTS = {
         stride_outputs
     """),
     "scripts/renderers/pregenerate_fragments.py": _tests("""
+        evidence_follow_up
         report_anatomy
         figure1b_compose
         script_layout
@@ -2402,6 +2428,10 @@ SOURCE_TESTS = {
         run_path_guard
         stride_outputs
     """),
+    "scripts/analyzers/tech_stack.py": _tests("""
+        tech_stack public_score_cli score_summary module_boundaries analyzer_distribution
+        plain_directory remote_repositories check_target_specificity
+    """),
     "scripts/analyzers/security_score.py": _tests("""
         check_target_specificity
         gate_preconditions
@@ -2483,6 +2513,8 @@ SOURCE_TESTS = {
     """),
     "scripts/model/build_threat_model_yaml.py": _tests(
         """
+        code_proof
+        evidence_follow_up
         injection_paths
         injection_depth
         actor_presentation
@@ -2514,6 +2546,7 @@ SOURCE_TESTS = {
     """
     ),
     "scripts/orchestrator/orchestration_controller.py": _tests("""
+        evidence_follow_up
         injection_depth
         multi_repo_controller
         multi_repo_assessment
@@ -2767,6 +2800,7 @@ SOURCE_TESTS = {
         runtime_cleanup
     """),
     "schemas/fragments/verdict.schema.json": _tests("""
+        evidence_follow_up
         analysis_version_upgrade
         check_target_specificity
         compose_threat_model
@@ -2855,6 +2889,8 @@ SOURCE_TESTS = {
         figure1b_svg
     """),
     "scripts/renderers/compose_threat_model.py": _tests("""
+        code_proof
+        evidence_follow_up
         injection_paths
         injection_depth
         multi_repo_assessment
@@ -2953,6 +2989,7 @@ SOURCE_TESTS = {
         triage_validate_ratings
     """),
     "scripts/validators/validate_fragment.py": _tests("""
+        evidence_follow_up
         validate_assessment_architecture review_multi_repo_connections
         script_layout
         architect_review_runtime
@@ -2992,6 +3029,7 @@ SOURCE_TESTS = {
         topology_workloads
     """),
     "templates/fragments/verdict.md.j2": _tests("""
+        evidence_follow_up
         analysis_version_upgrade
         compose_threat_model
         compose_threat_model_cov2
@@ -3341,6 +3379,8 @@ SOURCE_TESTS = {
     """),
     "scripts/shared/_finding_state.py": _tests(
         """
+        code_proof
+        evidence_follow_up
         architect_review
         build_architect_context
         build_posture_verdict
@@ -3637,6 +3677,13 @@ SOURCE_TESTS = {
         build_threat_model_yaml
         multi_repo_assessment
         remote_url
+    """),
+    "scripts/shared/_local_time.py": _tests("""
+        compose_threat_model
+        https_check
+        local_time
+        platform_security_settings
+        threat_fixture
     """),
     "scripts/shared/_url_guard.py": _tests("""
         build_threat_modeling_context
@@ -4397,6 +4444,7 @@ SOURCE_TESTS = {
         stride_outputs
     """),
     "scripts/model/emit_review_mitigations.py": _tests("""
+        evidence_follow_up
         architect_review
         auto_emitter_pass
         check_target_specificity
@@ -4778,6 +4826,8 @@ SOURCE_TESTS = {
     """),
     "scripts/model/merge_threats.py": _tests(
         """
+        code_proof
+        evidence_follow_up
         injection_paths
         injection_depth
         assessment_scanner_findings
@@ -4992,6 +5042,8 @@ SOURCE_TESTS = {
         weakness_signals
     """),
     "scripts/model/promote_verified_abuse_cases.py": _tests("""
+        code_proof
+        evidence_follow_up
         injection_paths
         injection_depth
         check_target_specificity
@@ -5430,6 +5482,7 @@ SOURCE_TESTS = {
         check_target_specificity
     """),
     "scripts/model/case_candidates.py": _tests("""
+        php_routes
         case_candidates
         case_fixtures
         case_postchecks
@@ -5468,6 +5521,12 @@ SOURCE_TESTS = {
         multi_repo_controller
         test_case_catalog
         verification_budget
+        check_target_specificity
+    """),
+    "scripts/renderers/boundary_conditions.py": _tests("""
+        threat_fixture
+        boundary_conditions
+        compose_threat_model
         check_target_specificity
     """),
     "scripts/renderers/compact_tables.py": _tests("""
@@ -5550,6 +5609,9 @@ SOURCE_TESTS = {
         figure1_security
     """),
     "scripts/analyzers/route_inventory.py": _tests("""
+        connexion_routes
+        php_routes
+        ruby_routes
         spring_security
         spring_flows
         authentication_uncertainty
@@ -5575,6 +5637,41 @@ SOURCE_TESTS = {
         assessment_posture
         source_usage
         source_usage_delegated
+    """),
+    "scripts/analyzers/php_pages.py": _tests("""
+        php_routes
+    """),
+    "scripts/analyzers/php_routes.py": _tests("""
+        php_routes
+    """),
+    "scripts/analyzers/php_source.py": _tests("""
+        php_routes
+    """),
+    "scripts/analyzers/ruby_routes.py": _tests("""
+        ruby_routes
+    """),
+    "scripts/analyzers/ruby_source.py": _tests("""
+        ruby_routes
+    """),
+    "scripts/analyzers/source_handlers.py": _tests("""
+        php_routes
+        ruby_routes
+        case_candidates
+    """),
+    "scripts/analyzers/source_route.py": _tests("""
+        php_routes
+        ruby_routes
+        route_inventory
+        handler_resolver
+        authz_confirm
+    """),
+    "scripts/analyzers/connexion_routes.py": _tests("""
+        connexion_routes
+        route_inventory
+        handler_resolver
+    """),
+    "scripts/analyzers/openapi_spec.py": _tests("""
+        connexion_routes
     """),
     "scripts/analyzers/rest_generators.py": _tests("""
         route_inventory
@@ -6320,6 +6417,292 @@ SOURCE_TESTS = {
         stride_attempt_writer
         stride_outputs
         write_stride_progress
+    """),
+    "scripts/exporters/export_svg.py": _tests("""
+        check_target_specificity
+        gate_preconditions
+        public_export_cli
+        requirements_verification
+        run_path_guard
+        stride_outputs
+    """),
+    "scripts/exporters/input_paths.py": _tests("""
+        check_target_specificity
+        gate_preconditions
+        public_export_cli
+        requirements_verification
+        run_path_guard
+        stride_outputs
+    """),
+    "scripts/model/compromise_finding.py": _tests("""
+        assessment_sources
+        compromise_check
+    """),
+    "scripts/renderers/compromise_check.py": _tests("""
+        compromise_check
+    """),
+    "scripts/model/dependency_finding.py": _tests("""
+        assessment_sources
+        check_target_specificity
+        gate_preconditions
+        dependency_check
+        compromise_check
+        dependency_check_controller
+        requirements_verification
+        run_path_guard
+        stride_outputs
+    """),
+    "scripts/model/deployment_finding.py": _tests("""
+        assessment_sources
+        check_target_specificity
+        gate_preconditions
+        dependency_check
+        compromise_check
+        dependency_check_controller
+        https_check
+        https_check_controller
+        requirements_verification
+        run_path_guard
+        stride_outputs
+    """),
+    "scripts/model/emit_source_lines.py": _tests("""
+        assessment_checkpoint
+        auto_emitter_pass
+        check_target_specificity
+        codex_cli
+        console_cost_display
+        controller_e2e
+        controller_fixture
+        detect_public_repo
+        emit_source_lines
+        evidence_follow_up
+        gate_preconditions
+        compromise_check
+        dependency_check_controller
+        https_check_controller
+        multi_repo_assessment
+        profiles
+        provider_backends
+        requirements_verification
+        run_path_guard
+        single_repo_controller
+        stride_outputs
+    """),
+    "scripts/renderers/dependency_check.py": _tests("""
+        actor_presentation
+        analysis_version_upgrade
+        assessment_checkpoint
+        case_outcomes
+        check_target_specificity
+        code_proof
+        codex_cli
+        compose_threat_model
+        compose_threat_model_cov
+        compose_threat_model_cov2
+        compose_threat_model_cov3
+        console_cost_display
+        controller_e2e
+        controller_fixture
+        e2e_pipeline
+        enforcement_mutations
+        evidence_follow_up
+        gate_preconditions
+        dependency_check
+        compromise_check
+        dependency_check_controller
+        injection_depth
+        injection_paths
+        mitigation_register
+        multi_repo_assessment
+        p1_renderer_correctness
+        platform_security_settings
+        profiles
+        provider_backends
+        public_export_cli
+        reference_format
+        render_integrity
+        render_properties
+        report_anatomy
+        requirements_mapping
+        requirements_verification
+        run_path_guard
+        single_repo_controller
+        stride_outputs
+        threat_fixture
+    """),
+    "scripts/renderers/deployment_check_links.py": _tests("""
+        actor_presentation
+        analysis_version_upgrade
+        assessment_checkpoint
+        case_outcomes
+        check_target_specificity
+        code_proof
+        codex_cli
+        compose_threat_model
+        compose_threat_model_cov
+        compose_threat_model_cov2
+        compose_threat_model_cov3
+        console_cost_display
+        controller_e2e
+        controller_fixture
+        e2e_pipeline
+        enforcement_mutations
+        evidence_follow_up
+        gate_preconditions
+        dependency_check
+        compromise_check
+        dependency_check_controller
+        https_check
+        https_check_controller
+        injection_depth
+        injection_paths
+        mitigation_register
+        multi_repo_assessment
+        p1_renderer_correctness
+        platform_security_settings
+        profiles
+        provider_backends
+        public_export_cli
+        reference_format
+        render_integrity
+        render_properties
+        report_anatomy
+        requirements_mapping
+        requirements_verification
+        run_path_guard
+        single_repo_controller
+        stride_outputs
+        threat_fixture
+    """),
+    "scripts/renderers/finding_flow.py": _tests("""
+        actor_presentation
+        analysis_version_upgrade
+        assessment_checkpoint
+        boundary_interface
+        build_threat_model_yaml
+        case_outcomes
+        check_target_specificity
+        code_proof
+        codex_cli
+        compose_depth_scoped_crossrefs
+        compose_threat_model
+        compose_threat_model_cov
+        compose_threat_model_cov2
+        compose_threat_model_cov3
+        console_cost_display
+        controller_e2e
+        controller_fixture
+        e2e_pipeline
+        emit_verdict_to_model
+        enforcement_mutations
+        evidence_follow_up
+        export_html
+        figure1_dfd
+        figure1_layout_harness
+        figure1b_compose
+        figure2_svg
+        figure_details
+        fragment_authoring_fidelity
+        gate_preconditions
+        dependency_check
+        compromise_check
+        dependency_check_controller
+        https_check
+        https_check_controller
+        injection_depth
+        injection_paths
+        mitigation_register
+        ms_input_digest
+        multi_repo_assessment
+        p1_renderer_correctness
+        p3_behavior_tuning
+        p4_cross_reference_coverage
+        platform_security_settings
+        profiles
+        provider_backends
+        public_export_cli
+        qa_checks
+        qa_checks_cov_band1
+        qa_checks_cov_band2
+        qa_checks_cov_band4
+        reference_format
+        render_integrity
+        render_properties
+        report_anatomy
+        requirements_mapping
+        requirements_trace
+        requirements_verification
+        run_path_guard
+        run_statistics_appendix
+        safe_cond
+        script_layout
+        several_catalogs
+        severity_rollup
+        single_repo_controller
+        stride_outputs
+        taxonomy_coverage
+        team_questions
+        threat_fixture
+    """),
+    "scripts/renderers/platform_deployment_checks.py": _tests("""
+        analysis_version_upgrade
+        assessment_checkpoint
+        check_target_specificity
+        code_proof
+        codex_cli
+        compose_threat_model
+        compose_threat_model_cov2
+        console_cost_display
+        controller_e2e
+        controller_fixture
+        e2e_pipeline
+        enforcement_mutations
+        evidence_follow_up
+        gate_preconditions
+        dependency_check
+        compromise_check
+        dependency_check_controller
+        https_check
+        https_check_controller
+        injection_paths
+        mitigation_register
+        multi_repo_assessment
+        p1_renderer_correctness
+        platform_security_settings
+        profiles
+        provider_backends
+        public_export_cli
+        reference_format
+        render_integrity
+        render_properties
+        report_anatomy
+        requirements_mapping
+        requirements_verification
+        run_path_guard
+        single_repo_controller
+        stride_outputs
+        threat_fixture
+    """),
+    "scripts/renderers/render_result_guide.py": _tests("""
+        assessment_checkpoint
+        check_target_specificity
+        codex_cli
+        console_cost_display
+        controller_e2e
+        controller_fixture
+        evidence_follow_up
+        gate_preconditions
+        compromise_check
+        dependency_check_controller
+        https_check_controller
+        multi_repo_assessment
+        profiles
+        provider_backends
+        requirements_verification
+        result_guide
+        run_path_guard
+        single_repo_controller
+        stride_outputs
     """),
 }
 

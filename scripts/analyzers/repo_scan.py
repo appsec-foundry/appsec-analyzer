@@ -300,6 +300,11 @@ def render_text(report: dict[str, Any]) -> str:
             unsupported = scan["coverage"].get("unsupported_route_files") or []
             if unsupported:
                 lines.append(f"    {len(unsupported)} route files could not be enumerated")
+            without_routes = scan["coverage"].get("frameworks_without_routes") or []
+            if without_routes:
+                lines.append(
+                    f"    no routes found for {', '.join(map(visible, without_routes))}; route checks did not run"
+                )
             continue
         if scan["name"] == "stack":
             languages = (

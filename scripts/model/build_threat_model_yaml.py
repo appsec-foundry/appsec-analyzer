@@ -79,7 +79,7 @@ from shared._atomic_io import atomic_write_text  # noqa: E402
 from shared._boundary_criticality import exposure_of as _boundary_exposure_of  # noqa: E402
 from shared._boundary_criticality import tier_of as _boundary_tier_of  # noqa: E402
 from shared._critical_findings_sync import build_critical_findings  # noqa: E402
-from shared._finding_state import is_refuted  # noqa: E402
+from shared._finding_state import code_check, code_proof, is_refuted  # noqa: E402
 from shared._paths import strip_dot_slash  # noqa: E402
 from shared._severity_policy import normalize_risks  # noqa: E402
 
@@ -1484,6 +1484,22 @@ _SEVERITY_FLOOR_RANK = {
 def _include_excluded_sites(doc: dict, merged: dict) -> None:
     if merged.get("untainted_injection_sites"):
         doc["untainted_injection_sites"] = copy.deepcopy(merged["untainted_injection_sites"])
+
+
+def _state_code_check(threats: list[dict]) -> None:
+    """REQ-008: every finding states what checking it in the code found; a verified one also what it rests on."""
+    for threat in threats:
+        proof, result = code_proof(threat), code_check(threat)
+        for field, value in (("code_proof", proof), ("code_check", result)):
+            threat.pop(field, None)
+            if value:
+                threat[field] = value
+
+
+def _include_follow_up(doc: dict, merged: dict) -> None:
+    """REQ-056: the counts travel with the model, so a later rendering states them as well."""
+    if merged.get("evidence_follow_up"):
+        doc["meta"]["evidence_follow_up"] = dict(merged["evidence_follow_up"])
 
 
 def below_register_floor(threat: dict, register_floor: str | None) -> bool:
@@ -3095,6 +3111,7 @@ def build_assessment_model(
             validate_source(scope, evidence, path_key="file")
 
     threats, warnings = build_threats(copy.deepcopy(merged), skill_cfg.get("register_severity_floor") or "medium")
+    _state_code_check(threats)
     if any(set(t.get("violated_requirements") or ()) - catalog_ids for t in threats):
         raise ValueError("Combined finding carries a requirement link outside the captured catalog")
     mitigations = build_mitigations(threats)
@@ -3159,6 +3176,7 @@ def build_assessment_model(
         )
         warnings.extend(pruning_warnings)
     _include_excluded_sites(doc, merged)
+    _include_follow_up(doc, merged)
     doc, _ = renumber_trust_boundaries(doc)
     doc, masked_patterns = secret_scan.mask_structure(doc)
     if masked_patterns:
@@ -3264,6 +3282,7 @@ def main() -> int:
             meta["opt_in_actors_not_enabled"] = not_enabled
 
     threats, threat_warnings = build_threats(merged, register_floor=skill_cfg.get("register_severity_floor", "medium"))
+    _state_code_check(threats)
     for w in threat_warnings:
         sys.stderr.write(f"  {w}\n")
 
@@ -3521,6 +3540,7 @@ def main() -> int:
     # Instances reference the same T-NNN ids as threats[]. Absent on legacy/first
     # runs → key omitted.
     _include_excluded_sites(doc, merged)
+    _include_follow_up(doc, merged)
     weaknesses = merged.get("weaknesses") or []
     if weaknesses:
         # Re-apply build_threats' exclusions to the register. It is built from the

@@ -89,7 +89,6 @@ from contexts.prepare_trust_boundary_context import (
     CROSSING_TYPE_LEGS,
     boundary_assumption_state,
     boundary_endpoints_valid,
-    boundary_leg_states,
     boundary_legs,
     finding_leg_candidates,
 )
@@ -120,6 +119,7 @@ from shared._finding_locator import is_code_locator as _is_code_locator
 from shared._finding_locator import strip_trailing_locator as _strip_trailing_locator
 from shared._finding_locator import title_without_locator as _title_without_locator
 from shared._injection import injection_counts, is_injection
+from shared._local_time import local_time
 from shared._manifest_readers import (
     derive_homepage as _derive_homepage,
 )
@@ -146,15 +146,20 @@ from shared._manifest_readers import (
 )
 from shared._register_titles import clamp_heading_title as _clamp_heading_title
 from shared.artifact_names import MODEL, REPORT, published_name
-from shared.assessment_sources import open_questions, runtime_details
+from shared.assessment_sources import runtime_details
 
 import renderers._business_relevance as _business_relevance
 import renderers._severity_rollup as _severity_rollup
 import renderers.inline_code_formatter as _inline_code_formatter
 import renderers.team_questions as _team_questions
+from renderers import compromise_check as _compromise_check
+from renderers import dependency_check as _dependency_check
 from renderers import deployment_check_links as _deployment_links
 from renderers import finding_flow
+from renderers import platform_deployment_checks as _platform_deployment
 from renderers.actor_presentation import attacker_display, inventory_actors
+from renderers.boundary_conditions import STATES as CONDITION_STATES
+from renderers.boundary_conditions import Condition, Crossing, boundary_results
 from renderers.compact_tables import (
     MAX_TABLE_WIDTH,
     badge,
@@ -2153,8 +2158,7 @@ def _compute_toc_entries(ctx: RenderContext) -> list[dict[str, Any]]:
         # Computed §1 subsections fold below System Overview. Either may be
         # absent, so this is an explicit parent rule rather than adjacency.
         if (
-            sid
-            in {"identified_actors", "trust_boundary_catalog", "platform_security_settings", "deployment_https_check"}
+            sid in {"identified_actors", "trust_boundary_catalog"}
             and entries
             and entries[-1].get("_sid") == "system_overview"
         ):
@@ -2522,6 +2526,10 @@ def _render_verdict(ctx: RenderContext, env: jinja2.Environment, section: dict) 
                 f"<br/>**Root causes:** {shared} shared by several findings — "
                 "see [§7 Weakness Register](#7-weakness-register)"
             )
+    if dependencies := _dependency_check.summary_line(ctx.yaml_data):
+        risk_distribution += f"<br/>{dependencies}"
+    if compromise := _compromise_check.summary_line(ctx.yaml_data):
+        risk_distribution += f"<br/>{compromise}"
     # Method, depth and limits in one block, from the rules §1 and §11 share, so the
     # executive verdict states what kind of analysis this is and how much of the
     # system it covered without a second wording to drift.
@@ -2806,6 +2814,9 @@ def _classify_finding_class(threat: dict, taxonomy: dict, model: dict | None = N
     that class whatever its CWE: a forged signature in the build pipeline is a
     supply-chain attack, not an authentication bypass of the application.
 
+    Known vulnerabilities in dependencies belong to no class (REQ-057): nobody altered the package, and
+    which attack is possible depends on the vulnerability. Reported malware is a supply-chain attack.
+
     Otherwise first-match wins on the ``cwes`` list of each class in
     ``data/attack-class-taxonomy.yaml`` — so ``injection`` beats
     ``remote-code-execution`` for CWE-94 (Code Injection) because
@@ -2821,6 +2832,10 @@ def _classify_finding_class(threat: dict, taxonomy: dict, model: dict | None = N
          renders the Security Posture diagram with empty attack arrows /
          impact cards / attack-paths bullets.
     """
+    if _dependency_check.is_dependency_finding(threat) and not _dependency_check.is_malware_finding(threat):
+        return None
+    if _compromise_check.is_compromise_finding(threat):
+        return None  # REQ-058: a location to check, not an established threat.
     by_actor = _actor_class(taxonomy, threat, model)
     if by_actor:
         return by_actor
@@ -7387,6 +7402,8 @@ def _render_security_posture_at_a_glance(ctx: RenderContext, env: jinja2.Environ
     )
     if legend_md:
         parts += [legend_md.rstrip(), ""]
+    if proof_line := _code_check_summary(ctx):
+        parts += ["", proof_line]
     abuse_line = _build_ms_abuse_chain_line(ctx)
     if abuse_line:
         parts += ["", abuse_line]
@@ -9904,6 +9921,8 @@ def _render_management_summary(ctx: RenderContext, env: jinja2.Environment, sect
         "mitigations",
         # The same deterministic selection used by the completion summary.
         "open_questions_for_team",
+        # REQ-057: the dependency check, before the threats, because known vulnerabilities belong to none of them.
+        "dependencies_ms",
         # security_posture_at_a_glance renders "### Security Posture & Top Threats"
         # (Figure 1 + Figure 2 heatmap + the Top Threats table).
         "security_posture_at_a_glance",
@@ -9915,8 +9934,18 @@ def _render_management_summary(ctx: RenderContext, env: jinja2.Environment, sect
         # nothing when the LLM authored no ms-ai-exposure.json (no LLM/AI surface).
         "ai_exposure_ms",
         "requirements_compliance_ms",
+        # REQ-038, REQ-053: what the running deployment and the hosting platform show, next to what works.
+        "platform_deployment_ms",
         "operational_strengths",
     ):
+        if sid == "dependencies_ms":
+            if dependencies_ms := _dependency_check.summary_section(ctx.yaml_data):
+                parts.append(dependencies_ms)
+            continue
+        if sid == "platform_deployment_ms":
+            if checks_ms := _platform_deployment.summary(ctx):
+                parts.append(checks_ms)
+            continue
         if sid == "requirements_compliance_ms":
             if ctx.eval_context.get("check_requirements"):
                 req_ms = _render_requirements_compliance_ms(ctx)
@@ -9963,9 +9992,6 @@ def _render_management_summary(ctx: RenderContext, env: jinja2.Environment, sect
         # AC-T-NNN) in the Security Posture section below.
         if body.strip():
             parts.append(body.rstrip())
-        # REQ-053: one line on the open deployment check results closes the posture section.
-        if sid == "security_posture_at_a_glance" and (line := _deployment_links.summary_line(ctx.yaml_data)):
-            parts.append(line)
     return "\n\n".join(parts) + "\n"
 
 
@@ -11488,7 +11514,6 @@ def _wrap_segment_words(seg: str, width: int) -> str:
 # Keep in sync with qa_checks `_FIXED_LAYOUT_SPECS`.
 _FIXED_LAYOUT_TABLE_HEADERS = frozenset(
     {
-        ("Crossing", "Required condition", "Control", "Status and findings"),
         ("Method", "Route", "Risk", "Notes"),
         ("Asset", "Sensitivity (assumed)", "Findings"),
         # Trust Boundaries (2026-07-31): a column whose every row says the same
@@ -11886,6 +11911,11 @@ def _linkify_section_refs(md: str) -> str:
     # `[Walkthrough §3.3](#33-…)` had its `§3.3` re-linkified by this pass.
     # repairs/apply_repair_plan.py used to scrub the nested result post-hoc; the
     # cleaner fix is to never produce it.
+    def _sub_outside_html_links(line: str) -> str:
+        """Tables are raw HTML: a reference inside `<a>…</a>` is linked already."""
+        parts = re.split(r"(<a\b[^>]*>.*?</a>)", line)
+        return "".join(part if index % 2 else _sub_outside_link_labels(part) for index, part in enumerate(parts))
+
     def _sub_outside_link_labels(line: str) -> str:
         if "§" not in line:
             return line
@@ -11960,7 +11990,7 @@ def _linkify_section_refs(md: str) -> str:
             if re.match(r"^\s{0,3}#{1,6}\s", line):
                 # Heading line — never linkify §-refs in headings
                 continue
-            line = _sub_outside_link_labels(line)
+            line = _sub_outside_html_links(line)
             lines[i] = _PRELINKED_REF_RE.sub(_fix_prelinked, line)
         out_lines.append("\n".join(lines))
     return "".join(out_lines)
@@ -13025,10 +13055,8 @@ def _is_bare_finding_ref_line(line: str) -> bool:
         a `+N more` tail and the block shipped dotted, titled refs (2026-09-17).
       • Structural-fix list under Critical Findings by Root Cause — the graph
         above already carries each Critical's id + title.
-      • §1 Trust Boundaries catalogue row (carries its `<a id="tb-N">` declaration
-        anchor) — its Linked-findings column is the narrowest in the fixed-layout
-        table; appended titles collapsed it into a column of single
-        stacked characters. The renderer emits the severity dot itself.
+      • §1 Trust Boundaries row (carries its `<a id="tb-N">` declaration anchor)
+        — the renderer emits severity dots and titles itself.
     """
     if _team_questions.is_report_question_line(line):
         return True
@@ -15079,6 +15107,11 @@ def _build_threat_card(
     # unchanged.
     cat_id = t.get("_category", "") or ""
     cat_meta = taxonomy.get(cat_id, {})
+    if _deployment_links.is_deployment_finding(t):
+        # Its CWE-693 also covers availability gaps, which the taxonomy files under Denial of Service.
+        cat_id, cat_meta = "deployment", {"title": "Security Misconfiguration", "owasp_top10_2025": "A02"}
+    elif _dependency_check.is_dependency_finding(t) or _compromise_check.is_compromise_finding(t):
+        cat_id, cat_meta = "dependencies", {"title": "Software Supply Chain", "owasp_top10_2025": "A03"}
     cat_title = cat_meta.get("title") or ""
     refs_parts: list[str] = []
     # Item 7 (2026-05-28): the TH-NN identifier + anchor link were noisy
@@ -15201,6 +15234,13 @@ def _build_threat_card(
         # earlier form ``` `file`:line ``` left the line number bare outside the
         # backticks (user report 2026-06-12).
         loc_part = (f"`{ev_file}" + (f":{ev_line}" if ev_line else "") + "`") if ev_file else "—"
+    if on_deployment := _deployment_links.is_deployment_finding(t):
+        # REQ-053: observed at the running application, so it names the address instead of a component and file.
+        comp_part, loc_part = "Deployment", f"`{_deployment_links.target(ctx.yaml_data)}`"
+    if _dependency_check.is_dependency_finding(t):
+        comp_part = "Dependencies"
+    if _compromise_check.is_compromise_finding(t):
+        comp_part = "Repository"
     meta_line = f"**Severity:** {sev_disp}  ·  **Component:** {comp_part}  ·  **Location:** {loc_part}"
 
     # Root cause (2026-07-14 redesign, 2026-12 card layout): the weakness this finding
@@ -15422,35 +15462,36 @@ def _build_threat_card(
             "definition of the repository refers to it. The finding does not raise the verdict; check it if this "
             "file is used beyond development."
         )
+    fields.append(_code_check_card(t))
     fields.append(_reliability_card(t))
-    fields.append(_exploitation_card(t))
-    if runtime_card := _runtime_details_card(t):
-        fields.append(runtime_card)
     if source_card := _unknown_source_card(t):
         fields.append(source_card)
     fields.extend(check_first_fields)
-    if inputs := _injection_card(t):
-        fields.append(inputs)
     if contradiction_card := _contradiction_cards(t):
         fields.append(contradiction_card)
     if violated_card:
         fields.append(violated_card)
     if boundary_card:
         fields.append(boundary_card)
-    if deployment_card := _deployment_links.finding_note(t, ctx.yaml_data):
+    if not on_deployment and (deployment_card := _deployment_links.finding_note(t, ctx.yaml_data)):
         fields.append(deployment_card)
     if instances_card:
         fields.append(instances_card)
     if issue_card:
         fields.append(issue_card)
     surface = ctx.yaml_data.get("attack_surface")
-    if data_flow_card := _data_flow_card(t, surface):
-        fields.append(data_flow_card)
-    if exploit_path_card := _exploit_path_card(t, surface):
-        fields.append(exploit_path_card)
+    # REQ-008: what the code check rests on follows the issue; the details of the inserted values come after it.
+    for card in (_exploit_path_card(t, surface), _data_flow_card(t, surface), _injection_card(t)):
+        if card:
+            fields.append(card)
+    if on_deployment:
+        fields.extend(_deployment_links.exchange_fields(ctx.yaml_data))
+    fields.extend(_dependency_check.package_fields(t, ctx.yaml_data))
+    fields.extend(_compromise_check.location_fields(t, ctx.yaml_data))
     if evidence_card:
         fields.append(evidence_card)
-    if snippet_block:
+    # Lines of a lockfile explain nothing; the packages are named above.
+    if snippet_block and not (_dependency_check.is_dependency_finding(t) or _compromise_check.is_compromise_finding(t)):
         fields.append(snippet_block)
     fields.extend(existing_fields)
     fields.extend(fix_fields)
@@ -16093,13 +16134,6 @@ def _uniform_boundary_value(rows: list[dict], read: Callable[[dict], str], norma
     return value or None
 
 
-def _boundary_confidence_text(row: dict) -> str:
-    confidence = str(row.get("confidence") or "")
-    if row.get("confidence_basis") == "route-evidence":
-        confidence += " (route evidence)"
-    return confidence
-
-
 # The §1 assumption column's name. It used to read "What must hold", which
 # named a rule the reader had to decode and which the cell below then did not
 # keep: the text under it listed facts about the crossing instead of a condition
@@ -16268,62 +16302,6 @@ def _boundary_leg_lines(leg_states: list[dict], ctx: RenderContext) -> list[str]
     return lines
 
 
-def _boundary_finding_links(finding_ids: list[str], leg_states: list[dict], ctx: RenderContext) -> str:
-    """Linked findings as `<br>`-stacked links, grouped by the leg each breaks.
-
-    The verdict column states a condition per leg and this column states the
-    evidence; without the leg label the two columns describe the same crossing
-    twice and never meet, so the reader cannot tell which finding broke which
-    condition (user 2026-08-02). Group order follows `boundary_leg_states`,
-    i.e. the canonical inbound/outbound order, so the groups read in the same
-    sequence as the verdict lines beside them.
-
-    A finding attributed to two legs is listed under the first — the verdict
-    column already reports both as broken, and repeating the id in a column this
-    narrow costs more than it explains.
-
-    A link the legs could not attribute keeps its place under an explicit
-    _Unattributed_ heading: it still refutes the row, and it happens for a
-    reason worth stating — the analyst named no `leg` and the finding's CWE maps
-    to no condition this crossing has (tb-6 linked a hardcoded-credential
-    finding to an egress crossing, whose conditions are about what leaves and
-    what comes back, user 2026-08-02). Leaving that group bare made a deliberate
-    refusal to guess look like a rendering fault.
-
-    Each finding carries its title: this is the widest column of the table, and
-    a bare ID would tell the reader nothing about the gap it stands for.
-    """
-    if not finding_ids:
-        return "—"
-
-    def _chip(finding_id: str) -> str:
-        icon = _SEV_ICON_TBL.get(ctx.severity_for_ref(finding_id).lower(), "")
-        title = ctx.lookup_label(finding_id)
-        return f"{icon} [{finding_id}](#{finding_id.lower()})".strip() + (f" — {title}" if title else "")
-
-    remaining = list(finding_ids)
-    parts: list[str] = []
-    for leg in leg_states:
-        if leg["state"] != "refuted":
-            continue
-        attributed = {_visible_finding_id(tid) for tid in leg["finding_ids"]}
-        group = [finding_id for finding_id in remaining if finding_id in attributed]
-        if not group:
-            continue
-        remaining = [finding_id for finding_id in remaining if finding_id not in attributed]
-        parts.append(f"_{_BOUNDARY_LEG_LABELS.get(leg['leg'], leg['leg'])}_")
-        parts.extend(_chip(finding_id) for finding_id in group)
-    if remaining:
-        # Labelled even when it is the row's ONLY group. Suppressing it there
-        # would recreate the reported symptom exactly: tb-6 showed a bare
-        # finding while its neighbours showed headings, and the reader had no
-        # way to tell a refusal to guess from a rendering fault. Every group
-        # carries a label, so a missing one never has to be interpreted.
-        parts.append("_Not tied to one control_")
-        parts.extend(_chip(finding_id) for finding_id in remaining)
-    return "<br>".join(parts)
-
-
 def _boundary_assumption_verdict(row: dict, ctx: RenderContext) -> str:
     """Whether this report still supports the row's condition — derived, never authored.
 
@@ -16347,141 +16325,18 @@ def _boundary_assumption_verdict(row: dict, ctx: RenderContext) -> str:
     return _BOUNDARY_VERDICT_TEXT[state]
 
 
-_PLATFORM_SKIP_TEXT = {
-    "local_repository": "skipped (local repository; supply a GitHub or GitLab URL to check its platform settings)",
-    "unsupported_platform": (
-        "skipped (not a github.com or gitlab.com repository URL; set GITLAB_HOST for a self-hosted GitLab)"
-    ),
-    "check_failed": "could not be checked; treated as unknown",
-}
-_PLATFORM_ID = re.compile(r"PLATSEC-\d{3}")
+def _render_appendix_platform_deployment(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
+    """REQ-038, REQ-053: what was checked beyond the source code. Only validated values are rendered."""
 
+    def section_links() -> dict[str, str]:
+        if not ctx.eval_context.get("render_security_architecture", True):
+            return {}
+        return {
+            title: f"[§{heading.split()[0]}](#{_anchor_from_heading('### ' + heading)}) {title}"
+            for title, heading in _section6_headings(ctx).items()
+        }
 
-def _render_platform_security_settings(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
-    """Platform settings per selected repository. Only validated fixed values are rendered."""
-    block = (ctx.yaml_data.get("meta") or {}).get("platform_security_settings")
-    rows = block.get("repositories") if isinstance(block, dict) else None
-    if not isinstance(rows, list) or not rows:
-        return ""
-    lines = [
-        "### Platform Security Settings",
-        "",
-        "Settings of the hosting platform at check time, not of the examined source revision. `set` means "
-        "configured, not effective. `not checkable` means unknown, not missing protection.",
-        "",
-    ]
-    for row in rows:
-        if not isinstance(row, dict) or not isinstance(row.get("selection"), int):
-            continue
-        if row.get("status") != "checked":
-            text = _PLATFORM_SKIP_TEXT.get(row.get("reason"), _PLATFORM_SKIP_TEXT["check_failed"])
-            lines += [f"Repository selection {row['selection']}: {text}.", ""]
-            continue
-        lines += [
-            f"**{row['platform']}/{row['repository']}** ({row['visibility']}), {row['access']} access, "
-            f"checked {row['checked_at']}",
-            "",
-            "| ID | Check | State | Reason |",
-            "|---|---|---|---|",
-        ]
-        lines += [
-            f"| {c['id']} | {c['title']} | {c['state']} | {c.get('reason') or ''} |"
-            for c in row.get("checks") or []
-            if _PLATFORM_ID.fullmatch(str(c.get("id", "")))
-        ]
-        lines.append("")
-    return "\n".join(lines).rstrip() + "\n"
-
-
-def _cell(value: object) -> str:
-    return str(value or "").replace("|", "\\|").replace("\n", " ")
-
-
-def _render_deployment_https_check(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
-    """REQ-053: one HTTPS observation of the deployment. Only the validated block values are rendered."""
-    block = (ctx.yaml_data.get("meta") or {}).get("deployment")
-    check = block.get("https_check") if isinstance(block, dict) else None
-    if not isinstance(check, dict):
-        return ""
-    route = check.get("route") or {}
-    if route.get("kind") == "proxy":
-        way = f"through the proxy {route.get('proxy') or ''}".rstrip()
-    else:
-        way = f"directly to {route['address']}" if route.get("address") else "directly"
-    lines = [
-        "### HTTPS Check of the Deployment",
-        "",
-        f"`{check.get('target')}` at {check.get('checked_at')}, {way}. "
-        "It does not change any finding, severity, or score.",
-        "",
-        f"Expected exposure according to the operator: {block.get('expected_exposure')}. {check.get('answer') or ''}".rstrip(),
-        "",
-        "| Check | Result | Details |",
-        "|---|---|---|",
-    ]
-    failure = check.get("failure")
-    if isinstance(failure, dict):
-        lines.append(f"| Check failed | {_cell(failure.get('stage'))} | {_cell(failure.get('detail'))} |")
-    http = check.get("http")
-    if isinstance(http, dict):
-        lines.append(
-            f"| Response | HTTP {http.get('status')} | {_cell(http.get('content_type') or 'no content type')} |"
-        )
-        if kind := http.get("response_kind"):
-            label = kind.upper() if kind in ("html", "json") else kind.replace("_", " ")
-            detail = http.get("limitation") or "Representative of this request only."
-            if not http.get("representative"):
-                detail = f"Limited. {detail} Observations stay in this section."
-            lines.append(f"| Response context | {_cell(label)} | {_cell(detail)} |")
-        elif http.get("notice"):
-            lines.append(f"| Response context | Notice | {_cell(http['notice'])} |")
-    tls = check.get("tls")
-    if isinstance(tls, dict):
-        lines.append(f"| TLS | {_cell(tls.get('version'))} | {_cell(tls.get('cipher'))} |")
-        certificate = f"valid for {tls.get('host')}"
-        if tls.get("issuer"):
-            certificate += f", issued by {tls['issuer']}"
-        if tls.get("not_after"):
-            certificate += f", expires {tls['not_after']}"
-            days = tls.get("days_remaining")
-            if days is not None:
-                certificate += " (less than one day)" if days == 0 else f" ({days} {'day' if days == 1 else 'days'})"
-        lines.append(f"| Certificate | valid | {_cell(certificate)} |")
-        renewal = tls.get("renewal")
-        if isinstance(renewal, dict):
-            lines.append(f"| Renewal | {_cell(renewal.get('state'))} | {_cell(renewal.get('summary'))} |")
-    elif str(check.get("target") or "").startswith("http://"):
-        lines.append("| TLS | not used | this address uses unencrypted HTTP |")
-    advice = []
-    related = _deployment_links.related_findings(ctx.yaml_data)
-    for row in check.get("headers") or []:
-        if isinstance(row, dict):
-            lines.append(f"| {_cell(row.get('header'))} | {_cell(row.get('state'))} | {_cell(row.get('summary'))} |")
-            if row.get("recommendation"):
-                text = f"- **{_cell(row.get('header'))}** — {_cell(row['recommendation'])}"
-                links = _deployment_check_related(ctx, row, related)
-                advice.append(f"{text} {links}" if links else text)
-    if advice:
-        lines += ["", "**Recommendations**", "", *advice]
-    evidence = check.get("evidence")
-    if isinstance(evidence, dict) and evidence.get("status_line"):
-        response = [str(evidence["status_line"])]
-        response += [
-            f"{line.get('name')}: {line.get('value')}"
-            for line in evidence.get("headers") or []
-            if isinstance(line, dict)
-        ]
-        lines += [
-            "",
-            "**Evidence** — the status and the evaluated headers of the response. Other headers, cookies, and the "
-            "body are not shown; CSP nonces and hashes and URL query values are masked with …",
-            "",
-            "```text",
-            *(value.replace("`", "'") for value in response),
-            "```",
-        ]
-    lines += ["", _cell(check.get("limits"))]
-    return "\n".join(lines).rstrip() + "\n"
+    return _platform_deployment.render(ctx, section_links)
 
 
 def _section6_headings(ctx: RenderContext) -> dict[str, str]:
@@ -16491,34 +16346,7 @@ def _section6_headings(ctx: RenderContext) -> dict[str, str]:
     return {re.sub(r"^6\.\d+\s+", "", heading): heading for heading in routing}
 
 
-def _deployment_check_related(ctx: RenderContext, row: dict, related: dict[str, list[str]]) -> str:
-    """REQ-053: the findings and §6 control categories on the topic of an open check row."""
-    parts = []
-    ids = related.get(str(row.get("id") or "")) or []
-    if ids:
-        shown = [ctx.linkify_with_label(i, compact=True) for i in ids[:8]]
-        more = f" and {len(ids) - 8} more" if len(ids) > 8 else ""
-        parts.append("findings on this topic: " + ", ".join(shown) + more)
-    if row.get("id") in related and ctx.eval_context.get("render_security_architecture", True):
-        headings = _section6_headings(ctx)
-        sections = [
-            headings.get(title, title) for title in _deployment_links.related_sections(str(row.get("id") or ""))
-        ]
-        if sections:
-            parts.append("controls: " + ", ".join(f"§{heading}" for heading in sections))
-    return f"_Related: {'; '.join(parts)}._" if parts else ""
-
-
 # Only `control` may read like a control; partial and no-finding labels say they are none.
-_TEST_CASE_OUTCOMES = {
-    "finding": "Finding",
-    "control": "Control evidenced",
-    "partial": "Partial, not a control",
-    "no_finding": "No finding, no control",
-    "undecidable": "Undecidable",
-    "not_applicable": "Not applicable",
-    "disabled": "Disabled",
-}
 # The counts above the tables: separators of their own, because a label may hold a comma.
 _TEST_CASE_COUNTS = {
     "finding": "findings",
@@ -16614,11 +16442,12 @@ def _table_text(value: object) -> str:
 
 
 def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
-    """Every catalog test case with its outcome in this run (REQ-040).
+    """The catalog test cases with their outcomes in this run (REQ-040).
 
     The catalog supplies the titles; the model supplies the outcomes. Each result appears once, with
-    finding links or the reason it stayed open. Technical catalog guidance stays in the catalog; a test
-    case without a result in this run is listed as not examined, never as a control."""
+    finding links or the reason it stayed open; not applicable results are only counted. Technical
+    catalog guidance stays in the catalog; a test case without a result in this run is listed as not
+    examined, never as a control."""
     block = ctx.yaml_data.get("test_case_results")
     results = block.get("results") if isinstance(block, dict) else None
     if not isinstance(results, list):
@@ -16654,6 +16483,12 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
         "undecidable or no-finding result is never a control, and neither is an item this run did not examine.",
         "",
     ]
+    inapplicable, inapplicable_at = counts.get("not_applicable", 0), len(lines)
+    if inapplicable:
+        lines += [
+            "Not applicable results are only counted here. `appsec-assessment.yaml` lists them per item and component.",
+            "",
+        ]
     incomplete = [str(value) for value in block.get("incomplete_aspects") or []]
     if incomplete:
         lines += [
@@ -16729,6 +16564,12 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
     def subject(case: dict, row: dict | None) -> str:
         return component(row) if row and row.get("scope") == "component" else "Repository"
 
+    def by_case(rows: list[tuple[dict, dict]]) -> list[tuple[dict, list[dict]]]:
+        grouped: dict[str, tuple[dict, list[dict]]] = {}
+        for case, row in rows:
+            grouped.setdefault(case["id"], (case, []))[1].append(row)
+        return list(grouped.values())
+
     attention, undecided, controls = [], [], []
     for case in cases:
         for row in by_id.get(case["id"]) or []:
@@ -16738,6 +16579,23 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
                 undecided.append((case, row))
             elif row.get("outcome") == "control":
                 controls.append((case, row))
+    unexamined = [case for case in cases if case["id"] not in by_id]
+    no_finding = by_case([(c, r) for c in cases for r in by_id.get(c["id"]) or [] if r.get("outcome") == "no_finding"])
+    disabled = []
+    for case in cases:
+        by_reason: dict[str, list[str]] = {}
+        for row in by_id.get(case["id"]) or []:
+            if row.get("outcome") == "disabled":
+                by_reason.setdefault(str(row.get("reason") or ""), []).append(subject(case, row))
+        disabled += [(case, reason, where) for reason, where in by_reason.items()]
+    scoped_components = {str(row.get("component_id")) for row in results if row.get("scope") == "component"}
+
+    def places(rows: list[dict]) -> str:
+        """The components of some results, or one phrase when the run examined no other component."""
+        named = {str(row.get("component_id")) for row in rows if row.get("scope") == "component"}
+        if len(named) > 1 and named == scoped_components:
+            return "All components"
+        return "<br/>".join(subject({}, row) for row in rows)
 
     anchored: set[str] = set()
 
@@ -16749,12 +16607,6 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
 
     def item(case: dict) -> str:
         return f"{anchor(case)}[{case['id']}](#{case['id'].lower()}) {_table_text(case['title'])}"
-
-    def by_case(rows: list[tuple[dict, dict]]) -> list[tuple[dict, list[dict]]]:
-        grouped: dict[str, tuple[dict, list[dict]]] = {}
-        for case, row in rows:
-            grouped.setdefault(case["id"], (case, []))[1].append(row)
-        return list(grouped.values())
 
     def attention_table(blocks: list[tuple[dict, list[dict]]]) -> str:
         return spanned_table(
@@ -16797,6 +16649,17 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
             lines += ["*" + " ".join(notes) + "*", ""]
     else:
         lines += ["No verification item reported a finding or a partial result.", ""]
+    if unexamined:
+        lines += [
+            "### Not examined",
+            "",
+            "Verification did not examine these items in this run. They are neither findings nor controls.",
+            "",
+            fixed_table(
+                ("Verification item", "Aspect"), [[item(case), case["aspect"]] for case in unexamined], (75, 25)
+            ),
+            "",
+        ]
     if undecided:
         lines += [
             "### Not decided",
@@ -16822,57 +16685,38 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
             "",
         ]
 
-    # Everything else stays listed, compactly, so the appendix still names every item and every disable reason.
-    scoped_components = {str(row.get("component_id")) for row in results if row.get("scope") == "component"}
-    rest: dict[str, dict[str, list[str]]] = {}
-    for case in cases:
-        rows = by_id.get(case["id"]) or []
-        if not rows:
-            rest.setdefault(case["aspect"], {}).setdefault("Not examined", []).append(
-                anchor(case) + case["id"] + " " + _table_text(case["title"])
-            )
-            continue
-        # A finding in one component must not hide a no-finding, inapplicable or disabled result elsewhere.
-        remaining = [row for row in rows if row["outcome"] not in ("finding", "partial", "undecidable", "control")]
-        groups = dict.fromkeys(
-            (row["outcome"], row["reason"] if row["outcome"] == "disabled" else "") for row in remaining
-        )
-        for outcome, reason in groups:
-            label = _TEST_CASE_OUTCOMES.get(outcome, outcome)
-            first = case["id"] not in anchored
-            entry = anchor(case) + case["id"]
-            if first:
-                entry += " " + _table_text(case["title"])
-            # The outcome per component stays visible: all components share one label, others name theirs.
-            where = [
-                component(row)
-                for row in remaining
-                if row["outcome"] == outcome
-                and (outcome != "disabled" or row["reason"] == reason)
-                and row.get("scope") == "component"
-            ]
-            # Not applicable is the outcome of every component the item names under no other label,
-            # so its component list would only repeat the rest of the system.
-            if outcome == "not_applicable":
-                pass
-            elif where and len(where) == len(scoped_components):
-                label += " for all components"
-            elif where:
-                entry += f" ({', '.join(where)})"
-            if outcome == "disabled":
-                entry += f" ({_safe_boundary_text(reason, table=True)})"
-            rest.setdefault(case["aspect"], {}).setdefault(label, []).append(entry)
-    if rest:
+    # A result of one component never hides a disabled or no-finding result of another.
+    if disabled:
         lines += [
-            "### Other items",
+            "### Disabled items",
             "",
-            "An examined item is not applicable in every component this appendix does not name for it.",
+            fixed_table(
+                ("Verification item", "Where", "Reason"),
+                [
+                    [item(case), "<br/>".join(where), html.escape(_table_text(reason)).replace("[", "&#91;")]
+                    for case, reason, where in disabled
+                ],
+                (45, 20, 35),
+            ),
             "",
         ]
-        for aspect, groups in rest.items():
-            parts = "; ".join(f"{label}: {', '.join(entries)}" for label, entries in groups.items())
-            lines.append(f"- **{aspect}** — {parts}")
-        lines.append("")
+    if no_finding:
+        lines += [
+            "### No finding, no control",
+            "",
+            "Verification found no weakness here, but no evidence of a control either.",
+            "",
+            fixed_table(
+                ("Verification item", "Where"),
+                [[item(case), places(rows)] for case, rows in no_finding],
+                (60, 40),
+            ),
+            "",
+        ]
+    # Finding cards and older exports may link to an item that is only counted; the link then opens the count.
+    if inapplicable:
+        only_counted = "".join(anchor(case) for case in cases if case["id"] in by_id)
+        lines[inapplicable_at] = only_counted + lines[inapplicable_at]
 
     return "\n".join(lines).rstrip() + "\n"
 
@@ -16885,15 +16729,23 @@ def _reliability_card(t: dict) -> str:
 
     Severity is a separate question.
     """
+    if _deployment_links.is_deployment_finding(t):
+        return "**Reliability:** High · observed in the recorded response"
+    if _dependency_check.is_malware_finding(t):
+        return "**Reliability:** Medium · a public database reports the version; such reports can be wrong"
+    if _compromise_check.is_compromise_finding(t):
+        return "**Reliability:** Medium · the patterns are in the source, but they can have a legitimate reason"
+    if _dependency_check.is_dependency_finding(t):
+        return "**Reliability:** High · the source names versions with published vulnerabilities"
     level = _finding_state.reliability(t)
     found = _found_by(t)
     if level == "high":
-        reason = "confirmed by a model review"
+        reason = "a model review found the weakness in the code"
     elif level == "medium":
         if _finding_state.evidence_basis(t) == _finding_state.POST_CHECK_BASIS:
             reason = "an automatic check confirmed part of the claim"
         else:
-            reason = "confirmed by a model review" + ("" if found else "; found by one method")
+            reason = "a model review found the weakness in the code" + ("" if found else "; found by one method")
     elif _finding_state.is_review_contradicted(t) or t.get("verification_contradicted"):
         reason = "this may be a false positive: a review or check contradicts it"
     elif isinstance(unproven := t.get("evidence_review_unproven"), dict) and unproven.get("reason"):
@@ -16904,39 +16756,110 @@ def _reliability_card(t: dict) -> str:
     return f"**Reliability:** {level.capitalize()} · {reason}" + (f" · found by {found}" if found else "")
 
 
-def _exploitation(t: dict) -> str:
-    """REQ-008: ``contradicted``, ``confirmed`` or ``practice``, the one decision behind card and overview."""
-    if _finding_state.is_review_contradicted(t):
-        return "contradicted"
-    return "confirmed" if _finding_state.is_confirmed(t) else "practice"
+_OPEN_CONDITION = {
+    "setting": "a setting",
+    "library": "library behavior",
+    "generated-code": "generated code",
+    "deployment": "the deployment",
+    "unread-source": "code not read",
+    "other": "a named condition",
+}
+_MAX_OPEN_CONDITIONS = 3
+_CODE_CHECK = {
+    _finding_state.CHECK_VERIFIED: ("✅", "Verified in code"),
+    _finding_state.CHECK_CONDITIONAL: ("🔶", "Verified in code"),
+    _finding_state.CHECK_WEAKNESS: ("⚪", "Weakness only"),
+    _finding_state.CHECK_UNDECIDED: ("❔", "Not decided"),
+    _finding_state.CHECK_CONTRADICTED: ("❌", "Contradicted"),
+}
 
 
-def _exploitation_card(t: dict) -> str:
-    """REQ-008: whether the finding's exploitation is confirmed or only the insecure practice is shown.
+def _open_conditions(t: dict, kinds: int = 2) -> tuple[str, list[str]]:
+    """What a verified finding still rests on: the words for its kinds, and each reason as text (REQ-008)."""
+    rows = (_finding_state.code_proof(t) or {}).get("open_conditions") or []
+    named = [_OPEN_CONDITION[row["kind"]] for row in rows if row.get("kind") in _OPEN_CONDITION]
+    if named:
+        words = "depends on " + " and ".join(list(dict.fromkeys(named))[:kinds])
+    elif all(row == _finding_state.PROOF_NOT_REVIEWED for row in rows):
+        words = "conditions not recorded"
+    else:
+        words = "not at every location"
+    # Model text: it stays text and cannot create links or markup.
+    reasons = [_plain(row.get("reason")) for row in rows if row != _finding_state.PROOF_NOT_REVIEWED]
+    return words, list(dict.fromkeys(filter(None, reasons)))
 
-    The analysis reads code and runs nothing, so a confirmation names its static origin.
-    """
-    state = _exploitation(t)
-    if state == "contradicted":
-        return "**Exploitation:** not confirmed · the evidence review contradicts this finding"
-    if state == "confirmed":
-        return "**Exploitation:** confirmed by static analysis"
-    return "**Exploitation:** not confirmed · the code shows the insecure practice, not that it can be exploited"
+
+def _code_check_cell(t: dict) -> str:
+    """REQ-008: the overview's cell for the result of checking a finding in the code."""
+    result = _finding_state.code_check(t)
+    if result is None:
+        return "—"
+    mark, label = _CODE_CHECK[result]
+    if result == _finding_state.CHECK_CONDITIONAL:
+        return f"{mark} Verified,<br>{_open_conditions(t, kinds=1)[0]}"
+    return f"{mark} {label}"
 
 
-def _runtime_details_card(t: dict) -> str:
-    """REQ-049: the recorded runtime-test plan in one line, or nothing when none was recorded.
+def _code_check_counts(threats: list[dict]) -> Counter:
+    """How many findings have each result of the code check."""
+    return Counter(filter(None, map(_finding_state.code_check, threats)))
 
-    Open questions are model text: they stay text. The controller's gap note is no question.
-    """
-    if runtime_details(t) == "none":
+
+def _code_check_words(counts: Counter) -> str:
+    """The non-empty results as one line, in the order of the legend."""
+    labels = {
+        _finding_state.CHECK_VERIFIED: "verified in code",
+        _finding_state.CHECK_CONDITIONAL: "verified with an open condition",
+        _finding_state.CHECK_WEAKNESS: "weakness only",
+        _finding_state.CHECK_UNDECIDED: "not decided",
+        _finding_state.CHECK_CONTRADICTED: "contradicted",
+    }
+    return " · ".join(f"{_CODE_CHECK[key][0]} {counts[key]} {label}" for key, label in labels.items() if counts[key])
+
+
+def _code_check_summary(ctx: RenderContext) -> str:
+    """REQ-008: one line of the Management Summary; "" when no finding was checked."""
+    counts = _code_check_counts(_register_threats(ctx))
+    if not counts:
         return ""
-    context = t["verification_context"]
-    count = len(context.get("variants") or [])
-    head = f"{count} request variant{'' if count == 1 else 's'} recorded" if count else "no request variant recorded"
-    questions = open_questions(context)
-    tail = f" · open questions: {'; '.join(_safe_boundary_text(q).rstrip('.') for q in questions)}" if questions else ""
-    return f"**Runtime-test details:** {head}{tail}"
+    return (
+        f"**Checked in the code.** {_code_check_words(counts)}. *Verified* means the code shows how an attacker "
+        "reaches the weakness, what they gain, and why no protection stops them. This comes from reading the code, "
+        "not from a runtime test. See the [findings overview](#findings-overview)."
+    )
+
+
+def _code_check_card(t: dict) -> str:
+    """REQ-008: the result of checking this finding in the code, and what it rests on or lacks."""
+    if _deployment_links.is_deployment_finding(t):
+        return "**Code check:** not applicable · the response shows the open protections, not an attack that uses them"
+    if _dependency_check.is_malware_finding(t):
+        return "**Code check:** not applicable · versions were compared with public malware reports"
+    if _compromise_check.is_compromise_finding(t):
+        return "**Code check:** not applicable · fixed patterns were matched; what the code does is open"
+    if _dependency_check.is_dependency_finding(t):
+        return (
+            "**Code check:** not applicable · versions were compared; whether the code uses the affected part is open"
+        )
+    result = _finding_state.code_check(t)
+    mark, label = _CODE_CHECK[result]
+    if result == _finding_state.CHECK_VERIFIED:
+        detail = "the code shows how an attacker reaches it, what they gain, and why no protection stops them"
+    elif result == _finding_state.CHECK_CONDITIONAL:
+        words, reasons = _open_conditions(t)
+        more = len(reasons) - _MAX_OPEN_CONDITIONS
+        detail = words + (": " + "; ".join(reasons[:_MAX_OPEN_CONDITIONS]) if reasons else "")
+        detail += f"; and {more} more in the YAML result" if more > 0 else ""
+    elif result == _finding_state.CHECK_CONTRADICTED:
+        detail = "the evidence review contradicts this finding"
+    elif result == _finding_state.CHECK_UNDECIDED:
+        reason = _plain((t.get("evidence_review_unproven") or {}).get("reason"))
+        detail = "missing: " + reason if reason else "no review of the code decided this finding"
+    else:
+        needed = _plain((t.get("exploit_prerequisite") or {}).get("reason"))
+        detail = "the code shows the weakness, but not an attack that works with it alone"
+        detail += f". An attacker first needs more: {needed}" if needed else ""
+    return f"**Code check:** {mark} {label} · {detail}"
 
 
 def _injection_card(t: dict) -> str:
@@ -16948,7 +16871,22 @@ def _injection_card(t: dict) -> str:
         return ""
     labels = {"outside": "externally influenced", "constant": "constant", "configuration": "fixed configuration"}
     lines = ["**Input sources and safeguards:**", ""]
-    paths = source.get("values") or []
+    # A combined finding repeats the same value once per part; the first description stands for all.
+    seen = set()
+    paths = []
+    for path in source.get("values") or []:
+        spots = frozenset((row.get("file"), row.get("line")) for row in path.get("evidence") or [] if row.get("file"))
+        same = (path.get("name"), path.get("kind"), path.get("safeguard"), spots)
+        if not spots or same not in seen:
+            paths.append(path)
+        seen.add(same)
+    # The data flow card already shows the only value, where it is used and why its safeguard fails.
+    trace = t.get("mechanism_trace")
+    if len(paths) == 1 and isinstance(trace, dict) and trace.get("control") and paths[0].get("kind") == "outside":
+        used = {(row.get("file"), row.get("line")) for row in paths[0].get("evidence") or []}
+        sink = trace.get("sink") or {}
+        if (sink.get("file"), sink.get("line")) in used:
+            return ""
     rows = []
     for path in paths:
         spots = [row for row in path.get("evidence") or [] if isinstance(row, dict) and row.get("file")]
@@ -17093,7 +17031,8 @@ def _exploit_path_card(t: dict, surface: Any = None) -> str:
 
     A shown part names its cited locations; a part not shown names the gap the review left open. The entry
     points and parameters follow the access part, from the same sources as on the data flow card. The reasons
-    and paths are model and repository text, so they stay plain text. The path never changes the verdict.
+    and paths are model and repository text, so they stay plain text. The path never changes the verdict
+    on the weakness; the code check states what follows from it.
     """
     path = t.get("exploit_path")
     if not isinstance(path, dict):
@@ -17226,67 +17165,123 @@ def _render_test_case_findings(ctx: RenderContext, env: jinja2.Environment, sect
     return "\n".join(lines).rstrip() + "\n"
 
 
-def _render_trust_boundary_catalog(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
-    """A compact inventory of crossings, conditions and evidenced gaps.
+_BROKEN_BOUNDARY_HEAD = ("Trust boundary", "Broken assumption", "Proven by")
+_OTHER_BOUNDARY_HEAD = ("Trust boundary", "What must hold", "Open points")
+_BOUNDARY_FINDINGS_SHOWN = 3
 
-    Existence confidence is separate from control effectiveness. Adjacency
-    names an unresolved relationship, never a proved broken control.
-    Source, mechanism and resolution metadata remain in the canonical model.
+
+def _boundary_crossing_cell(crossing: Crossing, names: dict[str, str]) -> str:
+    """The crossing with its anchors; an outbound exchange also says what it is."""
+    row = crossing.boundaries[0]
+    anchors = "".join(f'<a id="{boundary["id"]}"></a>' for boundary in crossing.boundaries)
+    ids = ", ".join(str(boundary["id"]) for boundary in crossing.boundaries)
+    text = _boundary_crossing_and_mechanism(row, names)[0]
+    if len(crossing.boundaries) > 1:
+        text = text.replace(" → ", " ↔ ", 1)
+    cell = f"{anchors}{_cell_text(text[:1].upper() + text[1:])} ({ids})"
+    # Several outbound rows can leave one component, so the pair alone does not tell them apart.
+    outbound = next((boundary for boundary in crossing.boundaries if boundary.get("to") == "external"), None)
+    if outbound and outbound.get("name"):
+        cell += f"<br/>{_cell_text(outbound['name'])}"
+    if row.get("resolution_status") != "resolved":
+        cell += f"<br/>Endpoints: {_cell_text(row.get('resolution_status') or 'unresolved')}"
+    if all(boundary.get("confidence") != "confirmed" for boundary in crossing.boundaries):
+        cell += f"<br/>Crossing: {_cell_text(row.get('confidence') or 'unknown')}"
+    covers = [endpoint_label(names, cid) for cid in _boundary_covered_components(row) if cid != row.get("to")]
+    return cell + (f"<br/>Also covers: {_cell_text(', '.join(covers))}" if covers else "")
+
+
+def _cell_text(value: Any) -> str:
+    return plain_text(_normalize_boundary_arrows(value))
+
+
+def _boundary_finding_entries(finding_ids: Iterable[str], ctx: RenderContext) -> list[tuple[str, str]]:
+    """Severity badge and link per finding, worst first."""
+    found = sorted({_visible_finding_id(tid) for tid in finding_ids})
+    found.sort(key=lambda finding: _severity_rank(ctx.severity_for_ref(finding)))
+    return [(_SEV_ICON_TBL.get(ctx.severity_for_ref(f).lower(), ""), f"[{f}](#{f.lower()})") for f in found]
+
+
+def _boundary_proof_cell(condition: Condition, ctx: RenderContext) -> str:
+    lines = []
+    for mark, link in _boundary_finding_entries(condition.violated, ctx):
+        title = ctx.lookup_label(link[1 : link.index("]")])
+        lines.append(" ".join(filter(None, (mark, link, _cell_text(title) if title else ""))))
+    return "<br/>".join(lines)
+
+
+def _boundary_open_cell(crossing: Crossing, ctx: RenderContext) -> str:
+    """What remains to be checked at a crossing without a proven violation, in one short entry."""
+    entries = _boundary_finding_entries((f for c in crossing.conditions for f in c.to_check), ctx)
+    if entries:
+        cut = len(entries) if len(entries) <= _BOUNDARY_FINDINGS_SHOWN + 1 else _BOUNDARY_FINDINGS_SHOWN
+        more = f"<br/>and {len(entries) - cut} more" if cut < len(entries) else ""
+        noun = "finding" if len(entries) == 1 else "findings"
+        return f"{len(entries)} {noun} to check<br/>{id_list(entries[:cut])}{more}"
+    rated = [
+        f"{_cell_text(row.get('control'))}: {_cell_text(row['effectiveness'])}"
+        for condition in crossing.conditions
+        for row in condition.controls
+    ]
+    return "<br/>".join(["Control rating", *rated]) if rated else "Not checked"
+
+
+def _render_trust_boundary_catalog(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
+    """The boundaries whose assumption a finding disproves; all others folded, one row each.
+
+    The findings register already lists what remains to be checked, so only proven violations stand
+    open here. The folded rows say that nothing is proven, never that a boundary holds. Every
+    condition, control name and source stays in the model.
     """
     rows = _ordered_trust_boundaries(ctx)
     if not rows:
         return ""
     shown = _visible_trust_boundaries(ctx)
-    linked = _boundary_link_index(ctx)
     names = component_names(ctx.yaml_data)
-    lines = [
-        "### Trust Boundaries",
-        "",
-        "| Crossing | Required condition | Control | Status and findings |",
-        "|---|---|---|---|",
-    ]
-    placed: list[tuple[tuple[int, int, int], str]] = []
-    for row in shown:
-        crossing, mechanism = _boundary_crossing_and_mechanism(row, names)
-        crossing = _safe_boundary_text(crossing, table=True)
-        crossing = crossing[:1].upper() + crossing[1:]
-        if row.get("resolution_status") != "resolved":
-            crossing += "<br>Endpoints: " + _safe_boundary_text(
-                row.get("resolution_status") or "unresolved", table=True
+    broken: list[tuple[int, str, list[list[str]]]] = []
+    others: list[tuple[int, list[str]]] = []
+    for crossing in boundary_results(ctx.yaml_data, shown):
+        first = _boundary_crossing_cell(crossing, names)
+        if violated := [c for c in crossing.conditions if c.violated]:
+            worst = min(
+                _severity_rank(ctx.severity_for_ref(_visible_finding_id(f))) for c in violated for f in c.violated
             )
-        if _boundary_confidence_text(row) != "confirmed":
-            crossing += "<br>Crossing: " + _safe_boundary_text(_boundary_confidence_text(row), table=True)
-        covers = [endpoint_label(names, cid) for cid in _boundary_covered_components(row) if cid != row.get("to")]
-        if covers:
-            crossing += "<br>Also covers: " + _safe_boundary_text(", ".join(covers), table=True)
-        condition = _safe_boundary_text(_normalize_boundary_arrows(row.get("assumption")), table=True)
-        control = _safe_boundary_text(mechanism, table=True) if mechanism else "Not identified"
-        # A plain word starts the sentence; an identifier keeps its spelling.
-        if re.match(r"[a-z][a-z-]*\s", control):
-            control = control[:1].upper() + control[1:]
-        legs = boundary_leg_states(row, ctx.yaml_data.get("threats") or [])
-        links = _boundary_finding_links(linked.get(row["id"], []), legs, ctx)
-        state, ids = boundary_assumption_state(row, ctx.yaml_data.get("threats") or [])
-        if state == "refuted":
-            answer = "**Gap:** " + links
-        elif state == "unconfirmed":
-            noun = "finding" if len(ids) == 1 else "findings"
-            answer = f"**Unverified:** {len(ids)} related {noun}"
-            if links != "—":
-                answer += "<br>" + links
-        else:
-            answer = "**No gap shown,** control not confirmed"
-            if links != "—":
-                answer += "<br>" + links
-        worst = min((_severity_rank(ctx.severity_for_ref(f)) for f in linked.get(row["id"], [])), default=9)
-        place = ({"refuted": 0, "unconfirmed": 1}.get(state, 2), worst, -len(ids) if state == "unconfirmed" else 0)
-        placed.append(
-            (place, f'| <a id="{row["id"]}"></a>{row["id"]} · {crossing} | {condition} | {control} | {answer} |')
-        )
-    lines.extend(line for _, line in sorted(placed, key=lambda item: item[0]))
+            broken.append((worst, first, [[_cell_text(c.text), _boundary_proof_cell(c, ctx)] for c in violated]))
+            continue
+        assumption = _cell_text(crossing.boundaries[0].get("assumption"))
+        states = {condition.state for condition in crossing.conditions}
+        rank = min((CONDITION_STATES.index(state) for state in states), default=len(CONDITION_STATES))
+        others.append((rank, [first, assumption, _boundary_open_cell(crossing, ctx)]))
+    lines = ["### Trust Boundaries", ""]
+    if broken:
+        blocks = [row[1:] for row in sorted(broken, key=lambda row: row[0])]
+        lines += [
+            "At these boundaries, findings prove that an assumption the system relies on does not hold.",
+            "",
+            spanned_table(_BROKEN_BOUNDARY_HEAD, blocks, (27, 37, 36)),
+            "",
+        ]
+    else:
+        lines += [
+            "No finding proves a broken assumption at a trust boundary. This does not show that they all hold.",
+            "",
+        ]
+    if others:
+        noun = "boundary" if len(others) == 1 else "boundaries"
+        lines += [
+            "<details>",
+            f"<summary>{len(others)} {'other ' if broken else ''}{noun} without a proven violation</summary>",
+            "",
+            "This does not show that the assumptions hold. The open points name what still needs a check.",
+            "",
+            fixed_table(_OTHER_BOUNDARY_HEAD, [row for _, row in sorted(others, key=lambda o: o[0])], (30, 40, 30)),
+            "",
+            "</details>",
+            "",
+        ]
     if len(rows) > len(shown):
-        lines.extend(["", f"{len(rows) - len(shown)} additional trust boundary row(s) are recorded in `{MODEL}`."])
-    lines.extend(["", f"Crossing types, source evidence and provenance are retained in `{MODEL}`."])
+        lines += [f"{len(rows) - len(shown)} additional trust boundary row(s) are recorded in `{MODEL}`.", ""]
+    lines.append(f"All conditions, named controls and source evidence are recorded in `{MODEL}`.")
     return "\n".join(lines) + "\n"
 
 
@@ -17785,8 +17780,8 @@ _OVERVIEW_GROUPS = (
     ("low", "🟢", "Low"),
     ("info", "⚪", "Info"),
 )
-_OVERVIEW_HEAD = ("ID", "Finding", "Location", "Threat", "Fix", "Reliability")
-_OVERVIEW_WIDTHS = (8, 36, 26, 9, 10, 11)
+_OVERVIEW_HEAD = ("ID", "Finding", "Location", "Code check", "Threat", "Fix", "Reliability")
+_OVERVIEW_WIDTHS = (7, 29, 23, 16, 7, 8, 10)
 
 
 def _overview_fix(plan: _FixPlan, key: str) -> str:
@@ -17821,7 +17816,10 @@ def _injection_summary(cards: list[dict], sites: list[dict]) -> list[str]:
 
 
 def _runtime_details_line(cards: list[dict]) -> str:
-    """REQ-049: how many visible cards record runtime-test details; each card counts once."""
+    """REQ-049: how many visible cards record runtime-test details; each card counts once.
+
+    Cards do not show the details: they are test-planning notes that YAML keeps for runtime tests.
+    """
     counts = {"variants": 0, "no-variant": 0, "none": 0}
     for t in cards:
         counts[runtime_details(t)] += 1
@@ -17830,6 +17828,40 @@ def _runtime_details_line(cards: list[dict]) -> str:
         f"**Runtime-test details:** {total} finding{'' if total == 1 else 's'} · {counts['variants']} with variants · "
         f"{counts['no-variant']} without a variant · {counts['none']} without details. These counts describe the "
         "test plans the analysis recorded for a later runtime check, not test results."
+    )
+
+
+def _code_check_legend(counts: Counter) -> list[str]:
+    """One line for each result this overview uses."""
+    meaning = {
+        _finding_state.CHECK_VERIFIED: "the code shows the attacker's access, the effect, and the missing or "
+        "ineffective protection, and nothing specific stays open.",
+        _finding_state.CHECK_CONDITIONAL: "the same, but something the card names still decides, such as a setting "
+        "or a library. A runtime test can settle it.",
+        _finding_state.CHECK_WEAKNESS: "the weakness is in the code, but no attack that works with it alone.",
+        _finding_state.CHECK_UNDECIDED: "the code read does not decide it. The card names what is missing.",
+        _finding_state.CHECK_CONTRADICTED: "the code speaks against the finding. It counts toward no rating.",
+    }
+    conditional = {_finding_state.CHECK_CONDITIONAL: ", depends on …"}
+    return [
+        f"- {_CODE_CHECK[key][0]} *{_CODE_CHECK[key][1]}{conditional.get(key, '')}*: {text}"
+        for key, text in meaning.items()
+        if counts[key]
+    ]
+
+
+def _follow_up_line(counts) -> str:
+    """REQ-056: what the second look at findings the first had not settled brought; "" without a record."""
+    if not isinstance(counts, dict) or not sum(counts.values()):
+        return ""
+    total, fixed = sum(counts.values()), counts.get("fixed_inputs")
+    return (
+        f"**Second look:** the evidence review first left {total} finding{'' if total == 1 else 's'} open, or the attack "
+        f"path of a verified weakness, and then read more code. {counts['confirmed']} settled · {counts['contradicted']} "
+        f"contradicted · {counts['open']} still open"
+        + (f" · {fixed} listed as insecure practice because only fixed values are inserted" if fixed else "")
+        + f" · {counts['not_followed_up']} not looked at again for budget reasons. The counts are from before findings "
+        "were combined. The review reads code; it is not a runtime test."
     )
 
 
@@ -17854,24 +17886,26 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
             where = f"Multiple locations ({places})"
         elif file:
             where = f"<code>{plain_text(file)}{f':{plain_text(line)}' if line else ''}</code>"
+        elif _deployment_links.is_deployment_finding(t):
+            where = f"<code>{plain_text(_deployment_links.target(ctx.yaml_data))}</code>"
         else:
             where = "—"
         threat = " ".join(f"[{glyph}](#{anchor})" if anchor else glyph for glyph, anchor in numbers.get(visible, []))
         severity = (t.get("risk") or t.get("severity") or "").strip().lower()
         if severity == "informational":
             severity = "info"
-        confirmed = _exploitation(t) == "confirmed"
-        status = "Exploitation confirmed by static analysis" if confirmed else "Exploitation not confirmed"
+        status = ""
         if (t.get("input_source") or {}).get("kind") == "unknown" or any(
             (m.get("kind") or "").strip().lower() in {"review", "investigate"} for m in plan.by_finding.get(key, [])
         ):
-            status += " · Check first"
+            status = "<br>Check first"
             pending.setdefault(severity, []).append(plain_text(visible))
         groups.setdefault(severity, []).append(
             [
                 f"[{visible}](#{visible.lower()})" if re.fullmatch(r"[\w-]+", visible) else plain_text(visible),
-                f"{plain_text(title)}<br>{status}",
+                f"{plain_text(title)}{status}",
                 where,
+                _code_check_cell(t),
                 threat or "—",
                 _overview_fix(plan, key),
                 _finding_state.reliability(t).capitalize() or "—",
@@ -17884,12 +17918,16 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
         "",
         "**Findings overview.** One row per finding card below. *Threat* is the finding's row in the Top Threats "
         "table, *Fix* the priority of its fix or the decision its card asks for first, and *Reliability* how sure "
-        "the report is that the finding is real. The analysis reads the code and runs no runtime tests, so "
-        "*confirmed* means the code shows that the weakness can be exploited, not that an attack was carried out.",
+        "the report is that the weakness is real. *Code check* says what reading the code showed about an attack; "
+        "no attack was carried out.",
         "",
         _runtime_details_line(cards),
         "",
     ]
+    if counts := _code_check_counts(cards):
+        lines += [f"**Code check:** {_code_check_words(counts)}", "", *_code_check_legend(counts), ""]
+    if follow_up := _follow_up_line((ctx.yaml_data.get("meta") or {}).get("evidence_follow_up")):
+        lines += [follow_up, ""]
     for severity, mark, label in _OVERVIEW_GROUPS:
         rows = groups.get(severity)
         if not rows:
@@ -19262,40 +19300,79 @@ def _card_fix_without_mitigation(t: dict, cwe_norm: str) -> list[str]:
     return fields
 
 
+_REGISTER_WHEN = {"P1": "before deployment", "P2": "this sprint", "P3": "next quarter", "P4": "backlog"}
+_REVIEW_TITLE_RE = re.compile(r"^Manual review:.*", re.IGNORECASE)
+
+
+def _register_row(ctx: RenderContext, m: dict, findings: list[str], *, check: bool) -> str:
+    """One register line: the measure, the findings it concerns, and for a fix its effort."""
+    title = None
+    if check and findings:
+        # "Manual review: verify <finding title>" would repeat the finding of the next cell.
+        title = _REVIEW_TITLE_RE.sub("Manual review", str(m.get("title") or "")) or None
+    measure = ctx.linkify_with_label(_mitigation_id(m), label_override=title)
+    if findings:
+        # The finding ID that tells equal titles apart stands in the next cell as well.
+        measure = re.sub(r"\s*\(\[?F-\d+\]?(?:\(#f-\d+\))?\)", "", measure)
+    cells = [measure, "<br/>".join(ctx.linkify_with_label(f) for f in findings)]
+    if not check:
+        cells.append(plain_text(m.get("effort") or "–"))
+    return "| " + " | ".join(re.sub(r"(?<!\\)\|", r"\\|", cell) for cell in cells) + " |"
+
+
 def _render_mitigation_register(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
     """Render §10 Mitigation Register: the priority index of all fixes.
 
     Each fix stands in full on the card of its finding in §8 (REQ-012: show
-    each fix once, with its finding), so this section only links to it. A
-    mitigation that no finding card names keeps its full block here, so its
-    guidance and its `m-nnn` anchor stay in the report.
+    each fix once, with its finding), so this section only links to it: one
+    table of fixes per priority, worst finding first, and a second one for the
+    reviews and risk decisions that come before a fix. A mitigation that no
+    finding card names keeps its full block here, so its guidance and its
+    `m-nnn` anchor stay in the report.
     """
-    mitigations = ctx.yaml_data.get("mitigations") or []
+    mitigations = [m for m in ctx.yaml_data.get("mitigations") or [] if isinstance(m, dict)]
     views = _fix_views(ctx)
     plan = _fix_plan(ctx)
+
+    def is_check(m: dict) -> bool:
+        return (m.get("kind") or "fix").strip().lower() in _NON_FIX_KINDS
+
+    def worst_first(m: dict) -> tuple[int, str]:
+        findings = plan.findings_of.get(_mitigation_id(m), [])
+        return min((_severity_rank(ctx.severity_for_ref(f)) for f in findings), default=99), _mitigation_id(m)
+
+    buckets = {
+        prio: sorted((m for m in mitigations if _mitigation_priority(m) == prio), key=worst_first)
+        for prio in _REGISTER_WHEN
+    }
+    counts = " · ".join(
+        f"{_PRIO_RAMP_TBL[prio.lower()]} [{prio}](#measures-{prio.lower()}) {_REGISTER_WHEN[prio]}: {len(bucket)}"
+        for prio, bucket in buckets.items()
+    )
     lines = [section["heading"], ""]
     lines += [
         "Each fix stands with its finding in the [Findings Register](#8-findings-register), with its steps "
-        "and a check. This index lists the fixes by priority: P1 before deployment, P2 this sprint, "
-        "P3 next quarter, P4 backlog.",
+        "and a check. This index lists the fixes by priority, those for the most severe findings first.",
+        "",
+        f"**Measures:** {counts}",
         "",
     ]
-    for prio in ("P1", "P2", "P3", "P4"):
-        bucket = [m for m in mitigations if isinstance(m, dict) and _mitigation_priority(m) == prio]
-        bucket.sort(key=lambda m: m.get("m_id") or m.get("id") or "")
+    for prio, bucket in buckets.items():
         sub_label = _MITIGATION_PRIORITY_LABELS[prio]
-        lines.append(f"### {sub_label}")
-        lines.append("")
+        # Renderers disagree on the anchor of a heading with a spaced dash, so the links above use their own.
+        lines += [f'<a id="measures-{prio.lower()}"></a>', f"### {sub_label}", ""]
         if not bucket:
-            lines.append(f"_No {prio} mitigations._")
-            lines.append("")
+            lines += [f"_No {prio} mitigations._", ""]
             continue
         indexed = [m for m in bucket if _mitigation_id(m) in plan.homes]
-        for m in indexed:
-            mid = _mitigation_id(m)
-            findings = " · ".join(ctx.linkify_with_label(f, compact=True) for f in plan.findings_of.get(mid, []))
-            lines.append(f"- {ctx.linkify_with_label(mid)} → {findings}")
-        if indexed:
+        for check, head in ((False, ("Fix", "Resolves", "Effort")), (True, ("Check first", "Finding"))):
+            chosen = [m for m in indexed if is_check(m) is check]
+            if not chosen:
+                continue
+            if check:
+                lines += ["**Reviews and decisions** - settle these before fixing the finding.", ""]
+            lines += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+            lines += [_register_row(ctx, m, plan.findings_of.get(_mitigation_id(m), []), check=check) for m in chosen]
             lines.append("")
         for m in bucket:
             if _mitigation_id(m) not in plan.homes:
@@ -19370,6 +19447,12 @@ def _resolve_phantom_component(threat: dict, components: list) -> str:
     return _rc_primary_component_id(components)
 
 
+def _render_system_overview(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
+    """§1 with one line per check beyond the source code. The deployment result joins the model after the
+    fragment was written, so the lines are added here."""
+    return _platform_deployment.add_scope_lines(ctx, _render_markdown_fragment(ctx, "system_overview", section))
+
+
 def _render_assets(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
     """§4 Assets — LLM-authored fragment passthrough with the stray ``ID``
     column stripped deterministically (see :func:`_drop_asset_id_column`)."""
@@ -19388,10 +19471,9 @@ def _render_by_id(ctx: RenderContext, env: jinja2.Environment, section_id: str, 
         # `critical_count >= 2` via sections-contract.yaml conditional.
         "critical_attack_tree": _render_critical_attack_tree,
         "verdict": _render_verdict,
+        "system_overview": _render_system_overview,
         "identified_actors": _render_identified_actors,
         "trust_boundary_catalog": _render_trust_boundary_catalog,
-        "platform_security_settings": _render_platform_security_settings,
-        "deployment_https_check": _render_deployment_https_check,
         "assets": _render_assets,
         "security_posture_at_a_glance": _render_security_posture_at_a_glance,
         "skipped_sections_placeholder": _render_skipped_sections_placeholder,
@@ -19405,6 +19487,7 @@ def _render_by_id(ctx: RenderContext, env: jinja2.Environment, section_id: str, 
         "requirements_compliance": _render_requirements_compliance,
         "test_case_findings": _render_test_case_findings,
         "appendix_test_cases": _render_appendix_test_cases,
+        "appendix_platform_deployment": _render_appendix_platform_deployment,
         "appendix_run_statistics": _render_appendix_run_statistics,
         "composition_notes": _render_composition_notes,
         # M3.3 — `run_issues` no longer rendered into threat-model.md.
@@ -19687,7 +19770,13 @@ def render(
     _skip_attack_walkthroughs = bool(_read_skill_config(output_dir).get("skip_attack_walkthroughs")) or (
         ((yaml_data.get("meta") or {}).get("assessment_depth") or "").strip().lower() == "quick"
     )
-    _has_authored_walkthroughs = (not _skip_attack_walkthroughs) and severity_counts["critical"] >= 1
+    # A dependency finding has no walkthrough (REQ-057), so it alone cannot ask for a diagram.
+    _has_authored_walkthroughs = not _skip_attack_walkthroughs and any(
+        (t.get("risk") or t.get("severity") or "").strip().lower() == "critical"
+        and not _dependency_check.is_dependency_finding(t)
+        and not _compromise_check.is_compromise_finding(t)
+        for t in yaml_data.get("threats") or []
+    )
     _open_questions = _team_questions.select_open_questions(
         yaml_data,
         _team_questions.model_anchor_ids(yaml_data),
@@ -19765,8 +19854,8 @@ def render(
             "has_resolved_actors": bool(inventory_actors(yaml_data))
             or any((t.get("vektor") or "").strip() for t in (yaml_data.get("threats") or []) if isinstance(t, dict)),
             "has_trust_boundaries": bool(yaml_data.get("trust_boundaries")),
-            "has_platform_settings": bool((yaml_data.get("meta") or {}).get("platform_security_settings")),
-            "has_https_check": bool(((yaml_data.get("meta") or {}).get("deployment") or {}).get("https_check")),
+            "has_dependency_check": _dependency_check.check_of(yaml_data) is not None,
+            "has_platform_or_deployment_checks": _platform_deployment.present(yaml_data),
             "has_test_case_results": bool((yaml_data.get("test_case_results") or {}).get("results")),
             "has_test_case_findings": bool(yaml_data.get("test_case_findings")),
             # Quick-mode §7 gate. False suppresses §7 in both TOC and body
@@ -20531,7 +20620,7 @@ def _run_labels(yaml_data: dict) -> str:
     finding was tested in the running application.
 
     The newest changelog entry is this run; its local time is what a reader
-    expects. A model without one falls back to the UTC time in `meta.generated`.
+    expects. A model without one falls back to `meta.generated`, also in local time.
     AppSec Verifier replaces the last label in its annotated copy (VER-038).
     """
     meta = yaml_data.get("meta") or {}
@@ -20539,7 +20628,7 @@ def _run_labels(yaml_data: dict) -> str:
     latest = changelog[0] if changelog and isinstance(changelog[0], dict) else {}
     when = " ".join(str(latest[key]) for key in ("date", "time_local") if latest.get(key))
     if not when and meta.get("generated"):
-        when = str(meta["generated"])[:16].replace("T", " ") + " UTC"
+        when = local_time(meta["generated"]) or str(meta["generated"])
     depth = meta.get("assessment_depth") or latest.get("assessment_depth")
     labels = [when, f"{depth} depth" if depth else "", "not tested at runtime"]
     return " · ".join(f"`{' '.join(label.replace('`', '').split())}`" for label in labels if label)

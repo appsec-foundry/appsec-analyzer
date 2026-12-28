@@ -549,7 +549,7 @@ def test_the_authz_pilot_investigates_each_applicable_component_once_and_puts_it
     assert re.search(r"(?m)^\*\*Reliability:\*\* .* · found by .*verification", report)
     # The appendix lists the item among the results that need attention, with its component and the
     # register's finding it is part of.
-    attention = report.split("## Appendix: Verification Items")[1].split("### Other items")[0]
+    attention = report.split("## Appendix: Verification Items")[1].split("\n### ")[1]
     (row,) = [line for line in attention.splitlines() if 'href="#tc-authz-01"' in line]
     number = threat["id"].removeprefix("T-")
     assert f">{service['name']}</td>" in row and ">Fails at " in row

@@ -492,6 +492,15 @@ def _regex_candidates(text: str, known_tokens: frozenset[str]) -> Iterator[CodeC
                 if extension.casefold() in {"js", "jsx", "mjs", "cjs"} and re.fullmatch(r"[A-Z][A-Za-z0-9]*", stem):
                     continue
             end = match.end("token")
+            if kind == "glob":
+                # `**dir/name**` is emphasis around a path: its closing asterisks are no wildcard.
+                before = text[: match.start("token")]
+                marker = len(before) - len(before.rstrip("*"))
+                if marker and token.endswith("*" * marker):
+                    token = token[:-marker]
+                    end -= marker
+                    if not re.search(r"[*?]", token):
+                        continue
             while token and token[-1] in _TRAILING_PUNCTUATION:
                 token = token[:-1]
                 end -= 1

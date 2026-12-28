@@ -1,7 +1,9 @@
 """Record the source line and enclosing function at each location a finding's data flow cites (REQ-014).
 
 A saved assessment no longer has the repository. The exported data flow diagrams show the cited code, so the
-assessment keeps one line per cited location while the checkout is still there. No model is involved.
+assessment keeps one line per cited location while the checkout is still there, and the evidence location of
+every injection finding, which its diagram shows as the affected code when no trace was recorded. No model is
+involved.
 
 Limits:
 - Only single-repository locations are read. A location with a ``repository_id`` keeps file and line only.
@@ -26,6 +28,7 @@ from pathlib import Path
 
 import yaml
 from shared._atomic_io import atomic_write_text
+from shared._injection import is_injection
 from validators.secret_scan import scan_text
 
 _MAX_LINES = 64
@@ -137,6 +140,9 @@ def _cited(finding: dict) -> list[tuple[str, int]]:
     for value in source.get("values") or []:
         if isinstance(value, dict):
             rows.extend(value.get("evidence") or [])
+    if is_injection(finding):
+        evidence = finding.get("evidence")
+        rows.append(evidence[0] if isinstance(evidence, list) and evidence else evidence)
     sites = []
     for row in rows:
         if not isinstance(row, dict) or row.get("repository_id") is not None:

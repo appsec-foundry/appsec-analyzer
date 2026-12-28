@@ -99,6 +99,7 @@ def _export_assessment(assessment: str, output: str, formats: tuple[str, ...]) -
         raise ExportError("export destination already exists; select a new directory") from None
     selected = {}
     warnings = []
+    case_findings = {}
     with tempfile.TemporaryDirectory(prefix=".export-", dir=destination) as temporary:
         work = Path(temporary)
         for name, body in files.items():
@@ -113,18 +114,25 @@ def _export_assessment(assessment: str, output: str, formats: tuple[str, ...]) -
         if "yaml" in formats:
             selected[stem + ".yaml"] = files[stem + ".yaml"]
         if "svg" in formats:
-            from exporters.export_svg import diagrams
+            from exporters.export_svg import abuse_case_findings, diagrams
 
             total = 0
-            for name, body in diagrams(yaml.safe_load(files[stem + ".yaml"])):
+            model = yaml.safe_load(files[stem + ".yaml"])
+            for name, body in diagrams(model):
                 if name in files or f"{DIAGRAM_DIR}/{name}" in selected:
                     raise ExportError("ambiguous SVG diagram name; no export was published")
                 total += len(body)
                 if total > MAX_CONVERSION_BYTES:
                     raise ExportError("SVG diagrams exceed the conversion limit; no export was published")
                 selected[f"{DIAGRAM_DIR}/{name}"] = body
+            # REQ-014: the file name may count left-out finding IDs; the result lists them all.
+            case_findings = {
+                f"{DIAGRAM_DIR}/{name}": ids
+                for name, ids in abuse_case_findings(model).items()
+                if f"{DIAGRAM_DIR}/{name}" in selected
+            }
             if not total:
-                warnings.append("No traced finding data flows or recorded abuse cases to export as SVG.")
+                warnings.append("No injection findings, traced data flows or recorded abuse cases to export as SVG.")
         if "html" in formats or "pdf" in formats:
             _documents(work, stem, files, formats)
             if "pdf" in formats:
@@ -192,5 +200,6 @@ def _export_assessment(assessment: str, output: str, formats: tuple[str, ...]) -
         "model_calls": 0,
         "output": str(destination),
         "deliverables": {name: hashlib.sha256(body).hexdigest() for name, body in selected.items()},
+        **({"abuse_case_findings": case_findings} if case_findings else {}),
         "warnings": warnings,
     }

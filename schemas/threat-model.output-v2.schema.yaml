@@ -44,6 +44,10 @@ properties:
         $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/platform_security_settings
       deployment:
         $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/deployment
+      compromise_check:
+        $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/compromise_check
+      dependency_check:
+        $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/dependency_check
       schema_version:
         const: 2
       project:
@@ -58,6 +62,8 @@ properties:
         $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/unanalysed_source
       undecided_targets:
         $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/undecided_targets
+      evidence_follow_up:
+        $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/evidence_follow_up
       unowned_source:
         $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/unowned_source
       mode:
@@ -860,8 +866,42 @@ properties:
                   safeguard: {enum: [effective, ineffective, absent, unknown]}
                   flow: {type: string, maxLength: 500}
                   evidence: {type: array, maxItems: 8, items: {type: object, additionalProperties: false, required: [file, line, repository_id, sha256], properties: {file: {type: string, minLength: 1, maxLength: 512}, line: {type: integer, minimum: 1}, repository_id: {type: string, pattern: "^repo-[a-f0-9]{16}$"}, sha256: {type: string, pattern: "^[a-f0-9]{64}$"}}}}
+        code_proof:
+          description: >-
+            REQ-008: whether the code alone settles this confirmed finding. settled: the evidence review cited source for access, effect and missing or ineffective controls at every location and named nothing it left open. open: open_conditions names each condition. It is a reading of the code, no runtime result, and changes no verdict or rating.
+          type: object
+          additionalProperties: false
+          required: [status]
+          properties:
+            status: {enum: [settled, open]}
+            open_conditions:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                additionalProperties: false
+                required: [kind, reason]
+                properties:
+                  kind: {enum: [setting, library, generated-code, deployment, unread-source, not-shown, not-reviewed, other]}
+                  reason: {type: string, minLength: 1, maxLength: 300}
+            evidence: {type: array, minItems: 1, items: {type: object, additionalProperties: false, required: [file, line, repository_id, sha256], properties: {file: {type: string, minLength: 1, maxLength: 512}, line: {type: integer, minimum: 1}, repository_id: {type: string, pattern: "^repo-[a-f0-9]{16}$"}, sha256: {type: string, pattern: "^[a-f0-9]{64}$"}}}}
+          if: {properties: {status: {const: open}}}
+          then: {required: [open_conditions]}
+          else: {required: [evidence], properties: {open_conditions: false}}
+        code_check:
+          description: >-
+            REQ-008: the result of checking this finding in the code. verified: access, effect and missing or ineffective protection are in the code. verified-with-condition: the same, and code_proof names what still decides. weakness-only: the weakness is in the code, but no attack of its own. not-decided: the code read does not decide it. contradicted: the code speaks against it. No runtime result.
+          enum: [verified, verified-with-condition, weakness-only, not-decided, contradicted]
+        exploit_prerequisite:
+          description: >-
+            REQ-056: the other weakness or position an attacker needs before this one is of use, as the evidence review named it.
+          type: object
+          additionalProperties: false
+          required: [reason]
+          properties:
+            reason: {type: string, minLength: 1, maxLength: 300}
         exploit_path:
-          description: The exploitation path the independent evidence review established in source (REQ-054); each part shown with its evidence or not shown with the gap. It never decides the verdict.
+          description: The exploitation path the independent evidence review established in source (REQ-054); each part shown with its evidence or not shown with the gap. It never decides the verdict on the weakness; code_check says what follows from it.
           type: object
           additionalProperties: false
           minProperties: 1

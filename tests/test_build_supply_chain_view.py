@@ -518,3 +518,11 @@ def test_a_template_only_gitlab_pipeline_keeps_its_inventory_publish(tmp_path):
     assert elements["ci:gitlab-ci"]["coverage"] == "full"
     assert "ci:github-actions" not in elements
     assert _edge(view, "ci:gitlab-ci", "artifact:inventory:gitlab-ci:gitlab-registry")["status"] == "unknown"
+
+
+def test_known_vulnerabilities_are_no_attack_on_the_build_but_reported_malware_is(tmp_path):
+    repo = _repo(tmp_path, {".github/workflows/library.yml": PACKAGE_ONLY, "package-lock.json": "{}\n"})
+    outdated = _threat("T-024", "Dependencies with known vulnerabilities", "CWE-1395", "package-lock.json", 1)
+    malware = _threat("T-025", "Malicious code in dependencies", "CWE-506", "package-lock.json", 1)
+    model = _model([row | {"source": "dependency-check"} for row in (outdated, malware)])
+    assert [(f["id"], f["entry"]) for f in _view(model, _facts(repo))["findings"]] == [("F-025", "dependency")]

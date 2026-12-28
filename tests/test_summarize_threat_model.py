@@ -593,6 +593,56 @@ def test_completion_rows_share_the_overview_numbers(tmp_path):
     assert stm.completion_rows(tmp_path) == []
 
 
+def _concern_rows(rows):
+    """The Key concerns row and the unlabelled rows below it."""
+    start = [label for label, _ in rows].index("Key concerns")
+    end = next((i for i in range(start + 1, len(rows)) if rows[i][0]), len(rows))
+    return [text for _, text in rows[start:end]]
+
+
+def test_completion_rows_name_the_recorded_reports_key_concerns():
+    """REQ-055: the closing summary repeats the report's concerns with their finding ids, below the verdict."""
+    import yaml
+
+    run = Path(__file__).parent / "fixtures/full-run/juice-shop-20261209/assessment"
+    bullets = yaml.safe_load((run / "appsec-assessment.yaml").read_text(encoding="utf-8"))["verdict"]["bullets"]
+    rows = stm.completion_rows(run)
+    assert [label for label, _ in rows[:2]] == ["Verdict", "Key concerns"]
+    assert len(bullets) == 5
+    assert _concern_rows(rows) == [f"• {b['body']} ({', '.join(b['findings'])})" for b in bullets]
+
+
+def test_completion_rows_stop_at_five_key_concerns_and_count_the_rest(tmp_path):
+    import yaml
+
+    bullets = [{"title": f"Title {n}", "body": f"Concern {n}.", "findings": [f"F-00{n}"]} for n in range(1, 8)]
+    # A design concern cites no finding; one without a sentence falls back to its title.
+    bullets[0]["findings"] = []
+    bullets[1]["body"] = ""
+    verdict = {"severity": "red", "opening": "Not safe.", "bullets": bullets}
+    _write_model(tmp_path, yaml.safe_dump({"threats": [], "verdict": verdict}))
+    assert _concern_rows(stm.completion_rows(tmp_path)) == [
+        "• Concern 1.",
+        "• Title 2 (F-002)",
+        "• Concern 3. (F-003)",
+        "• Concern 4. (F-004)",
+        "• Concern 5. (F-005)",
+        "2 more in the report's Management Summary",
+    ]
+    verdict["bullets"] = []
+    _write_model(tmp_path, yaml.safe_dump({"threats": [], "verdict": verdict}))
+    assert "Key concerns" not in dict(stm.completion_rows(tmp_path))
+
+
+def test_key_concerns_print_no_control_characters(tmp_path):
+    import yaml
+
+    bullet = {"title": "x", "body": "Reads\x1b[2J all\r\n  data\u202e.", "findings": ["F-001"]}
+    verdict = {"severity": "red", "opening": "Not safe.", "bullets": [bullet]}
+    _write_model(tmp_path, yaml.safe_dump({"threats": [], "verdict": verdict}))
+    assert _concern_rows(stm.completion_rows(tmp_path)) == ["• Reads [2J all data . (F-001)"]
+
+
 def test_completion_rows_name_findings_and_risks_when_practice_sites_fold(tmp_path):
     """The risk tally counts practice sites under their weakness, so the console names both tallies as the report does."""
     body = """\

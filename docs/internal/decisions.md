@@ -32,7 +32,7 @@ A guard marked *guard not located* may exist but was not found; *no guard writte
 
 | ID | Decision | Guard | Rationale |
 |---|---|---|---|
-| FE-5 | Supply-chain analysis is passive: files and git history only, no package manager, no network CVE scanner | — *(no guard written)* | — |
+| FE-5 | Supply-chain analysis is passive: files and git history only, no package manager, no network CVE scanner. Only exception: with `--sca`, a pinned scanner compares recorded versions with a downloaded database on the user's machine and sends no package data | `tests/test_dependency_check.py` (exception only) | REQ-057 |
 
 ## Security architecture
 

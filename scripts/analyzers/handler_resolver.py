@@ -35,7 +35,9 @@ Resolution covers JavaScript/TypeScript call registrations (same-file
 definitions, ES imports and ``require`` of repository modules, factory calls,
 objects created by a package call, one level of same-file helpers) and
 decorated Python handlers including FastAPI ``Depends(...)``/``Security(...)``
-targets. A call of a known authentication middleware package
+targets. For Connexion, the inventory already names the function, and the chain
+is never complete, because its security handlers and middlewares run before it.
+A call of a known authentication middleware package
 (``_AUTHENTICATING_PACKAGES``), or of a guard method of an object its class
 creates, counts as ``verified`` when its inline options keep rejection on;
 ``passport.authenticate(name)`` does so through the one strategy registered
@@ -56,18 +58,22 @@ if not __package__:
     _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))
 
 
+import ast
 import re
+import warnings
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from shared._path_guard import is_safe_to_read
+
+from analyzers.source_route import FRAMEWORKS as SOURCE_FRAMEWORKS
 
 SIGNALS = ("verified", "decode_only", "none", "unresolved")
 DECODE_ONLY_SCOPE = "token decoded without signature verification"
 
 _JS_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 _CALL_FRAMEWORKS = {"express", "koa", "fastify", "hapi"}
-_PY_FRAMEWORKS = {"fastapi", "flask"}
+_PY_FRAMEWORKS = {"fastapi", "flask", "connexion"}
 RESOLVED_FRAMEWORKS = frozenset(_CALL_FRAMEWORKS | _PY_FRAMEWORKS | {"nestjs"})
 _MAX_FILE_BYTES = 1_000_000
 _MAX_EVIDENCE = 8
@@ -528,6 +534,7 @@ class HandlerResolver:
         self._texts: dict[str, str | None] = {}
         self._imports: dict[str, dict[str, tuple[str, str]]] = {}
         self._mounts: dict[str, list[dict]] = {}
+        self._functions: dict[str, dict[int, ast.FunctionDef | ast.AsyncFunctionDef]] = {}
         self._strategies: dict[str, set[tuple[str, tuple[str, int]]]] | None = None
 
     def _text(self, rel: str) -> str | None:
@@ -1105,6 +1112,26 @@ class HandlerResolver:
                 return [], [(not extra_decorator, [(rel, index + 1, text[start : _matching(text, brace)])])], False
         return None
 
+    def _function_chain(self, route: dict) -> tuple[list, list[tuple[bool, list[Body]]], bool] | None:
+        """The function at the route's own location; a decorator around it stays unresolved."""
+        rel, line = route.get("handler_file") or "", route.get("handler_line")
+        text = self._text(rel) if rel.endswith(".py") else None
+        if text is None:
+            return None
+        if rel not in self._functions:
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", SyntaxWarning)
+                    nodes = list(ast.walk(ast.parse(text)))
+            except (SyntaxError, ValueError, RecursionError, MemoryError):
+                nodes = []
+            self._functions[rel] = {n.lineno: n for n in nodes if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)}
+        node = self._functions[rel].get(line)
+        if node is None:
+            return None
+        body = "\n".join(text.split("\n")[line - 1 : node.end_lineno])
+        return [], [(not node.decorator_list, [(rel, line, body)])], False
+
     # -- classification ------------------------------------------------------
     def _classify(self, bodies: list[Body], python: bool) -> HandlerSignal:
         """Authentication one chain link's code proves, judged line by line.
@@ -1314,6 +1341,8 @@ class HandlerResolver:
         framework = route.get("framework")
         if framework in _CALL_FRAMEWORKS:
             return self._js_chain(route)
+        if framework == "connexion":
+            return self._function_chain(route)
         if framework in _PY_FRAMEWORKS or framework == "nestjs":
             return self._decorated_chain(route, framework in _PY_FRAMEWORKS)
         return None
@@ -1369,9 +1398,15 @@ class HandlerResolver:
 
     def handler_site(self, route: dict) -> tuple[str, int] | None:
         """(file, line) defining the route's own handler, or None; ``handler_module`` names its file."""
+        if route.get("framework") in SOURCE_FRAMEWORKS:
+            # The PHP and Ruby route readers record the handler in the inventory.
+            module, line = route.get("handler_module"), route.get("handler_module_line")
+            return (module, line) if module and line else None
         if route.get("framework") in _CALL_FRAMEWORKS:
             found = self._js_registration(route)
             return self._js_handler_site(found[0], found[4][-1].strip()) if found else None
+        if route.get("framework") == "connexion":
+            return (route["handler_file"], route["handler_line"]) if self._function_chain(route) else None
         found = self._chain(route)
         if not found or not found[1] or not found[1][0][0] or not found[1][0][1]:
             return None

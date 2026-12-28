@@ -15,7 +15,7 @@ from model.case_outcomes import exclude_fixed_inputs
 from model.finalize_component_inventory import component_inventory_fingerprint
 from orchestrator import orchestration_controller as controller
 from orchestrator.assessment_workspace import Namespaces
-from renderers.compose_threat_model import _exploitation_card, _injection_card, _test_case_result
+from renderers.compose_threat_model import _code_check_card, _injection_card, _test_case_result
 from runtime import assessment_host as host
 from shared._injection import INJECTION_CWES, is_injection
 
@@ -236,8 +236,13 @@ def test_new_abuse_injection_review_before_binding(tmp_path, kind):
     merged = json.loads((tmp_path / ".threats-merged.json").read_text())
     verdict = json.loads((tmp_path / ".abuse-case-verdicts.json").read_text())["verdicts"][0]
     assert (verdict["chain_verdict"] == "fully_viable") == (kind == "outside")
-    assert count == int(kind in ("outside", "unknown"))
-    if count:
+    assert count == int(kind != "constant")
+    if kind == "refuted":
+        t = merged["threats"][-1]
+        assert t["evidence_review_contradicted"] == {"reason": "Reviewed the caller."}
+        assert t["evidence_tier"] == "insecure-practice" and "evidence_review_unproven" not in t
+        assert verdict["step_verdicts"][0]["verdict"] == "refuted"
+    elif count:
         t = merged["threats"][-1]
         assert t["input_source"]["kind"] == kind
         assert t["risk"] == ("High" if kind == "outside" else "Medium")
@@ -257,7 +262,7 @@ def test_low_unknown_and_contradiction_stay_visible(tmp_path):
     t.pop("input_source")
     t["evidence_review_contradicted"] = {"reason": "Every caller checks the value."}
     assert build_threats(dict(threats=[t]))[0]
-    assert "contradicts" in _exploitation_card(t)
+    assert "contradicts" in _code_check_card(t)
     t.update(risk="High", mitigation_ids=["M-001"])
     result = _build_result(t, {"M-001": {"title": "Change"}}, {})
     assert result["level"] == "none" and result["kind"] == "informational" and "fixes" not in result

@@ -33,6 +33,9 @@ NAMES = {
 }
 MAX_VALUE = 400
 MAX_LINES = 24
+MAX_REQUEST_LINES = 6
+# Only the fixed lines the check sends; credentials have no line here. A long path is cut before the version.
+REQUEST_LINE = re.compile(r"GET \S+(?: HTTP/1\.1)?|(?:Host|User-Agent|Accept|Accept-Encoding|Connection): .+")
 MASK = "…"
 STATUS_LINE = re.compile(r"HTTP [1-5][0-9][0-9]")
 # Printable ASCII without the backtick, which would end a code span or block in a report.
@@ -61,8 +64,10 @@ def masked(value: str) -> str:
     return value
 
 
-def excerpt(status: int, headers: list[tuple[str, str]], *, json_response: bool = False) -> dict:
-    """The status and the evaluated headers of one response, masked and bounded."""
+def excerpt(
+    status: int, headers: list[tuple[str, str]], *, json_response: bool = False, request: list[str] | None = None
+) -> dict:
+    """The sent request, the status and the evaluated headers of one response, masked and bounded."""
     lines = []
     for key, name in NAMES.items():
         if key == "cache-control" and not json_response:
@@ -70,7 +75,8 @@ def excerpt(status: int, headers: list[tuple[str, str]], *, json_response: bool 
         for header, value in headers:
             if header == key and len(lines) < MAX_LINES:
                 lines.append({"name": name, "value": masked(value)})
-    return {"status_line": f"HTTP {status}", "headers": lines}
+    sent = {"request": [masked(line) for line in request]} if request else {}
+    return {**sent, "status_line": f"HTTP {status}", "headers": lines}
 
 
 def validated(evidence) -> dict | None:
@@ -90,9 +96,23 @@ def validated(evidence) -> dict | None:
         and len(line["value"]) <= MAX_VALUE
         and VALUE.fullmatch(line["value"])
     ]
-    return {"status_line": evidence["status_line"], "headers": lines}
+    request = evidence.get("request")
+    sent = (
+        {"request": list(request)}
+        if isinstance(request, list)
+        and 0 < len(request) <= MAX_REQUEST_LINES
+        and all(isinstance(line, str) and REQUEST_LINE.fullmatch(line) and VALUE.fullmatch(line) for line in request)
+        and request[0].startswith("GET ")
+        else {}
+    )
+    return {**sent, "status_line": evidence["status_line"], "headers": lines}
 
 
 def text_lines(evidence: dict) -> list[str]:
-    """The excerpt as response lines, as the command and the report show it."""
-    return [evidence["status_line"], *(f"{line['name']}: {line['value']}" for line in evidence["headers"])]
+    """The excerpt as request and response lines, as the command and the report show it."""
+    request = evidence.get("request")
+    return [
+        *([*request, ""] if request else []),
+        evidence["status_line"],
+        *(f"{line['name']}: {line['value']}" for line in evidence["headers"]),
+    ]

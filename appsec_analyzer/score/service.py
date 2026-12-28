@@ -6,6 +6,7 @@ read a private snapshot; repository configuration and executables stay inert.
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unicodedata
 from collections.abc import Callable
@@ -16,6 +17,7 @@ import yaml
 from appsec_analyzer.engine import initialize
 
 initialize()
+from analyzers import tech_stack
 from jsonschema import Draft202012Validator
 from runtime.model_secrets import ModelSecretError
 from runtime.multi_repo_scope import ScopeError, _git, admit
@@ -73,6 +75,17 @@ def _safe_fields(value):
     if isinstance(value, dict):
         return {key: _safe_fields(item) for key, item in value.items()}
     return value
+
+
+def _tech_stack(snapshot: Path, work: Path, routes_complete: bool) -> dict | None:
+    """Technology overview of the snapshot; ``None`` when it cannot be built, which never withholds a score."""
+    try:
+        routes = None
+        if routes_complete:
+            routes = json.loads((work / ".route-inventory.json").read_text(encoding="utf-8"))["routes"]
+        return tech_stack.detect(snapshot, routes)
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
 def _check_evidence(rules: list[dict], findings: list[dict], files) -> None:
@@ -154,6 +167,7 @@ def score_repository(selection: str, *, progress: Callable[[ScoreEvent], None] |
                         progress=lambda label: report(ScoreEvent("scanner", scanner=label)),
                         completed=lambda label, status: report(ScoreEvent("scanner", scanner=label, status=status)),
                     )
+                    stack = _tech_stack(snapshot, work, statuses.get("route-inventory") == "complete")
                 _check_evidence(rules, findings, view.files)
                 report(ScoreEvent("calculate"))
                 result = security_score.compute(rules, findings)
@@ -176,6 +190,10 @@ def score_repository(selection: str, *, progress: Callable[[ScoreEvent], None] |
                         )
                     if set(diagnostics) - {security_score.UNPARSED_CONFIG}:
                         result["warnings"].append("Scanners reported diagnostics; detailed source output is withheld")
+                if stack is None:
+                    result["warnings"].append("The technology overview could not be created; the score is unaffected.")
+                else:
+                    result["tech_stack"] = stack
                 result["top_findings"] = security_score.top_findings(findings, full_titles=True)
                 result["repo"] = display
                 result["interface_version"] = INTERFACE_VERSION

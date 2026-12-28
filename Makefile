@@ -86,6 +86,7 @@ test-analyzer:  ## Current standalone CLI, audit, provider, state, and completio
 		tests/test_public_score_cli.py \
 		tests/test_score_summary.py \
 		tests/test_security_score.py \
+		tests/test_tech_stack.py \
 		tests/test_public_assessment_operations.py \
 		tests/test_requirements_audit_cli.py \
 		tests/test_authnz_review_cli.py \

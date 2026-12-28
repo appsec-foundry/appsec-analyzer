@@ -54,6 +54,7 @@ from collections import Counter
 from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -133,6 +134,10 @@ class ControllerError(RuntimeError):
         self.exit_code = exit_code
 
 
+class StepCrash(ControllerError):
+    """A controller step ended with a Python traceback: a defect, not a rejected input."""
+
+
 class CallError(ControllerError):
     """Malformed invocation or unmet sequencing precondition; the run is intact.
 
@@ -176,6 +181,7 @@ def _failure_rows(exc: BaseException) -> list[tuple[str, str]]:
     and instance dump of ``str(ValidationError)``.
     """
     from jsonschema import ValidationError
+    from runtime.assessment_diagnostics import ScannerFailure
 
     from appsec_analyzer.terminal import code_location
 
@@ -183,8 +189,13 @@ def _failure_rows(exc: BaseException) -> list[tuple[str, str]]:
     if isinstance(exc, ValidationError):
         rule = "/".join(str(part) for part in exc.schema_path)
         reason = f"a result violates its schema at {exc.json_path}: {exc.message} (schema rule {rule})"
+    source = exc
+    if isinstance(exc, ScannerFailure) and exc.__cause__ is not None:
+        # The scanner's own error names the place; its text stays in the debug file.
+        source = exc.__cause__
+        reason += f" ({type(source).__name__})"
     rows = [("Reason", _cap_reason(reason))]
-    if where := code_location(exc):
+    if where := code_location(source):
         rows.append(("Check", where))
     return rows
 
@@ -193,6 +204,55 @@ def _provider_rows(exc: BaseException) -> list[tuple[str, str]]:
     """The provider's own short error message of a refused call, marked as such; only the console shows it."""
     text = getattr(exc, "provider_message", None)
     return [("Provider", f"{text} (provider text)")] if isinstance(text, str) and text else []
+
+
+def _report_rows(exc: BaseException) -> list[tuple[str, str]]:
+    """Where to report a stop that can be a defect in Analyzer; none for a stop the operator resolves.
+
+    A model answer that never passed Analyzer's checks, a result that breaks a schema, a failed scanner, a
+    crashed step and a ValueError no Analyzer check raised qualify. A provider refusal, a reached limit or
+    a rejected input would only fill the issue tracker.
+    """
+    from jsonschema import SchemaError, ValidationError
+    from runtime.assessment_diagnostics import ScannerFailure
+    from runtime.assessment_host import InvalidHostReply, ModelAnswerFailure
+
+    from appsec_analyzer.terminal import report_hint
+
+    if isinstance(exc, ScannerFailure):
+        defect = exc.reason != "filesystem_error"
+    else:
+        defect = isinstance(
+            exc, ModelAnswerFailure | InvalidHostReply | ValidationError | SchemaError | StepCrash
+        ) or _unexpected_value_error(exc)
+    if not defect:
+        return []
+    return [("Report bug", report_hint())]
+
+
+def _unexpected_value_error(exc: BaseException) -> bool:
+    """Whether a ValueError came from a failed operation, such as ``int("x")``, and not from an Analyzer check.
+
+    A check raises it with its own ``raise`` statement, so the innermost frame is that line. A ``raise`` in
+    Python's library or an installed package, such as in ``json``, is a failed operation instead.
+    """
+    import sysconfig
+    import traceback
+
+    from appsec_analyzer.terminal import frame_path
+
+    if not isinstance(exc, ValueError) or type(exc).__module__.partition(".")[0] in ("runtime", "appsec_analyzer"):
+        return False
+    frames = traceback.extract_tb(exc.__traceback__)
+    if not frames:
+        return False
+    if not (frames[-1].line or "").startswith("raise"):
+        return True
+    path = Path(frames[-1].filename).resolve()
+    own = frame_path(frames[-1].filename).startswith(("scripts/", "appsec_analyzer/"))
+    return not own and any(
+        path.is_relative_to(Path(sysconfig.get_path(name)).resolve()) for name in ("stdlib", "purelib", "platlib")
+    )
 
 
 def _cap_reason(reason: str) -> str:
@@ -322,7 +382,8 @@ def _run_script(
     completed = _run_step([sys.executable, str(SCRIPT_DIR / name), *args], timeout=timeout, cwd=cwd)
     if completed.returncode not in acceptable:
         detail = (completed.stderr or completed.stdout).strip()
-        raise ControllerError(
+        crashed = "Traceback (most recent call last):" in completed.stderr
+        raise (StepCrash if crashed else ControllerError)(
             f"{Path(name).name} failed with exit {completed.returncode}: {detail}",
             completed.returncode if completed.returncode > 0 else 2,
         )
@@ -331,6 +392,10 @@ def _run_script(
             print(completed.stdout, end="", file=sys.stderr)
         if completed.stderr:
             print(completed.stderr, end="", file=sys.stderr)
+    else:
+        from runtime.assessment_diagnostics import keep_step_warnings
+
+        keep_step_warnings(Path(name).name, completed.stderr)
     return completed
 
 
@@ -1067,6 +1132,7 @@ def _assessment_session(
 
         try:
             diagnostics = DiagnosticLog(state.directory / "diagnostics", state.state["run_id"])
+            diagnostics.hold_step_warnings()
         except OSError:
             diagnostics = None
             print("⚠ assessment diagnostics unavailable: private log could not be created", file=sys.stderr)
@@ -1074,7 +1140,7 @@ def _assessment_session(
         if diagnostics is not None:
             from runtime.failure_debug import FailureDebug, run_identity
 
-            # REQ-050: written only once a job fails, beside this attempt's diagnostic feed.
+            # REQ-050: written only once a job or the run itself fails, beside this attempt's diagnostic feed.
             failure_debug = FailureDebug(
                 diagnostics.directory,
                 run_identity(
@@ -1116,8 +1182,10 @@ def _assessment_session(
             # Every stop message names the debug file once a job has failed (REQ-050).
             if failure_debug is not None and failure_debug.written:
                 _RunDebug.path = str(failure_debug.path)
+                _RunDebug.content = "failed analysis jobs" if failure_debug.jobs else "the error that stopped the run"
 
-        from runtime.analyst_host import HostCancelled, HostTimeout
+        from runtime.analyst_host import HostCancelled, HostTimeout, TransportError
+        from runtime.assessment_host import ExchangeError
         from runtime.assessment_state import DERIVED_NAME
         from runtime.multi_repo_discovery import BudgetExhausted, TimeBudgetExhausted
 
@@ -1136,9 +1204,13 @@ def _assessment_session(
             name_debug_file()
             raise
         except Exception as exc:
-            name_debug_file()
             # A pause, a stop request or a refused setting is no failure to diagnose.
             stopped = isinstance(exc, (AssessmentPaused, CallError, HostCancelled)) and not isinstance(exc, HostTimeout)
+            # A failed model call or answer is already recorded with its job, which names its role on the error.
+            recorded = isinstance(exc, (ExchangeError, HostTimeout, TransportError)) and hasattr(exc, "assessment_role")
+            if failure_debug is not None and not stopped and not recorded:
+                failure_debug.record_stop(exc)
+            name_debug_file()
             if diagnostics:
                 if stopped:
                     if isinstance(exc, AssessmentPaused):
@@ -1244,8 +1316,8 @@ def _assessment_runtime_warning(state, *, running: bool = False) -> str | None:
     return f"{changed} Run again with --rebuild for a result from one version."
 
 
-# MR-18: the evidence tier is the STRIDE job's judgement, never derived from the
-# evidence review alone; injection CWEs keep their mechanism-trace requirement.
+# MR-18: the evidence tier is the STRIDE job's first judgement. REQ-056 lets the evidence review replace it
+# when it states the attack path; injection CWEs keep their mechanism-trace requirement.
 _STRIDE_TIER_RULE = (
     "Set `evidence_tier` on every finding. Use `confirmed-exploitable` only when the source you read shows all "
     "three: the insecure code, an input or entry point an attacker can reach, and no control on that path that "
@@ -2209,8 +2281,22 @@ def _unsupported_route_info(route_inventories: dict, qualify) -> dict | None:
         return None
     return {
         "unsupported_routes": {"files": len(files), "examples": files[:10]},
-        "text": f"{_count_noun(len(files), 'route file')} in Go, Ruby or PHP could not be read, so their routes "
-        "had no route checks",
+        "text": f"{_count_noun(len(files), 'route file')} could not be read completely, so routes in them had no route checks",
+    }
+
+
+def _without_routes_info(route_inventories: dict, qualify) -> dict | None:
+    """REQ-003: a web application without any found route had no route check, which a clean result must not hide."""
+    names = [
+        qualify(rid, name)
+        for rid, inventory in route_inventories.items()
+        for name in inventory.get("coverage", {}).get("frameworks_without_routes", [])
+    ]
+    if not names:
+        return None
+    return {
+        "without_routes": {"files": len(names), "examples": names[:10]},
+        "text": f"no routes were found for {', '.join(names[:10])}, so no route checks ran there",
     }
 
 
@@ -2221,6 +2307,8 @@ class _DeferredReview(NamedTuple):
     selector: str
     name: str
     run: Callable[[Any], dict]
+    # REQ-056: only the second round is postponed; its first round is decided.
+    follow_up: bool = False
 
 
 class _RemainingSurvey(NamedTuple):
@@ -2239,12 +2327,22 @@ class _ComponentSurveyResult(NamedTuple):
 
 
 def _retry_deferred_reviews(jobs, results: list[_ComponentSurveyResult], progress) -> None:
-    """Retry in deferral order, then apply replacements in each component's batch order."""
-    deferred = sorted((item for result in results for item in result.deferred), key=lambda item: item.order)
+    """Retry in deferral order, then apply replacements in each component's batch order.
+
+    A finding no review has read yet comes before a second round over findings one left open.
+    """
+    deferred = sorted(
+        (item for result in results for item in result.deferred), key=lambda item: (item.follow_up, item.order)
+    )
     if not deferred:
         return
-    selectors = {item.selector for item in deferred}
-    jobs.gaps[:] = [gap for gap in jobs.gaps if not (gap.get("budget") and gap["selector"] in selectors)]
+    reviews = {item.selector for item in deferred if not item.follow_up}
+    rounds = {item.selector.removesuffix(FOLLOW_UP_SUFFIX) for item in deferred if item.follow_up}
+
+    def retried(selector):
+        return selector in reviews or any(_is_follow_up_of(selector, first) for first in rounds)
+
+    jobs.gaps[:] = [gap for gap in jobs.gaps if not (gap.get("budget") and retried(gap["selector"]))]
 
     def retry(_, item, view):
         send_event(progress, ComponentProgress("review", item.name))
@@ -2328,6 +2426,9 @@ def _assessment_stride(
     unsupported_routes = _unsupported_route_info(architecture["route_inventories"], Namespaces(scope).qualify)
     if unsupported_routes:
         jobs.infos.append(unsupported_routes)
+    without_routes = _without_routes_info(architecture["route_inventories"], Namespaces(scope).qualify)
+    if without_routes:
+        jobs.infos.append(without_routes)
 
     if captured is not None and assessment_context.requirement_ids(captured):
         requirement_rule = (
@@ -2604,7 +2705,7 @@ def _assessment_stride(
             for number, batch in enumerate(batches, 1):
                 selector = stem + component["id"] + (f":{number}/{len(batches)}" if len(batches) > 1 else "")
 
-                def review_batch(view, batch=batch, selector=selector):
+                def review_batch(view, first=None, batch=batch, selector=selector):
                     return _assessment_evidence_review(
                         view,
                         analysis,
@@ -2621,7 +2722,9 @@ def _assessment_stride(
                         component_label=label(component),
                         targets=row_targets,
                         component_sources=analysis.source_selection(components["components"]),
+                        routes=_repository_routes(architecture),
                         depth=depth,
+                        first=first,
                     )
 
                 reviewers.append((selector, review_batch))
@@ -2679,9 +2782,22 @@ def _assessment_stride(
         for index, (selector, review_batch) in enumerate(reviewers):
             # The reserve for components not yet analyzed blocked this review;
             # it is retried once their STRIDE work has released that reserve.
-            if any(gap["selector"] == selector and gap.get("budget") for gap in jobs.gaps):
+            if _budget_gap(jobs, selector):
                 deferred.append(
                     _DeferredReview(next(pending_order), position, index, selector, label(component), review_batch)
+                )
+            elif _follow_up_postponed(jobs, selector):
+                # The same reserve can block the second round alone; the first round's decisions stay its input.
+                deferred.append(
+                    _DeferredReview(
+                        next(pending_order),
+                        position,
+                        index,
+                        selector + FOLLOW_UP_SUFFIX,
+                        label(component),
+                        partial(review_batch, first=parts[index]),
+                        follow_up=True,
+                    )
                 )
         if parts:
             review = {**parts[0], "decisions": [row for part in parts for row in part["decisions"]]}
@@ -2868,7 +2984,17 @@ def _assessment_stride(
         review_groups=review_groups,
         combine_texts=lambda requests: _assessment_finding_combination(jobs, requests, progress=progress),
         review_verification=lambda ids: _assessment_verification_review(
-            jobs, analysis, scope, components, envelopes, verified, ids, label=label, progress=progress, depth=depth
+            jobs,
+            analysis,
+            scope,
+            components,
+            envelopes,
+            verified,
+            ids,
+            label=label,
+            progress=progress,
+            routes=_repository_routes(architecture),
+            depth=depth,
         ),
     )
     if pilot:
@@ -2888,11 +3014,19 @@ def _assessment_stride(
 
 
 def _evidence_line(documents, reviews) -> str:
-    """What the evidence review decided on survey findings and scanner hits; "" when it decided nothing."""
-    verdicts, scanner, survey = Counter(), 0, 0
+    """What the evidence review decided on survey findings and scanner hits; "" when it decided nothing.
+
+    A finding its second round refuted stays in the register, so it counts as contradicted, not as refuted (REQ-056).
+    """
+    verdicts, follow_up, scanner, survey = Counter(), Counter(), 0, 0
     for document, review in zip(documents, reviews, strict=True):
         surveyed = {threat.get("local_id") for threat in document["threats"]}
         for row in review["decisions"]:
+            if "follow_up" in row:
+                follow_up[row["follow_up"]] += 1
+            if row["verdict"] == "refuted" and "follow_up" in row:
+                verdicts["contradicted"] += 1
+                continue
             verdicts[row["verdict"]] += 1
             if row["verdict"] == "refuted":
                 survey += row["local_id"] in surveyed
@@ -2905,7 +3039,21 @@ def _evidence_line(documents, reviews) -> str:
     return (
         f"Evidence · {sum(verdicts.values())} checked · {verdicts['verified']} confirmed · "
         f"{verdicts['ambiguous']} unclear · {refuted}"
+        + (f" · second look: {_follow_up_summary(follow_up)}" if follow_up else "")
     )
+
+
+_FOLLOW_UP_WORDS = (
+    ("confirmed", "settled"),
+    ("contradicted", "contradicted"),
+    ("open", "still open"),
+    ("fixed_inputs", "with only fixed inputs"),
+    ("not_followed_up", "not looked at again for budget reasons"),
+)
+
+
+def _follow_up_summary(counts) -> str:
+    return ", ".join(f"{counts[key]} {words}" for key, words in _FOLLOW_UP_WORDS if counts[key])
 
 
 def _merge_detail(before: int, threats: list[dict], review: Counter, *, verified: bool) -> str:
@@ -3240,6 +3388,30 @@ _INPUT_SOURCE_INSTRUCTIONS = (
     "Record access in exploit_conditions even for traced injection paths. "
 )
 
+# REQ-008, REQ-056: the report's result for a verified finding comes from this answer. Asked last, so it
+# cannot reopen a verdict.
+_EXPLOITATION_INSTRUCTIONS = (
+    "\n\nLast, for every finding you verified, return exploit_conditions and open_conditions, also when it has "
+    "mechanism_trace. Judge both from the source you read, whatever its evidence_tier claims: a finding with "
+    "access, effect and controls all shown is reported as exploitable. Mark a part shown only if cited source "
+    "establishes it; read the route registration, guard or handler that decides it while reads remain. "
+    "Before you mark controls shown because a protection is missing, such as authentication, a rate limit or a "
+    "validation, read where the route and its middleware are registered; if you did not, controls is not shown. "
+    "Effect is shown only if the attacker gains something beyond their own account and rights. "
+    "open_conditions lists what this exploitation still depends on and the source does not settle: a setting or "
+    "flag that selects the vulnerable branch, library behavior, generated code, a fact about this deployment, or "
+    "code you did not read. Use kind other-weakness when an attacker first needs another weakness or a position "
+    "this source does not give them, such as script execution in the page, the victim's password, a copy of the "
+    "database, intercepted traffic, or control of a dependency, registry or build account. A value or account an "
+    "attacker can get from the application itself is none of these, such as an ID that a response returns, a public "
+    "key, or an own registration: cite where it comes from, or use unread-source if you did not find out. Do not list what is true of any application: "
+    "that a proxy or firewall in front might filter requests, that a victim or administrator opens a page in normal "
+    "use, or that the application is meant for training. Return an empty list if nothing "
+    "specific stays open. An open condition is no reason to change the verdict. Omit test data, credentials and "
+    "request details that a tester merely has to supply. Write each reason as one short sentence for a reader of "
+    "the report: name the file, setting or library, say that code was not read, and never write served, slice or anchor."
+)
+
 
 @contextmanager
 def _taint_progress(progress, name, findings):
@@ -3283,7 +3455,12 @@ def _taint_outcome(candidates, review) -> tuple[tuple[str, int], ...]:
     return tuple((key, counts[key]) for key in TAINT_OUTCOMES if counts[key])
 
 
-def _assessment_evidence_review(
+def _repository_routes(architecture) -> dict[str, list]:
+    """The route inventory's rows per repository, which connect a page's requests to server code (REQ-056)."""
+    return {rid: row.get("routes") or [] for rid, row in (architecture.get("route_inventories") or {}).items()}
+
+
+def _evidence_review_round(
     jobs,
     analysis,
     scope,
@@ -3298,11 +3475,17 @@ def _assessment_evidence_review(
     *,
     targets=(),
     component_sources=frozenset(),
+    routes=None,
     depth="standard",
-    progress=None,
-    component_label=None,
+    on_failure,
+    open_decisions=None,
 ):
-    """Run one independent evidence review over a batch of one component's findings."""
+    """Run one round of the independent evidence review over a batch of one component's findings.
+
+    ``open_decisions`` holds the first round's decisions on ``findings``, each with the ``question`` it left,
+    and makes this the second round (REQ-056). ``routes`` holds the inventory's routes per repository, which
+    connect a page to its server code there.
+    """
     from runtime.assessment_host import MAX_PRELOAD_WINDOWS, preload_room
     from shared._injection import is_injection
 
@@ -3341,8 +3524,8 @@ def _assessment_evidence_review(
         if depth == "thorough"
         else (
             "\n\nAfter each verdict: decide every verdict, its reason and its evidence first, by the rules "
-            "above alone, exactly as if no exploitation path were asked. Only then, for every finding without "
-            "mechanism_trace, return exploit_conditions with the path the served source shows: access (which "
+            "above alone, exactly as if no exploitation path were asked. Only then, for every finding, return "
+            "exploit_conditions with the path the served source shows: access (which "
             "attacker reaches it, through which entry point, with which prerequisites), effect (the concrete "
             "unauthorized disclosure, change or disruption) and controls (the enforcement that should stop it "
             "and why it does not). Each part has a reason and evidence_indices into this decision's evidence. "
@@ -3351,6 +3534,7 @@ def _assessment_evidence_review(
             "never decides it."
         )
     )
+    path_instructions += _EXPLOITATION_INSTRUCTIONS
     instructions = _assessment_role_instructions(
         "evidence_verifier",
         "Independently read and decide every supplied finding. Cite retrieved qualified evidence "
@@ -3366,7 +3550,9 @@ def _assessment_evidence_review(
         "helpers in source_slices. A supplied slice proves only what its code shows; check the complete "
         "mechanism before deciding that the evidence is ambiguous. "
         + (
-            "Batch missing sources in each read. Follow up only on unresolved injection paths while "
+            _FOLLOW_UP_INSTRUCTIONS
+            if open_decisions
+            else "Batch missing sources in each read. Follow up only on unresolved injection paths while "
             "source_read_rounds_remaining and source_reads_remaining permit it. Complete as soon as the "
             "evidence settles the questions. Matching caller and field names are leads only. "
             if injection
@@ -3392,16 +3578,46 @@ def _assessment_evidence_review(
         "findings": findings,
         "incident_flows": incident,
         **({"declared_context": context["declared_context"]} if "declared_context" in context else {}),
+        # This key also gives the job the read limits of an injection review (AssessmentJobs).
+        **(
+            {
+                "open_questions": [
+                    {
+                        "local_id": row["local_id"],
+                        "question": row["question"],
+                        "cited": row["evidence"],
+                        **({"same_place": row["same_place"]} if row.get("same_place") else {}),
+                    }
+                    for row in open_decisions
+                ]
+            }
+            if open_decisions
+            else {}
+        ),
     }
 
-    def shown(rows):
-        return {**review_context, "component": rows[0]}
+    # The second round may need code of the same application outside this component's neighborhood (REQ-056).
+    # It lists those files once, because a model that does not know a path cannot ask for it.
+    others = frozenset()
+    if open_decisions:
+        others = analysis.follow_up_scope(findings, component_sources)
+        review_sources = frozenset(review_sources) | others
+        others -= {(row["repository_id"], row["path"]) for row in component["paths"]}
+
+    def shown(row, readable=()):
+        placed = {}
+        for key, value in review_context.items():
+            placed[key] = row if key == "component" else value
+            if key == "component" and readable:
+                placed["other_readable_sources"] = readable
+        return placed
 
     # As for controls, a component that owns a whole source tree lists its largest folders as counts.
     review_context = shown(
-        analysis.bounded_components(
-            [component],
-            lambda rows: len(json.dumps(shown(rows), ensure_ascii=False).encode()),
+        *analysis.follow_up_listing(
+            component,
+            others,
+            lambda row, readable: len(json.dumps(shown(row, readable), ensure_ascii=False).encode()),
             context_limit // 2,
         )
     )
@@ -3417,8 +3633,21 @@ def _assessment_evidence_review(
         room=preload_room(review_context, max_context_bytes=context_limit),
         max_windows=MAX_PRELOAD_WINDOWS,
     )
+    if open_decisions:
+        preload = analysis.question_preload(
+            scope,
+            findings,
+            open_decisions,
+            preload,
+            review_sources,
+            room=preload_room(review_context, max_context_bytes=context_limit),
+            routes=routes,
+        )
     support = analysis.review_targets(findings, targets)
     support.extend({"evidence": row} for row in source_rows(findings))
+    for decision in open_decisions or ():
+        support.extend({"evidence": row} for row in decision["evidence"])
+        support.extend({"evidence": row} for near in decision.get("same_place", ()) for row in near["evidence"])
     preload = analysis.supporting_preload(
         scope,
         support,
@@ -3428,25 +3657,275 @@ def _assessment_evidence_review(
         component_sources=component_sources,
         max_context_bytes=context_limit,
     )
+    if open_decisions:
+        validate = partial(analysis.validate_evidence_follow_up, scope, findings, open_decisions, fingerprint)
+    else:
+        validate = partial(analysis.validate_evidence_review, scope, findings, fingerprint)
+    return jobs.execute(
+        role="evidence_verifier",
+        selector=selector,
+        instructions=instructions,
+        context=review_context,
+        # The identity, depth and component precede the batch's findings.
+        shared_context_keys=tuple(review_context).index("findings"),
+        schema=schema,
+        normalize=analysis.identity_normalizer(identity),
+        allowed_sources=review_sources,
+        # The anchors are fixed before the review; serving them saves the call
+        # that would only request them. The bytes are the same either way.
+        preload=preload,
+        validate=lambda artifact, ranges: validate(artifact, ranges, review_sources, depth=depth),
+        on_failure=on_failure,
+        **({"salvage": analysis.follow_up_salvage} if open_decisions else {}),
+    )
+
+
+FOLLOW_UP_SUFFIX = ":follow-up"
+# A second-round job shares its read limits among its findings. In a Juice Shop run (2026-12-23) up to 15 shared
+# one job, and 46 findings stayed open over code of the repository that nobody had read.
+FOLLOW_UP_FINDINGS = 5
+_FOLLOW_UP_INSTRUCTIONS = (
+    "This is the second round of the review, over findings the first round left open. open_questions gives, "
+    "for each finding, what the first round could not decide and the lines it cited. That is the question to "
+    "answer. It is no evidence and may be wrong. A question that starts with Attack path concerns a weakness "
+    "already established: settle how an attacker reaches it, what they gain and why no protection stops them. "
+    "If the source does not settle that, keep verified and mark the part as not shown. Needed first names what an "
+    "attacker lacks: find out whether the application gives it to them, for example in a response, a public file or "
+    "a registration. If so, cite that source and leave the condition out; otherwise keep other-weakness. "
+    "First name to yourself the source that would settle it, such as a caller, route registration, middleware, "
+    "guard, helper, data model or configuration, then read it. source_slices already holds source the question names and places that use "
+    "the affected code; other_readable_sources lists further files of the same application, such as the server "
+    "code behind a page. Never call code unread while you can still read it. "
+    "Look for evidence against the finding as hard as for evidence for it, such "
+    "as a guard that runs before the route or a request value the application overwrites before its use. "
+    "Batch missing sources in each read while source_read_rounds_remaining and source_reads_remaining permit "
+    "it. Complete as soon as the evidence settles the questions. Matching names are leads only. "
+    "A verified or refuted decision must cite the source that answers the question; the anchor and the lines "
+    "in cited did not settle it. Refute only when cited source rules out the claim at this anchor on every "
+    "path; a protection on one path leaves the others open. When exploitation depends on a condition the "
+    "source does not settle, such as a deployment setting, browser behavior or a library, stay ambiguous and "
+    "name that condition. Otherwise stay ambiguous and name the exact evidence that is missing. "
+    "same_place holds results for other findings within a few lines: if one describes the same behavior, check "
+    "its cited source and decide alike, or name the difference in the reason. Begin the "
+    "reason with that condition or evidence, keep it under 300 characters and do not refer to rounds or "
+    "earlier reviews. "
+)
+
+
+def _budget_gap(jobs, selector) -> bool:
+    return any(gap["selector"] == selector and gap.get("budget") for gap in getattr(jobs, "gaps", ()))
+
+
+def _is_follow_up_of(selector, first) -> bool:
+    """Whether ``selector`` names a second-round job of the review ``first``: its only one, or one of several."""
+    own = first + FOLLOW_UP_SUFFIX
+    return selector == own or selector.startswith(own + ":")
+
+
+def _follow_up_postponed(jobs, selector) -> bool:
+    return any(gap.get("budget") and _is_follow_up_of(gap["selector"], selector) for gap in getattr(jobs, "gaps", ()))
+
+
+# Findings whose results a reader compares: the same statement, or a route and the line of its guard.
+SAME_PLACE_LINES = 3
+
+
+def _same_place(finding, findings, decisions) -> list[dict]:
+    """What the first round decided about other findings within a few lines, which may be the same weakness."""
+    anchor = finding["evidence"]
+    rows = []
+    for other in findings:
+        spot = other["evidence"]
+        if other is finding or (spot["repository_id"], spot["file"]) != (anchor["repository_id"], anchor["file"]):
+            continue
+        if abs((spot.get("line") or 0) - (anchor.get("line") or 0)) > SAME_PLACE_LINES:
+            continue
+        decision = decisions[other["local_id"]]
+        if decision["verdict"] == "ambiguous":
+            continue
+        kept = ("verdict", "reason", "evidence", "exploit_conditions", "open_conditions")
+        rows.append({"title": other.get("title", ""), **{key: decision[key] for key in kept if key in decision}})
+    return rows[:3]
+
+
+def _follow_up_outcome(finding, decision) -> str:
+    """What the second round made of an open finding; "open" also says that the first round left it open."""
+    from shared._injection import FIXED_KINDS, is_injection
+
+    if decision["verdict"] != "ambiguous":
+        return "confirmed" if decision["verdict"] == "verified" else "contradicted"
+    # REQ-009: such a location leaves the findings, so its question is settled.
+    fixed = is_injection(finding) and (decision.get("input_source") or {}).get("kind") in FIXED_KINDS
+    return "fixed_inputs" if fixed else "open"
+
+
+def _open_question(finding, decision) -> str | None:
+    """What the second round has to settle about a finding the first round decided, or ``None`` (REQ-056).
+
+    An undecided weakness, or a verified one whose attack path has a gap or rests on code nobody read. A complete
+    path that only waits for something the attacker needs first is checked for whether the application supplies it;
+    an injection with such a need is looked at again even if its path has a gap.
+    """
+    from model.merge_threats import path_gaps
+    from shared._injection import is_injection
+
+    if _follow_up_outcome(finding, decision) == "open":
+        return decision["reason"]
+    if decision["verdict"] != "verified":
+        return None
+    conditions = decision.get("open_conditions") or []
+    gaps = path_gaps(_shown_path(decision), finding=finding, source=decision.get("input_source"))
+    if _needs_first(decision):
+        # With another part missing as well, the attack would stay incomplete whatever supplies the need. An
+        # injection is the exception: its gap is mostly code nobody read, such as the server behind a page.
+        needs = [row["reason"] for row in conditions if row["kind"] == "other-weakness"]
+        gaps = [] if gaps and not is_injection(finding) else [*gaps, "Needed first: " + " ".join(needs)]
+    elif not gaps:
+        gaps = [row["reason"] for row in conditions if row["kind"] == "unread-source"]
+    return ("Attack path: " + " ".join(gaps))[:1500] if gaps else None
+
+
+def _needs_first(decision) -> bool:
+    """Whether the review says that an attacker first needs another weakness or position."""
+    return any(row["kind"] == "other-weakness" for row in decision.get("open_conditions") or [])
+
+
+def _shown_path(decision) -> dict:
+    from model.merge_threats import _exploit_path
+
+    return _exploit_path(decision, dict) or {}
+
+
+def _second_decision(finding, first, answer) -> tuple[dict, str]:
+    """The decision that stands after the second round, and what that round settled.
+
+    A verified weakness never becomes undecided because a second reading was unsure.
+    """
+    from model.merge_threats import path_gaps
+
+    if answer is None:
+        return first, "open"
+    outcome = _follow_up_outcome(finding, answer)
+    if first["verdict"] != "verified" or outcome in ("contradicted", "fixed_inputs"):
+        return answer, outcome
+    if outcome == "open" or not _shown_path(answer):
+        return first, "open"
+    # A need that the second look upholds is its result: the finding stays a weakness only. A gap stays open.
+    unsettled = _open_question(finding, answer)
+    if unsettled and _needs_first(answer):
+        unsettled = path_gaps(_shown_path(answer), finding=finding, source=answer.get("input_source"))
+    return answer, "open" if unsettled else "confirmed"
+
+
+def _assessment_evidence_review(
+    jobs,
+    analysis,
+    scope,
+    identity,
+    component,
+    findings,
+    incident,
+    context,
+    fingerprint,
+    review_sources,
+    selector,
+    *,
+    targets=(),
+    component_sources=frozenset(),
+    routes=None,
+    depth="standard",
+    progress=None,
+    component_label=None,
+    first=None,
+):
+    """Review a batch of one component's findings, then settle what the review left open (REQ-056).
+
+    The second round runs at standard and thorough depth, most severe finding first. It takes the findings
+    the first could not decide and the verified ones whose attack path has a gap (``_open_question``). Its
+    decision replaces the open one when it passes the checks; if the job fails or does not fit the
+    budget, the first decision stays. ``follow_up`` on each of these decisions records the outcome;
+    the controller sets it, never the model. A first round that did not run left no question, so
+    nothing follows it up. ``first`` is an earlier result whose second round was postponed.
+    """
+    from model.merge_threats import _risk_rank as risk_rank
+
+    unreviewed = []
+
+    def failed(reason):
+        unreviewed.append(reason)
+        return _unreviewed_evidence(identity, findings)
+
+    shared = dict(
+        analysis=analysis,
+        scope=scope,
+        identity=identity,
+        component=component,
+        incident=incident,
+        context=context,
+        fingerprint=fingerprint,
+        review_sources=review_sources,
+        targets=targets,
+        component_sources=component_sources,
+        routes=routes,
+        depth=depth,
+    )
+    run_round = partial(_evidence_review_round, jobs, **shared)
+    if first is not None:
+        progress = None  # The first round already reported its injection candidates.
     with _taint_progress(progress, component_label or component.get("name", ""), findings) as reviewed:
-        review = jobs.execute(
-            role="evidence_verifier",
-            selector=selector,
-            instructions=instructions,
-            context=review_context,
-            # The identity, depth and component precede the batch's findings.
-            shared_context_keys=tuple(review_context).index("findings"),
-            schema=schema,
-            normalize=analysis.identity_normalizer(identity),
-            allowed_sources=review_sources,
-            # The anchors are fixed before the review; serving them saves the call
-            # that would only request them. The bytes are the same either way.
-            preload=preload,
-            validate=lambda artifact, ranges: analysis.validate_evidence_review(
-                scope, findings, fingerprint, artifact, ranges, review_sources, depth=depth
-            ),
-            on_failure=lambda reason: _unreviewed_evidence(identity, findings),
-        )
+        if first is None:
+            review = run_round(findings=findings, selector=selector, on_failure=failed)
+        else:
+            review = first
+        by_id = {finding["local_id"]: finding for finding in findings}
+        decided = {row["local_id"]: row for row in review["decisions"]}
+        # A postponed second round repeats only the findings the budget left out; the others keep their outcome.
+        pending = {
+            row["local_id"]: {**row, "question": question}
+            for row in review["decisions"]
+            if row.get("follow_up") in (None, "not_followed_up")
+            and (first is None or row.get("follow_up"))
+            and (question := _open_question(by_id[row["local_id"]], row))
+        }
+        if depth != "quick" and pending and not unreviewed:
+            for key, row in pending.items():
+                row.pop("follow_up", None)
+                row["same_place"] = _same_place(by_id[key], findings, decided)
+            ordered = sorted(
+                (finding for finding in findings if finding["local_id"] in pending),
+                key=lambda finding: (
+                    risk_rank(finding.get("risk")),
+                    finding["evidence"]["file"],
+                    finding["evidence"].get("line") or 0,
+                ),
+            )
+            groups = [ordered[n : n + FOLLOW_UP_FINDINGS] for n in range(0, len(ordered), FOLLOW_UP_FINDINGS)]
+
+            def follow_up(group, number):
+                own = selector + FOLLOW_UP_SUFFIX + (f":{number}/{len(groups)}" if len(groups) > 1 else "")
+
+                def run(view):
+                    answer = _evidence_review_round(
+                        view,
+                        findings=group,
+                        selector=own,
+                        on_failure=lambda reason: {"decisions": []},
+                        open_decisions=[pending[finding["local_id"]] for finding in group],
+                        **shared,
+                    )
+                    return answer, _budget_gap(view, own)
+
+                return run
+
+            results = _assessment_review_batches(jobs, [follow_up(group, n) for n, group in enumerate(groups, 1)])
+            for group, (answer, skipped) in zip(groups, results, strict=True):
+                answers = {row["local_id"]: row for row in answer["decisions"]}
+                for finding in group:
+                    key = finding["local_id"]
+                    before = {name: value for name, value in decided[key].items() if name != "follow_up"}
+                    row, outcome = _second_decision(finding, before, answers.get(key))
+                    decided[key] = {**row, "follow_up": "not_followed_up" if skipped else outcome}
+            review = {**review, "decisions": [decided[row["local_id"]] for row in review["decisions"]]}
         reviewed(review)
         return review
 
@@ -3487,6 +3966,7 @@ def _review_abuse_injection(scope, jobs, names, architecture, threat, depth, pro
         allowed,
         f"evidence-abuse:{threat['abuse_case_id']}:{threat['abuse_case_step']}",
         component_sources=analysis.source_selection(components["components"]),
+        routes=_repository_routes(architecture),
         depth=depth,
         progress=progress,
     )
@@ -3517,7 +3997,7 @@ def _unreviewed_evidence(identity: dict, findings: list[dict]) -> dict:
 
 
 def _assessment_verification_review(
-    jobs, analysis, scope, components, envelopes, findings, ids, *, label, progress, depth="standard"
+    jobs, analysis, scope, components, envelopes, findings, ids, *, label, progress, routes=None, depth="standard"
 ):
     """Run the evidence review over the verification findings that no other review covers (REQ-040).
 
@@ -3567,6 +4047,7 @@ def _assessment_verification_review(
                 component_label=label(component),
                 targets=envelope["targets"],
                 component_sources=analysis.source_selection(components["components"]),
+                routes=routes,
                 depth=depth,
             )
             for number, batch in enumerate(batches, 1)
@@ -3630,6 +4111,7 @@ _ASSESSMENT_PUBLISHED = (
     "appsec-assessment.figure2.svg",
     "appsec-assessment.figure2-dark.svg",
     "pentest-tasks.yaml",
+    "sbom.cdx.json",
 )
 # The fixed product names an earlier, legacy-named report left in the output
 # directory. Publication removes them after installing the new set, so the
@@ -3641,7 +4123,7 @@ _LEGACY_PUBLISHED = (
     "threat-model.html",
     "threat-model.sarif.json",
     "threat-model.threatdragon.json",
-    *(name.replace("appsec-assessment.", "threat-model.", 1) for name in _ASSESSMENT_PUBLISHED[1:-1]),
+    *(name.replace("appsec-assessment.", "threat-model.", 1) for name in _ASSESSMENT_PUBLISHED[1:-2]),
 )
 
 
@@ -3694,6 +4176,8 @@ def _assessment_argument_parser() -> argparse.ArgumentParser:
     # REQ-053: the deployment address, checked once before the first model call.
     parser.add_argument("--base-url", metavar="URL")
     parser.add_argument("--expected-exposure", choices=("public", "internal", "unknown"))
+    # REQ-057: compare the dependencies with public vulnerability and malware reports, before the first model call.
+    parser.add_argument("--sca", action="store_true")
     parser.add_argument(
         "--test-case-aspects",
         type=lambda text: tuple(text.split(",")),
@@ -3862,7 +4346,8 @@ def _coverage_infos(entries: list[dict], verbose: bool) -> list[str]:
         for directory, files, paths in entry.get("listing") or []:
             more = f", … {files - len(paths)} more" if files > len(paths) else ""
             unowned.append(f"  {field(directory)} {files}: {', '.join(field(path) for path in paths)}{more}")
-    unowned += [entry["text"] for entry in entries if "not_built" in entry or "unsupported_routes" in entry]
+    gaps = {"not_built", "unsupported_routes", "without_routes"}
+    unowned += [entry["text"] for entry in entries if gaps & entry.keys()]
     if not verbose:
         return unowned
     undecided = [entry["text"] for entry in entries if "undecided" in entry]
@@ -4282,7 +4767,7 @@ def _assessment_model_lines(cfg: dict[str, Any], *, compact: bool = False) -> tu
     return lineup, warning
 
 
-def _assessment_artifacts(cfg: dict[str, Any]) -> str:
+def _assessment_artifacts(cfg: dict[str, Any], *, sca: bool = False) -> str:
     """Name reports and exports the run publishes, one per line.
 
     Uses the gates of the delivery step itself (``_assessment_publish``), so the
@@ -4295,6 +4780,8 @@ def _assessment_artifacts(cfg: dict[str, Any]) -> str:
     if cfg.get("write_pentest_tasks"):
         names.append("pentest-tasks.yaml")
     names += [basename for key, _script, basename, _extra in _DOCUMENT_EXPORTS if cfg.get(key)]
+    if sca:
+        names.append("sbom.cdx.json")
     if str(cfg.get("slug") or "").strip():
         names.append(f"copies stamped with --slug {str(cfg['slug']).strip()}")
     return "\n".join(names)
@@ -4412,7 +4899,7 @@ def _assessment_intro(
         "trusted": "trusted (trust check skipped)",
     }.get(ns.trust_mode, ns.trust_mode)
     plan = [
-        ("Artifacts", _assessment_artifacts(cfg)) if cfg is not None else ("", ""),
+        ("Artifacts", _assessment_artifacts(cfg, sca=getattr(ns, "sca", False))) if cfg is not None else ("", ""),
         ("Options", _assessment_options(ns, cfg)) if cfg is not None else ("", ""),
     ]
     host = (cfg or {}).get("host_profile") or {}
@@ -4523,6 +5010,7 @@ def _assessment_start_lines(ns, budget, depth: str, cfg: dict[str, Any], state, 
         "Models",
         "Focus",
         "HTTPS check",
+        "Dependencies",
         "Abuse cases",
         "Coverage",
         "Excludes",
@@ -5239,6 +5727,7 @@ def _assessment_prepare_render(
         unanalysed += [
             {"reason": "unsupported-routes", **e["unsupported_routes"]} for e in jobs.infos if "unsupported_routes" in e
         ]
+        unanalysed += [{"reason": "no-routes", **e["without_routes"]} for e in jobs.infos if "without_routes" in e]
         if unanalysed:
             model["meta"]["unanalysed_source"] = unanalysed
         unowned = next((e["unowned"] for e in jobs.infos if "unowned" in e), None)
@@ -5337,6 +5826,9 @@ def _assessment_render(
     before_summary=None,
     fix_inputs: dict | None = None,
     deployment: dict | None = None,
+    dependencies: dict | None = None,
+    compromise: dict | None = None,
+    sbom: Path | None = None,
 ) -> list[str]:
     """Finish report authoring and all gates, optionally from a checked snapshot."""
     receipts = (
@@ -5365,19 +5857,39 @@ def _assessment_render(
         before_summary=(lambda: before_summary(receipts)) if before_summary is not None else None,
         architecture_done=prepared is not None,
     )
-    if deployment is not None:
-        # REQ-053: the deployment observation joins the model only after all model work,
-        # so no analysis or summary role sees it; composition and exports read it from here.
+    if deployment is not None or dependencies is not None or compromise is not None:
+        # REQ-053, REQ-057, REQ-058: the deployment observation and both fixed checks join the model only after
+        # all model work, so no analysis or summary role sees them; composition and exports read them from here.
         # It adds no enrichment, so a receipt that was current before stays current.
+        from model import compromise_finding, dependency_finding, deployment_finding
         from model.enrichment_pass import EnrichmentContinuation
         from shared._atomic_io import atomic_write_text
 
         model_path = workspace / "threat-model.yaml"
         model = yaml.safe_load(model_path.read_text(encoding="utf-8"))
         continuation = EnrichmentContinuation(model)
-        model["meta"]["deployment"] = deployment
+        if deployment is not None:
+            model["meta"]["deployment"] = deployment
+            deployment_finding.add(model)
+        added = []
+        if dependencies is not None:
+            model["meta"]["dependency_check"] = dependencies
+            added = dependency_finding.add(model)
+        if compromise is not None:
+            model["meta"]["compromise_check"] = compromise
+            added = [*added, *filter(None, [compromise_finding.add(model)])]
+        if added and isinstance(model.get("critical_findings"), list):
+            from shared._critical_findings_sync import build_critical_findings
+
+            model["critical_findings"] = build_critical_findings(model["threats"])
         continuation.refresh(model)
         atomic_write_text(model_path, yaml.safe_dump(model, sort_keys=False, allow_unicode=True))
+        if dependencies is not None:
+            dependency_finding.link_in_architecture(model, workspace / ".fragments")
+        if dependencies is not None and not dependency_finding.raise_verdict(model, workspace / ".fragments"):
+            _run_script("renderers/pregenerate_fragments.py", [str(workspace), "--force", "--only", "ms-verdict.json"])
+        if sbom is not None and sbom.is_file():
+            shutil.copyfile(sbom, workspace / sbom.name)
     _write_assessment_stage_stats(workspace, jobs.timing, jobs.budget, show_costs=_AssessmentProgress.show_costs)
     from model.analysis_contributions import persist as persist_contributions
 
@@ -5917,7 +6429,9 @@ def assess_repositories(
                 from orchestrator.assessment_review import AssessmentReviewError
 
                 try:
-                    planned_scope = scope_facts(scope, cfg, getattr(ns, "base_url", None))
+                    planned_scope = scope_facts(
+                        scope, cfg, getattr(ns, "base_url", None), sca=getattr(ns, "sca", False)
+                    )
                 except AssessmentReviewError as exc:
                     raise CallError(str(exc)) from exc
                 jobs.on_gap = lambda gap: say(_assessment_gap_message(gap))
@@ -6065,6 +6579,43 @@ def assess_repositories(
                     warnings.append(warning)
                     if ns.quiet:
                         print(f"⚠ {warning} Source assessment continues.", file=sys.stderr, flush=True)
+                from appsec_analyzer.dependency_check import phase as dependency_phase
+
+                def say_dependencies(symbol, text):
+                    if console:
+                        console.preflight([(symbol, "Dependencies", text)])
+                    else:
+                        say(f"Dependencies: {text}")
+
+                dependency_check = None
+                if getattr(ns, "sca", False):
+                    from orchestrator.assessment_workspace import Namespaces as _Namespaces
+
+                    if console:
+                        # The first download can take minutes; the status line shows how long it has run.
+                        console.prepare("Checking dependencies")
+                    dependency_check = dependency_phase.run_phase(
+                        scope, _Namespaces(scope), state.directory, resume=state.resume, say=say_dependencies
+                    )
+                    if console:
+                        console.preparing = ""
+                    if dependency_check["outcome"] != "completed":
+                        warning = f"Dependencies were not checked — {dependency_check['reason']}"
+                        warnings.append(warning)
+                        if ns.quiet:
+                            print(f"⚠ {warning}. Source assessment continues.", file=sys.stderr, flush=True)
+                else:
+                    say_dependencies("·", dependency_phase.NOT_REQUESTED)
+                from appsec_analyzer import compromise_check
+                from orchestrator.assessment_workspace import Namespaces as _ScopeNames
+
+                # REQ-058: reads only the admitted source; no model and no network.
+                compromise = compromise_check.check(scope, _ScopeNames(scope))
+                symbol, text = compromise_check.outcome(compromise)
+                if console:
+                    console.preflight([(symbol, "Compromise", text)])
+                else:
+                    say(f"Signs of a compromise: {text}")
                 from appsec_analyzer.platform_settings.projection import model_context as platform_context
 
                 platform = platform_context(platform_settings)
@@ -6214,6 +6765,9 @@ def assess_repositories(
                             before_summary=save_render if saved_render is None else None,
                             fix_inputs=fix_inputs,
                             deployment=deployment,
+                            dependencies=dependency_phase.report_block(dependency_check),
+                            sbom=state.directory / dependency_phase.SBOM if dependency_check else None,
+                            compromise=compromise,
                         )
                     )
                     _export_pentest_tasks_if_configured(workspace, settings)
@@ -6814,10 +7368,10 @@ def _launch_main(command: str, argv: list[str]) -> int:
 def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> None:
     """The closing result block: what was assessed, what it found, where it is and what comes next.
 
-    Verdict, finding and mitigation rows come from the `show-security-assessment`
+    Verdict, key concern, finding and mitigation rows come from the `show-security-assessment`
     summary, so both name the same numbers. Embedded figures are omitted.
     """
-    from renderers.summarize_threat_model import completion_rows
+    from renderers.summarize_threat_model import CONCERN_MARK, completion_rows
 
     kind = "Combined security assessment" if len(outcome["repositories"]) > 1 else "Security assessment"
     models = (outcome.get("usage") or {}).get("models") or {}
@@ -6879,11 +7433,15 @@ def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> N
     indent = 2 + label_width + 1
     width = _AssessmentConsole.columns() - 1 - indent if _AssessmentConsole.wraps() else 0
     for key, value, role in rows:
-        pieces = _AssessmentConsole._wrap_parts(value, width, width) if 20 < width < len(value) else [value]
+        # Wrapped lines of a listed entry align with its text, not its mark.
+        mark = CONCERN_MARK if value.startswith(CONCERN_MARK) else ""
+        room = width - len(mark)
+        text = value[len(mark) :]
+        pieces = _AssessmentConsole._wrap_parts(text, room, room) if 20 < room < len(text) else [text]
         roles = (role,) if role else ()
-        print(f"  {out(f'{key:<{label_width}}', 'muted')} {out(pieces[0], *roles)}", file=stream)
+        print(f"  {out(f'{key:<{label_width}}', 'muted')} {out(mark + pieces[0], *roles)}", file=stream)
         for piece in pieces[1:]:
-            print(" " * indent + out(piece, *roles), file=stream)
+            print(" " * (indent + len(mark)) + out(piece, *roles), file=stream)
     from renderers.render_completion_summary import extract_run_issues, render_run_issues, render_security_notice
 
     for line in render_run_issues(
@@ -7059,6 +7617,7 @@ class _RunDebug:
     """
 
     path: str | None = None
+    content = "failed analysis jobs"
     # The running assessment's jobs and budget, so a stop can name what the run absorbed before it.
     jobs = None
     budget = None
@@ -7080,7 +7639,7 @@ def _stop(headline: str, *rows: tuple[str, str], stream=None) -> None:
     """Print how a run stopped in the shared stop format; it names what the run absorbed and the debug file."""
     rows = (*rows, *_earlier_rows())
     if _RunDebug.path:
-        rows = (*rows, ("Debug file", f"failed analysis jobs; private\n{_RunDebug.path}"))
+        rows = (*rows, ("Debug file", f"{_RunDebug.content}; private\n{_RunDebug.path}"))
     stream = stream or sys.stderr
     print(stop_message(headline, *rows, st=Style.for_stream(stream)), file=stream, flush=True)
 
@@ -7237,19 +7796,20 @@ def _assess_main(argv: list[str], *, api_profile=None, run_profile=None) -> int:
         draft = _unpublished_draft(argv, before)
         if draft:
             rows.append(("Draft", f"unpublished, kept for diagnosis in {draft}; it did not pass publication"))
-        _stop("✗ Assessment stopped", *rows)
+        _stop("✗ Assessment stopped", *rows, *_report_rows(exc))
         return 1
     except Exception as exc:  # noqa: BLE001 - a defect ends the run with a message, not a traceback
         # The failures a run expects stop above; any other exception is a defect in Analyzer itself.
         import traceback
 
-        from appsec_analyzer.terminal import error_summary
+        from appsec_analyzer.terminal import error_summary, report_hint
 
         _stop(
             "✗ Assessment stopped by an internal error",
             ("Reason", error_summary(exc)),
             KEPT,
             ("Continue", "this is a defect in appsec-analyzer; once an update fixes it, " + RESUME),
+            ("Report bug", report_hint()),
         )
         if os.environ.get("APPSEC_PLUGIN_DEV") == "1":
             traceback.print_exception(exc)

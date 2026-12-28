@@ -161,4 +161,4 @@ For report sections, follow the [section runbook](docs/internal/runbooks/adding-
 
 Open pull requests against `dev`; `main` receives only releases and hotfixes, as described in the [release runbook](docs/releasing.md). Keep changes focused and describe user-visible behavior and validation in the pull request. Follow [local release preparation](docs/local-release-preparation.md) for wheel and source-archive checks. Build from a fresh checkout to avoid stale build resources, inspect archives, and test the installed CLI independently of source imports. Publication is a separate action.
 
-Follow [SECURITY.md](SECURITY.md) for vulnerabilities. Inspect diagnostic bundles before sharing them; keep confidential source and reports out of public issues.
+Report failed runs as described in [Report a problem](README.md#report-a-problem) and follow [SECURITY.md](SECURITY.md) for vulnerabilities. Inspect diagnostic bundles before sharing them; keep confidential source and reports out of public issues.

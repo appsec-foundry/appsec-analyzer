@@ -908,23 +908,45 @@ def terraform_credential_literal(text: str, path: Path) -> tuple[int, str] | Non
 _LB_REFERENCE = re.compile(r"\baws_(?:lb|alb)\.([\w-]+)\.")
 
 
+def _plaintext_default_action(hcl: _Hcl, listener: _Block) -> bool | None:
+    """Whether an HTTP listener serves clients unencrypted: False when it redirects to HTTPS, None when unknown.
+
+    A redirect without ``protocol`` keeps the protocol of the request, so an HTTP listener stays on HTTP.
+    """
+    plaintext = None
+    for action in (child for child in listener.children if child.kind == "default_action"):
+        kind = _quoted(hcl.attributes(action).get("type", ("", 0))[0])
+        if kind == "forward":
+            return True
+        if kind == "redirect":
+            for redirect in (child for child in action.children if child.kind == "redirect"):
+                value = hcl.attributes(redirect).get("protocol", ('"#{protocol}"', 0))[0]
+                plaintext = {"HTTPS": False, "HTTP": True, "#{protocol}": True}.get(_quoted(value) or "")
+    return plaintext
+
+
 def _plaintext_listeners(hcl: _Hcl) -> Iterator[tuple[int, str]]:
-    """HTTP listeners of a load balancer that has no HTTPS listener in the same file."""
-    by_lb: dict[str, list[tuple[str | None, int]]] = {}
+    """HTTP listeners that do not redirect to HTTPS.
+
+    Where the file does not show what a listener does, it counts only if its load balancer has no HTTPS listener.
+    """
+    by_lb: dict[str, list[tuple[str | None, int, bool | None]]] = {}
     for block in hcl.blocks("resource"):
         if block.labels[:1] not in (["aws_lb_listener"], ["aws_alb_listener"]):
             continue
         attrs = hcl.attributes(block)
         target = _LB_REFERENCE.search(attrs.get("load_balancer_arn", ("", 0))[0])
+        protocol, line = attrs.get("protocol", ("", block.line))
         by_lb.setdefault(target.group(1) if target else f"?{block.line}", []).append(
-            (_quoted(attrs.get("protocol", ("", 0))[0]), attrs.get("protocol", ("", block.line))[1])
+            (_quoted(protocol), line, _plaintext_default_action(hcl, block))
         )
     for lb, listeners in by_lb.items():
-        if any(protocol == "HTTPS" for protocol, _ in listeners):
-            continue
-        for protocol, line in listeners:
-            if protocol == "HTTP":
-                yield line, f"load balancer {lb.lstrip('?')} listener protocol HTTP without an HTTPS listener"
+        has_https = any(protocol == "HTTPS" for protocol, _, _ in listeners)
+        for protocol, line, plaintext in listeners:
+            if protocol != "HTTP" or plaintext is False or (plaintext is None and has_https):
+                continue
+            gap = "a redirect to HTTPS" if has_https else "an HTTPS listener"
+            yield line, f"load balancer {lb.lstrip('?')} listener protocol HTTP without {gap}"
 
 
 def terraform_plaintext_load_balancer(text: str, path: Path) -> tuple[int, str] | None:

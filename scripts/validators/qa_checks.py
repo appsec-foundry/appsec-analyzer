@@ -1349,9 +1349,11 @@ _MS_CANONICAL_SUBSECTION_ORDER: tuple[str, ...] = (
     "Verdict",
     "Remediation Priorities",
     "Open Questions for the Team",
+    "Dependencies (SCA)",
     "Security Posture & Top Threats",
     "AI / LLM Exposure",
     "Requirements Compliance",
+    "Platform & Deployment Checks",
     "Operational Strengths",
 )
 
@@ -4654,17 +4656,6 @@ _REQ_MS_COL_WIDTHS = ("46%", "27%", "27%")
 #   stale ~44-char boundary. NOT applied to link-stack columns (Notes / Linked
 #   Threats) where each `<br/>` deliberately separates one finding per line.
 _FIXED_LAYOUT_SPECS = (
-    (
-        ("Crossing", "Required condition", "Control", "Status and findings"),
-        ("20%", "25%", "21%", "34%"),
-        {
-            0: "overflow-wrap:break-word",
-            1: "overflow-wrap:break-word",
-            2: "overflow-wrap:break-word",
-            3: "overflow-wrap:break-word",
-        },
-        frozenset(),
-    ),
     (_AS_TABLE_HEADERS, _AS_COL_WIDTHS, {1: "overflow-wrap:anywhere"}, frozenset()),
     (
         _ASSET_TABLE_HEADERS,
@@ -7866,7 +7857,8 @@ def check_walkthrough_coverage(
     except Exception:
         pass
 
-    crits = _critical_threats_from_yaml(output_dir)
+    # The dependency check (REQ-057) compares versions; its findings have no walkthrough.
+    crits = [t for t in _critical_threats_from_yaml(output_dir) if t.get("source") != "dependency-check"]
     if not crits:
         # No Critical threats -> nothing to enforce.
         report.ok = 1

@@ -165,17 +165,17 @@ def _card(number: int, severity: str) -> str:
     )
 
 
-def test_medium_and_low_cards_fold_while_critical_and_high_stay_open():
+def test_medium_and_low_cards_can_be_folded_but_start_open():
     md = "## 8. Findings Register\n\n" + "\n".join(
         _card(n, s) for n, s in ((1, "Critical"), (2, "High"), (3, "Medium"), (4, "Low"))
     )
     md += "\n_**Reliability** says how sure this report is._\n\n## 9. Abuse Cases\n"
     out = export_html.fold_minor_findings(md)
     assert out.count("<details") == 2
-    assert '<details class="card medium">\n<summary>\n\n#### F-003 · Finding 3\n\n</summary>' in out
-    assert '<details class="card low">' in out
+    assert '<details class="card medium" open>\n<summary>\n\n#### F-003 · Finding 3\n\n</summary>' in out
+    assert '<details class="card low" open>' in out
     # Anchors stay outside the fold so links land on the card's title.
-    assert out.index('<a id="f-003"></a>') < out.index('<details class="card medium">')
+    assert out.index('<a id="f-003"></a>') < out.index('<details class="card medium" open>')
     for kept in ("#### F-001", "#### F-002"):
         assert "<summary>\n\n" + kept not in out
     # The register's closing note and the next chapter stay outside every card.
@@ -285,7 +285,7 @@ def test_standalone_report_embeds_its_figures_and_requests_nothing(tmp_path):
     assert "<script" not in html.lower()
     assert not re.search(r"""(?:src|href)=["'](?:https?:)?//""", html.split("<body", 1)[0])
     assert not re.search(r"""src=["'](?:https?:)?//""", html)
-    assert '<details class="card medium">' in html and '<tr class="vuln">' in html
+    assert '<details class="card medium" open>' in html and '<tr class="vuln">' in html
     assert '<nav class="report-nav"' in html and 'class="heading-link"' in html
 
 
@@ -682,6 +682,56 @@ def test_the_golden_report_converts_completely_without_pandoc(tmp_path):
     assert body.count("<table") == 27 and body.count("<thead>") == 26 and body.count('class="cover-page"') == 1
     assert body.count('src="data:image/svg+xml;base64,') >= 14 + 3
     assert '<pre class="mermaid"' not in body and "<script" not in body.lower()
+
+
+def test_every_diagram_gets_the_same_frame():
+    figure = '<p><img src="data:image/svg+xml;base64,AA" alt="Diagram 1" /></p>'
+    inline = '<p>See <img src="data:image/svg+xml;base64,AA" alt="icon" /> here</p>'
+    page = export_html.frame_figures(figure + "\n" + inline + "\n" + figure)
+    assert page.count('<p class="figure"><img ') == 2
+    assert inline in page
+
+
+def test_wide_tables_name_their_columns_for_phones():
+    page = export_html.label_table_cells(
+        '<table>\n<thead><tr><th>ID</th><th>Fix "now" &lt;b&gt;</th><th><em>Effort</em></th></tr></thead>'
+        '<tbody><tr><td style="x">F-001</td><td>Bind</td><td>Low</td></tr></tbody></table>'
+    )
+    assert page.startswith('<table class="stack">')
+    assert (
+        '<td style="x" data-label="ID">F-001</td><td data-label="Fix &quot;now&quot; &lt;b&gt;">Bind</td>'
+        '<td data-label="Effort">Low</td>'
+    ) in page
+
+
+def test_a_row_under_a_shared_cell_keeps_its_column_names():
+    header = "<tr><th>Cause</th><th>Fix</th><th>Effort</th></tr>"
+    page = export_html.label_table_cells(
+        f'<table>{header}<tr><td rowspan="2">W-001</td><td>M-001</td><td>Low</td></tr>'
+        "<tr><td>M-002</td><td>High</td></tr><tr><td>W-002</td><td>M-003</td><td>Low</td></tr></table>"
+    )
+    assert '<tr class="joined"><td data-label="Fix">M-002</td><td data-label="Effort">High</td></tr>' in page
+    assert '<tr><td data-label="Cause">W-002</td>' in page and page.count("joined") == 1
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>",
+        "<table><tr><td>1</td><td>2</td><td>3</td></tr></table>",
+        "<table><tr><th>A</th><th>B</th><th>C</th></tr><tr><td>1</td><td>2</td></tr></table>",
+        '<table><tr><th>A</th><th>B</th><th>C</th></tr><tr><td colspan="3">1</td></tr></table>',
+    ],
+    ids=["two columns", "no header", "missing cell", "spanning cell"],
+)
+def test_a_table_without_clear_columns_stays_as_it_is(table):
+    assert export_html.label_table_cells(table) == table
+
+
+def test_phone_rules_leave_wider_windows_and_print_alone():
+    css = (Path(export_html.__file__).parents[1] / "assets" / "report-html.css").read_text(encoding="utf-8")
+    phone = css.index("@media screen and (max-width:760px){")
+    assert "table.stack" in css[phone:] and "table.stack" not in css[:phone]
 
 
 def test_data_flow_in_html_and_print(tmp_path):

@@ -105,6 +105,34 @@ legs:
     - CWE-284 # Improper Access Control (excessive agency on the return path)
     - CWE-1427 # Improper Neutralization of Input Used for LLM Prompting
 
+# Classes that bear on a condition in the report's Trust Boundaries table only.
+# They create no `boundary_refs` link, because a link can raise a severity.
+display_legs:
+  authentication:
+    - CWE-345 # Insufficient Verification of Data Authenticity (parent of CWE-347)
+
+# When a finding proves a condition false in the Trust Boundaries table. A shared
+# code line and a matching leg do not suffice: one cited line can serve several
+# purposes, and a missing login throttle does not show that tokens go unverified.
+# The condition itself must speak about what the class breaks, so it has to
+# contain one of `terms` (case-insensitive, at the start of a word). A finding of
+# any other class, or on any other condition, is shown as "To check".
+proof_terms:
+  - proved_by: [CWE-89, CWE-564, CWE-943]
+    terms: [sql, bound, bind, parameteri, parameter binding, concatenat, quer]
+  - proved_by: [CWE-918]
+    terms: [restrict, allow-list, allowlist, block, internal, public host, permitted host]
+  - proved_by: [CWE-285, CWE-639, CWE-862, CWE-863]
+    terms: [owner, own object, subject, object id, authenticated user, permitted to, entitle]
+  - proved_by: [CWE-306]
+    terms: [identif, authenticated, caller, login, session]
+  - proved_by: [CWE-345]
+    terms: [audience, client_id, client id, issued, signature, signed, origin]
+  - proved_by: [CWE-347]
+    terms: [signature, signed, algorithm]
+  - proved_by: [CWE-829]
+    terms: [pin, immutable, commit sha]
+
 # Sink class of a CWE, for the derived link on an INTERNAL crossing only. The
 # `data-interpretation` leg lumps query construction with code evaluation, so a
 # cited line that is not the call into the target (an `eval` in the handler

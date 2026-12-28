@@ -35,6 +35,7 @@ from runtime.assessment_host import (
     exchange_limits,
     run_exchange,
 )
+from runtime.model_secrets import ModelSecretError
 from runtime.multi_repo_discovery import (
     MAX_CALL_SECONDS,
     SHARED_FAILURES,
@@ -744,7 +745,8 @@ class AssessmentJobs:
 
         ``on_failure(reason)`` makes the job optional (decision OR-39): when
         the model returns no acceptable result, a call times out after its
-        retries, or the host fails with its cost settled, the job returns that
+        retries, a request is withheld because it could not be masked safely,
+        or the host fails with its cost settled, the job returns that
         deterministic replacement instead of stopping the run, records the gap
         in ``gaps`` and writes no receipt, so a later run retries it. A scope or
         receipt breach, a cancellation and unsettled accounting still stop the
@@ -768,7 +770,10 @@ class AssessmentJobs:
         from shared._injection import is_injection
 
         injection_depth = None
-        if role == "evidence_verifier" and any(is_injection(row) for row in context.get("findings", [])):
+        # REQ-056: the second review round reads as far for every finding as a review of injections does.
+        if role == "evidence_verifier" and (
+            "open_questions" in context or any(is_injection(row) for row in context.get("findings", []))
+        ):
             injection_depth = context.get("assessment_depth", "standard")
         limits = exchange_limits(injection_depth, preload)
         if injection_depth:
@@ -950,7 +955,7 @@ class AssessmentJobs:
             if trace:
                 trace.emit("job_replaced", reason="budget_reserved")
             return ExchangeResult(on_failure(str(exc)), (), 0, None)
-        except (ModelAnswerFailure, InvalidHostReply, HostTimeout, TransportError) as exc:
+        except (ModelAnswerFailure, InvalidHostReply, HostTimeout, TransportError, ModelSecretError) as exc:
             # Account failures and exhausted shared cooldowns must stop optional jobs too.
             operator = isinstance(exc, TransportError) and exc.reason in SHARED_FAILURES | {
                 "authentication_failed",
@@ -958,7 +963,8 @@ class AssessmentJobs:
                 "quota_exhausted",
             }
             replaceable = not operator and (
-                isinstance(exc, (ModelAnswerFailure, InvalidHostReply, HostTimeout)) or not self.budget.unsettled
+                isinstance(exc, (ModelAnswerFailure, InvalidHostReply, HostTimeout, ModelSecretError))
+                or not self.budget.unsettled
             )
             if on_failure is None or not replaceable or self.should_stop():
                 if isinstance(exc, HostTimeout):

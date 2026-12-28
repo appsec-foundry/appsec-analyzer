@@ -1,0 +1,224 @@
+# Release lines whose maintainers ended support, for the dependency check (REQ-057).
+#
+# `ended` maps a release line to the day its free support ends, or to true when no day is known. The longest line
+# that matches a version applies. A version without a line gets no statement, so a list that was not updated misses
+# newer lines but makes no wrong claim about them. Only products whose maintainers publish support periods belong here.
+# Extended support that a company sells is not considered.
+#
+# Source: https://github.com/endoflife-date/endoflife.date, MIT License, Copyright 2020 endoflife.date contributors.
+# Deliberate differences: Vue 2 is one line that ended with the project's end of life; its 3.x minor releases replace
+# each other and are left out. Log4j 1 uses the day of Apache's announcement.
+as_of: 2026-12-25
+products:
+  - name: Angular
+    packages: ["npm/@angular/core"]
+    ended:
+      "22": 2028-06-30
+      "21": 2027-06-30
+      "20": 2026-11-28
+      "19": 2026-05-19
+      "18": 2025-11-21
+      "17": 2025-05-15
+      "16": 2024-11-08
+      "15": 2024-05-18
+      "14": 2023-11-18
+      "13": 2023-05-04
+      "12": 2022-11-12
+      "11": 2022-05-11
+      "10": 2021-12-24
+      "9": 2021-08-06
+  - name: AngularJS
+    packages: ["npm/angular"]
+    ended:
+      "1.8": 2021-12-31
+      "1.7": 2021-12-31
+      "1.6": 2021-12-31
+      "1.5": 2021-12-31
+      "1.4": 2021-12-31
+      "1.3": 2021-12-31
+      "1.2": 2021-12-31
+      "1.1": 2021-12-31
+      "1.0": 2021-12-31
+  - name: Vue
+    packages: ["npm/vue"]
+    ended:
+      "1": true
+      "2": 2023-12-31
+  - name: Bootstrap
+    packages: ["npm/bootstrap", "NuGet/bootstrap", "RubyGems/bootstrap", "Packagist/twbs/bootstrap"]
+    ended:
+      "4": 2023-01-01
+      "3": 2019-07-24
+      "2": 2013-08-19
+  - name: jQuery
+    packages: ["npm/jquery", "NuGet/jQuery", "Maven/org.webjars:jquery"]
+    ended:
+      "2": true
+      "1": true
+  - name: Express
+    packages: ["npm/express"]
+    ended:
+      "3": 2015-07-05
+      "2": 2012-07-01
+      "1": 2011-03-01
+  - name: Next.js
+    packages: ["npm/next"]
+    ended:
+      "16": 2027-10-22
+      "15": 2027-01-31
+      "14": 2025-10-26
+      "13": 2024-12-21
+      "12": 2022-11-21
+      "11": 2022-01-27
+      "10": 2021-06-15
+      "9": 2020-10-27
+  - name: Nuxt
+    packages: ["npm/nuxt"]
+    ended:
+      "3": 2026-07-31
+      "2": 2024-06-30
+      "1": 2019-09-21
+  - name: Svelte
+    packages: ["npm/svelte"]
+    ended:
+      "4": 2024-10-19
+      "3": 2023-06-22
+      "2": 2019-04-21
+      "1": 2018-04-19
+  - name: Django
+    packages: ["PyPI/django"]
+    ended:
+      "6.1": 2027-12-31
+      "6.0": 2027-04-30
+      "5.2": 2028-04-30
+      "5.1": 2025-12-03
+      "5.0": 2025-04-02
+      "4.2": 2026-04-07
+      "4.1": 2023-12-01
+      "4.0": 2023-04-01
+      "3.2": 2024-04-01
+      "3.1": 2021-12-07
+      "3.0": 2021-04-06
+      "2.2": 2022-04-11
+      "2.1": 2019-12-02
+      "2.0": 2019-04-01
+      "1.11": 2020-04-01
+      "1.10": 2017-12-02
+      "1.9": 2017-04-04
+      "1.8": 2018-04-01
+      "1.7": 2015-12-01
+      "1.6": 2015-04-01
+      "1.5": 2014-09-02
+      "1.4": 2015-10-01
+      "1.3": 2013-02-26
+  - name: Ruby on Rails
+    packages: ["RubyGems/rails"]
+    ended:
+      "8.1": 2027-10-10
+      "8.0": 2027-01-31
+      "7.2": 2026-08-09
+      "7.1": 2025-10-01
+      "7.0": 2025-04-01
+      "6.1": 2024-10-01
+      "6.0": 2023-06-01
+      "5.2": 2022-06-01
+      "5.1": 2019-08-25
+      "5.0": 2018-04-09
+      "4.2": 2017-04-27
+  - name: Laravel
+    packages: ["Packagist/laravel/framework"]
+    ended:
+      "13": 2028-03-17
+      "12": 2027-02-24
+      "11": 2026-03-12
+      "10": 2025-02-04
+      "9": 2024-02-06
+      "8": 2023-01-24
+      "7": 2021-03-03
+      "6": 2022-09-06
+      "5.8": 2020-02-26
+      "5.5": 2020-08-30
+  - name: Symfony
+    packages: ["Packagist/symfony/framework-bundle", "Packagist/symfony/symfony"]
+    ended:
+      "8.2": 2027-07-31
+      "8.1": 2027-01-31
+      "8.0": 2026-07-31
+      "7.4": 2029-11-30
+      "7.3": 2026-01-31
+      "7.2": 2025-07-31
+      "7.1": 2025-01-31
+      "7.0": 2024-07-31
+      "6.4": 2027-11-30
+      "6.3": 2024-01-31
+      "6.2": 2023-07-31
+      "6.1": 2023-01-31
+      "6.0": 2023-01-31
+      "5.4": 2029-02-28
+      "5.3": 2022-01-01
+      "5.2": 2021-07-21
+      "5.1": 2021-01-21
+      "5.0": 2020-07-21
+      "4.4": 2023-11-21
+      "4.3": 2020-07-01
+      "4.2": 2020-01-01
+      "4.1": 2019-07-01
+      "4.0": 2019-01-01
+      "3.4": 2021-11-01
+      "3.3": 2018-07-01
+      "3.2": 2018-01-01
+      "3.1": 2017-07-01
+      "3.0": 2017-01-01
+      "2.8": 2019-11-01
+      "2.7": 2019-05-01
+      "2.3": 2017-05-01
+  - name: Spring Boot
+    packages: ["Maven/org.springframework.boot:spring-boot", "Maven/org.springframework.boot:spring-boot-starter", "Maven/org.springframework.boot:spring-boot-starter-web"]
+    ended:
+      "4.2": 2027-12-31
+      "4.1": 2027-07-31
+      "4.0": 2026-12-31
+      "3.5": 2026-06-30
+      "3.4": 2025-12-31
+      "3.3": 2025-06-30
+      "3.2": 2024-12-31
+      "3.1": 2024-06-30
+      "3.0": 2023-12-31
+      "2.7": 2023-06-30
+      "2.6": 2022-11-24
+      "2.5": 2022-05-19
+      "2.4": 2021-11-18
+      "2.3": 2021-05-20
+      "2.2": 2020-10-16
+      "2.1": 2019-10-30
+      "2.0": 2019-03-01
+      "1.5": 2019-08-06
+  - name: Spring Framework
+    packages: ["Maven/org.springframework:spring-core"]
+    ended:
+      "7.1": 2027-12-31
+      "7.0": 2027-07-31
+      "6.2": 2026-06-30
+      "6.1": 2025-06-30
+      "6.0": 2024-06-30
+      "5.3": 2024-08-31
+      "5.2": 2021-12-31
+      "5.1": 2020-12-31
+      "5.0": 2020-12-31
+      "4.3": 2020-12-31
+      "3.2": 2016-12-31
+  - name: Apache Tomcat
+    packages: ["Maven/org.apache.tomcat:tomcat", "Maven/org.apache.tomcat.embed:tomcat-embed-core"]
+    ended:
+      "10.0": 2022-10-31
+      "9.0": 2027-03-31
+      "8.5": 2024-03-31
+      "8.0": 2018-06-30
+      "7": 2021-03-31
+      "6": 2016-12-31
+      "5": 2012-09-30
+      "4": 2009-06-25
+  - name: Apache Log4j 1
+    packages: ["Maven/log4j:log4j"]
+    ended:
+      "1": 2015-08-05

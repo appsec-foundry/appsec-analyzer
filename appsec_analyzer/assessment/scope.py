@@ -11,12 +11,24 @@ import yaml
 from appsec_analyzer.terminal import field
 
 
-def scope_facts(scope, cfg: dict, base_url: str | None = None) -> list[tuple[str, str]]:
+def scope_facts(scope, cfg: dict, base_url: str | None = None, *, sca: bool = False) -> list[tuple[str, str]]:
     """Describe loaded sources, not matched, verified, or future derived cases, and a requested HTTPS check."""
-    excludes = "SCA/CVE scanning, comprehensive secret scanning, and runtime testing"
+    excludes = ("" if sca else "SCA/CVE scanning, ") + "comprehensive secret scanning, and runtime testing"
+    if sca:
+        excludes = excludes.replace(", and", " and")
     return [
         ("Focus", "Security design, code, and configuration"),
         *([("HTTPS check", _https_check(base_url))] if base_url else []),
+        *(
+            [
+                (
+                    "Dependencies",
+                    "known vulnerabilities and malware, compared on this machine; at most two findings",
+                )
+            ]
+            if sca
+            else []
+        ),
         ("Abuse cases", _abuse_case_sources(scope, cfg)),
         ("Coverage", "Depends on models, context, depth, and budget"),
         ("Excludes", excludes + (" beyond the HTTPS check" if base_url else "")),
@@ -31,7 +43,7 @@ def _https_check(base_url: str) -> str:
     checks = "redirect to HTTPS" if shown.startswith("http://") else "TLS version, certificate"
     return (
         f"{field(shown)} (--base-url) · {checks} and security headers from one anonymous GET; "
-        "shown in the report, not as findings"
+        "open protections become one finding"
     )
 
 

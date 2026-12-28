@@ -17,7 +17,7 @@ sequence_diagram: |
       Note over App: {component} — {file}:{line}
       Attacker->>App: The attacker sends a crafted request targeting {file} line {line}
       App->>App: {weakness}
-      App-->>Attacker: The attacker reads the response confirming the weakness — {cwe}
+      App-->>Attacker: The attacker reads the response {confirming} — {cwe}
   ```
 
 detection_signals:

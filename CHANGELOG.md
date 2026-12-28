@@ -8,6 +8,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+## 0.2.4 (2026-12-28)
+
+### Added
+
+- Each finding shows the result of [checking it in the code](docs/security-assessment.md#does-a-confirmed-finding-still-need-a-runtime-test): verified, verified with a named condition, weakness only, not decided, or contradicted. More findings can be verified and have a CVSS score than before; the YAML holds the result as `code_check`.
+- At `standard` and `thorough` depth, the assessment [looks again](docs/security-assessment.md#follow-up-on-open-findings) at findings its evidence review could not decide or whose attack path has a gap. This adds model calls and can change finding counts and ratings; findings it contradicts stay in the report without a score.
+- `assess --sca` [checks dependencies](docs/security-assessment.md#check-dependencies-for-known-problems) for known vulnerabilities and malware without model calls and writes an SBOM as `sbom.cdx.json`. It adds at most two findings and downloads OSV-Scanner and its database on first use.
+- `assess` and `scan-sources` look for [signs of a compromised repository](docs/security-assessment.md#signs-of-a-compromised-repository), such as hidden characters, encoded code that is executed, or lockfile entries that load another package. A hit adds one finding that asks you to check the locations, so finding totals and SARIF results can rise by one.
+- Route checks cover [more frameworks](docs/security-assessment.md#which-routes-are-read): Laravel, Symfony, Slim and plain pages in PHP, Rails and Sinatra in Ruby, and Connexion in Python. Findings, scores and the cost of a run can change for these repositories; if no routes are found for a recognized web framework, the report says so.
+- When an assessment completes, the terminal names up to five [key security concerns](docs/security-assessment.md#read-the-closing-summary) with their finding IDs. CI logs that record the output then contain them too.
+- `score` shows the [tech stack](docs/security-score.md#tech-stack) the repository declares and which languages and frameworks its checks cover. Scores do not change.
+
+### Changed
+
+- `assess --base-url` reports missing browser and HTTPS protections of the deployment as [one finding](docs/security-assessment.md#check-the-deployments-https-settings), so finding totals and SARIF results can rise by one. The Management Summary shows the check together with the platform settings in one table; links to the former section `HTTPS Check of the Deployment` no longer work.
+- The Mitigation Register shows one table per priority with the fix, the findings it resolves and its effort, most severe findings first. Tools that read the former list from the Markdown report must read the tables.
+- `export --svg` draws a [data flow](docs/security-assessment.md#export-individual-svg-diagrams) for every injection finding and marks steps the review could not establish as gaps. Abuse-case file names also list the findings, such as `abuse-case-AC-T-002_F-005_F-013.svg`; tools that read the case ID from the name must cut at the first underscore.
+- The Trust Boundaries section shows only boundaries with a proven violation. All others are in a collapsed list with what is still open.
+- The HTML report opens with all finding cards expanded, so links and the browser's page search reach their text, and it is readable on a phone.
+- If you validate results of `assess`, `scan-sources` or `score` against a saved copy of a schema, update it.
+
+### Fixed
+
+- An assessment no longer stops midway with “Model input still contained a known or detected secret value” because of a false alarm. If the input of an optional check cannot be masked safely, only that check is skipped and reported as a coverage gap.
+- Terraform load balancers that serve an application over plain HTTP next to HTTPS are reported. A listener that redirects HTTP to HTTPS no longer counts as unencrypted.
+- Remediation Priorities and the Weakness Register no longer rate a root cause below a confirmed finding that belongs to it, such as Low for a confirmed Critical mass assignment.
+- Attack walkthroughs no longer call a finding exploitable when its card shows no verified attack. They mark the attack as assumed.
+- An injection weakness that is one location of a grouped finding no longer appears a second time as a finding of its own, unless it is proven or rated higher than the group.
+- When a scanner or Analyzer itself crashes, the [debug file](docs/security-assessment.md#find-out-why-a-run-stopped) holds the full error. A crashed scanner was reported as an invalid input before.
+- Finding cards no longer list internal notes for later runtime tests, such as code that was “not served”. The YAML keeps these [test details](docs/security-assessment.md#data-for-further-tests).
+
 ## 0.2.3 (2026-12-20)
 
 ### Added

@@ -109,7 +109,38 @@ def test_a_fix_shared_by_findings_stands_on_the_first_card(tmp_path):
     assert "**Fix:** same fix as [F-001](#f-001): Parameterize product search (M-001)" in second
     assert "Bind every request value" not in second and "Confirm injection input" not in second
     register = _register(tmp_path, [_mitigation(steps=[], threat_ids=["T-001", "T-002"])], findings)
-    assert "[F-001](#f-001) · " in register and "[F-002](#f-002)" in register
+    row = next(line for line in register.splitlines() if "(#m-001)" in line)
+    assert "[F-001](#f-001) — " in row and "<br/>[F-002](#f-002) — " in row
+
+
+def _rows(register, heading):
+    """The table rows of one priority group, header and separator left out."""
+    part = register.split(f"### {heading}\n", 1)[1].split("\n### ", 1)[0]
+    return [line for line in part.splitlines() if re.match(r"\| .*\(#m-", line)]
+
+
+def test_the_register_lists_fixes_worst_finding_first_and_reviews_apart(tmp_path):
+    findings = [
+        _finding("T-001", risk="Medium", title="Missing limit"),
+        _finding("T-002", risk="High", title="Missing owner check | orders"),
+    ]
+    mitigations = [
+        _mitigation("M-001", priority="P2", title="Add a limit", effort=None),
+        _mitigation("M-002", priority="P2", title="Check the owner (F-002)", threat_ids=["T-002"], effort="High"),
+        _mitigation("M-003", priority="P2", kind="review", title="Manual review: verify Missing limit"),
+    ]
+    register = _register(tmp_path, mitigations, findings)
+    owner, limit, review = _rows(register, "P2 — This Sprint")
+    # The finding stands in its own cell, so the title does not repeat its ID, and its pipe stays text.
+    assert owner == "| ◕ [M-002](#m-002) — Check the owner | [F-002](#f-002) — Missing owner check \\| orders | High |"
+    assert limit.endswith("| – |")
+    assert review == "| ◕ [M-003](#m-003) — Manual review | [F-001](#f-001) — Missing limit |"
+    assert register.index("**Reviews and decisions**") > register.index("(#m-001)")
+    assert (
+        "[P2](#measures-p2) this sprint: 3" in register
+        and '<a id="measures-p2"></a>' in register
+        and "_No P1 mitigations._" in register
+    )
 
 
 def test_a_card_without_a_proposed_change_shows_its_steps_and_one_check(tmp_path):

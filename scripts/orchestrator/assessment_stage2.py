@@ -192,6 +192,10 @@ def ms_schema() -> dict:
     properties = {}
     for key, (kind, _name) in MS_FRAGMENTS.items():
         schema = _fragment_schema(kind)
+        if key == "verdict":
+            # The job runs only when something counts toward the verdict, so its answer must cite it.
+            del schema["if"], schema["then"]
+            schema["properties"]["bullets"]["minItems"] = 1
         properties[key] = schema if key == "verdict" else {"anyOf": [schema, {"type": "null"}]}
     return {
         "type": "object",
@@ -270,7 +274,17 @@ def _publish(workspace: Path, texts: dict[str, str], remove: tuple[str, ...], ch
         raise
 
 
+def _nothing_to_judge(workspace: Path) -> bool:
+    """The register holds findings, but none of them and no design risk counts toward the verdict (REQ-056)."""
+    model = yaml.safe_load((workspace / "threat-model.yaml").read_text(encoding="utf-8")) or {}
+    return bool(rollup.register_threats(model)) and not rollup.verdict_basis(model)
+
+
 def _management_summary(jobs, workspace: Path, override) -> str:
+    if _nothing_to_judge(workspace):
+        # Every authored concern must cite a finding that counts, so no answer could pass the gate.
+        _run_gate("renderers/pregenerate_fragments.py", str(workspace), "--force", "--only", "ms-verdict.json")
+        return "stage2: no finding counts toward the verdict; deterministic verdict used"
     digest = _bounded_json(workspace / ".dispatch-context" / "stage2" / "ms-input.json")
     current = {}
     for key, (_kind, name) in MS_FRAGMENTS.items():

@@ -3,6 +3,7 @@
 import io
 import json
 import stat
+import sys
 
 import pytest
 from runtime import assessment_diagnostics as diagnostics
@@ -314,7 +315,18 @@ def test_session_names_the_debug_file_and_keeps_the_error_that_stops_the_run(tmp
     assert debug.path.parent == jobs.diagnostics.directory
 
 
-def test_session_without_a_failed_job_names_no_debug_file(tmp_path, monkeypatch):
+@pytest.mark.parametrize("error", [HostCancelled("stopped"), "refused setting"])
+def test_a_stop_that_is_no_failure_names_no_debug_file(tmp_path, monkeypatch, error):
+    from orchestrator import orchestration_controller as controller
+
+    error = controller.CallError(error) if isinstance(error, str) else error
+    jobs = _stopped_session(tmp_path, monkeypatch, error)
+    assert controller._RunDebug.path is None
+    assert not jobs.failure_debug.path.exists()
+
+
+def _stopped_session(tmp_path, monkeypatch, stop):
+    """Run a session that ends with `stop`, an exception or a function that raises one; returns its jobs."""
     from orchestrator import orchestration_controller as controller
     from runtime.assessment_jobs import AssessmentBudget
     from runtime.multi_repo_scope import admit
@@ -326,7 +338,7 @@ def test_session_without_a_failed_job_names_no_debug_file(tmp_path, monkeypatch)
     for root in roots:
         checkout(root)
     scope = admit([str(root) for root in roots], str(tmp_path / "out"))
-    with pytest.raises(ValueError):
+    with pytest.raises(BaseException) as caught:
         with controller._assessment_session(
             scope,
             ["--no-requirements"],
@@ -334,6 +346,107 @@ def test_session_without_a_failed_job_names_no_debug_file(tmp_path, monkeypatch)
             host_factory=lambda *args: pytest.fail("This lifecycle check must not dispatch a model call"),
             model="haiku",
         ) as (_cfg, _state, jobs):
-            raise ValueError("stopped")
-    assert controller._RunDebug.path is None
-    assert not jobs.failure_debug.path.exists()
+            if isinstance(stop, BaseException):
+                raise stop
+            stop()
+    jobs.stopped_by = caught.value
+    return jobs
+
+
+def test_a_crashed_scanner_leaves_its_error_traceback_and_output(tmp_path, monkeypatch):
+    from orchestrator import orchestration_controller as controller
+
+    from appsec_analyzer.scanners.execution import call_in_process
+
+    def scanner():
+        print(f"reading app.ts with {TOKEN}", file=sys.stderr)
+        return {}["cwe"]
+
+    jobs = _stopped_session(tmp_path, monkeypatch, lambda: call_in_process("source-auth", scanner))
+    path = jobs.failure_debug.path
+    assert controller._RunDebug.path == str(path)
+    assert controller._RunDebug.content == "the error that stopped the run"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    text = path.read_text(encoding="utf-8")
+    data = json.loads(text)
+    failed, cause = data["run_error"]["chain"]
+    assert failed["type"] == "ScannerFailure" and "internal_error" in failed["message"]
+    assert (cause["type"], cause["message"]) == ("KeyError", "'cwe'")
+    assert cause["traceback"][-1]["function"] == "scanner"
+    assert cause["location"] in data["code"]
+    assert "reading app.ts" in data["run_error"]["output"] and TOKEN not in text
+    # The shared feed names the scanner and the class only.
+    assert "app.ts" not in jobs.diagnostics.path.read_text() and "cwe" not in jobs.diagnostics.path.read_text()
+    rows = dict(controller._failure_rows(jobs.stopped_by))
+    assert "(KeyError)" in rows["Reason"] and "cwe" not in rows["Reason"]
+    assert controller._report_rows(jobs.stopped_by)
+
+
+def test_an_internal_error_names_its_place_in_the_shared_feed_without_its_text(tmp_path, monkeypatch):
+    def defect():
+        failure_debug.run_identity(**{"private_text": 1})
+
+    jobs = _stopped_session(tmp_path, monkeypatch, defect)
+    chain = json.loads(jobs.failure_debug.path.read_text(encoding="utf-8"))["run_error"]["chain"]
+    assert chain[0]["type"] == "TypeError" and "private_text" in chain[0]["message"]
+    last = [json.loads(line) for line in jobs.diagnostics.path.read_text().splitlines()][-1]
+    assert (last["event"], last["exception"]) == ("attempt_failed", "TypeError")
+    assert "orchestration_controller.py:" in last["location"] and "private_text" not in json.dumps(last)
+
+
+def test_a_value_error_is_a_defect_only_when_no_analyzer_check_raised_it(tmp_path, monkeypatch):
+    from orchestrator import orchestration_controller as controller
+    from runtime.assessment_diagnostics import ScannerFailure
+
+    def raised(call):
+        with pytest.raises(Exception) as caught:
+            call()
+        return caught.value
+
+    def step(text):
+        (tmp_path / "step.py").write_text(text, encoding="utf-8")
+        monkeypatch.setattr(controller, "SCRIPT_DIR", tmp_path)
+        return raised(lambda: controller._run_script("step.py", []))
+
+    from appsec_analyzer.scanners.execution import validate_output
+
+    assert controller._report_rows(raised(lambda: json.loads("{")))
+    assert controller._report_rows(raised(lambda: int("x")))
+    assert not controller._report_rows(raised(lambda: validate_output({"parse_error": 1}, {})))
+    assert controller._report_rows(step("{}['x']"))
+    assert not controller._report_rows(step("import sys; sys.exit('input rejected')"))
+    assert not controller._report_rows(ScannerFailure("config-iac", "filesystem_error"))
+
+
+def test_warnings_of_finished_steps_and_scanners_are_kept_apart_from_the_shared_feed(tmp_path, monkeypatch, capsys):
+    from orchestrator import orchestration_controller as controller
+
+    from appsec_analyzer.scanners.execution import call_in_process
+
+    (tmp_path / "step.py").write_text(
+        f"import sys; print('WARN: routes/a.ts dropped {TOKEN}', file=sys.stderr); print('receipt')", encoding="utf-8"
+    )
+    monkeypatch.setattr(controller, "SCRIPT_DIR", tmp_path)
+    log = diagnostics.DiagnosticLog(tmp_path / "diagnostics", "assessment-test")
+    log.hold_step_warnings()
+    controller._run_script("step.py", [])
+    call_in_process("authz-confirm", lambda: print("skipped b.ts", file=sys.stderr))
+    call_in_process("quiet", lambda: print("result"))
+    log.close()
+    call_in_process("later", lambda: print("after the run", file=sys.stderr))
+    path = log.directory / diagnostics.STEP_WARNINGS
+    text = path.read_text(encoding="utf-8")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert "step.py\nWARN: routes/a.ts dropped" in text and "authz-confirm scanner\nskipped b.ts" in text
+    assert TOKEN not in text and "receipt" not in text and "after the run" not in text and "quiet" not in text
+    rows = [json.loads(line) for line in log.path.read_text().splitlines()]
+    assert [row["step"] for row in rows if row["event"] == "step_warnings"] == ["step.py", "authz-confirm-scanner"]
+    assert "a.ts" not in log.path.read_text()
+    assert capsys.readouterr().err == ""
+
+
+def test_an_error_that_cannot_be_saved_stays_the_reported_one(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(failure_debug.FailureDebug, "_write", lambda self: (_ for _ in ()).throw(OSError("full")))
+    error = KeyError("original")
+    jobs = _stopped_session(tmp_path, monkeypatch, error)
+    assert jobs.stopped_by is error and "debug file unavailable" in capsys.readouterr().err

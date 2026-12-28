@@ -566,6 +566,32 @@ def test_inject_table_colgroups_content_aware():
     assert ep._inject_table_colgroups(out) == out
 
 
+def test_tables_of_one_kind_share_their_column_widths():
+    def table(head, *cells):
+        row = "".join(f"<td>{c}</td>" for c in cells)
+        return f"<table><tr>{''.join(f'<th>{h}</th>' for h in head)}</tr><tr>{row}</tr></table>"
+
+    steps, other = ("Step", "Finding", "Outcome"), ("Setting", "Status", "Reason")
+    page = table(steps, "1", "short", "ok") + table(other, "a", "b", "c") + table(steps, "1", "x" * 60, "y" * 30)
+    first, unrelated, second = re.findall(r"<colgroup>.*?</colgroup>", ep._inject_table_colgroups(page))
+    assert first == second
+    assert unrelated == re.search(r"<colgroup>.*?</colgroup>", ep._inject_table_colgroups(table(other, *"abc")))[0]
+
+
+def test_links_with_a_title_wrap_and_bare_ids_do_not():
+    page = (
+        '<a href="#m-024">M-024</a> <a href="#m-024">Remove <code>eval</code> and render as text</a> '
+        '<a href="#management-summary">Management Summary</a>'
+    )
+    out = ep.mark_title_links(page)
+    assert '<a href="#m-024">M-024</a>' in out
+    assert '<a href="#m-024" class="title-link">Remove <code>eval</code> and render as text</a>' in out
+    assert '<a href="#management-summary">Management Summary</a>' in out
+    css = PRINT_CSS.read_text(encoding="utf-8")
+    # Same specificity as the ID rule, so it has to come after it.
+    assert css.index("a.title-link {") > css.index('a[href^="#cwe-"]')
+
+
 def test_inject_table_colgroups_skips_existing():
     html = '<table>\n<colgroup><col style="width: 50%"/></colgroup>\n<tr><th>A</th><th>B</th></tr>\n</table>'
     assert ep._inject_table_colgroups(html) == html

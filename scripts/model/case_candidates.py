@@ -59,6 +59,7 @@ from analyzers.rest_generators import (
     resource_calls,
 )
 from analyzers.route_inventory import _PATH_PARAM_RE, _is_excluded, _javascript_syntax, route_authenticated
+from analyzers.source_handlers import SourceHandlers
 from analyzers.source_usage import NOT_EXECUTED, classify_paths
 from jsonschema import Draft202012Validator
 from shared._path_guard import is_safe_to_read
@@ -428,6 +429,7 @@ def route_facts(
     for hit in _scanner_hits(scanner_findings):
         rules_at.setdefault((hit["file"], hit["line"]), set()).add(hit["rule_id"])
     resolver = HandlerResolver(root)
+    handlers = SourceHandlers(root, files)
     routes: dict[str, dict] = {}
     rows = inventory.get("routes") if isinstance(inventory, Mapping) else inventory
     for row in rows or []:
@@ -443,6 +445,7 @@ def route_facts(
         signal = None if generated else resolver.route_signal(row)
         bodies = signal.bodies if signal else []
         chain = sorted({(rel, line, line + code.count("\n")) for rel, line, code in bodies if rel in admitted})
+        chain = chain or sorted(span for span in handlers.spans(row) if span[0] in admitted)
         routes[row["route_id"]] = {
             "route_id": row["route_id"],
             "method": str(row.get("method") or ""),
