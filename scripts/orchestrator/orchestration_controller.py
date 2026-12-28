@@ -7371,7 +7371,7 @@ def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> N
     Verdict, key concern, finding and mitigation rows come from the `show-security-assessment`
     summary, so both name the same numbers. Embedded figures are omitted.
     """
-    from renderers.summarize_threat_model import CONCERN_MARK, completion_rows
+    from renderers.summarize_threat_model import CONCERN_MARK, completion_overview, completion_rows
 
     kind = "Combined security assessment" if len(outcome["repositories"]) > 1 else "Security assessment"
     models = (outcome.get("usage") or {}).get("models") or {}
@@ -7380,8 +7380,8 @@ def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> N
         [f"✓ {kind} of {', '.join(outcome['repositories'])} written in {elapsed}"]
         + [part for part in (outcome.get("depth"), next(iter(models)) if len(models) == 1 else None) if part]
     )
-    print(out(head, "ok", "bold"), file=stream)
     output = Path(outcome["output"])
+    overview = completion_overview(output) if out.enabled else None
     # REQ-014: the HTML report comes first, then the Markdown report.
     files = sorted(
         (str(output / name) for name in outcome["deliverables"] if not name.endswith(".svg")),
@@ -7395,7 +7395,12 @@ def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> N
     ]
     if outcome.get("coverage_incomplete"):
         rows.append(("Status", "Completed; some checks are incomplete", "warn"))
-    rows += [(key, value, None) for key, value in completion_rows(output)]
+    section = ""
+    for key, value in completion_rows(output):
+        # An empty key continues the row before it.
+        section = key or section
+        if not overview or section not in _OVERVIEW_ROWS:
+            rows.append((key, value, None))
     reviews = outcome.get("review_rows")
     if reviews is None:
         reviews = [restore_review_coverage(value).summary() for value in outcome.get("review_coverage") or []]
@@ -7430,6 +7435,9 @@ def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> N
         )
     # Values wrap flush under their column on a terminal, and off it under --width.
     label_width = max(11, *(len(key) for key, _, _ in rows))
+    top = _completion_overview_lines(head, overview, out, label_width) if overview else [out(head, "ok", "bold")]
+    for line in top:
+        print(line, file=stream)
     indent = 2 + label_width + 1
     width = _AssessmentConsole.columns() - 1 - indent if _AssessmentConsole.wraps() else 0
     for key, value, role in rows:
@@ -7452,6 +7460,54 @@ def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> N
         print(line, file=stream)
     for line in render_security_notice(output):
         print(out(line, "warn") if line.strip() else line, file=stream)
+
+
+# The rows of `completion_rows` that `_completion_overview_lines` draws instead.
+_OVERVIEW_ROWS = ("Verdict", "Findings", "Risks", "Mitigations")
+_VERDICT_ROLES = {"red": "critical", "yellow": "warn", "green": "ok"}
+
+
+def _completion_overview_lines(head: str, overview: dict, out: Style, label_width: int) -> list[str]:
+    """The top of the coloured closing block: the verdict, then the findings per severity with bars.
+
+    Only the verdict and the severity names carry colour, so they stand out from the numbers.
+    """
+
+    def row(label: str, value: str) -> str:
+        return f"  {out(f'{label:<{label_width}}', 'muted')} {value}"
+
+    lines = [out(head, "ok", "bold"), ""]
+    if overview["verdict"]:
+        lines.append(row("Verdict", out(overview["verdict"], _VERDICT_ROLES.get(overview["level"], "bold"), "bold")))
+    findings, risks = overview["findings"], overview["risks"]
+    # Risks count a practice found in several places once, and design risks without a finding too.
+    differ = risks != findings
+    note = f" · {_count_noun(sum(risks.values()), 'risk')}" if differ else ""
+    if note and _AssessmentConsole.columns() > 70:
+        note += ", counting a repeated practice once"
+    lines.append(row("Findings", f"{out(str(sum(findings.values())), 'bold')}{out(note, 'muted')}"))
+    peak = max([*findings.values(), 1])
+    room = min(24, max(8, _AssessmentConsole.columns() - label_width - 32))
+    for severity, count in findings.items():
+        if not count and not risks.get(severity):
+            continue
+        role = severity.lower() if severity in ("Critical", "High", "Medium", "Low") else "muted"
+        label = "Info" if severity == "Informational" else severity
+        bar = "━" * (max(1, round(count * room / peak)) if count else 0)
+        line = f"{out(f'{label:<8}', role)} {count:>3}  {out(bar, 'muted')}"
+        if differ:
+            line += " " * (room - len(bar)) + out(f"  {_count_noun(risks.get(severity, 0), 'risk'):>9}", "muted")
+        lines.append(row("", line).rstrip())
+    if overview["mitigations"]:
+        bands = overview["priorities"]
+        later = " · ".join(f"{bands[band]} {band}" for band in ("P2", "P3") if bands.get(band))
+        if bands.get("P1"):
+            label, value = "Fix first", out(f"{_count_noun(bands['P1'], 'mitigation')} (P1)", "bold")
+            later = later and f"then {later}"
+        else:
+            label, value = "Mitigations", str(overview["mitigations"])
+        lines.append(row(label, f"{value}{out(f' · {later}' if later else '', 'muted')}"))
+    return lines
 
 
 def _completion_cost_rows(outcome: dict) -> list[tuple[str, str, str | None]]:

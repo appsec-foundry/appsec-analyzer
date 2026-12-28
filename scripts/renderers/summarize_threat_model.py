@@ -795,6 +795,26 @@ def completion_rows(output_dir: Path) -> list[tuple[str, str]]:
     return rows
 
 
+def completion_overview(output_dir: Path) -> dict | None:
+    """What the coloured closing block draws: the verdict, the tallies per severity and the priority bands.
+
+    From the same summary as `completion_rows`, so both name the same numbers. None when the model is missing
+    or unreadable.
+    """
+    summary = _completion_summary(output_dir)
+    if summary is None:
+        return None
+    level = str((summary.get("verdict") or {}).get("severity") or "").strip().lower()
+    return {
+        "level": level,
+        "verdict": _POSTURE_LABEL.get(level, ""),
+        "findings": summary["register_counts"],
+        "risks": summary["severity_counts"],
+        "mitigations": summary["totals"]["mitigations"],
+        "priorities": summary.get("backlog") or {},
+    }
+
+
 _TEST_CASE_WORDS = (
     ("finding", "finding", "findings"),
     ("control", "control", "controls"),
