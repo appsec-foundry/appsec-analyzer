@@ -7,6 +7,9 @@ Compact progress heads each test with the finding's title and code location in a
 category and request, shows a refused step or a stop as a block without the grid's columns (VER-079), and combines
 all variants once their shared review is complete. Its duration
 sums the time spent on that finding, including reviews and excluding unrelated work.
+In colour, compact progress has no grid: the run's elapsed time, ETA and time budget stand once under each finding's
+heading, the result stands under it on the left, and its duration and the run's spend at the right edge. Findings
+tested at the same time show no run times under their headings, since these would jump back from one to the next.
 With --verbose each event is one grid entry, ``TIME  FINDING  EVENT  PROGRESS  ELAPSED  ETA  BUDGET  DETAIL``.
 FINDING is the finding under test with its position among the findings that get a probe. EVENT is
 ``start`` and ``done`` for a finding's bounds, ``agent`` when an agent starts or finishes, ``·`` for an
@@ -148,6 +151,7 @@ _FRAME_OPEN = "\033[?2026h\033[?25l\r"
 _FRAME_CLOSE = "\r\033[?25h\033[?2026l"
 _CLEAR = "\r\033[K"
 _CLIP = 80
+_TEXT = 12      # where the text under a result or refused step starts in the view without the grid
 _ROOM = 30      # the narrowest a wrapped entry's rows get before the entry continues under the time
 _MODEL_ID = re.compile(r"(?:claude-)?(haiku|sonnet|opus|fable)(?:-(\d+)(?:-(\d{1,2}))?)?(?:-\d{8})?")
 
@@ -509,6 +513,10 @@ class RunProgress:
             except (AttributeError, ValueError):
                 live = False
         self.live = live
+        self._sections = self.st.enabled and detail == "compact"     # titled sections instead of the grid
+        self._together = False      # ParallelProgress: findings are tested at the same time
+        self._block = False         # a refused step's block stands above the finding's result
+        self._short = False         # the ETA exceeds the time budget left
         self._model = _clip(short_model(str(model)), 40) if model else "the model"
         self._redact = redact
         # The test agent's start entry: what tests the finding, with which budget and authority.
@@ -595,10 +603,11 @@ class RunProgress:
         if self.detail == "quiet":
             return
         sys.stdout.flush()      # the run settings above, when both streams go to one log
-        self._write("")
-        fields = self._fields("PROGRESS", "ELAPSED", "ETA", "BUDGET" if self._timing else "")
-        self._write(self.st(f"{'TIME':<8}  {'FINDING':<{self._id_width}}  {'EVENT':<7}  "
-                            f"{fields}  DETAIL", "muted", "bold"))
+        if not self._sections:
+            self._write("")
+            fields = self._fields("PROGRESS", "ELAPSED", "ETA", "BUDGET" if self._timing else "")
+            self._write(self.st(f"{'TIME':<8}  {'FINDING':<{self._id_width}}  {'EVENT':<7}  "
+                                f"{fields}  DETAIL", "muted", "bold"))
         self._thread = threading.Thread(target=self._ticker, name="appsec-verifier-progress", daemon=True)
         if self.live:
             if not isinstance(sys.stderr, _StatusGuard):
@@ -670,6 +679,8 @@ class RunProgress:
         name = f"{self.number}/{self.total} {self._id} · {title}"
         width = min(columns(), self.MAX_COLUMNS) - 1
         fill = width - len(name) - 4
+        state = self._state(self._clock()) if self._sections and not self._together else ""
+        self._block = False
         self._write("")
         self._write(self._fit([("── ", "muted"), (name, "agent", "bold"),
                                *([(" " + "─" * fill, "muted")] if fill > 0 else [])], hang=3))
@@ -680,11 +691,11 @@ class RunProgress:
         request = _clip(self._text(_named_request(plan)), 120)
         # Without a request the path says which part of the application is tested: many files share a name.
         where = _clip(code, 120) if not request and _clip(code, 120) not in title else ""
-        self._write(self._fit([("   ",), *_line(
+        self._write(self._spread([("   ",), *_line(
             (severity, severity if severity in _SEVERITIES else "muted"),
             category_name(self._kinds.get(plan.id) or category(plan.cls, getattr(plan, "technique", None))),
             "second round" if again else "", which,
-            where, request or "no request in the assessment")], hang=3))
+            where, request or "no request in the assessment")], state, hang=3))
         part = (getattr(plan, "context", None) or {}).get("run_plan") or {}     # VER-084
         if part.get("approach") and not again:
             self._write(self._fit([("   ",), ("Plan  ", "muted"), (_clip(self._text(part["approach"]), 400),)], hang=9))
@@ -760,7 +771,7 @@ class RunProgress:
                     reason = "Stopped after repeated failed actions"
                 if self.detail == "compact":
                     said = "".join(text for text, *_ in _line(note, action, reason))
-                    self._step_block(head, [(f"⚠ {said}", "warn")], cost)
+                    self._step_block(head, [(f"⚠ {said}", "warn")], "", cost)
                 else:
                     self._record("⚠", _line(head, note, action, reason, cost))
             elif record.get("refused"):
@@ -769,7 +780,7 @@ class RunProgress:
                     if self.reasoning:
                         proposal = record.get("proposal")
                         self._step_block(head, [("✗ ", "warn"), (note or "Proposing a step", "bold")],
-                                         _line(took, cost), record.get("reasoning"),
+                                         took, cost, record.get("reasoning"),
                                          proposal if proposal not in ("", "{}", "null") else "", record["refused"],
                                          named="Proposal")
                     return
@@ -810,7 +821,7 @@ class RunProgress:
                 if self.detail == "compact":
                     if self.reasoning and result.get("error_kind") in ("refused", "schema"):
                         self._step_block(head, [("✗ ", "warn"), (note or _DOING.get(tool, tool), "bold")],
-                                         _line(took, cost), record.get("reasoning"),
+                                         took, cost, record.get("reasoning"),
                                          action if tool in _DESCRIBED else "", result.get("error"))
                     return
                 said = [("failed", "warn")] if result.get("error") else _line(*_proof_words(result))
@@ -827,23 +838,28 @@ class RunProgress:
                 else:
                     self._record(event, _line(first, tail), below=why)
 
-    def _step_block(self, head: str, title: list[tuple], spent: list[tuple], idea=None, action=None, refused=None,
-                    *, named: str = "Request") -> None:
+    def _step_block(self, head: str, title: list[tuple], took: str, cost: list[tuple], idea=None, action=None,
+                    refused=None, *, named: str = "Request") -> None:
         """A refused step or a stop in compact progress (VER-079), under the finding's heading and so without its ID
         and the run's columns: time, step and what was attempted, then on labelled rows the agent's reasoning, the
         request or proposal and the reason for the refusal. Without colour and terminal one line, as each entry."""
         now = self._clock()
-        meta = [(text, "muted") for text, *_ in spent]
+        meta = [(text, "muted") for text, *_ in _line(took, cost)]
         rows = [(label, _clip(text, _REASONING), role) for label, text, role in (
             ("Idea", idea, "muted"), (named, action, "muted"), ("Refused", refused, "warn"))
             if isinstance(text, str) and text]
-        lead = [(f"  {time.strftime('%H:%M:%S', time.localtime(now))}  ", "muted"), (f"{head:<7}  ",)]
+        stamp = time.strftime("%H:%M:%S", time.localtime(now))
+        lead = [(f"  {stamp}  ", "muted"), (f"{head:<7}  ",)]
         first = [*lead, *title, *([("  ",), *meta] if meta else [])]
         if self.st.enabled or self.live:
-            left = sum(len(text) for text, *_ in lead)
+            left = _TEXT if self._sections else sum(len(text) for text, *_ in lead)
             label_width = max((len(label) for label, *_ in rows), default=0) + 2
             self._write("")
-            self._write(self._fit(first, hang=left + 2))
+            if self._sections:
+                self._block = True
+                self._write(self._spread([(f"{stamp}  ", "muted"), *title, (f"  {head}", "muted")], took, hang=_TEXT))
+            else:
+                self._write(self._fit(first, hang=left + 2))
             for label, text, role in rows:
                 self._write(self._fit([(" " * left,), (f"{label:<{label_width}}", "muted"), (text, role)],
                                       hang=left + label_width))
@@ -1090,10 +1106,8 @@ class RunProgress:
                                                            else (role, "bold")))
             if self.st.enabled and (badge := _BADGE_ROLES.get(group)):
                 verdict = (f" {verdict[0]} ".replace(" ", _NBSP), badge, "bold")
-            parts = [verdict, severity,
-                     *([f"confidence {confidence}"] if group not in CODE_STANDS else []), duration(seconds)]
-            if self._spent is not None:
-                parts.append([("run" + _NBSP,), *self._spend()])
+            assessed = [severity, *([f"confidence {confidence}"] if group not in CODE_STANDS else [])]
+            parts: list = []        # what the test showed, after the verdict, its ratings, time and spend
             if len(rows) > 1 or located(rows):
                 parts.append(tested_text(rows, further))
                 if group in VERIFIED_VERDICTS:
@@ -1113,9 +1127,32 @@ class RunProgress:
             parts.extend((flag, "warn") for flag in review_flags(rows))
             # The last sibling may have been blocked and had no start event of its own.
             self._id, self.number = _clip(plan.id, 16), self._numbers[plan.id]
-            self._record("done", _line(*parts), role="bold")
+            if self._sections:
+                self._result(verdict, assessed, duration(seconds), parts)
+            else:
+                spend = [("run" + _NBSP,), *self._spend()] if self._spent is not None else ""
+                self._record("done", _line(verdict, *assessed, duration(seconds), spend, *parts), role="bold")
             if rating.get("changed"):
                 self._rating(rating)
+
+    def _result(self, verdict: tuple, assessed: list[str], took: str, parts: list) -> None:
+        """A finding's result in sections: the verdict first, what the test showed under it, and its duration and the
+        run's spend at the right edge."""
+        now = self._clock()
+        if self._block:
+            self._write("")
+            self._block = False
+        # A verdict on a background brings its own space, so every mark stands in the same column.
+        stamp = time.strftime("%H:%M:%S", time.localtime(now)) + (" " if verdict[0].startswith(_NBSP) else "  ")
+        spend = f"  {f'${self._spent():.2f}':>7}" if self._spent is not None else ""
+        self._write(self._spread([(stamp, "muted"), verdict, ("  ",), *((text, "muted") for text, in _line(*assessed))],
+                                 f"{took:>6}{spend}", hang=_TEXT))
+        if parts:
+            self._write(self._fit([(" " * _TEXT,), *_line(*parts)], hang=_TEXT))
+        self._run(now)
+        if self._outlook and self._short:
+            self._write(self._fit([(" " * _TEXT,), *self._outlook], hang=_TEXT))
+        self.last = now
 
     def _verification_digest(self, plan, result) -> None:
         """A short account of how the finding was verified, under its done line: the Idea, the
@@ -1297,6 +1334,8 @@ class RunProgress:
         cols = min(columns(), self.MAX_COLUMNS) - 1
         fields = self._fields("PROGRESS", "ELAPSED", "ETA", "BUDGET" if self._timing else "")
         start = 10 + self._id_width + 2 + 7 + 2 + len(fields) + 2
+        if self._sections:
+            start = 10 + len(UNITS_LABEL) + 2
         if cols - start < 40:
             start = 10
         # The name takes at most a third of the row beside the bar, so a narrow window still shows what runs.
@@ -1340,7 +1379,7 @@ class RunProgress:
         coverage = []
         if self.runs != self.total:
             coverage += [f"{complete}/{self.total} findings", f"{self._attempts_done}/{self.runs} variants attempted"]
-        eta = ""
+        eta, self._short = "", False
         if 0 < done < self.runs and self._testing:
             mean = max(0.0, finished_at - self.started) / done
             since = max(0.0, now - finished_at)
@@ -1352,7 +1391,8 @@ class RunProgress:
                 fraction = min(1.0, max(0.0, remaining) / estimate)
                 forecast = complete + int((self.total - complete) * fraction)
                 coverage.append(f"projected coverage ~{forecast}/{self.total} findings")
-            if remaining is not None and remaining < estimate:
+            self._short = remaining is not None and remaining < estimate
+            if self._short:
                 coverage.append((f"short by {duration(estimate - remaining)}", "warn"))
             if remaining is not None and 0 < remaining < estimate and not self._warned_time:
                 self._warned_time = True
@@ -1362,6 +1402,30 @@ class RunProgress:
         self._outlook = _line(*coverage)
         return share, duration(elapsed), eta, budget
 
+    def _state(self, now: float) -> str:
+        """The run's elapsed time, ETA and time budget left in words, for the view without column titles."""
+        _, elapsed, eta, _ = self._run(now)
+        remaining = self._timing()[1] if self._timing else None
+        return " · ".join(part for part in (
+            elapsed, f"{eta} left" if eta else "",
+            f"budget {_minutes(max(0.0, remaining))}" if remaining is not None else "") if part)
+
+    def _section_row(self, event: str, lines: list[list[tuple]], now: float, *, live: bool = False,
+                     role: str | None = None, named: bool = True) -> str:
+        """An entry other than a result, or the status line, in the view without the grid."""
+        stamp = (time.strftime("%H:%M:%S", time.localtime(now)) + "  ", "muted")
+        role = "accent" if live else role or _EVENT_ROLES.get(event, "muted")
+        if live:
+            finding = f"{self.number}/{self.total} {self._id}  " if self._id and named else ""
+            line = [stamp, (f"{event} ", role), (finding,)]
+            state = f" {self._run(now)[0]} · {self._state(now)}"
+            return self._paint(line, 0, 999) + self._bar() + self.st(state, "muted") + self._paint(
+                [(" · ",), *lines[0]], 0, 999)
+        if event == "⚠":
+            lines = [[segment if len(segment) > 1 else (segment[0], "warn") for segment in line] for line in lines]
+        return self._spread([stamp, (f"{event} ", role), *_line(*lines)],
+                            self._state(now) if event == "·" else "", hang=_TEXT)
+
     def _row(self, event: str, lines: list[list[tuple]], now: float, *, live: bool = False,
              role: str | None = None, hang: int = 0, named: bool = True, below: Sequence[list[tuple]] = ()) -> str:
         """The grid columns, then the entry's ``lines`` of segments. On a terminal each line starts a row of
@@ -1370,6 +1434,8 @@ class RunProgress:
         column leaves fewer than ``_ROOM`` characters, the rows start under the time instead, the grid columns on a
         row of their own, as in AppSec Analyzer, rather than run past the terminal's edge unwrapped. Off a
         terminal, and on the status line, all lines are joined into one."""
+        if self._sections:
+            return self._section_row(event, lines, now, live=live, role=role, named=named)
         st = self.st
         finding = f"{self.number}/{self.total} {self._id}" if self._id and named else ""
         fields = self._fields(*self._run(now))
@@ -1406,6 +1472,15 @@ class RunProgress:
         lead = [head + first] if start == indent else [head.rstrip(), " " * start + first]
         return "\n".join([*lead, *(" " * (start + hang) + row for row in rest), *under]).rstrip()
 
+    def _spread(self, line: list[tuple], right: str, hang: int = 0) -> str:
+        """``line`` with ``right`` grey at the right edge, or after it where the row has no room for both."""
+        if not right:
+            return self._fit(line, hang)
+        gap = min(columns(), self.MAX_COLUMNS) - 1 - sum(len(text) for text, *_ in line) - len(right)
+        if gap < 2:
+            gap, right = 2, right.strip()
+        return self._fit([*line, (" " * gap,), (right, "muted")], hang)
+
     def _fit(self, line: list[tuple], hang: int = 0) -> str:
         """A line of segments between the grid's entries, wrapped at spaces as the entries are, its further
         rows indented by ``hang``; off a terminal without colour one line, as the entries."""
@@ -1439,7 +1514,8 @@ class RunProgress:
         now = self._clock()
         self._write(self._row("·" if event == "heartbeat" else event, list(lines), now, role=role, hang=hang,
                               below=below))
-        if self._outlook and event in ("done", "heartbeat") and self.detail == "compact":
+        if (self._outlook and event in ("done", "heartbeat") and self.detail == "compact"
+                and (self._short or not self._sections)):
             self._write(self._fit([("  ",), *self._outlook], hang=2))
         self.last = now
 
@@ -1492,6 +1568,7 @@ class ParallelProgress:
         self._open: list[dict] = []     # the units that have not ended or wait to be shown, in start order
         self._done = 0
         progress._units = self._running
+        progress._together = not writes
         progress._on_resume = self._show
 
     def __getattr__(self, name):
@@ -1501,6 +1578,8 @@ class ParallelProgress:
         inner = self._inner
         inner.begin(plans)
         if inner.total and not self._writes and inner.detail != "quiet":
+            if inner._sections:
+                inner._write("")
             inner._write(inner._fit([(f"Up to {self._parallel} findings are tested at the same time. The entries of "
                                       "each finding stand together, with the times they happened.", "muted")]))
 

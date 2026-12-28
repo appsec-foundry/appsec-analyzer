@@ -118,7 +118,7 @@ def _title(st: Style, mode: str) -> list[str]:
     return [st(f"▶ AppSec Verifier · {mode} · {version_string()}", "bold")]
 
 
-def _facts(st: Style, rows: list[tuple]) -> list[str]:
+def _facts(st: Style, rows: list[tuple], *, sep: str = ":") -> list[str]:
     """Rows as `  Key        : value`. A row is (key, value) or (key, value, role);
     the value up to ` (` takes the role, the rest is muted. A value given as
     [(text, role), …] is joined with ` · `. On a terminal a long value wraps
@@ -126,13 +126,13 @@ def _facts(st: Style, rows: list[tuple]) -> list[str]:
     split there, so it can be copied. Where output is no terminal, as in a CI
     log, a path too long for a row breaks after a separator instead: the viewer
     would break it back at column 0. Values pass `printable` before they are
-    coloured."""
+    coloured. `sep` stands after each key."""
     width = max([11, *(len(row[0]) + 1 for row in rows)])
     fit = columns() - 1 - (2 + width + 2) if st.enabled else 0
     lines = []
     for key, value, *given in rows:
         role = (given and given[0]) or _FACT_ROLES.get(key, "bold")
-        label = st(f"{key:<{width}}:", "muted")
+        label = st(f"{key:<{width}}{sep}", "muted")
         if isinstance(value, list):
             rows: list[list[str]] = [[]]
             used = 0
@@ -2808,6 +2808,8 @@ def _verify_summary(st: Style, doc, paths, extra: list[tuple[str, str]]) -> list
     reviews = [printable(fid) + " (" + ", ".join(flags) + ")"
                for fid, group in groups.items() if (flags := review_flags(group))]
     evidence = Path(paths["evidence"])
+    if st.enabled:
+        return _coloured_summary(st, doc, paths, extra, [(n, *rest) for n, *rest in verdicts if n], reviews)
     rows = [
         ("Report", f"{paths['html']} (HTML; Markdown: {Path(paths['md']).name})", "bold"),
         ("Data", f"{paths['yaml']} (YAML, for --resume and export)"),
@@ -2818,6 +2820,34 @@ def _verify_summary(st: Style, doc, paths, extra: list[tuple[str, str]]) -> list
         *([("Model", refused)] if (refused := _refusal_facts(doc)) else []),
     ]
     return ["", st("Done", "bold"), *_facts(st, rows)]
+
+
+# The rows of the closing summary that name files, after the results and the run's usage.
+_SUMMARY_FILES = ("Action log", "Debug file", "Report bug", "Console", "Annotated", "Annotated report", "Guide")
+
+
+def _coloured_summary(st: Style, doc, paths, extra, verdicts, reviews) -> list[str]:
+    """The closing summary in colour: the results first, one verdict per line, then the run's effort, then the files.
+    Colour marks only verdicts, open questions and paths (VER-013, VER-073)."""
+    run = next((value for key, value, *_ in extra if key == "Run"), "")
+    took, _, usage = run.partition(" · ")
+    ended = "interrupted" if doc["meta"].get("interrupted") else "finished"
+    title = f"Verification {ended}" + (f" {'after' if ended == 'interrupted' else 'in'} {took}" if took else "")
+    width = max((len(str(n)) for n, *_ in verdicts), default=0)
+    results = [[(f"{n:>{width}} {label}", role)] for n, label, role in verdicts]
+    evidence = Path(paths["evidence"])
+    rows = [
+        *(("Verdicts" if i == 0 else "", value) for i, value in enumerate(results or [[("none", "muted")]])),
+        *([("Review", [(entry, "warn") for entry in reviews])] if reviews else []),
+        *([("Model", refused)] if (refused := _refusal_facts(doc)) else []),
+        *([("Usage", usage)] if usage else []),
+        *((key, value) for key, value, *_ in extra if key != "Run" and key not in _SUMMARY_FILES),
+        ("Report", f"{paths['html']} (HTML; Markdown: {Path(paths['md']).name})", "accent"),
+        ("Data", f"{paths['yaml']} (YAML, for --resume and export)", "accent"),
+        *([("Evidence", f"{evidence}/", "accent")] if evidence.is_dir() and any(evidence.iterdir()) else []),
+        *((key, value, "accent") for key, value, *_ in extra if key in _SUMMARY_FILES),
+    ]
+    return ["", st(title, "bold"), "", *_facts(st, rows, sep=" ")]
 
 
 def _refusal_facts(doc) -> list[tuple[str, str]]:
