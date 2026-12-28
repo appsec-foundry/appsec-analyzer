@@ -11,6 +11,9 @@ AppSec Analyzer uses static scanners and language models to find security flaws 
 
 You can assess a single directory or several repositories as one application.
 
+> [!TIP]
+> **Test the findings in the running application:** [AppSec Verifier](https://github.com/appsec-foundry/appsec-verifier) reads the finished assessment, sends test requests to an application you are authorized to test, and shows which findings it could reproduce. See the [Juice Shop comparison](#reports-and-exports).
+
 [OWASP Juice Shop report](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.html) · [Quick start](#quick-start) · [Cost limits](#cost-limits) · [Commands](#commands)
 
 <a href="docs/images/figure1-example.svg">
