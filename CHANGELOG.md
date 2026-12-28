@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+## 0.2.4 (2026-12-28)
+
 ### Added
 
 - Each finding shows the result of [checking it in the code](docs/security-assessment.md#does-a-confirmed-finding-still-need-a-runtime-test): verified, verified with a named condition, weakness only, not decided, or contradicted. More findings can be verified and have a CVSS score than before; the YAML holds the result as `code_check`.
