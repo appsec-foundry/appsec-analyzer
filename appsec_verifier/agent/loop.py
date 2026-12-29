@@ -283,7 +283,7 @@ class AgentProbe:
         ctx.responses = {}
         ctx.created, ctx.owned, ctx.written = set(), set(), set()
         ctx.own_record_used = False
-        ctx.own_record_retry = False   # VER-008: set when a read showed the first own-record write was filtered
+        ctx.own_record_retry = False   # VER-008: set when the first own-record write was filtered or failed
         # VER-008: when the assessment names no route, routes the source registers for the finding's handlers are
         # resolved in code before the first model call, and anchor the agent's derivations as derive() would.
         from .derivation import source_registrations

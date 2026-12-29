@@ -1,6 +1,6 @@
 """Orchestrate a verification run over already-selected findings (VER-008,
-VER-020, VER-027, VER-037, VER-046, VER-051, VER-065, VER-068, VER-073, VER-075, VER-076, VER-082, VER-084). Pure,
-injectable logic:
+VER-020, VER-027, VER-037, VER-046, VER-051, VER-065, VER-068, VER-073, VER-075, VER-076, VER-082, VER-084,
+VER-085). Pure, injectable logic:
 the probe registry, HTTP client, budget and clock are injected for offline testing. An optional
 `progress` (progress.RunProgress) shows each finding with a probe, its
 steps, its proof and, once its last variant is done, a changed rating
@@ -232,6 +232,8 @@ def run_verification(
     findings, other locations, is tested last (VER-082).
     `run_plan` is what the report's meta records of the run's plan (VER-084); `plans` are already in its order."""
     now = now or datetime.now(timezone.utc)
+    from ..agent.preparation import Preparations
+    from ..agent.preparation import provenance as prepared_by
     from ..auth.model_data import model_data
     from ..planning import evidence_id, prerequisites
     from .earlier import plan_key, provenance
@@ -264,6 +266,7 @@ def run_verification(
 
             progress = ParallelProgress(progress, parallel, writes=not (safe or read_only))
     contexts = {}
+    preparations = Preparations()       # VER-085: for this run only
     technical_review_budgets = {}
 
     def ctx_factory(plan: FindingPlan) -> ProbeContext:
@@ -325,6 +328,9 @@ def run_verification(
                 for m, r in variants for p in (entries[m][0],)
             ][:32],
             earlier_confirmation=(earlier_hints or {}).get(plan_key(plan)),
+            prepared=preparations.for_finding(
+                plan, writes=writes or not (safe or read_only) or ask_writes is not None),
+            preparations=preparations,
             prior_results=[
                 {
                     "finding": r["finding_ref"]["id"],
@@ -540,6 +546,8 @@ def run_verification(
             ctx = contexts.get(key)
             if ctx is not None and res.verdict != "not-attempted" and ctx.earlier_confirmation:
                 entry_results[n]["earlier_confirmation"] = provenance(ctx.earlier_confirmation)    # VER-068
+            if ctx is not None and res.verdict != "not-attempted" and ctx.prepared:
+                entry_results[n]["preparation_from"] = prepared_by(ctx.prepared)    # VER-085
             if ctx is not None and res.verdict != "not-attempted":
                 groups.setdefault(plan.id, []).append((n, plan, ctx, res))
             # A finding is reviewed and rated once, after its last variant; its tests, also those
@@ -574,13 +582,13 @@ def run_verification(
                     state["stopped"] = review_stop
                 for idx, reviewed_plan, reviewed_ctx, reviewed_result in group:
                     timing = entry_results[idx].get("timing")
-                    hint = entry_results[idx].get("earlier_confirmation")
+                    kept = {k: entry_results[idx][k] for k in ("earlier_confirmation", "preparation_from")
+                            if k in entry_results[idx]}
                     entry_results[idx] = _result_entry(0, reviewed_plan, reviewed_result)
                     entry_results[idx]["request_sources"] = _request_sources(reviewed_plan, reviewed_ctx)
                     if timing is not None:
                         entry_results[idx]["timing"] = timing
-                    if hint is not None:
-                        entry_results[idx]["earlier_confirmation"] = hint
+                    entry_results[idx].update(kept)
                     contexts.pop(evidence_id(reviewed_plan), None)
         # Include unscheduled siblings in the compact verdict, just as the report does (VER-073).
         compact = plan.id in compact_ids

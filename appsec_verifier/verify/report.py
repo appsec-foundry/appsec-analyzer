@@ -1498,6 +1498,10 @@ def _details(r: dict, *, shared: bool) -> list[str]:
         tested = f", tested {_inline(earlier['tested'], 40)}" if earlier.get("tested") else ""
         out += ["", f"**Started from an earlier confirmation:** run {_inline(earlier.get('run'), 60)}{tested}. Its "
                 "requests were a starting point for the test agent, not evidence."]
+    if prepared := r.get("preparation_from"):           # VER-085
+        out += ["", "**Preparation from other findings of this run** (a starting point, not evidence): " + "; ".join(
+            f"{_inline(p['finding'], 40)} sent {_inline(p['request'], 120)}, answered {p['status']}"
+            for p in prepared) + "."]
     if r.get("planning"):
         plan = yaml.safe_dump(r["planning"], sort_keys=False, allow_unicode=True, width=110).rstrip()
         out += ["", "**Test plan** (assumptions are not proof)", "", _fenced(plan, "yaml")]
