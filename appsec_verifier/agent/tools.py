@@ -135,6 +135,8 @@ _CALLBACK_WAIT_S = 1.0
 _DRIVE = re.compile(r"^[A-Za-z]:")
 # A URL with a scheme inside a probe value, e.g. a link, an image source or a webhook address.
 _EMBEDDED_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s\"'<>)\\]*")
+# An XML namespace is a name no parser fetches; SVG and MathML payloads need it (VER-012).
+_NAMESPACE = re.compile(r"""\bxmlns(?::[\w.-]+)?\s*=\s*(["']?)http://www\.w3\.org/\d{4}/[\w/]+(?=[\s"'>]|$)\1""")
 
 
 def _variant_line(v: dict) -> str:
@@ -1290,9 +1292,11 @@ class AgentTools:
         base = self.ctx.listener.base_url if self.ctx.listener is not None else None
         guard = ScopeGuard(self.ctx.scope or {})
         for value in values:
-            d = _decoded(value)
+            d = _NAMESPACE.sub("", _decoded(value))
             urls = _EMBEDDED_URL.findall(d) + ([d] if d.startswith("//") else [])
             for url in urls:
+                if url.lower().startswith("javascript:"):
+                    continue        # it runs in the page and is never fetched
                 try:
                     host = (urlsplit(url).hostname or "").rstrip(".")
                 except ValueError:
@@ -1320,6 +1324,9 @@ class AgentTools:
             origin = self._bound_origin(role)
             headers = self._session_headers(role)
         url = self._url(path)
+        # The rule http_request applies to its values (VER-012), and to the fragment, which the page's scripts read.
+        parts = urlsplit(url)
+        self._check_embedded_urls([v for _, v in parse_qsl(parts.query, keep_blank_values=True)] + [parts.fragment])
         web_storage = self._web_storage_items(role, origin)
         if not isinstance(wait_ms, int) or isinstance(wait_ms, bool):
             raise ToolError("wait_ms must be an integer number of milliseconds")

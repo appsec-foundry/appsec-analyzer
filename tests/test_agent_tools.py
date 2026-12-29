@@ -405,7 +405,9 @@ def test_other_classes_are_not_steered_to_a_marker(tmp_path):
 @pytest.mark.parametrize("value", [
     "http://example.org/", "http://169.254.169.254/latest/meta-data/", "//10.0.0.1/admin",
     "http%3A%2F%2F127.0.0.1%3A8080%2F", "<img src='https://evil.example/x.png'>", "file:///etc/passwd",
-    "gopher://internal:25/_HELO",
+    "gopher://internal:25/_HELO", "http://www.w3.org/2000/svg",
+    "<svg xmlns='http://www.w3.org/2000/svg' onload=\"fetch('http://10.0.0.1/')\">",
+    "xmlns=http://www.w3.org/2000/svg@10.0.0.1/", "xmlns='http://www.w3.org.evil.example/2000/svg'",
 ])
 def test_a_url_outside_the_scope_is_never_carried_by_a_probe(tmp_path, cls, value):
     sent = []
@@ -419,7 +421,10 @@ def test_a_url_outside_the_scope_is_never_carried_by_a_probe(tmp_path, cls, valu
 
 
 @pytest.mark.parametrize("value", [f"{SCOPE['base_url']}/profile", "https://marker.invalid/x",
-                                   "javascript:alert(1)", "<script>alert(1)</script>", "plain text"])
+                                   "javascript:alert(1)", "<script>alert(1)</script>", "plain text",
+                                   "javascript://%0aalert(1)",
+                                   "<svg xmlns='http://www.w3.org/2000/svg' onload=alert(1)>",
+                                   '<svg xmlns:xlink="http://www.w3.org/1999/xlink">'])
 def test_target_and_invalid_urls_and_non_urls_are_sent(tmp_path, value):
     sent = []
     tools = AgentTools(_probe_ctx(tmp_path, "xss", lambda m, u, h, **k: sent.append(u) or Resp()))

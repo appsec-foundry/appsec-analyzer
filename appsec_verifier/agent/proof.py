@@ -15,11 +15,12 @@ contexts on one input (VER-013):
 
 - xss (VER-009): a browser_check in which the marker executed. The browser's
   screenshot and event record become the evidence; no proof_steps are needed.
-  If any request of the probe carried the marker already joined (also
-  percent-encoded), the dialog could be a page echoing a parameter through
-  alert(), so it does not count. A marker that broke out of its HTML context on
-  the finding's route without executing is labelled "indicative: breaks HTML
-  context", never confirmed.
+  A browser_check whose own URL carried the marker already joined (also
+  percent-encoded) does not count: the page could echo a parameter through
+  alert(). Next to such a check, another counts only if no answer it loaded
+  held the joined marker, which the page could have stored. A marker that
+  broke out of its HTML context on the finding's route without executing is
+  labelled "indicative: breaks HTML context", never confirmed.
 - access-control (VER-010): a declared operator-owned resource is present for
   an allowed identity and an independently authenticated denied identity.
   Without one, at medium confidence: a resource a normal account created with
@@ -165,21 +166,25 @@ def _xss_routes(ctx, history: list[dict]) -> list[str]:
     return routes
 
 
-def _xss_steps(ctx, history: list[dict]) -> list[int]:
+def _xss_steps(ctx, history: list[dict]) -> tuple[list[int], bool]:
     """The browser_check steps that executed the marker in a verified context, on one of the finding's routes,
-    whose own request did not already carry the joined marker (the echo guard). The same selection the _xss
-    proof check applies, so proof_ready never points at a step the check would then reject."""
+    and whether any step was left out by the echo guard: a step whose own URL carried the joined marker could be
+    reading back what it just sent, and next to such a step so could one that loaded an answer holding the joined
+    marker. Earlier unrelated history (plan hypotheses, read_source, stored writes elsewhere) does not bear on
+    it. proof_ready and the _xss proof check share this selection, so they never disagree."""
     routes = _xss_routes(ctx, history)
     joined = "".join(getattr(ctx, "marker", None) or ())
-    steps = []
+    steps, echoed = [], []
     for n, h in enumerate(history, 1):
         result = h.get("result")
         if (h.get("tool") == "browser_check" and isinstance(result, dict) and not _unnamed(h)
                 and result.get("executed") is True and result.get("context_verified") is True
-                and (not routes or any(planned_route(rp, h.get("args", {}).get("path") or "") for rp in routes))
-                and not (joined and joined in _decoded(h.get("args", {}).get("path") or ""))):
-            steps.append(n)
-    return steps
+                and (not routes or any(planned_route(rp, h.get("args", {}).get("path") or "") for rp in routes))):
+            carried = joined and joined in _decoded(h.get("args", {}).get("path") or "")
+            (echoed if carried else steps).append(n)
+    if echoed:
+        steps = [n for n in steps if not history[n - 1]["result"].get("joined_in_answer")]
+    return steps, bool(echoed)
 
 
 def proof_ready(ctx, history: list[dict]):
@@ -190,7 +195,7 @@ def proof_ready(ctx, history: list[dict]):
     Injection readiness is reported by the experiment feedback."""
     cls = getattr(ctx.plan, "cls", None)
     if cls == "xss":
-        steps = _xss_steps(ctx, history)
+        steps, _ = _xss_steps(ctx, history)
     elif cls == "ssrf":
         steps = [n for n, h in enumerate(history, 1)
                  if h.get("tool") == "http_request" and not _unnamed(h)
@@ -700,16 +705,8 @@ def _xss(ctx, history: list[dict], result: ProbeResult) -> ProbeResult:
     # browser_check counts, so the per-variant discipline the old plan provided is kept without the plan. If
     # the agent did declare a plan with a path, it narrows to that path (_xss_routes, shared with proof_ready).
     routes = _xss_routes(ctx, history)
-    proof_steps = [
-        h
-        for h in history
-        if h.get("tool") == "browser_check" and not _unnamed(h)
-        and (not routes or any(planned_route(rp, h.get("args", {}).get("path") or "") for rp in routes))
-        and isinstance(h.get("result"), dict)
-        and h["result"].get("executed") is True
-        and h["result"].get("context_verified") is True
-    ]
-    if not proof_steps:
+    steps, echoed = _xss_steps(ctx, history)
+    if not steps and not echoed:
         where = f" on the finding's route {routes[0]}" if routes else ""
         # VER-009: no execution, but a browser_check on the route may still have seen the marker break out of its
         # HTML context — a stronger indicative signal than plain reflection, still not a confirmation.
@@ -724,17 +721,13 @@ def _xss(ctx, history: list[dict], result: ProbeResult) -> ProbeResult:
             return _downgrade(result, "the marker broke out of its HTML context but did not execute" + where,
                               "indicative: breaks HTML context")
         return _downgrade(result, "no browser_check saw the marker execute" + where, "indicative, not executed")
-    joined = "".join(getattr(ctx, "marker", None) or ())
-    # The echo guard applies to the proof step's own request: a browser_check whose URL already carries the
-    # joined marker could be reading back what it just sent. Earlier unrelated history (plan hypotheses,
-    # read_source, stored writes elsewhere) does not bear on whether this dialog was a runtime execution.
-    if joined and any(joined in _decoded(h.get("args", {}).get("path") or "") for h in proof_steps):
+    if not steps:
         return _downgrade(
             result,
             "a request carried the already joined marker, so the dialog may be an echo, not executed script",
             "indicative, not executed",
         )
-    result.evidence = [e for p in (h["result"] for h in proof_steps) for e in p.get("evidence") or []]
+    result.evidence = [e for p in (history[n - 1]["result"] for n in steps) for e in p.get("evidence") or []]
     result.proof = {"executed": True}
     return result
 

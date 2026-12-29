@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -78,6 +79,8 @@ from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+
+import httpx
 
 from ..output_files import write_output
 from ..verify.poc import (
@@ -314,11 +317,23 @@ def _init_script() -> str:
 })();"""
 
 
+def _browser_origin(url: str) -> str:
+    """The origin of `url` as `location.origin` spells it: lower case and without the scheme's default port."""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{ipaddress.ip_address(host).compressed}]"
+    elif not host.isascii():
+        host = httpx.URL(url).raw_host.decode()
+    port = parts.port
+    return f"{parts.scheme}://{host}" + ("" if port in (None, {"http": 80, "https": 443}.get(parts.scheme))
+                                         else f":{port}")
+
+
 def _storage_script(target_base: str, items: list[dict]) -> str:
     """VER-083: set the declared local/session storage items, but only when the document's own origin is the
     target's, so a session token is placed for the target origin alone (VER-018) and nowhere a redirect leads."""
-    origin = urlsplit(target_base)
-    target_origin = f"{origin.scheme}://{origin.netloc}"
+    target_origin = _browser_origin(target_base)
     payload = [{"area": i["area"], "name": i["name"], "value": i["value"]} for i in items]
     template = """(() => {
   try {
@@ -872,6 +887,10 @@ class ProofBrowser:
                       "context_verified": executed, "attempt": attempt, "execution_contexts": contexts,
                       "dialogs": [{"kind": k, "is_marker": m == joined} for k, m in events][:20],
                       "blocked": blocked[:20], "_exchanges": exchanges}
+            # The payload never holds the joined marker, so an answer that does shows one sent earlier (VER-009).
+            if executed and any(joined.encode() in content for content in (
+                    (document or {}).get("body", "").encode(), *(e.get("content") or b"" for e in exchanges))):
+                result["joined_in_answer"] = True
             if error:
                 result["error"] = error
             if observation is not None:

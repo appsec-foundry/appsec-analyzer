@@ -42,7 +42,10 @@ def test_missing_file_refused(tmp_path):
 @pytest.mark.parametrize("relpath", [".env", ".env.local", "config/.env.production", ".ENV", ".git/config",
                                      "sub/.git/config", ".git", ".aws/credentials", "certs/server.key",
                                      "certs/tls.PEM", ".ssh/id_ed25519", ".codex/auth.json", ".config/gh/hosts.yml",
-                                     ".envrc", "id_rsa", ".npmrc", ".git-credentials"])
+                                     ".envrc", "id_rsa", ".npmrc", ".git-credentials",
+                                     "prod.env", ".env-prod", "deploy/.env_staging", "credentials.json",
+                                     "config/secrets.yml", "infra/terraform.tfstate", "terraform.tfstate.backup",
+                                     ".yarnrc.yml", ".dockerconfigjson", "service-account.json"])
 def test_files_holding_secrets_are_refused(tmp_path, relpath):
     """Credential stores and VCS internals never reach the model, though inside the repository (VER-016)."""
     r = _repo(tmp_path)
@@ -289,3 +292,25 @@ def test_model_source_masks_common_camel_case_fields_and_numeric_json(tmp_path):
     excerpt = SourceReader(tmp_path).read_window(source.name)["text"]
     assert "Canary" not in excerpt and "207391" not in excerpt
     assert "clientSecret" in excerpt and "accessToken" in excerpt
+
+
+@pytest.mark.parametrize("relpath", [".env.example", ".env-sample", "example.env", "prod.example.env",
+                                     "src/secrets.service.ts", "src/credentials.ts", "src/environment.ts", "env.js",
+                                     "routes/credentials.py", "main.tf"])
+def test_code_and_templates_with_similar_names_stay_readable(tmp_path, relpath):
+    r = _repo(tmp_path)
+    target = tmp_path / relpath
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("findMe()\n")
+    assert "findMe" in r.read_window(relpath)["text"]
+    assert [m["path"] for m in r.search("findMe")["matches"]] == [relpath]
+
+
+def test_php_constants_that_hold_secrets_are_masked(tmp_path):
+    r = _repo(tmp_path)
+    (tmp_path / "wp-config.php").write_text(
+        "define('DB_PASSWORD', 'hunter2-real');\ndefine( \"SECURE_AUTH_KEY\", \"s1-real\" );\n"
+        "define('NONCE_SALT','it\\'s-real');\ndefine('DB_NAME', 'shop');\ndefine('PAGE_KEY', 'home');\n")
+    text = r.read_window("wp-config.php")["text"]
+    assert "real" not in text and text.count("[credential withheld]") == 3
+    assert "'shop'" in text and "'home'" in text and text.count("\n") >= 4
