@@ -4085,7 +4085,8 @@ def _join_verification(
     a finding only verification reported. An injection finding whose wording
     differs from the finding it repeats, but which names the same input and
     sink, or is the only one beside it at the same sink
-    (``_operation_identities``), is reviewed like a finding of its own
+    (``_operation_identities``; there an unproven caller on a route the
+    other does not name stays apart), is reviewed like a finding of its own
     and then becomes part of that finding; the reviewed one of the two stays,
     and neither takes the other's source decision. An injection finding at one
     location of a systemic finding is reviewed the same way. It then becomes
@@ -4170,7 +4171,7 @@ def _join_verification(
             if same:
                 # The same operation in other words: it gets its own review, then joins.
                 position = reviewed_first(same)
-                repeated.append((finding, position))
+                repeated.append((finding, position, operation[0] == "input"))
                 unreviewed.append(finding)
                 if incoming_routes:
                     joined_routes[(position, operation)] = incoming_routes
@@ -4258,12 +4259,17 @@ def _join_verification(
         _unscored(finding)
         if reason := _review_reason(decision):
             finding["evidence_review_unproven"] = {"reason": reason}
-    for finding, position in repeated:
+    for finding, position, same_input in repeated:
         if _verification_id(finding) in excluded:
             continue
         partner = threats[position]
         if is_review_contradicted(finding) and not evidence_established(partner):
             # REQ-056: the open finding keeps its own question.
+            alone.append(finding)
+            continue
+        new_routes = set(finding.get("route_ids") or []) - set(partner.get("route_ids") or [])
+        if not same_input and new_routes and not evidence_established(finding):
+            # The partner's review does not name this caller, so joining would show it as checked.
             alone.append(finding)
             continue
         agree = finding["evidence_check"] == partner.get("evidence_check")
