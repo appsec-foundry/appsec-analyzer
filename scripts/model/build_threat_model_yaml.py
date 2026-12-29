@@ -1268,12 +1268,6 @@ def _ensure_pattern_lead(title: str) -> tuple[str, bool]:
     return ensure_pattern_lead(title)
 
 
-def _fallback_title(threat: dict) -> str:
-    """Last-resort title when nothing of the original can satisfy the pattern."""
-    cwe = str(threat.get("cwe") or "").strip().upper()
-    return f"Unclassified security weakness ({cwe})" if cwe.startswith("CWE-") else "Unclassified security weakness"
-
-
 def _conform_title(threat: dict) -> bool:
     """Write a schema-conforming ``title`` onto ``threat``; report if lossy.
 
@@ -1295,7 +1289,10 @@ def _conform_title(threat: dict) -> bool:
         if restripped:
             cleaned = _clean_title(restripped) or cleaned
     if not cleaned or len(_clamp_title(cleaned)) < _TITLE_MINLEN:
-        cleaned, lossy = _fallback_title(threat), True
+        from model.emit_clean_finding_titles import fallback_title  # noqa: PLC0415
+
+        # A name that is only too short keeps its wording; the emitter applies the same rule.
+        cleaned, lossy = fallback_title(cleaned, threat), True
     threat["title"] = _clamp_title(cleaned)
     # Any change keeps the original: cleaning drops the "class — qualifier"
     # separator and may cut the wording, so the title emitter must re-derive
