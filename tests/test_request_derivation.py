@@ -1050,15 +1050,36 @@ def test_a_filtered_own_record_create_may_be_sent_once_more(tmp_path):
         c.before("http_request", {**write, "json": {"comment": "harmless third"}})
 
 
+@pytest.mark.parametrize("status", [400, 500])
+def test_a_create_answered_with_an_error_may_be_sent_once_more_corrected(tmp_path, status):
+    """VER-008: T-003 and T-051 of the run of 2026-12-29: the create lacked the CAPTCHA and was answered 500. It may
+    be sent once more, not unchanged, and never a third time, whatever the second answer is."""
+    ctx, c, write = _feedback_controller(tmp_path)
+    c.before("http_request", write)
+    failed = {"status": status, "body_excerpt": '{"error":"captcha missing"}'}
+    c.observe("http_request", write, failed)
+    assert "once more, corrected" in failed["create_failed"] and "stored_filtered" not in failed
+    with pytest.raises(ToolError, match="changed"):
+        c.before("http_request", dict(write))
+    with pytest.raises(ToolError, match="must carry harmless"):         # VER-014 decides the further one too
+        c.before("http_request", {**write, "json": {"comment": "x", "captcha": "7"}})
+    corrected = {**write, "json": {**write["json"], "captcha": "7"}}
+    c.before("http_request", corrected)
+    again = {"status": status, "body_excerpt": '{"comment":""}'}
+    c.observe("http_request", corrected, again)
+    assert "create_failed" not in again
+    with pytest.raises(ToolError, match="created once"):
+        c.before("http_request", {**write, "json": {**write["json"], "captcha": "8"}})
+
+
 @pytest.mark.parametrize("answer", [
     {"status": 201, "body_excerpt": '{"id":9,"comment":"harmless <b>x</b>"}'},  # stored verbatim: not filtered
     {"status": 201, "body_excerpt": '{"id":9}'},                                # the field is not echoed
     {"status": 201, "body_withheld": True},                                     # a withheld body cannot show it
-    {"status": 500, "body_excerpt": '{"comment":""}'},                          # a failed write is no read-back
 ])
 def test_a_create_that_does_not_show_filtering_grants_no_second(tmp_path, answer):
     """VER-008: the second create is granted only when a read-back of the record shows the field without the marker;
-    a verbatim store, a response that omits the field, a withheld body, or a failed write grant nothing."""
+    a verbatim store, a response that omits the field or a withheld body grant nothing."""
     ctx, c, write = _feedback_controller(tmp_path)
     c.before("http_request", write)
     c.observe("http_request", write, answer)

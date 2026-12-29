@@ -1,6 +1,6 @@
 """The action schemas and prompts every model host shares (VER-010, VER-011, VER-017, VER-019, VER-035, VER-043,
 VER-046, VER-047, VER-050, VER-055, VER-056, VER-057, VER-059, VER-060, VER-062, VER-066, VER-067, VER-068,
-VER-078, VER-084).
+VER-078, VER-084, VER-085).
 
 `_tool_defs()` lists the only actions a planner may propose — the confined
 tools (http_request, read_source, find_source, search_source, browser_check,
@@ -13,7 +13,8 @@ carries the requests and the description the assessment gives for the finding,
 marked as data, and the marker with the proof instruction that names it. No
 credential and no target content is part of them, except, in the seed of a
 finding an earlier run against the same target confirmed, the redacted requests
-of that confirmation, also marked as data (VER-068).
+of that confirmation, also marked as data (VER-068), and what earlier findings
+of the run learned about creating a test record (VER-085).
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from ..verify.presentation import PRESENTATION_HELP
 from .access_policy import ACCESS_RULES, access_rule, rule_requests
 from .derivation import page_candidates, page_source
 from .experiments import EXPOSURE_CWES, OBSERVATION_SCHEMA, PLAN_SCHEMA, access_methods, compare_forms
+from .preparation import for_prompt as preparation_for_prompt
 from .prerequisites import SCHEMA as PREREQUISITE_SCHEMA
 from .proof import redirect_host
 
@@ -811,6 +813,8 @@ def _seed(ctx) -> str:
         from ..verify.earlier import for_prompt
 
         extra["earlier_confirmation"] = for_prompt(hint)
+    if prepared := getattr(ctx, "prepared", None):     # VER-085: only where an earlier finding of the run learned one
+        extra["preparation"] = preparation_for_prompt(prepared)
     extra = model_data(extra, getattr(ctx, "sessions", None))
     return (
         f"Finding {p.id} ({p.cwe}, class {p.cls}): {p.title}\n"

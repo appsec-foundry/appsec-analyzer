@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Pages opened in the proof browser follow the same rule as other requests: a parameter may not carry a URL to an internal or third-party address. The rule also covers spellings such as `http:/host` and `http:\\host`, and in SSRF tests bare IP addresses. SVG payloads with an XML namespace and `javascript:` URLs are no longer refused as such.
 - A cross-site scripting proof counts even if an earlier attempt of the same finding was invalid, and web storage sessions also work when the target URL names the default port or has capital letters in its host.
 - In colour, the default output of `verify` shows each result on the left under its finding's heading instead of in a narrow column, and the closing summary starts with the verdicts. Output without colour and `--verbose` progress keep their layout.
+- A finding learns from earlier findings of the run how a test record can be created on the target, and a create the target answers with an error, for example for a missing CAPTCHA, can be sent once more in corrected form. Up to one additional write request per finding or location.
 - The container image holds Claude CLI 2.1.352 instead of 2.1.311.
 
 ## 0.1.0 (2026-12-28)

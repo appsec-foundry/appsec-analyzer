@@ -624,6 +624,21 @@ properties:
             run:    { type: string, description: Name of the earlier run's directory. }
             tested: { type: [string, "null"], description: When that run tested the finding (UTC). }
 
+        preparation_from:
+          type: array
+          description: >-
+            VER-085: what earlier findings of this run learned about creating a test record, which
+            the test agent received as a starting point. No proof: the verdict rests on this
+            finding's own steps.
+          items:
+            type: object
+            required: [finding, request, status]
+            additionalProperties: false
+            properties:
+              finding: { type: string, description: The finding whose test sent the request. }
+              request: { type: string, description: Method and path of the creating request. }
+              status:  { type: integer, description: The HTTP status the target answered with. }
+
         retained: { type: boolean }
         tested_build:
           type: object

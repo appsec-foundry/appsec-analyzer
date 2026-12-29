@@ -1,5 +1,5 @@
 """Deterministic action authority and finite repetition allowances (VER-008, VER-010, VER-011, VER-014, VER-015,
-VER-036, VER-043, VER-047, VER-052, VER-056, VER-057, VER-067, VER-078).
+VER-036, VER-043, VER-047, VER-052, VER-056, VER-057, VER-067, VER-078, VER-085).
 
 ScopeGuard remains the connection authority. Assessment routes and independently
 checked request derivations narrow that scope; model plans alone add nothing.
@@ -27,8 +27,9 @@ shows where stored data is rendered or evaluated, one derived POST may create th
 test's own record although another file declares it, and for an access-control
 finding the owner of the accepted plan, and no one else, may create the record so
 (VER-010); the Verifier derives it from
-the source checkout itself where the agent sends it, it is sent once, changes no
-field the sign-in uses and is no route of the finding (VER-008), unless an injection plan names an observing GET:
+the source checkout itself where the agent sends it, it is sent once, or once
+more after an error or a filtered payload, changes no field the sign-in uses
+and is no route of the finding (VER-008), unless an injection plan names an observing GET:
 then that write may carry the plan's controls into a field of the test
 identity's own account that the sign-in does not use, and the Verifier's GET after
 each control needs no route of the finding (VER-011).
@@ -57,6 +58,7 @@ from .experiments import (
     take_sink,
     token,
 )
+from .preparation import REQUEST_GUARD, SIGN_IN, created_ids, entry, refusal
 from .tools import ToolError, _strings
 
 
@@ -84,16 +86,6 @@ def _failure_key(name, kind: str, error) -> tuple:
     """The same failure for the stagnation allowance (VER-036): the tool, its category and the stated reason, with
     numbers, case and spacing ignored. A refusal for another reason is a correction, not a repetition."""
     return name or "step", kind, re.sub(r"\d+", "#", " ".join(str(error).lower().split()))[:300]
-
-
-
-# VER-008: field names a sign-in commonly uses, which a write to the test identity's own account never changes, in
-# addition to the fields its form login named (sign_in_fields).
-_SIGN_IN = re.compile(r"(?i)pass|pwd|secret|token|e-?mail|login|otp|totp|mfa|credential")
-
-
-# A field of that kind that guards the request itself and changes no account: a CSRF token, a CAPTCHA answer.
-_REQUEST_GUARD = re.compile(r"(?i)csrf|xsrf|authenticity|verification_?token|captcha|nonce")
 
 
 def _field_names(value) -> list[str]:
@@ -134,6 +126,8 @@ class Controller:
         self._own_sent = False  # whether it was sent, also without an answer (VER-014)
         self._own_origin = None  # where the Verifier derived it from, if it did
         self._own_record = None  # that request while the action before() last allowed is answered (observe)
+        self._written = None  # what the finding had created before the creating request in progress (VER-085)
+        self._prepares = False  # whether that request serves only to create the test's own record
         self._counted = None  # the repetition key the last before() call charged
         self._preparing = None  # the preparation route of the action before() last allowed
         self._experiment_runs = set()  # the declarations whose controls have run, bounded per finding (VER-036)
@@ -241,7 +235,7 @@ class Controller:
                 return False
             names = [args.get("input_name"), *(k for v in (args.get("fixed") or {}).values() for k in (v or {}))]
             used = sign_in_fields(self.ctx.identities)
-            refused = [n for n in names if isinstance(n, str) and (n.lower() in used or _SIGN_IN.search(n))]
+            refused = [n for n in names if isinstance(n, str) and (n.lower() in used or SIGN_IN.search(n))]
             if refused:
                 raise ToolError(f"{refused[0]!r} looks like a field the sign-in uses; a write to the test identity's "
                                 "own account may change only another field (VER-008)")
@@ -283,7 +277,7 @@ class Controller:
         used = sign_in_fields(self.ctx.identities)
         names = [n for k in ("params", "json", "form") for n in _field_names(args.get(k))]
         names += [k for k, _ in parse_qsl(urlsplit(args.get("path", "")).query, keep_blank_values=True)]
-        refused = [n for n in names if n.lower() in used or _SIGN_IN.search(n) and not _REQUEST_GUARD.search(n)]
+        refused = [n for n in names if n.lower() in used or SIGN_IN.search(n) and not REQUEST_GUARD.search(n)]
         if refused:
             raise ToolError(f"{refused[0]!r} looks like a field the sign-in uses, and as {args['role']} this write may "
                             "change that account: leave the field out, or send the request without role if it creates "
@@ -628,9 +622,11 @@ class Controller:
         return sent
 
     def before(self, name, args, *, experiment=False):
-        self._counted = self._preparing = self._own_record = None
+        self._counted = self._preparing = self._own_record = self._written = None
         self.check()
         if name in ("http_request", "browser_check", "plan_test"):
+            if not experiment and (reason := refusal(self.ctx, name, args)):
+                raise ToolError(reason)
             self._target(name, self._rendered(args) if name == "browser_check" else args, experiment)
         key = self._key(name, args)
         if experiment:
@@ -659,10 +655,19 @@ class Controller:
         # (VER-011, VER-030).
         experiment_write = is_write and (self.plan or {}).get("kind") in ("boolean", "timing")
         allowance = 1 if is_write and not experiment_write else 2
+        if self._own_record and self.repetitions[key] >= allowance:
+            # VER-008: the one further create is a corrected one; the same request again would change nothing.
+            raise ToolError("this create was already tried in this form; send it only corrected, changed as the answer "
+                            "calls for (VER-008)")
         if self.repetitions[key] >= allowance:
             raise LimitExceeded("stagnation", "action repetition allowance exhausted; no further execution")
         self.repetitions[key] += 1
         self._counted = key
+        self._prepares = bool(self._own_record or self._preparing)
+        owner = (self.plan or {}).get("owner")
+        if self._prepares or (name == "http_request" and args.get("method", "GET").upper() == "POST"
+                              and not experiment and (not owner or args.get("role") == owner)):
+            self._written = set(getattr(self.ctx, "written", None) or ())
         if self._own_record:
             # VER-008, VER-014: sent, whatever comes back; a derivation alone, such as one with a wrong prefix, uses
             # nothing up, so the agent can still derive the right path.
@@ -687,10 +692,14 @@ class Controller:
             self.own_records.append(self._own_record)   # answered: sent, whatever the status (VER-014)
             if self._own_origin:
                 result["derived"] = self._own_origin    # VER-008: the result shows where the write came from
-            # VER-008: a read of the created record that shows the target removed or changed the payload lets the
-            # agent send the create once more with a harmless alternative representation. Granted only after the
-            # first own-record write (not the retry) and only for a stored-rendered weakness.
-            if not self._own_retry_before and self._own_record_filtered(args, result):
+            # VER-008: an answer that shows the target removed or changed the payload, or is an error, lets the agent
+            # send the create once more: with a harmless alternative representation, or corrected. Granted only after
+            # the first own-record write, not after the further one.
+            if not self._own_retry_before and result["status"] >= 400:
+                self.ctx.own_record_retry = True
+                result["create_failed"] = ("the target answered this create with an error; if the answer or a read "
+                                           "shows what it lacks, you may send it once more, corrected (VER-008)")
+            elif not self._own_retry_before and self._own_record_filtered(args, result):
                 self.ctx.own_record_retry = True
                 result["stored_filtered"] = ("the created record does not hold the payload, so the target removed or "
                                              "changed it on storage; you may send this create once more with a "
@@ -700,7 +709,14 @@ class Controller:
             # (VER-041); it created nothing, so the corrected request may still be sent.
             self._own_sent, self.ctx.own_record_used = False, self._own_used_before
             self.ctx.own_record_retry = self._own_retry_before
-        self._preparing = self._own_record = None
+        shared = getattr(self.ctx, "preparations", None)
+        if shared is not None and self._written is not None and type(result.get("status")) is int:
+            ids = created_ids(self.ctx, self._written)
+            # VER-085: any other POST of the finding, such as a login, counts only where it returned a new record.
+            if self._prepares or ids:
+                shared.record(entry(self.ctx, args, result, ids=ids, reads=self.prerequisites,
+                                    filtered=self._own_record_filtered(args, result)))
+        self._preparing = self._own_record = self._written = None
         # An answered target request is an observation even when HTTP reports an error. It may show a
         # missing runtime prerequisite; it never proves or disproves the finding by itself.
         failed = bool(result.get("error"))

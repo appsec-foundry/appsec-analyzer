@@ -243,6 +243,9 @@ class ProbeContext:
     prior_results: list[dict] = field(default_factory=list)
     # VER-068: how an earlier run confirmed this finding variant (verify/earlier.py), a hint for the agent, never proof
     earlier_confirmation: dict | None = None
+    # VER-085: what earlier findings of this run learned about creating a test record, and where this one adds to it
+    prepared: list[dict] = field(default_factory=list)
+    preparations: object | None = None
     evidence_test_planner: object | None = None
     evidence_reviewer_factory: object | None = None
     evidence_panels: list[dict] = field(default_factory=list)
