@@ -48,6 +48,7 @@ import hashlib
 import json
 import re
 import sys
+from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -3900,43 +3901,55 @@ def _review_identity(finding: dict, evidence: dict, *, legacy_grouping: bool = F
     )
 
 
-def _operation_identity(finding: dict, evidence: dict) -> tuple | None:
-    """Two injection findings with this key describe one operation, however each worded it.
+# CWE-95 (eval) is the special case of CWE-94 (code injection); reviewers name either for one call.
+_SAME_OPERATION_CWE = {"CWE-95": "CWE-94"}
 
-    The key holds the location, the CWEs, the component, the parameter, the
-    control scope and where the trace places the input and the sink. A finding
-    without both trace locations has no key, because one line can hold several
-    calls. The key says that two findings are one; it never lets one of them
-    take the other's source decision (``_review_identity``).
+
+def _operation_identities(finding: dict, evidence: dict) -> list[tuple]:
+    """Keys under which two injection findings can describe one operation, however each worded it.
+
+    Every key holds the location, the CWEs, the component, the parameter, the
+    control scope and the sink. The first also holds where the trace places
+    the input, so it needs a complete trace. The second leaves the input out
+    and takes the finding's own location as the sink when no trace names one:
+    a scanner finding has no trace, and reviewers cite the same value at
+    different lines of its path. One line can hold several calls, so the
+    second key only counts when one finding on each side has it (see
+    ``_join_verification``), and a finding with several locations has none.
+    The keys say that two findings are one; they never let one of them take
+    the other's source decision (``_review_identity``).
     """
     if not is_injection(finding):
-        return None
+        return []
     cwes = frozenset(finding_cwes(finding))
     identity = _evidence_identity_key({"evidence": evidence, "cwe": min(cwes)})
+    if identity is None:
+        return []
     trace = finding.get("mechanism_trace")
-    if identity is None or not isinstance(trace, dict):
-        return None
-    ends = []
+    ends = {}
     for name in ("input", "sink"):
-        end = trace.get(name)
-        if not isinstance(end, dict) or not end.get("file") or type(end.get("line")) is not int:
-            return None
-        ends.append((end["file"], end["line"]))
-    return (
+        end = trace.get(name) if isinstance(trace, dict) else None
+        if isinstance(end, dict) and end.get("file") and type(end.get("line")) is int:
+            ends[name] = (end["file"], end["line"])
+    operation = (
         *identity[:2],
-        cwes,
+        frozenset(_SAME_OPERATION_CWE.get(cwe, cwe) for cwe in cwes),
         _component_of(finding),
         finding.get("affected_parameter"),
         finding.get("control_scope"),
-        *ends,
     )
+    keys = [("input", *operation, ends["sink"], ends["input"])] if len(ends) == 2 else []
+    places = {(i.get("file"), i.get("line")) for i in finding.get("instances") or [] if isinstance(i, dict)}
+    if not finding.get("systemic") and len(places) <= 1:
+        keys.append(("sink", *operation, ends.get("sink") or (evidence.get("file"), evidence.get("line"))))
+    return keys
 
 
 def _group_place(finding: dict, place: dict) -> tuple | None:
     """What an injection finding must share with one location of a systemic finding to describe that place.
 
     A systemic finding claims one weakness at each of its lines and keeps no trace per line, so the trace cannot
-    be compared as in ``_operation_identity``. A finding whose trace puts the sink elsewhere has no key.
+    be compared as in ``_operation_identities``. A finding whose trace puts the sink elsewhere has no key.
     """
     if not is_injection(finding):
         return None
@@ -4070,8 +4083,9 @@ def _join_verification(
     reason in ``evidence_review_unproven`` when the review gave one. Such
     findings are never offered to the merge review: a wrong merge would hide
     a finding only verification reported. An injection finding whose wording
-    differs from the finding it repeats, but whose trace names the same input
-    and sink (``_operation_identity``), is reviewed like a finding of its own
+    differs from the finding it repeats, but which names the same input and
+    sink, or is the only one beside it at the same sink
+    (``_operation_identities``), is reviewed like a finding of its own
     and then becomes part of that finding; the reviewed one of the two stays,
     and neither takes the other's source decision. An injection finding at one
     location of a systemic finding is reviewed the same way. It then becomes
@@ -4106,8 +4120,7 @@ def _join_verification(
             entry = (position, routes)
             if key is not None and entry not in index.setdefault(key, []):
                 index[key].append(entry)
-        operation = _operation_identity(threat, _primary_evidence(threat))
-        if operation is not None:
+        for operation in _operation_identities(threat, _primary_evidence(threat)):
             operations.setdefault(operation, []).append((position, frozenset(threat.get("route_ids") or [])))
         if threat.get("systemic") and is_injection(threat) and review is not None:
             for instance in threat.get("instances") or []:
@@ -4128,7 +4141,20 @@ def _join_verification(
         )
 
     alone, unreviewed, repeated, grouped = [], [], [], []
-    for finding in _unique_verification(verification):
+    verification = _unique_verification(verification)
+    claims = Counter(key for f in verification for key in _operation_identities(f, _primary_evidence(f)))
+
+    def same_operation(finding: dict) -> tuple[tuple | None, list[int]]:
+        """The key that names the finding's operation and the findings that have it too."""
+        for operation in _operation_identities(finding, _primary_evidence(finding)):
+            known = operations.get(operation, [])
+            same = [p for p, routes in known if not apart(joined_routes.get((p, operation), routes), finding)]
+            # Without the input, two findings on one side may be two calls on the line.
+            if same and (operation[0] == "input" or len(known) == claims[operation] == 1):
+                return operation, list(dict.fromkeys(same))
+        return None, []
+
+    for finding in verification:
         incoming_routes = frozenset(finding.get("route_ids") or [])
         confirmed = finding.pop("post_check_confirmed", False)
         key = _review_identity(finding, _primary_evidence(finding), legacy_grouping=review is None)
@@ -4140,14 +4166,7 @@ def _join_verification(
             )
         )
         if not partners:
-            operation = _operation_identity(finding, _primary_evidence(finding))
-            same = list(
-                dict.fromkeys(
-                    p
-                    for p, routes in operations.get(operation, [])
-                    if not apart(joined_routes.get((p, operation), routes), finding)
-                )
-            )
+            operation, same = same_operation(finding)
             if same:
                 # The same operation in other words: it gets its own review, then joins.
                 position = reviewed_first(same)

@@ -256,7 +256,7 @@ def _traced(wording, *, input_line=40, **fields):
     """An injection finding at the default location whose trace is worded freely."""
     at = {"file": "src/auth/login.py"}
     trace = {"connection": wording, "input": {**at, "line": input_line}, "sink": {**at, "line": 42}}
-    return _threat(component_id="api", scenario=wording, mechanism_trace=trace, **fields)
+    return _threat(**{**dict(component_id="api", scenario=wording, mechanism_trace=trace), **fields})
 
 
 def _traced_verification(wording, **fields):
@@ -289,18 +289,52 @@ def test_reworded_injection_at_one_operation_is_one_finding_with_its_own_review(
 @pytest.mark.parametrize(
     "survey",
     [
-        dict(mechanism_trace=_traced("", input_line=7)["mechanism_trace"]),
         dict(route_ids=["R-2"]),
         dict(affected_parameter="sort"),
         dict(cwe="CWE-78"),
         dict(component_id="worker"),
-        dict(mechanism_trace=None),
+        dict(evidence=dict(file="src/auth/login.py", line=43), mechanism_trace=None),
+        dict(systemic=True, mechanism_trace=None),
         dict(evidence_check="refuted", evidence_basis="refuted"),
     ],
 )
 def test_reworded_injection_stays_apart_without_the_same_operation(survey):
     survey = {**_traced("The email is concatenated.", found_by=["survey"], evidence_check="verified"), **survey}
     assert len(_join_verification([survey], [_traced_verification("Email reaches the SQL text.")], _confirm)) == 2
+
+
+_OTHER_INPUT = _traced("", input_line=7)["mechanism_trace"]
+
+
+@pytest.mark.parametrize(
+    "survey, verified",
+    [
+        (dict(mechanism_trace=None), {}),
+        (dict(mechanism_trace=_OTHER_INPUT), {}),
+        (dict(cwe="CWE-95"), dict(cwe="CWE-94")),
+        (dict(cwe="CWE-94", mechanism_trace=None), dict(cwe="CWE-95")),
+        (dict(cwe="CWE-22", mechanism_trace=None), dict(cwe="CWE-22", mechanism_trace=None)),
+    ],
+)
+def test_an_injection_that_is_alone_at_its_sink_on_both_sides_is_one_finding(survey, verified):
+    survey = {**_traced("Scanner rule.", found_by=["scanners"], evidence_check="verified", risk="Critical"), **survey}
+    (merged,) = _join_verification([survey], [_traced_verification("Email reaches it.", **verified)], _confirm)
+    assert merged["found_by"] == ["scanners", "verification"] and merged["risk"] == "Critical"
+    assert merged["verification"]["finding_ids"] == ["TCF-001"]
+
+
+@pytest.mark.parametrize("side", ["survey", "verification"])
+def test_two_injections_at_one_sink_without_the_same_input_stay_apart(side):
+    """One line can hold two calls, so nothing tells which of them the finding on the other side repeats."""
+    survey = _traced("Name.", found_by=["survey"], evidence_check="verified", mechanism_trace=None)
+    found = _traced_verification("Email.")
+    second = {**(survey if side == "survey" else found), "scenario": "Other.", "mechanism_trace": _OTHER_INPUT}
+    if side == "survey":
+        merged = _join_verification([survey, second], [found], _confirm)
+    else:
+        second["verification"] = {"finding_ids": ["TCF-002"], "test_case_ids": ["TC-INPUT-01"]}
+        merged = _join_verification([survey], [found, second], _confirm)
+    assert len(merged) == 3
 
 
 def test_reworded_injection_keeps_a_second_route_on_the_line_apart():

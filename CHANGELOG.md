@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - An assessment no longer stops after the analysis because a finding at several places has a very short name such as “DOM XSS”.
+- An injection weakness that the survey or a scanner and verification both found at the same place appears once in the report, also when one of them recorded no data flow or another input line. Finding totals can fall.
 
 ## 0.2.4 (2026-12-28)
 
