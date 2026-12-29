@@ -64,12 +64,62 @@ PUBLISHED_ARTIFACTS = (
 # Named because redact_known_secrets reuses it to decide whether an occurrence
 # sits in credential context; a second hand-maintained copy there would drift
 # out of sync with this one.
-CREDENTIAL_KEYWORDS = r"password|passwd|pwd|secret[_-]?key|secret|api[_-]?key|access[_-]?key|bearer|token|auth"
+CREDENTIAL_KEYWORDS = (
+    r"password|passwd|pwd|passphrase|secret[_-]?key|secret|api[_-]?key|access[_-]?key|bearer|token|auth"
+)
 
 # The keywords that may also end a camelCase name, as in ``dbPassword`` or
 # ``adminApiKey``. ``auth`` and ``bearer`` are left out because they end many
 # identifiers that hold no credential, such as ``basicAuth`` or ``OpenAuth``.
-_CAMEL_CASE_KEYWORDS = r"password|passwd|pwd|secret|api[_-]?key|access[_-]?key|token"
+_CAMEL_CASE_KEYWORDS = r"password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?key|token"
+
+
+def credential_literal_forms(value: str, shortest: int) -> tuple[re.Pattern[str], ...]:
+    """Forms other than ``name = "value"`` in which source gives a credential a literal value.
+
+    ``value`` is the character class of a quoted value, ``shortest`` its least length. The name must end in a credential keyword and the
+    literal must be closed, so a call, a type or a variable never matches. ``credential_literal_is_public``
+    names the values to leave alone.
+    """
+    keyword = r"(?:password|passwd|pwd|passphrase|secret(?:[_-]?key)?|(?:api|access|private)[_-]?key|token)"
+    name = r"(?ix)(?:\b|(?<=_)|(?-i:(?<=[a-z0-9])(?=[A-Z])))" + keyword
+    quoted = rf"""(?P<q>["'])(?P<val>{value}{{{shortest},}})(?=(?P=q))"""
+    # Kubernetes, Compose: only the line right below the name, and only its value, is masked, so no other key is.
+    pair = r"""(?ix)\bname:[ \t]*(["']?)(?:\w*_)?""" + keyword + r"""\1[ \t]*\r?\n[ \t]*value:[ \t]*"""
+    forms = (
+        # TypeScript, Kotlin, Swift, Python:  password: string = "…"
+        name + r"""[ \t]*\??[ \t]*:[ \t]*(?:string|str)\??[ \t]*=[ \t]*""" + quoted,
+        # PHP, Ruby, Perl:  'password' => '…'
+        name + r"""["']?[ \t]*=>[ \t]*""" + quoted,
+        # Go:  password := "…"
+        name + r"""[ \t]*:=[ \t]*""" + quoted,
+        # PHP:  define('DB_PASSWORD', '…')
+        r"""(?ix)\bdefine\([ \t]*["'](?:\w*_)?""" + keyword + r"""["'][ \t]*,[ \t]*""" + quoted,
+        # XML attributes:  key="DbPassword" value="…"
+        r"""(?ix)\b(?:key|name)=(["'])(?:[\w.:-]*(?:[_.:-]|(?-i:(?<=[a-z0-9])(?=[A-Z]))))?"""
+        + keyword
+        + r"""\1[ \t]+value="""
+        + quoted,
+        pair + quoted,
+        pair + rf"""(?P<val>(?!["'\[{{|>&*!])[^\s"'\#]{{{shortest},}})(?=[ \t]*(?:\#|\r?\n|\Z))""",
+    )
+    return tuple(re.compile(form) for form in forms)
+
+
+# What stands at such a place without being a credential: a reference filled in at run time, a plain switch,
+# or a framework's rule for the field, as in Laravel's ``'password' => 'required|min:8'``.
+_PUBLIC_LITERAL_RE = re.compile(
+    r"""(?ix)
+      [$\#%@]?\{.*\} | \$\(.*\) | \$\w+ | %\w+% | <[^<>]*>
+    | true | false | null | none | undefined | hidden | masked
+    | (?:required|nullable|sometimes|filled|string|confirmed|hashed|encrypted|bail|text|bcrypt)
+    | [a-z_]+(?::[\w,.]+)?(?:\|[a-z_]+(?::[^|]+)?)+
+    """
+)
+
+
+def credential_literal_is_public(value: str) -> bool:
+    return bool(_PUBLIC_LITERAL_RE.fullmatch(value))
 
 
 @dataclass(frozen=True)
@@ -164,8 +214,10 @@ _PATTERNS: list[_Pattern] = [
             # aborted the run at the controller gate (2026-09-05
             # insecure-python-app). Structured artifacts are rewritten by this
             # masker, so a match that spans lines destroys their shape. A
-            # two-line k8s ``name:``/``value:`` pair is out of reach by the same
-            # rule, as is a secret placed on the line below its key.
+            # two-line k8s ``name:``/``value:`` pair needs its own form, which
+            # requires both keys and masks the value alone
+            # (``credential_literal_forms``); a secret placed on the line below
+            # its key stays out of reach.
             #
             # A camelCase name ends in a keyword too: ``dbPassword:``,
             # ``adminApiKey =``. The change from a lower-case letter or digit to
@@ -196,6 +248,8 @@ _PATTERNS: list[_Pattern] = [
         ),
         False,
     ),
+    # Without spaces, because the report's redactor replaces a found value in the whole document.
+    *(_Pattern("credential_literal", form, False) for form in credential_literal_forms(r"""[^\s"'`\\]""", 8)),
 ]
 
 
@@ -600,6 +654,8 @@ def scan_text(text: str) -> list[SecretHit]:
                 value = value.rstrip(_VALUE_PUNCTUATION)
                 if _value_is_masked(value):
                     continue
+                if pat.name == "credential_literal" and credential_literal_is_public(value):
+                    continue
                 # Unquoted code-identifier reference (variable name in an
                 # excerpt), not a literal secret — skip. Quoted values flag.
                 if not groups.get("q") and _looks_like_code_reference(value):
@@ -692,6 +748,8 @@ def mask_text(text: str) -> tuple[str, list[str]]:
                 # reports as clean.
                 value = value.rstrip(_VALUE_PUNCTUATION)
                 if _value_is_masked(value):
+                    return m.group(0)
+                if _pat.name == "credential_literal" and credential_literal_is_public(value):
                     return m.group(0)
                 if not groups.get("q") and _looks_like_code_reference(value):
                     return m.group(0)

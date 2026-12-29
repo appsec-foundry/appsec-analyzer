@@ -166,6 +166,17 @@ class Rejection(ExchangeError):
         super().__init__(summary + (": " + "; ".join(self.errors) if self.errors else ""))
 
 
+def _plain_path(path: str) -> str:
+    """``./app.py`` and ``src//app.py`` as the inventory names them; any other path unchanged.
+
+    Only spellings of the same relative path are resolved. An absolute path or
+    one with ``..`` stays as requested, so the checks behind this refuse it.
+    """
+    if path.startswith("/") or ".." in path.split("/"):
+        return path
+    return "/".join(part for part in path.split("/") if part not in ("", ".")) or path
+
+
 def response_schema(artifact_schema: dict) -> dict:
     """Keep final results and retrieval requests mutually exclusive."""
     Draft202012Validator.check_schema(artifact_schema)
@@ -1264,6 +1275,7 @@ def run_exchange(
         # when the read allowance is exhausted. A guessed relative filename is
         # correctable; an unsafe path or confused repository identity is not.
         for request in reply.payload["reads"]:
+            request["path"] = _plain_path(request["path"])
             rid, path = request["repository_id"], request["path"]
             reason = None
             if rid not in repository_ids:

@@ -2921,7 +2921,20 @@ def validate_evidence_review(
             "Evidence review must decide each finding exactly once; "
             + "; ".join(f"{label}: {', '.join(ids[:20])}" for label, ids in gaps.items() if ids)
         )
-    validate_retrieved_sources(scope, artifact, ranges, allowed_sources)
+
+    def cites_unretrieved(decision):
+        try:
+            validate_retrieved_sources(scope, decision, ranges, allowed_sources)
+        except Rejection:
+            return True
+        return False
+
+    try:
+        validate_retrieved_sources(scope, artifact, ranges, allowed_sources)
+    except Rejection as exc:
+        # The message names the citation, not the decision, so `follow_up_salvage` needs the positions.
+        exc.findings = tuple(i for i, row in enumerate(artifact["decisions"]) if cites_unretrieved(row))
+        raise
     unread, anchors = [], []
     for decision in artifact["decisions"]:
         original = next(finding for finding in findings if finding["local_id"] == decision["local_id"])
@@ -3091,15 +3104,21 @@ def validate_evidence_follow_up(
 
 
 def follow_up_salvage(artifact, exc):
-    """A follow-up still rejected after the last correction, without the decisions the rejection names, or None."""
+    """A follow-up still rejected after the last correction, without the decisions the rejection names, or None.
+
+    A rejection names a decision by its ID or, for a citation, by its position. A job whose every decision
+    cites source it did not read has answered nothing, so it stays failed and is reported as a gap.
+    """
+    decisions = artifact.get("decisions") or []
     named = {error.split(":", 1)[0] for error in getattr(exc, "errors", ())}
-    kept = [row for row in artifact.get("decisions") or [] if row.get("local_id") not in named]
-    if len(kept) == len(artifact.get("decisions") or []):
+    cited = set(getattr(exc, "findings", ()))
+    kept = [row for i, row in enumerate(decisions) if i not in cited and row.get("local_id") not in named]
+    if len(kept) == len(decisions) or (cited and not kept):
         return None
     return {**artifact, "decisions": kept}
 
 
-follow_up_salvage.version = "follow-up-salvage-1"
+follow_up_salvage.version = "follow-up-salvage-2"
 
 
 def _value_path_error(source, decision, exploit):

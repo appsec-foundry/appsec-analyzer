@@ -262,7 +262,9 @@ def test_unauthorized_proposals_fail_before_another_model_call(tmp_path, proposa
         ("../outside", REPO, "invalid repository-relative source path"),
         ("/etc/passwd", REPO, "invalid repository-relative source path"),
         ("src/../app.py", REPO, "invalid repository-relative source path"),
-        ("src//app.py", REPO, "invalid repository-relative source path"),
+        (".//../outside", REPO, "invalid repository-relative source path"),
+        ("//etc/passwd", REPO, "invalid repository-relative source path"),
+        ("./.git/config", REPO, "invalid repository-relative source path"),
         (".git/config", REPO, "invalid repository-relative source path"),
         ("C:\\private", REPO, "invalid repository-relative source path"),
         ("file:///private", REPO, "invalid repository-relative source path"),
@@ -1435,6 +1437,14 @@ def test_refused_proposals_consume_read_allowance_without_going_negative(tmp_pat
         assert '"source_reads_remaining": 0' in prompt
         assert '"source_reads_remaining": -' not in prompt
     assert "limit of 2 source reads" in model.prompts[2]
+
+
+@pytest.mark.parametrize("path", ["./app.py", ".//app.py", "././app.py"])
+def test_another_spelling_of_a_permitted_path_is_served_without_a_correction(tmp_path, path):
+    model = Model([read(path), complete()])
+    invoke(model, tmp_path)
+    assert len(model.prompts) == 2
+    assert '"path": "app.py"' in model.prompts[1] or '"path":"app.py"' in model.prompts[1]
 
 
 def test_repeated_unlisted_proposals_exhaust_exchange_limit_without_retrieval(tmp_path, monkeypatch):
