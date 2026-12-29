@@ -17,6 +17,9 @@ _FIELD = (r"(?:[\w-]{1,64}[_-])?(?:(?:client|db|user|session|signing|private|sec
           r"refresh[_-]?token|auth[_-]?token|token|credential)")
 # Quoted assignments in source and JSON, and unquoted single-value environment assignments.
 _ASSIGN = re.compile(rf"""(?im)(\b{_FIELD}\b["']?[ \t]*[:=][ \t]*)(["'])((?:\\.|(?!\2)[^\r\n\\])*)(\2|$)""")
+# A PHP constant, such as DB_PASSWORD or the authentication keys and salts of a wp-config.php.
+_DEFINE = re.compile(rf"""(?i)(\bdefine\s*\(\s*(["'])(?:{_FIELD}|\w*(?:auth|logged_in|nonce)_(?:key|salt))\2\s*,\s*)"""
+                     r"""(["'])((?:\\.|(?!\3)[^\r\n\\])+)\3""")
 _BARE = re.compile(rf"""(?i)(\b{_FIELD}\b\s*=\s*)([^\s,;&"'\[\]{{}}]+)""")
 _YAML = re.compile(rf"(?im)^([ \t]*{_FIELD}[ \t]*:[ \t]*)(?![\x22\x27\[{{])([^\s#][^\r\n]*)$")
 _BLOCK = re.compile(rf"(?im)^([ \t]*)({_FIELD}[ \t]*:[ \t]*)[|>][0-9+-]*[^\r\n]*"
@@ -41,6 +44,8 @@ def _mask_text(text, remember):
     text = _BLOCK.sub(lambda m: m[1] + m[2] + _MASK + "\n" * m[0].count("\n"), text)
     text = _YAML.sub(lambda m: m[1] + remember(m[2]), text)
     text = _NUMBER.sub(lambda m: m[1] + '"' + remember(m[2]) + '"', text)
+
+    text = _DEFINE.sub(lambda m: m[1] + m[3] + remember(m[4]) + m[3], text)
 
     def quoted(match):
         prefix, quote, value, closing = match.groups()

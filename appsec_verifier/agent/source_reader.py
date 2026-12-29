@@ -13,6 +13,7 @@ the agent sees as a tool error. This tool never writes.
 from __future__ import annotations
 
 import os
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -23,10 +24,15 @@ _SECRET_DIRS = frozenset({".git", ".hg", ".svn", ".ssh", ".aws", ".gnupg", ".doc
 _SECRET_PATHS = {(".claude", ".credentials.json"), (".codex", "auth.json"), ("gh", "hosts.yml"), ("gh", "hosts.yaml"),
                  (".config", "gcloud", "application_default_credentials.json")}
 _SECRET_NAMES = frozenset({".envrc", ".netrc", ".npmrc", ".pypirc", ".pgpass", ".htpasswd", ".git-credentials",
-                           "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"})
-_SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore")
+                           "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
+                           ".yarnrc.yml", ".dockercfg", ".dockerconfigjson", ".vault-token",
+                           "credentials.json", "service-account.json", "service_account.json",
+                           "secrets.yml", "secrets.yaml", "secrets.json", "secrets.toml"})
+_SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".tfstate", ".tfstate.backup")
 MAX_SOURCE_BYTES = 1_048_576  # total read cap, before decoding or splitting (VER-036)
-_ENV_TEMPLATES = (".example", ".sample", ".template", ".dist")
+# A dotenv file is `.env`, `.env.local`, `.env-prod` or `prod.env`; one named as a template holds no values.
+_ENV_FILE = re.compile(r"\.env(?:[._-].*)?|.+\.env")
+_ENV_TEMPLATE = re.compile(r"(?:^|[._-])(?:example|sample|template|dist)(?:\.env)?$")
 # Walked over but never descended: VCS internals and heavy vendor trees that hold no finding's own source.
 _PRUNE_DIRS = frozenset({".git", ".hg", ".svn", "node_modules", "bower_components", "vendor", ".venv", "venv",
                          "dist", "build", ".next", ".nuxt", "__pycache__", ".tox", ".cache", ".idea", "target"})
@@ -48,7 +54,7 @@ def _holds_secrets(rel: Path) -> bool:
         return True
     if any(p in _SECRET_DIRS for p in parts) or name in _SECRET_NAMES or name.endswith(_SECRET_SUFFIXES):
         return True
-    return name == ".env" or (name.startswith(".env.") and not name.endswith(_ENV_TEMPLATES))
+    return bool(_ENV_FILE.fullmatch(name)) and not _ENV_TEMPLATE.search(name)
 
 
 class SourceReader:

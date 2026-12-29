@@ -112,6 +112,7 @@ from .experiments import (
     token,
 )
 from .source_reader import SourceAccessError
+from .url_forms import bare_address, spelled_out
 
 _COMMAND_GROUPS = ("baseline", "positive", "negative", "positive_other", "negative_other")
 
@@ -135,6 +136,8 @@ _CALLBACK_WAIT_S = 1.0
 _DRIVE = re.compile(r"^[A-Za-z]:")
 # A URL with a scheme inside a probe value, e.g. a link, an image source or a webhook address.
 _EMBEDDED_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s\"'<>)\\]*")
+# An XML namespace is a name no parser fetches; SVG and MathML payloads need it (VER-012).
+_NAMESPACE = re.compile(r"""\bxmlns(?::[\w.-]+)?\s*=\s*(["']?)http://www\.w3\.org/\d{4}/[\w/]+(?=[\s"'>]|$)\1""")
 
 
 def _variant_line(v: dict) -> str:
@@ -1258,10 +1261,18 @@ class AgentTools:
             self._check_embedded_urls(values)      # file://, gopher:// and the like name no marker file
         elif cls == "ssrf":
             base = self.ctx.listener.base_url if self.ctx.listener is not None else None
+            scheme = urlsplit(base).scheme if base else "http"
+            port = str(urlsplit(base).port or {"https": 443}.get(scheme, 80)) if base else None
+            # A target may take host and port as separate inputs: together they name the listener.
+            split_port = any(str(v) == port for part in (params, body) if isinstance(part, dict) for v in part.values())
             for value in values:
-                d = _decoded(value)
+                d = spelled_out(_decoded(value))
+                if "://" not in d and not d.startswith("//") and (bare := bare_address(d)) is not None:
+                    d = f"{scheme}://{bare}"
+                    if split_port and same_origin(f"{d}:{port}", base):
+                        continue
                 if d.startswith("//") and base:
-                    d = urlsplit(base).scheme + ":" + d
+                    d = scheme + ":" + d
                 if ("://" in d or d.startswith("//")) and not (base and same_origin(d, base)):
                     raise ToolError(
                         "an SSRF probe may point the target only at the callback listener"
@@ -1273,7 +1284,7 @@ class AgentTools:
             # listener, so an injection proof cannot be steered at another host (VER-012, VER-048).
             base = self.ctx.listener.base_url if self.ctx.listener is not None else None
             for value in values:
-                for url in re.findall(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s\"'<>)\\]+", _decoded(value)):
+                for url in re.findall(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s\"'<>)\\]+", spelled_out(_decoded(value))):
                     if not (base and same_origin(url, base)):
                         raise ToolError(
                             "an out-of-band injection probe may carry a URL only to the callback listener"
@@ -1290,9 +1301,11 @@ class AgentTools:
         base = self.ctx.listener.base_url if self.ctx.listener is not None else None
         guard = ScopeGuard(self.ctx.scope or {})
         for value in values:
-            d = _decoded(value)
+            d = spelled_out(_NAMESPACE.sub("", _decoded(value)))
             urls = _EMBEDDED_URL.findall(d) + ([d] if d.startswith("//") else [])
             for url in urls:
+                if url.lower().startswith("javascript:"):
+                    continue        # it runs in the page and is never fetched
                 try:
                     host = (urlsplit(url).hostname or "").rstrip(".")
                 except ValueError:
@@ -1320,6 +1333,9 @@ class AgentTools:
             origin = self._bound_origin(role)
             headers = self._session_headers(role)
         url = self._url(path)
+        # The rule http_request applies to its values (VER-012), and to the fragment, which the page's scripts read.
+        parts = urlsplit(url)
+        self._check_embedded_urls([v for _, v in parse_qsl(parts.query, keep_blank_values=True)] + [parts.fragment])
         web_storage = self._web_storage_items(role, origin)
         if not isinstance(wait_ms, int) or isinstance(wait_ms, bool):
             raise ToolError("wait_ms must be an integer number of milliseconds")

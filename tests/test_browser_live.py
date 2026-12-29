@@ -634,6 +634,14 @@ def test_a_recorded_response_is_rendered_and_executes_the_marker(browser):
     assert BASE + "/account/name" not in target.seen     # the document was served from the record, not fetched
 
 
+def test_an_answer_that_holds_the_joined_marker_is_reported(browser):
+    """The proof check leaves such a step out after an invalid one, since the page may have stored the marker."""
+    clean = f"<img src=x onerror=alert({marker_expression(MARKER)})>"
+    held = clean + "".join(MARKER)
+    assert "joined_in_answer" not in _check(browser[0], "/reflect?q=" + quote(clean))
+    assert _check(browser[0], "/reflect?q=" + quote(held))["joined_in_answer"] is True
+
+
 def test_a_rendered_response_keeps_its_content_security_policy(browser):
     """VER-009: the recorded response's security headers are replayed, so a policy that blocks script keeps the
     marker from executing — the rendered proof is as honest as a live navigation."""

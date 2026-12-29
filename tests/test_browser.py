@@ -407,6 +407,66 @@ def test_a_prior_unrelated_step_with_the_joined_marker_does_not_poison_later_pro
     assert AgentProbe("xss", lambda: planner).run(ctx).verdict == "confirmed"
 
 
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+@pytest.mark.parametrize("stored", [False, True])
+def test_a_check_that_carried_the_joined_marker_does_not_void_a_clean_one(order, stored):
+    """The invalid step is left out with its evidence; the other counts unless its page answer held the joined
+    marker, which the invalid step could have stored (VER-009)."""
+    from appsec_verifier.agent.proof import proof_ready
+
+    def step(path, note, **extra):
+        return ({"tool": "browser_check", "args": {"path": path}},
+                {"executed": True, "context_verified": True,
+                 "evidence": [{"kind": "screenshot", "path": note}], **extra})
+
+    steps = [step("/notify?msg=vrfaabb", "echo.png"),
+             step("/s?q=<script>alert('vrfaa'.concat('bb'))</script>", "clean.png",
+                  **({"joined_in_answer": True} if stored else {}))]
+    results = iter([steps[i][1] for i in order])
+    browser = SimpleNamespace(check=lambda *a, **k: dict(next(results)))
+    ctx = _ctx(browser=browser)
+    planner = Scripted([steps[i][0] for i in order] + [CONFIRM])
+    res = AgentProbe("xss", lambda: planner).run(ctx)
+    history = [{**steps[i][0], "result": steps[i][1]} for i in order]
+    if stored:
+        assert res.verdict == "inconclusive" and "already joined marker" in res.rationale
+        assert proof_ready(ctx, history) is None
+    else:
+        assert res.verdict == "confirmed" and [e["path"] for e in res.evidence] == ["clean.png"]
+        assert proof_ready(ctx, history) == [order.index(1) + 1]
+
+
+@pytest.mark.parametrize("path", [
+    "/s?u=http://169.254.169.254/latest/", "/s?u=http%253A%252F%252F10.0.0.1%252F", "/s?u=//10.0.0.1/",
+    "/s?a=1&a=https://evil.example/", "/s#u=http://10.0.0.1/", "/s?q=<img src='https://evil.example/x'>",
+])
+def test_browser_check_carries_no_url_outside_the_scope(path):
+    browser = FakeBrowser()
+    with pytest.raises(ToolError, match="VER-012"):
+        AgentTools(_ctx(browser=browser)).call("browser_check", {"path": path})
+    assert browser.calls == []
+
+
+@pytest.mark.parametrize("path", [
+    "/s?u=https://example.invalid/", f"/s?u={BASE}/x", "/s?u=javascript://%250aalert(1)", "/#/search?q=<b>x</b>",
+    "/s?q=<svg xmlns='http://www.w3.org/2000/svg' onload=alert(1)>", f"{BASE}/s?q=x",
+])
+def test_browser_check_still_opens_payloads_and_scope_urls(path):
+    browser = FakeBrowser()
+    AgentTools(_ctx(browser=browser)).call("browser_check", {"path": path})
+    assert len(browser.calls) == 1
+
+
+@pytest.mark.parametrize(("base", "origin"), [
+    ("https://Shop.Example.com:443/app", "https://shop.example.com"), ("http://LOCALHOST:80", "http://localhost"),
+    ("http://localhost:3000", "http://localhost:3000"), ("https://h.example:80", "https://h.example:80"),
+    ("http://[0:0:0:0:0:0:0:1]:8080/", "http://[::1]:8080"), ("https://b\u00fccher.example", "https://xn--bcher-kva.example"),
+])
+def test_the_storage_origin_is_spelled_as_the_browser_spells_it(base, origin):
+    from appsec_verifier.tools.browser import _storage_script
+    assert f'!== "{origin}")' in _storage_script(base, [])
+
+
 def test_an_executed_marker_joined_at_runtime_confirms():
     browser = FakeBrowser({"executed": True, "context_verified": True, "evidence": []})
     planner = Scripted(

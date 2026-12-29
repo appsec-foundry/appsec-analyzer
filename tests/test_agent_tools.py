@@ -385,6 +385,58 @@ def test_ssrf_values_that_point_elsewhere_are_refused(tmp_path, value):
     assert sent == []
 
 
+@pytest.mark.parametrize("value", [
+    "http:/169.254.169.254/", "http:\\\\169.254.169.254/", "http:169.254.169.254", "HTTPS:/\\evil.example/x",
+    "/\\evil.example", "\\\\evil.example\\share", " //10.0.0.1/", "http:%5C%5C10.0.0.1", "169.254.169.254/latest",
+    "10.0.0.1", "8.8.8.8", "127.1", "2130706433", "0x7f000001", "0177.0.0.1", "127.0.0.1:22", "192.168.1/x", "[::1]",
+    "::1", "[::ffff:169.254.169.254]:80/x", "localhost", "localhost:5555/x", "LOCALHOST.", "u@10.0.0.1/",
+    "metadata.google.internal/computeMetadata/v1/", "\uff11\uff12\uff17.0.0.1", "0:80/x",
+    "0.0.0.0", "127\u30020\u30020\u30021",
+])
+def test_other_spellings_of_an_address_are_refused_in_ssrf_probes(tmp_path, value):
+    sent = []
+    tools = AgentTools(_probe_ctx(tmp_path, "ssrf", lambda m, u, h, **k: sent.append(u) or Resp(),
+                                  listener=FakeListener()))
+    with pytest.raises(ToolError, match="callback listener"):
+        tools.http_request(path="/fetch", params={"url": value})
+    assert sent == []
+
+
+@pytest.mark.parametrize("value", [
+    "42", "0", "10.5", "1.2.3", "2026", "1798493926", "20261229", "4915112345678", "report.pdf", "10.pdf",
+    "shop.example", "2026/12/29",
+    "a:b", "12:30", "metadata.json", "localhosts", "http", "http: see below", "\\d+", "/images/logo.png", "",
+    "localhost:4444/x", "http:/localhost:4444/x", "http:\\\\localhost:4444/x",
+])
+def test_ordinary_values_and_listener_spellings_are_sent_in_ssrf_probes(tmp_path, value):
+    sent = []
+    tools = AgentTools(_probe_ctx(tmp_path, "ssrf", lambda m, u, h, **k: sent.append(u) or Resp(),
+                                  listener=FakeListener()))
+    tools.http_request(path="/fetch", params={"url": value})
+    assert len(sent) == 1
+
+
+def test_the_listener_may_be_named_by_separate_host_and_port_inputs(tmp_path):
+    tools = AgentTools(_probe_ctx(tmp_path, "ssrf", lambda m, u, h, **k: Resp(), listener=FakeListener()))
+    assert tools.http_request(path="/fetch", params={"host": "localhost", "port": 4444})["status"] == 200
+    for params in ({"host": "localhost", "port": 22}, {"host": "10.0.0.1", "port": 4444}):
+        with pytest.raises(ToolError, match="callback listener"):
+            tools.http_request(path="/fetch", params=params)
+
+
+@pytest.mark.parametrize("cls", ["injection", "xss"])
+def test_slash_spellings_are_refused_and_bare_addresses_sent_in_other_probes(tmp_path, cls):
+    sent = []
+    tools = AgentTools(_probe_ctx(tmp_path, cls, lambda m, u, h, **k: sent.append(u) or Resp()))
+    for value in ("http:/10.0.0.1/", "http:\\\\10.0.0.1/", "/\\evil.example", "<img src='https:/evil.example/x'>"):
+        with pytest.raises(ToolError, match="VER-012"):
+            tools.http_request(path="/ping", params={"ip": value})
+    assert sent == []
+    for value in ("127.0.0.1", "localhost", "\\\\' OR 1=1", "\\d+", f"https:/{SCOPE['base_url'][8:]}/x"):
+        tools.http_request(path="/ping", params={"ip": value})
+    assert len(sent) == 5
+
+
 def test_without_a_listener_no_ssrf_url_is_sent(tmp_path):
     tools = AgentTools(_probe_ctx(tmp_path, "ssrf", lambda m, u, h, **k: Resp()))
     with pytest.raises(ToolError, match="has none"):
@@ -405,7 +457,9 @@ def test_other_classes_are_not_steered_to_a_marker(tmp_path):
 @pytest.mark.parametrize("value", [
     "http://example.org/", "http://169.254.169.254/latest/meta-data/", "//10.0.0.1/admin",
     "http%3A%2F%2F127.0.0.1%3A8080%2F", "<img src='https://evil.example/x.png'>", "file:///etc/passwd",
-    "gopher://internal:25/_HELO",
+    "gopher://internal:25/_HELO", "http://www.w3.org/2000/svg",
+    "<svg xmlns='http://www.w3.org/2000/svg' onload=\"fetch('http://10.0.0.1/')\">",
+    "xmlns=http://www.w3.org/2000/svg@10.0.0.1/", "xmlns='http://www.w3.org.evil.example/2000/svg'",
 ])
 def test_a_url_outside_the_scope_is_never_carried_by_a_probe(tmp_path, cls, value):
     sent = []
@@ -419,7 +473,10 @@ def test_a_url_outside_the_scope_is_never_carried_by_a_probe(tmp_path, cls, valu
 
 
 @pytest.mark.parametrize("value", [f"{SCOPE['base_url']}/profile", "https://marker.invalid/x",
-                                   "javascript:alert(1)", "<script>alert(1)</script>", "plain text"])
+                                   "javascript:alert(1)", "<script>alert(1)</script>", "plain text",
+                                   "javascript://%0aalert(1)",
+                                   "<svg xmlns='http://www.w3.org/2000/svg' onload=alert(1)>",
+                                   '<svg xmlns:xlink="http://www.w3.org/1999/xlink">'])
 def test_target_and_invalid_urls_and_non_urls_are_sent(tmp_path, value):
     sent = []
     tools = AgentTools(_probe_ctx(tmp_path, "xss", lambda m, u, h, **k: sent.append(u) or Resp()))
