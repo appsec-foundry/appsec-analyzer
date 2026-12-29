@@ -4,7 +4,7 @@ The container image runs a single `appsec-verifier` command and exits. It opens 
 
 ## What the image contains
 
-The image holds the Verifier from the checkout you build it from, Python 3.12 with the pinned packages of [`requirements.lock`](../requirements.lock), and Claude CLI 2.1.311. The profiles `claude`, `anthropic-api` and `codex` work with their API keys.
+The image holds the Verifier from the checkout you build it from, Python 3.12 with the pinned packages of [`requirements.lock`](../requirements.lock), and Claude CLI 2.1.352. The profiles `claude`, `anthropic-api` and `codex` work with their API keys.
 
 Not in the image:
 
