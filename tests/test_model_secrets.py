@@ -621,3 +621,34 @@ def test_a_password_of_only_an_escape_does_not_withhold_ordinary_text(literal):
     prompt = _prompt({"context": {"note": 'a\t"b"\nc'}, "source_slices": []}, secrets=guard)
     guard.check_request("instructions", prompt, {"type": "object"})
     assert "[REDACTED]" not in prompt
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        'const password: string = "{}"',
+        'passphrase: "{}"',
+        "define('DB_PASSWORD', '{}');",
+        "'password' => '{}',",
+        'password := "{}"',
+        "- name: DB_PASSWORD\n  value: {}",
+        '<add key="DbPassword" value="{}"/>',
+    ],
+)
+@pytest.mark.parametrize("value", ["Zq7vR2mKx9Lw4T", "a1b2c3"])
+def test_a_credential_literal_of_any_language_never_reaches_the_model(form, value):
+    source = form.format(value) + "\nconnect(user)"
+    clean = ModelSecrets().protect({"source": source})["source"]
+    assert value not in clean and clean.endswith("connect(user)")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "'password' => 'required', 'email' => 'required|email'",
+        "- name: ENABLE_TOKEN\n  value: true\n  required: true",
+        '<property name="password" value="${db.password}"/>',
+    ],
+)
+def test_a_rule_a_switch_or_a_reference_is_not_learned_as_a_credential(text):
+    assert ModelSecrets().protect({"source": text}) == {"source": text}

@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - An assessment no longer stops after the analysis because a finding at several places has a very short name such as “DOM XSS”.
 - An injection weakness that the survey or a scanner and verification both found at the same place appears once in the report, also when one of them recorded no data flow or another input line. Finding totals can fall.
+- Passwords and keys in more spellings are masked before source reaches a model and before a report is published: typed TypeScript constants, PHP `define` and `=>`, Go `:=`, Kubernetes `name`/`value` pairs, XML attributes and `passphrase`.
 
 ## 0.2.4 (2026-12-28)
 
