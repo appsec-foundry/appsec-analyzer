@@ -1,6 +1,6 @@
 # AppSec Verifier
 
-[![Version](https://img.shields.io/badge/version-0.1.1-orange.svg)](appsec_verifier/version_info.py)
+[![Version](https://img.shields.io/badge/version-0.1.2.dev0-orange.svg)](appsec_verifier/version_info.py)
 [![Status](https://img.shields.io/badge/status-alpha-orange.svg)](#limitations)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](setup.py)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
