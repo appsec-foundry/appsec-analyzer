@@ -8,17 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+## 0.2.5 (2026-12-30)
+
 ### Changed
 
 - The container image holds Claude CLI 2.1.352 instead of 2.1.311.
 
 ### Fixed
 
-- An assessment no longer stops after the analysis because a finding at several places has a very short name such as “DOM XSS”.
+- An assessment no longer stops because a finding at several places has a very short name such as “DOM XSS”, or because the model asks for a file as `./app.py` instead of `app.py`.
 - An injection weakness that the survey or a scanner and verification both found at the same place appears once in the report, also when one of them recorded no data flow or another input line. Finding totals can fall.
 - Passwords and keys in more spellings are masked before source reaches a model and before a report is published: typed TypeScript constants, PHP `define` and `=>`, Go `:=`, Kubernetes `name`/`value` pairs, XML attributes and `passphrase`.
 - When the [follow-up](docs/security-assessment.md#follow-up-on-open-findings) of several findings contains one answer with a wrong citation, only that answer is dropped.
-- An assessment no longer stops because the model asks for a file as `./app.py` instead of `app.py`.
 
 ## 0.2.4 (2026-12-28)
 
