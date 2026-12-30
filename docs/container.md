@@ -5,7 +5,7 @@ The container image runs one `appsec-analyzer` command and exits. Use it with Do
 ## What the image contains
 
 - Analyzer from the checkout you build, with the version stamp of that checkout, as in an [installation from a checkout](../README.md#version).
-- Python 3.12, Git, and Claude CLI 2.1.311 for the `claude` profile and for `analyze-threats`, `authnz-review`, and `audit-requirements`.
+- Python 3.12, Git, and Claude CLI 2.1.352 for the `claude` profile and for `analyze-threats`, `authnz-review`, and `audit-requirements`.
 - The HTML report converter and a built-in renderer for its diagrams, so the report needs neither Pandoc, Mermaid CLI, nor a browser.
 - The API profiles `codex`, `lite`, and `bedrock`, which need only their credentials and, for `lite` and `bedrock`, your [provider connections](providers.md).
 

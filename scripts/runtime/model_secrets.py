@@ -10,7 +10,7 @@ from functools import cached_property
 from threading import RLock
 from urllib.parse import unquote
 
-from validators.secret_scan import scan_text
+from validators.secret_scan import credential_literal_forms, credential_literal_is_public, scan_text
 
 REDACTED = "[REDACTED]"
 # Bound matching work for source-controlled collections of distinct credentials.
@@ -30,7 +30,7 @@ _MARKER = re.compile(_MARKERS)
 _CAMEL_CASE_PART = r"(?-i:(?<=[a-z0-9])(?=[A-Z]))"
 _CREDENTIAL_FIELDS = re.compile(
     r"(?:^|[_-]|" + _CAMEL_CASE_PART + r")"
-    r"(?:password|passwd|pwd|client[_-]?secret|private[_-]?key|api[_-]?key|access[_-]?key|secret(?:[_-]?key)?|"
+    r"(?:password|passwd|pwd|passphrase|client[_-]?secret|private[_-]?key|api[_-]?key|access[_-]?key|secret(?:[_-]?key)?|"
     r"token|access[_-]?token|refresh[_-]?token|auth[_-]?token)$",
     re.I,
 )
@@ -39,13 +39,15 @@ _HTTP_AUTH = re.compile(r"""(?i)\bauthorization["']?[ \t]*[:=][ \t]*["']?(?:basi
 _URL_PASSWORD = re.compile(r"""(?i)\b[a-z][a-z0-9+.-]*://[^/\s:@"'<>]*:([^/\s@"'<>]+)@""")
 _QUOTED = re.compile(
     r"""(?ix)(?:\b|(?<=_)|""" + _CAMEL_CASE_PART + r""")"""
-    r"""(?:password|passwd|pwd|secret(?:[_-]?key)?|private[_-]?key|api[_-]?key|access[_-]?key|token)"""
+    r"""(?:password|passwd|pwd|passphrase|secret(?:[_-]?key)?|private[_-]?key|api[_-]?key|access[_-]?key|token)"""
     r"""["']?[ \t]*[=:][ \t]*(?P<q>["'])(?P<value>(?:\\[^\n]|(?!(?P=q))[^\\\n])*)(?P=q)"""
 )
+# The same values the report scanner finds, also short ones and ones with spaces.
+_LITERAL_FORMS = credential_literal_forms(r"""[^"'\n\\]""", 4)
 # A quoted interpolation is a reference, not the value supplied at runtime.
 _INTERPOLATION = re.compile(r"\$\{[^{}\n]+\}")
 _BARE_ASSIGNMENT = re.compile(
-    r"""(?ix)(?:\b|(?<=_))(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|bearer|token|auth)"""
+    r"""(?ix)(?:\b|(?<=_))(?:password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?key|bearer|token|auth)"""
     r"""[ \t]*[=:][ \t]*([^\s"'`]+)"""
 )
 _PROVIDER_TOKENS = (
@@ -209,6 +211,11 @@ def _detections(text: str):
             decoded = _unescaped(value)
             if decoded != value and len(decoded) >= _MIN_DECODED and re.search(r"\w", decoded):
                 yield decoded
+    for form in _LITERAL_FORMS:
+        for match in form.finditer(text):
+            value = match["val"]
+            if not _marker(value) and not credential_literal_is_public(value):
+                yield value
     assignment_prefixes = set()
     for hit in scan_text(text):
         if not hit.value:

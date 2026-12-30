@@ -114,6 +114,8 @@ Problems with login, quota, certificates, or configuration are not retried. With
 
 While `assess` runs, it shows the current phase, each model call, and the time used. The percentage estimates completed work, not time. `No progress update` means that a call is still running and has sent nothing recently. It doesn't point to an error.
 
+In a terminal, a line across the window opens each phase and step and shows progress, elapsed time and estimated time left. Results follow below it. Without colors, for example in a redirected log or with `NO_COLOR`, every row names its phase and progress instead.
+
 | Option | Effect |
 | --- | --- |
 | `--quiet` | Hides live progress |

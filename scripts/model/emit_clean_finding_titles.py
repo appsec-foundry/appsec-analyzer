@@ -318,6 +318,25 @@ def _derive_title(raw_title: str, threat: dict) -> str:
     return _truncate_to_words(weakness, _MAX_TITLE_LEN)
 
 
+_UNCLASSIFIED = "Unclassified security weakness"
+
+
+def fallback_title(weakness: str, threat: dict) -> str:
+    """A title that always satisfies the schema, for wording that does not on its own.
+
+    A weakness class that is only too short, such as ``DOM XSS``, keeps its name and
+    gets the finding's CWE; without usable wording the finding is named as unclassified.
+    """
+    cwe = str(threat.get("cwe") or "").strip().upper()
+    suffix = f" ({cwe})" if re.fullmatch(r"CWE-\d+", cwe) else ""
+    name = _sanitize_for_schema(re.sub(r"\s*\([^()]*\)", "", weakness or ""))
+    if re.search(r"[A-Za-z]{2}", name):
+        for candidate in (f"{name}{suffix}", f"{name} weakness{suffix}"):
+            if _schema_ok(candidate):
+                return candidate
+    return _UNCLASSIFIED + suffix
+
+
 def build_clean_title(raw_title: str, threat: dict) -> str:
     """Canonical title for one threat, enforced against the output schema.
 
@@ -333,6 +352,12 @@ def build_clean_title(raw_title: str, threat: dict) -> str:
     carry it over the floor. Falling back to the raw title fixes that case but
     not the sibling cases, because the raw title is precisely where the blocked
     payload tokens live — hence the candidate chain rather than one fallback.
+
+    When none of them conforms, the title the builder already brought into
+    contract stays, then `fallback_title` names the finding. This runs after the
+    builder's own gate, so a title it breaks would end a finished analysis
+    (juice-shop 2026-12-28: "DOM XSS via bypassSecurityTrustHtml" at two places
+    was reduced to "DOM XSS").
     """
     primary = _derive_title(raw_title, threat)
     if _schema_ok(primary):
@@ -345,10 +370,12 @@ def build_clean_title(raw_title: str, threat: dict) -> str:
         for variant in (candidate, _sanitize_for_schema(candidate)):
             if _schema_ok(variant):
                 return variant
-    # Nothing satisfied the schema. Return the canonical derivation so the
-    # invalid title stays visible to the validator instead of being masked by a
-    # worse-but-passing string; main() reports it by id.
-    return primary
+    if not (raw_title or "").strip():
+        return primary
+    current = str(threat.get("title") or "").strip()
+    if _schema_ok(current) and not current.startswith(_UNCLASSIFIED):
+        return current
+    return fallback_title(primary, threat)
 
 
 def apply(data: dict) -> int:

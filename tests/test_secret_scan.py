@@ -841,8 +841,8 @@ def test_masker_preserves_demo_payloads(secret_scan):
         # canonical model stopped parsing and the run aborted at the controller
         # gate after 1h11m.
         "- entry_point: GET /api/legacy-admin/audit?token=\n  protocol: HTTP\n",
-        # The same shape the pattern always claimed to exclude.
-        "- name: DB_PASSWORD\n  value: hunter2longer\n",
+        # A pair counts only with ``value:`` right below the credential's name.
+        "- name: DB_PASSWORD\n  protocol: hunter2longer\n",
         # Markdown: a keyword ending a line must not consume the next bullet.
         "The handler reads `X_AUTH_TOKEN=`\n- verifies the signature\n",
     ],
@@ -1100,3 +1100,26 @@ def test_artifact_scan_treats_markdown_as_text(secret_scan, tmp_path):
     p = tmp_path / "threat-model.md"
     p.write_text("Config uses `password = hunter2longer` in prod.\n")
     assert secret_scan.scan_artifact(p) == secret_scan.scan_file(p) != []
+
+
+_LITERAL = "Zq7vR2mKx9Lw4T"
+_LITERAL_FORMS = [
+    ('const password: string = "{}"', 'const password: string = "${{process.env.PW}}"'),
+    ("$passphrase = 'x'; passphrase: \"{}\"", "passphrase: string"),
+    ("define('DB_PASSWORD', '{}');", "define('DB_PASSWORD_FILE', '/run/secrets/database');"),
+    ("'password' => '{}',", "'password' => 'required|string|min:8|confirmed',"),
+    ('dbPassword := "{}"', 'dbPassword := os.Getenv("DB_PASSWORD_FROM_ENVIRONMENT")'),
+    ("- name: DB_PASSWORD\n  value: {}\n- name: X", "- name: DB_PASSWORD\n  valueFrom:\n    secretKeyRef: database"),
+    ('- name: DB_PASSWORD\n  value: "{}"', "- name: DB_PASSWORD\n\nservice:\n  value: production-cluster"),
+    ('<add key="DbPassword" value="{}"/>', '<add key="DbPassword" value="${{database.password}}"/>'),
+]
+
+
+@pytest.mark.parametrize("form, harmless", _LITERAL_FORMS)
+def test_every_form_of_a_credential_literal_is_masked_and_a_harmless_neighbor_is_not(secret_scan, form, harmless):
+    text, harmless = form.format(_LITERAL), harmless.format()
+    masked, _ = secret_scan.mask_text(text)
+    assert _LITERAL not in masked and secret_scan.scan_text(text) and not secret_scan.scan_text(masked)
+    # Only the value changes, so the line keeps its key and its shape.
+    assert masked == text.replace(_LITERAL, f"**** ({len(_LITERAL)} chars)")
+    assert secret_scan.mask_text(harmless) == (harmless, [])

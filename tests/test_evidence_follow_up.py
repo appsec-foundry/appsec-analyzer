@@ -301,6 +301,16 @@ def test_a_new_verdict_without_source_that_answers_the_question_leaves_the_findi
     assert not review.jobs.gaps
 
 
+def test_a_citation_nobody_read_discards_only_its_own_answer(tmp_path):
+    """The rejection names the citation's file and line, not the finding; the other answer still counts."""
+    first = [dict(OPEN, local_id="issue-1", evidence=[_cite("app.js", 1)]), OPEN]
+    answered = _decision("issue-1", "refuted", _cite("server.js", 1), reason="The route is never mounted.")
+    broken = _decision("issue-2", "refuted", dict(_cite("server.js", 2), line=999), reason="The ID is bound first.")
+    review = Review(tmp_path, [first], [READ_ROUTES, *[[answered, broken]] * (host.MAX_CORRECTIONS + 1)])
+    one, two = review.run()["decisions"]
+    assert one["follow_up"] == "contradicted" and two == {**OPEN, "follow_up": "open"}
+
+
 def test_source_outside_the_review_settles_nothing(tmp_path, monkeypatch):
     """The follow-up reads and cites only source the first round could read."""
     monkeypatch.setitem(FILES, "other.js", b"module.exports = guard\n")
