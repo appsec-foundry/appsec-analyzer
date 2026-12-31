@@ -1708,8 +1708,9 @@ def test_an_mcp_server_without_a_model_call_gets_the_fitting_ai_items(catalog, t
     facts = cc.route_facts(root, build_inventory(root), [], components={"mcp": ["server.py"]})
     items = [case for case in catalog["test_cases"] if case["aspect"] == "AI"]
     assert [case["id"] for case in items if cc.applies(case, facts, "mcp")[0]] == ["TC-AI-01", "TC-AI-03", "TC-AI-05"]
-    # Only the item about tools starts at each of them; the others are answered in the same job.
+    # The items about tool results and about tool calls start at each tool; the goal item is answered in the same job.
     starts = {case["id"]: cc.starting_candidates(case, "mcp", facts, [])["candidates"] for case in items}
     assert {case_id: [row["anchor"]["line"] for row in rows] for case_id, rows in starts.items() if rows} == {
-        "TC-AI-03": [4]
+        "TC-AI-01": [4],
+        "TC-AI-03": [4],
     }
