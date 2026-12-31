@@ -354,7 +354,7 @@ The findings overview counts these results before duplicates are merged, so the 
 | Access rights (`AuthZ`) | – | ✓ | ✓ |
 | Input handling (`InputVal`) | – | ✓ | ✓ |
 | Language models, agents, and MCP servers (`AI`) | – | ✓ | ✓ |
-| [Secret management](#secrets) (`SecretMgmt`) | – | ✓ | ✓ |
+| [Secret management](#secrets) (`SecretMgmt`) | – | – | ✓ |
 | Data protection (`DataProt`) | – | – | ✓ |
 
 `AI` applies only to components that use a language model, an agent framework, MCP, or a vector store. No depth selects `AuthNRoutes`, which checks every route for a login. In Juice Shop, it added almost nothing to `AuthZ`. You can [change the selection](#configure-verification).
@@ -363,7 +363,7 @@ Before verification starts, `assess` estimates its cost and says whether the bud
 
 ### Configure verification
 
-Choose the areas per depth in a [scan profile](profiles.md#verification-settings). There is no command-line option for it. This example adds `AuthNRoutes` and `DataProt` at `standard` depth and checks access rights at `quick` depth:
+Choose the areas per depth in a [scan profile](profiles.md#verification-settings). There is no command-line option for it. This example adds `AuthNRoutes`, `DataProt`, and `SecretMgmt` at `standard` depth and checks access rights at `quick` depth:
 
 ```yaml
 schema_version: 1
@@ -624,7 +624,7 @@ Likely test and placeholder values are left out, and the report says how many. T
 
 **What to do:** Replace a secret that is or was in use. Deleting it from the file is not enough, because it stays in the Git history.
 
-**Secret management.** At `standard` and `thorough` depth, [verification](#verification) asks for each component that handles secrets:
+**Secret management.** At `thorough` depth, [verification](#verification) asks for each component that handles secrets:
 
 - Do secrets arrive in a protected way, and does the application stop when one is missing?
 - Do purposes and environments use separate secrets, and who can read them?

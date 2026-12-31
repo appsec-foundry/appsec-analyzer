@@ -425,7 +425,7 @@ Intended and negative cases cover each kind and file format, a fallback, a key p
 
 ## REQ-063: Check how secrets are managed
 
-The aspect `SecretMgmt` belongs to the default selection of `standard` and `thorough` and follows the rules of REQ-040. It asks whether secrets are embedded in the source (`TC-DATA-03`), arrive in a protected way and stop the application when missing (`TC-SECRET-01`), are separate per purpose and environment and readable only by those who need them (`TC-SECRET-02`), can be replaced and expire (`TC-SECRET-03`), and stay out of logs, build output, command lines and images (`TC-SECRET-04`).
+The aspect `SecretMgmt` belongs to the default selection of `thorough` and follows the rules of REQ-040. It asks whether secrets are embedded in the source (`TC-DATA-03`), arrive in a protected way and stop the application when missing (`TC-SECRET-01`), are separate per purpose and environment and readable only by those who need them (`TC-SECRET-02`), can be replaced and expire (`TC-SECRET-03`), and stay out of logs, build output, command lines and images (`TC-SECRET-04`).
 
 Fixed patterns find the starting points in program code and in deployment files such as Dockerfiles, workflows, manifests, Terraform and settings files. The four `TC-SECRET` questions do not apply to a component without such a place, and a component without any starting point gets no model job. Deployment files count only for the component they belong to.
 
