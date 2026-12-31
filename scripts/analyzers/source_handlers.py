@@ -1,8 +1,8 @@
-"""analyzers/source_handlers.py: the code that runs for a PHP or Ruby route.
+"""analyzers/source_handlers.py: the code that runs for a PHP or Ruby route or a GraphQL operation.
 
-`route_inventory` names the registration and the controller method of a route.
-This module gives the lines of that method, of an inline handler, or of a PHP
-page with the files only it includes, so that checks can tell which route
+`route_inventory` names the registration and the controller method of a route,
+or the resolver of a GraphQL operation. This module gives the lines of that
+code, of an inline handler, or of a PHP page with the files only it includes, so that checks can tell which route
 reaches a line. It proves nothing about authentication.
 """
 
@@ -15,6 +15,7 @@ from typing import Any
 from shared._path_guard import is_safe_to_read
 
 from analyzers import php_pages, ruby_source
+from analyzers.graphql_operations import handler_end
 from analyzers.php_source import PhpFile, PhpRepository, close, is_op
 from analyzers.ruby_source import Stmt
 from analyzers.source_route import FRAMEWORKS
@@ -46,6 +47,11 @@ class SourceHandlers:
     def spans(self, route: Mapping[str, Any]) -> list[Span]:
         """(file, first line, last line) of the route's own code, empty when the source does not show it."""
         framework = route.get("framework")
+        if framework == "graphql":
+            rel, line = route.get("handler_module"), route.get("handler_module_line")
+            text = self._text(rel) if rel and line else None
+            last = handler_end(rel, text, line) if text is not None else None
+            return [(rel, line, last)] if last else []
         if framework not in FRAMEWORKS:
             return []
         if framework == php_pages.FRAMEWORK:

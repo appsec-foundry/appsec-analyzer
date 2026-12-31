@@ -419,6 +419,18 @@ Test and example code, include files, command-line scripts and pages that refuse
 
 Intended and negative cases cover each framework, nested groups and prefixes, resource options, a path that is not a literal, a missing controller action, a callback that only loads the user, include files and guarded pages, a router that is not supported, and a Go file as a gap.
 
+## REQ-061: Find GraphQL operations in program code
+
+Read the operations from source, without a model and without running the code: schema text in template literals and strings, `GraphQLSchema` objects, resolver classes of NestJS and TypeGraphQL, Graphene and Strawberry types, and schema text bound to functions with Ariadne or Tartiflette. Renamed root types count, as do root types and fields that other modules of the repository add.
+
+Each operation names its place in the schema, its arguments and, where the source shows it, the function that handles it, also when the schema is a file. Two functions that fit equally well name none. An operation defined in code replaces the same operation in a schema file that no resolver map serves, because frameworks write such files from the code.
+
+The endpoint is named only when the source shows exactly one HTTP path. A path below a router, from a variable, or one of several is left open. The case candidates, the survey and the verification context receive endpoint and arguments. Directives, decorators, wrappers and a rejecting check of the identity in the GraphQL context are signals of a sign-in, never proof; a record that is not found is no such check. The authorization check leaves GraphQL operations unresolved.
+
+Schemas built with Nexus, Pothos, graphql-compose or graphql-core objects, and parts of a schema the source does not state, list their file as not read completely (REQ-003). Requests a client sends, the local state of Apollo Client, comments and test code are no operations. Routes of other frameworks stay the same.
+
+Intended and negative cases cover each form, a resolver in another module, a wrapped resolver, a renamed root type, the same operation in two services, each open endpoint, each kind of gap, and client code.
+
 ## REQ-060: Examine AI features and agents
 
 At the depths that verify AI use (REQ-040), a component with an AI part gets the AI test cases that fit it. The part shows by its library or protocol: a model SDK or agent framework in Python, JavaScript, TypeScript, Java, C#, or Go; the Model Context Protocol, also in a server without an SDK; or a vector store. An MCP server gets the questions about untrusted content, tools, and the attacker's goal even when it calls no model itself. It counts neither as a model integration nor as an agent. A dependency entry and a developer's own MCP configuration are no part of the application.

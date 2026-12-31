@@ -511,7 +511,12 @@ def analysis_targets(
     def list_routes(target, members, rid, path):
         listed = target.setdefault("routes", [])
         listed.extend(
-            {"method": route.get("method"), "path": route.get("path"), "line": line}
+            {
+                "method": route.get("method"),
+                "path": route.get("path"),
+                "line": line,
+                **({"graphql": route["graphql"]} if route.get("graphql") else {}),
+            }
             for line, route in members[: max(0, MAX_TARGET_ROUTES - len(listed))]
         )
         # MR-19: a guard registered earlier on the route's path may lie outside every preloaded window.

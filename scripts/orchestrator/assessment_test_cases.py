@@ -796,7 +796,12 @@ def _reaching_route(facts, rid: str, route_id: str) -> dict:
 
 def _route(facts, route_id: str) -> dict:
     route = facts["routes"][route_id]
-    return {"method": route["method"], "path": route["path"], **({"generated": True} if route["generated"] else {})}
+    return {
+        "method": route["method"],
+        "path": route["path"],
+        **({"generated": True} if route["generated"] else {}),
+        **({"graphql": route["graphql"]} if route.get("graphql") else {}),
+    }
 
 
 def _preload(scope, context, precheck, rid, facts, envelope, architecture, components, limit) -> list[tuple]:

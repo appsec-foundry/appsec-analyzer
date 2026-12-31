@@ -166,6 +166,7 @@ GROUPS = {
         repo_profile
         repo_scan
         connexion_routes
+        graphql_operations
         php_routes
         ruby_routes
         route_inventory
@@ -5710,6 +5711,7 @@ SOURCE_TESTS = {
         figure1_security
     """),
     "scripts/analyzers/route_inventory.py": _tests("""
+        graphql_operations
         connexion_routes
         php_routes
         ruby_routes
@@ -5755,7 +5757,24 @@ SOURCE_TESTS = {
     "scripts/analyzers/ruby_source.py": _tests("""
         ruby_routes
     """),
+    "scripts/analyzers/graphql_js.py": _tests("""
+        graphql_operations
+        route_inventory
+    """),
+    "scripts/analyzers/graphql_operations.py": _tests("""
+        graphql_operations
+        route_inventory
+    """),
+    "scripts/analyzers/graphql_python.py": _tests("""
+        graphql_operations
+        route_inventory
+    """),
+    "scripts/analyzers/graphql_sdl.py": _tests("""
+        graphql_operations
+        route_inventory
+    """),
     "scripts/analyzers/source_handlers.py": _tests("""
+        graphql_operations
         php_routes
         ruby_routes
         case_candidates

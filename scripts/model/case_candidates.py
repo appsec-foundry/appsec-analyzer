@@ -452,6 +452,8 @@ def route_facts(
             # Lines of the registration file where guards that run before the handler are registered.
             "guard_lines": sorted({line for line in row.get("guard_lines") or [] if type(line) is int and line > 0}),
             "handler_module": row.get("handler_module") if isinstance(row.get("handler_module"), str) else None,
+            # The endpoint and arguments of a GraphQL operation, whose path names only the operation.
+            "graphql": row.get("graphql") if isinstance(row.get("graphql"), dict) else None,
             "authn_signal": row.get("authn_signal") or "unknown",
             "authn_handler_signal": row.get("authn_handler_signal"),
             "authz_signal": row.get("authz_signal") or "unknown",
