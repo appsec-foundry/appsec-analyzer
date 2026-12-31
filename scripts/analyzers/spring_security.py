@@ -1,7 +1,7 @@
 """Bounded, passive Spring mappings and effective request-security evidence.
 
-Only literal declarations are resolved. Conditional beans, custom matchers and
-unresolved expressions retain uncertainty; Java and configuration are never run.
+Reads Java and Kotlin. Only literal declarations are resolved. Conditional beans, custom
+matchers and unresolved expressions retain uncertainty; source and configuration are never run.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from analyzers.handler_resolver import _matching, _skip_string, _split_args
 
@@ -27,6 +28,7 @@ _MAPPING = {
 _CONDITIONAL = re.compile(r"@(?:[\w.]+\.)?(?:Profile|Conditional\w*)\b")
 
 
+@lru_cache(maxsize=32)
 def _clean(text: str, *, literals: bool) -> str:
     result, pos = list(text), 0
     while pos < len(text):
@@ -117,7 +119,7 @@ def strings(value: str, constants: dict[str, str] | None = None, *, _depth=0) ->
     value = value.strip()
     if value in (constants or {}):
         return [constants[value]]
-    if value.startswith("{") and value.endswith("}"):
+    if value[:1] + value[-1:] in ("{}", "[]"):
         parts = _split_args(value[1:-1])
         result = [strings(p, constants, _depth=_depth + 1) for p in parts]
         return [s for part in result for s in part][:MAX_PATHS] if all(p is not None for p in result) else None
@@ -125,14 +127,16 @@ def strings(value: str, constants: dict[str, str] | None = None, *, _depth=0) ->
         result = json.loads(value)
     except (ValueError, TypeError, RecursionError):
         return None
-    return [result] if isinstance(result, str) and not re.search(r"\$\{|#\{", result) else None
+    return [result] if isinstance(result, str) and not re.search(r"\$[{A-Za-z_]|#\{", result) else None
 
 
+@lru_cache(maxsize=32)
 def _constants(text: str) -> dict[str, str]:
     result = {}
     code = mask(text)
     for m in re.finditer(
-        r"\b(?:static\s+final|final\s+static)\s+String\s+(\w+)\s*=\s*(\"(?:[^\"\\]|\\.)*\")\s*;",
+        r"\b(?:(?:static\s+final|final\s+static)\s+String|const\s+val)\s+(\w+)\s*(?::\s*String\s*)?=\s*"
+        r"(\"(?:[^\"\\]|\\.)*\")\s*[;\n]",
         _strip_comments(text),
     ):
         if code[m.start() : m.end()].strip() and (value := strings(m[2])):
@@ -148,7 +152,7 @@ def _mapping(group, constants):
     paths = strings(attrs.get("path", attrs.get("value", '""')), constants)
     methods = [_MAPPING[annotation.name]]
     if annotation.name == "RequestMapping" and "method" in attrs:
-        raw = attrs["method"].strip().strip("{}")
+        raw = attrs["method"].strip().strip("{}[]")
         methods = [p.strip().rsplit(".", 1)[-1] for p in _split_args(raw)]
         if any(m not in {"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD", "TRACE"} for m in methods):
             return None
@@ -168,7 +172,8 @@ def _classes(text: str, groups):
                 for g in reversed(groups)
                 if g[-1].end <= m.start()
                 and re.fullmatch(
-                    r"\s*(?:(?:public|private|protected|static|final|abstract)\s+)*", code[g[-1].end : m.start()]
+                    r"\s*(?:(?:public|private|protected|static|final|abstract|open|internal|data|sealed|default)\s+)*",
+                    code[g[-1].end : m.start()],
                 )
             ),
             [],
@@ -177,9 +182,24 @@ def _classes(text: str, groups):
     return classes
 
 
-def extract(text: str, file: str) -> list[dict]:
-    """Return actual annotated handler routes, never class-prefix pseudo routes."""
-    text = _strip_comments(text)
+@dataclass
+class Handler:
+    """A method with a request mapping, and the class or interface that declares it."""
+
+    name: str
+    owner: tuple
+    mapping: tuple
+    #: Offset of the declaration, after its annotations.
+    declared: int
+    #: Offsets of the parameters' end and the body's end; equal for a method without a body.
+    body: tuple[int, int]
+    annotations: list[Annotation]
+
+
+def handlers(text: str, kotlin: bool) -> list[Handler]:
+    """The mapped methods of every class and interface; ``text`` has no comments."""
+    from analyzers.handler_span import c_family_end
+
     code = mask(text)
     groups = annotations(text)
     classes = _classes(text, groups)
@@ -189,9 +209,9 @@ def extract(text: str, file: str) -> list[dict]:
         mapping = _mapping(group, constants)
         if mapping is None:
             continue
-        annotation, paths, methods = mapping
+        annotation = mapping[0]
         owner = next((c for c in sorted(classes, key=lambda c: -c[1]) if c[1] < annotation.start < c[2]), None)
-        if owner is None or not any(a.name in {"Controller", "RestController"} for a in owner[3]):
+        if owner is None:
             continue
         # An annotation inside a method body is data for that method, not a route.
         before = code[owner[1] + 1 : annotation.start]
@@ -203,43 +223,64 @@ def extract(text: str, file: str) -> list[dict]:
         declaration = re.search(r"(\w+)\s*$", header)
         if not declaration or any(c in header for c in "{};=") or len(re.findall(r"\w+", header)) < 2:
             continue
-        params = group[-1].end + opening
-        body_start = code.find("{", _matching(code, params))
-        semicolon = code.find(";", _matching(code, params))
-        if body_start < 0 or body_start >= owner[2] or 0 <= semicolon < body_start:
+        after = _matching(code, group[-1].end + opening)
+        declared = group[-1].end + len(header) - len(header.lstrip())
+        end = c_family_end(code, declared, ".kt" if kotlin else ".java", masked=True)
+        if kotlin and end is None:
             continue
-        body_end = _matching(code, body_start)
-        parent = _mapping(owner[3], constants)
-        prefixes = parent[1] if parent else [""]
-        notes = []
-        if parent and parent[2] != ["ANY"]:
-            if methods == ["ANY"]:
-                methods = parent[2]
-            elif set(methods) != set(parent[2]):
-                methods = ["ANY"]
-                notes.append("Conflicting class and method HTTP conditions require source review")
-        if paths is None or prefixes is None:
-            paths, prefixes = ["/<unresolved>"], [""]
-            notes.append("Spring mapping expression could not be resolved")
-        for prefix in prefixes:
-            for path in paths:
-                for method in methods:
-                    result.append(
-                        {
-                            "method": method,
-                            "path": "/" + "/".join(p.strip("/") for p in (prefix, path) if p.strip("/")),
-                            "handler_file": file,
-                            "handler_line": text.count("\n", 0, annotation.start) + 1,
-                            "body": text[body_start:body_end],
-                            "annotations": [*owner[3], *group],
-                            "method_annotations": group,
-                            "class_annotations": owner[3],
-                            "notes": notes,
-                        }
-                    )
-                    if len(result) >= MAX_DECLARATIONS:
-                        return result
+        result.append(Handler(declaration[1], owner, mapping, declared, (after, end or after), group))
+        if len(result) >= MAX_DECLARATIONS:
+            break
     return result
+
+
+def rows(text: str, file: str, handler: Handler, controller: tuple, prefixes_from: tuple | None = None) -> list[dict]:
+    """The routes of a mapped method for the controller class that serves it."""
+    constants = _constants(text)
+    annotation, paths, methods = handler.mapping
+    parent = prefixes_from or _mapping(controller[3], constants)
+    prefixes = parent[1] if parent else [""]
+    notes = []
+    if parent and parent[2] != ["ANY"]:
+        if methods == ["ANY"]:
+            methods = parent[2]
+        elif set(methods) != set(parent[2]):
+            methods = ["ANY"]
+            notes.append("Conflicting class and method HTTP conditions require source review")
+    if paths is None or prefixes is None:
+        paths, prefixes = ["/<unresolved>"], [""]
+        notes.append("Spring mapping expression could not be resolved")
+    return [
+        {
+            "method": method,
+            "path": "/" + "/".join(p.strip("/") for p in (prefix, path) if p.strip("/")),
+            "handler_file": file,
+            "handler_line": text.count("\n", 0, annotation.start) + 1,
+            "body": text[slice(*handler.body)],
+            "annotations": [*controller[3], *handler.annotations],
+            "method_annotations": handler.annotations,
+            "class_annotations": controller[3],
+            "notes": notes,
+            "module_line": text.count("\n", 0, handler.declared) + 1,
+        }
+        for prefix in prefixes
+        for path in paths
+        for method in methods
+    ]
+
+
+def is_controller(owner: tuple) -> bool:
+    return any(a.name in {"Controller", "RestController"} for a in owner[3])
+
+
+def extract(text: str, file: str) -> list[dict]:
+    """Return actual annotated handler routes, never class-prefix pseudo routes."""
+    text = _strip_comments(text)
+    result: list[dict] = []
+    for handler in handlers(text, file.endswith(".kt")):
+        if is_controller(handler.owner) and handler.body[0] != handler.body[1]:
+            result += rows(text, file, handler, handler.owner)
+    return result[:MAX_DECLARATIONS]
 
 
 def calls(text: str, names: set[str]):
@@ -282,19 +323,77 @@ def _paths(args):
     return ([s for p in paths for s in p] if paths and all(p is not None for p in paths) else None), method
 
 
+_KOTLIN_BLOCKS = (
+    "authorizeHttpRequests|authorizeRequests|authorizeExchange|formLogin|httpBasic|oauth2ResourceServer|oauth2Login"
+    "|csrf|cors|sessionManagement|exceptionHandling|headers|logout|rememberMe|requestCache|anonymous|jwt|opaqueToken"
+)
+
+
+def _java_lambdas(text: str) -> str:
+    """Kotlin's `http { formLogin { … } }` and `.formLogin { … }` as calls, at the same offsets."""
+    code, out = mask(text), list(text)
+    for m in re.finditer(rf"(\.\s*|\n[ \t]*)(?:{_KOTLIN_BLOCKS})\s*(\{{)", code):
+        end = _matching(code, m.start(2)) - 1
+        out[m.start(2)] = "("
+        if code[end : end + 1] == "}":
+            out[end] = ")"
+        if not m[1].startswith("."):
+            # The block form names its receiver once; a leading dot makes it a call like the others.
+            before = m.start() + len(m[1]) - 1
+            if out[before] in " \t":
+                out[before] = "."
+    for m in re.finditer(r"[ \t](?=securityMatchers?\s*\()", code):
+        out[m.start()] = "."
+    return "".join(out)
+
+
+def _kotlin_rules(body: str, line: int) -> list[Rule]:
+    """The rules of `authorize("/path/**", hasRole("ADMIN"))` in the Kotlin configuration block."""
+    rules = []
+    code = mask(body)
+    for m in re.finditer(r"(?<![.\w])authorize\s*\(", code):
+        arguments = _split_args(body[m.end() : _matching(code, m.end() - 1) - 1])
+        if not arguments:
+            continue
+        access = re.match(r"(\w+)(?:\s*\(([\s\S]*)\))?$", arguments[-1])
+        effect = access[1] if access else "unknown"
+        if effect not in {"permitAll", "authenticated", "fullyAuthenticated", "denyAll"}:
+            named = strings("{" + access[2] + "}") if access and access[2] else None
+            if not effect.startswith("has") or named is None:
+                effect = "unknown"
+            elif any(v in {"ANONYMOUS", "ROLE_ANONYMOUS"} for v in named):
+                effect = "permitAll"
+        if len(arguments) == 1 or arguments[0] in ("anyRequest", "anyExchange"):
+            paths, method = ["/**"], None
+        else:
+            paths, method = _paths(", ".join(arguments[:-1]))
+        rules.append(Rule(paths, method, effect, line + body[: m.start()].count("\n")))
+    return rules
+
+
 def chains(text: str, file: str, filters: dict | None = None) -> list[Chain]:
     text = _strip_comments(text)
+    kotlin = file.endswith(".kt")
+    if kotlin:
+        text = _java_lambdas(text)
     code = mask(text)
     groups = annotations(text)
     found = []
     owners = _classes(text, groups)
-    for m in list(re.finditer(r"\b(SecurityFilterChain|SecurityWebFilterChain)\s+(\w+)\s*\(", code))[:128]:
+    declared = (
+        r"\bfun\s+(\w+)\s*\((?=[^()]*\)\s*:\s*Security(?:Web)?FilterChain\b)"
+        if kotlin
+        else r"\b(?:SecurityFilterChain|SecurityWebFilterChain)\s+(\w+)\s*\("
+    )
+    for m in list(re.finditer(declared, code))[:128]:
         group = next(
             (
                 g
                 for g in reversed(groups)
                 if g[-1].end <= m.start()
-                and re.fullmatch(r"\s*(?:(?:public|private|protected|static|final)\s+)*", code[g[-1].end : m.start()])
+                and re.fullmatch(
+                    r"\s*(?:(?:public|private|protected|static|final|open|internal)\s+)*", code[g[-1].end : m.start()]
+                )
             ),
             [],
         )
@@ -307,7 +406,9 @@ def chains(text: str, file: str, filters: dict | None = None) -> list[Chain]:
         end = _matching(code, body_start)
         body = text[body_start:end]
         parameters = text[params + 1 : _matching(code, params) - 1]
-        receiver = re.search(r"\b(?:HttpSecurity|ServerHttpSecurity)\s+(\w+)", parameters)
+        receiver = re.search(
+            r"\b(\w+)\s*:\s*(?:Server)?HttpSecurity\b" if kotlin else r"\b(?:Server)?HttpSecurity\s+(\w+)", parameters
+        )
         line = text.count("\n", 0, m.start()) + 1
         order_annotation = next((a for a in group if a.name == "Order"), None)
         order = 2**31 - 1
@@ -341,7 +442,7 @@ def chains(text: str, file: str, filters: dict | None = None) -> list[Chain]:
         if selectors:
             selector, _ = _paths(selectors[0][1])
             uncertain |= len(selectors) > 1 or selector is None
-        rules = []
+        rules = _kotlin_rules(body, line) if kotlin else []
         for _, args, start, _ in calls(body, {"authorizeHttpRequests", "authorizeRequests", "authorizeExchange"}):
             matchers = list(
                 calls(
@@ -406,7 +507,7 @@ def chains(text: str, file: str, filters: dict | None = None) -> list[Chain]:
             ):
                 continue
             methods.append({"formLogin": "cookie", "httpBasic": "basic", "oauth2ResourceServer": "bearer"}[name])
-            if name == "formLogin" and m[1] == "SecurityFilterChain":
+            if name == "formLogin" and "SecurityWebFilterChain" not in code[m.start() : body_start]:
                 processing = list(calls(args, {"loginProcessingUrl"})) or list(calls(args, {"loginPage"}))
                 paths = strings(processing[-1][1]) if processing else ["/login"]
                 if paths and len(paths) == 1 and matches(paths[0], paths[0]) is True:
@@ -418,7 +519,12 @@ def chains(text: str, file: str, filters: dict | None = None) -> list[Chain]:
         for _, args, _, _ in calls(body, {"addFilterBefore", "addFilterAfter", "addFilterAt"}):
             arguments = _split_args(args)
             if arguments and re.fullmatch(_IDENT, arguments[0]):
-                parameter = re.search(r"\b(\w+)\s+" + re.escape(arguments[0]) + r"\b", parameters)
+                parameter = re.search(
+                    r"\b" + re.escape(arguments[0]) + r"\s*:\s*(\w+)"
+                    if kotlin
+                    else r"\b(\w+)\s+" + re.escape(arguments[0]) + r"\b",
+                    parameters,
+                )
                 if parameter and parameter[1] in (filters or {}):
                     bearer_routes.append(filters[parameter[1]])
         found.append(

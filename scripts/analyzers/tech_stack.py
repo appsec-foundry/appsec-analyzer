@@ -407,11 +407,12 @@ def _count_routes(routes: list[dict], components: dict, definitions: dict) -> No
     owners: dict[str, dict[str, dict]] = defaultdict(dict)
     for (side, directory), component in components.items():
         for row in component["technologies"] if side == "backend" else ():
-            framework = definitions[side, directory][row["name"]].get("routes")
+            names = definitions[side, directory][row["name"]].get("routes") or []
             # Two technologies can share one route reader; the first one listed keeps the count.
-            if framework and directory not in owners[framework]:
-                row["routes"] = 0
-                owners[framework][directory] = row
+            for framework in [names] if isinstance(names, str) else names:
+                if directory not in owners[framework]:
+                    row["routes"] = 0
+                    owners[framework][directory] = row
     for route in routes:
         candidates = owners.get(str(route.get("framework")), {})
         owner = _nearest(Path(str(route.get("handler_file") or "")).parent.as_posix(), candidates)
@@ -420,6 +421,7 @@ def _count_routes(routes: list[dict], components: dict, definitions: dict) -> No
         if owner is not None:
             candidates[owner]["routes"] += 1
     for candidates in owners.values():
+        # A technology with two route readers has its count from either of them.
         if not any(row["routes"] for row in candidates.values()):
             for row in candidates.values():
                 row.update(coverage="partial", limit="no routes were found")
