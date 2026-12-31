@@ -5836,6 +5836,7 @@ def _assessment_render(
     deployment: dict | None = None,
     dependencies: dict | None = None,
     compromise: dict | None = None,
+    secrets: dict | None = None,
     sbom: Path | None = None,
 ) -> list[str]:
     """Finish report authoring and all gates, optionally from a checked snapshot."""
@@ -5865,11 +5866,11 @@ def _assessment_render(
         before_summary=(lambda: before_summary(receipts)) if before_summary is not None else None,
         architecture_done=prepared is not None,
     )
-    if deployment is not None or dependencies is not None or compromise is not None:
-        # REQ-053, REQ-057, REQ-058: the deployment observation and both fixed checks join the model only after
+    if any(check is not None for check in (deployment, dependencies, compromise, secrets)):
+        # REQ-053, REQ-057, REQ-058, REQ-062: the deployment observation and the fixed checks join the model only after
         # all model work, so no analysis or summary role sees them; composition and exports read them from here.
         # It adds no enrichment, so a receipt that was current before stays current.
-        from model import compromise_finding, dependency_finding, deployment_finding
+        from model import compromise_finding, dependency_finding, deployment_finding, secret_finding
         from model.enrichment_pass import EnrichmentContinuation
         from shared._atomic_io import atomic_write_text
 
@@ -5886,6 +5887,8 @@ def _assessment_render(
         if compromise is not None:
             model["meta"]["compromise_check"] = compromise
             added = [*added, *filter(None, [compromise_finding.add(model)])]
+        if secrets is not None:
+            added = [*added, *filter(None, [secret_finding.add(model, secrets)])]
         if added and isinstance(model.get("critical_findings"), list):
             from shared._critical_findings_sync import build_critical_findings
 
@@ -6624,6 +6627,15 @@ def assess_repositories(
                     console.preflight([(symbol, "Compromise", text)])
                 else:
                     say(f"Signs of a compromise: {text}")
+                from appsec_analyzer import secret_check
+
+                # REQ-062: the values stay in memory; the report gets file, line and kind.
+                secrets = secret_check.check(scope, _ScopeNames(scope))
+                symbol, text = secret_check.outcome(secrets)
+                if console:
+                    console.preflight([(symbol, "Credentials", text)])
+                else:
+                    say(f"Credentials in the source: {text}")
                 from appsec_analyzer.platform_settings.projection import model_context as platform_context
 
                 platform = platform_context(platform_settings)
@@ -6776,6 +6788,7 @@ def assess_repositories(
                             dependencies=dependency_phase.report_block(dependency_check),
                             sbom=state.directory / dependency_phase.SBOM if dependency_check else None,
                             compromise=compromise,
+                            secrets=secrets,
                         )
                     )
                     _export_pentest_tasks_if_configured(workspace, settings)

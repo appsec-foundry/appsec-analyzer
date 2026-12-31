@@ -125,6 +125,11 @@ COMPROMISE_SOURCES: frozenset[str] = frozenset({"compromise-check"})
 NOT eligible for CVSS or pentest tasks: it asks for a check and describes no attack."""
 
 
+SECRET_SOURCES: frozenset[str] = frozenset({"secret-check"})
+"""The one finding for credentials that fixed rules found in the source (REQ-062).
+NOT eligible for CVSS or pentest tasks: it stands for many credentials and none is ever tried."""
+
+
 DESIGN_LEVEL_SOURCES: frozenset[str] = (
     frozenset(
         {
@@ -145,6 +150,7 @@ ALL_SOURCES: frozenset[str] = (
     | DEPLOYMENT_SOURCES
     | DEPENDENCY_SOURCES
     | COMPROMISE_SOURCES
+    | SECRET_SOURCES
     | DESIGN_LEVEL_SOURCES
 )
 """Every recognised ``threats[].source`` value."""

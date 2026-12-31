@@ -157,6 +157,7 @@ from renderers import dependency_check as _dependency_check
 from renderers import deployment_check_links as _deployment_links
 from renderers import finding_flow
 from renderers import platform_deployment_checks as _platform_deployment
+from renderers import secret_check as _secret_check
 from renderers.actor_presentation import attacker_display, inventory_actors
 from renderers.boundary_conditions import STATES as CONDITION_STATES
 from renderers.boundary_conditions import Condition, Crossing, boundary_results
@@ -2530,6 +2531,8 @@ def _render_verdict(ctx: RenderContext, env: jinja2.Environment, section: dict) 
         risk_distribution += f"<br/>{dependencies}"
     if compromise := _compromise_check.summary_line(ctx.yaml_data):
         risk_distribution += f"<br/>{compromise}"
+    if secrets := _secret_check.summary_line(ctx.yaml_data):
+        risk_distribution += f"<br/>{secrets}"
     # Method, depth and limits in one block, from the rules §1 and §11 share, so the
     # executive verdict states what kind of analysis this is and how much of the
     # system it covered without a second wording to drift.
@@ -2836,6 +2839,8 @@ def _classify_finding_class(threat: dict, taxonomy: dict, model: dict | None = N
         return None
     if _compromise_check.is_compromise_finding(threat):
         return None  # REQ-058: a location to check, not an established threat.
+    if _secret_check.is_secret_finding(threat):
+        return None  # REQ-062: the overview was written before the fixed check joined the model.
     by_actor = _actor_class(taxonomy, threat, model)
     if by_actor:
         return by_actor
@@ -15112,6 +15117,8 @@ def _build_threat_card(
         cat_id, cat_meta = "deployment", {"title": "Security Misconfiguration", "owasp_top10_2025": "A02"}
     elif _dependency_check.is_dependency_finding(t) or _compromise_check.is_compromise_finding(t):
         cat_id, cat_meta = "dependencies", {"title": "Software Supply Chain", "owasp_top10_2025": "A03"}
+    elif _secret_check.is_secret_finding(t):
+        cat_id, cat_meta = "secrets", {"title": "Insecure Secret Management", "owasp_top10_2025": "A07"}
     cat_title = cat_meta.get("title") or ""
     refs_parts: list[str] = []
     # Item 7 (2026-05-28): the TH-NN identifier + anchor link were noisy
@@ -15241,6 +15248,9 @@ def _build_threat_card(
         comp_part = "Dependencies"
     if _compromise_check.is_compromise_finding(t):
         comp_part = "Repository"
+    if _secret_check.is_secret_finding(t):
+        # Files such as `.env` are no evidence rows, so the check itself names the places.
+        comp_part, loc_part = "Repository", _secret_check.location_text(ctx.yaml_data)
     meta_line = f"**Severity:** {sev_disp}  ·  **Component:** {comp_part}  ·  **Location:** {loc_part}"
 
     # Root cause (2026-07-14 redesign, 2026-12 card layout): the weakness this finding
@@ -15488,10 +15498,16 @@ def _build_threat_card(
         fields.extend(_deployment_links.exchange_fields(ctx.yaml_data))
     fields.extend(_dependency_check.package_fields(t, ctx.yaml_data))
     fields.extend(_compromise_check.location_fields(t, ctx.yaml_data))
+    fields.extend(_secret_check.location_fields(t, ctx.yaml_data))
     if evidence_card:
         fields.append(evidence_card)
     # Lines of a lockfile explain nothing; the packages are named above.
-    if snippet_block and not (_dependency_check.is_dependency_finding(t) or _compromise_check.is_compromise_finding(t)):
+    listed = (
+        _dependency_check.is_dependency_finding(t)
+        or _compromise_check.is_compromise_finding(t)
+        or _secret_check.is_secret_finding(t)
+    )
+    if snippet_block and not listed:
         fields.append(snippet_block)
     fields.extend(existing_fields)
     fields.extend(fix_fields)
@@ -16735,6 +16751,8 @@ def _reliability_card(t: dict) -> str:
         return "**Reliability:** Medium · a public database reports the version; such reports can be wrong"
     if _compromise_check.is_compromise_finding(t):
         return "**Reliability:** Medium · the patterns are in the source, but they can have a legitimate reason"
+    if _secret_check.is_secret_finding(t):
+        return "**Reliability:** Medium · the values are in the source; whether they still give access is open"
     if _dependency_check.is_dependency_finding(t):
         return "**Reliability:** High · the source names versions with published vulnerabilities"
     level = _finding_state.reliability(t)
@@ -16837,6 +16855,8 @@ def _code_check_card(t: dict) -> str:
         return "**Code check:** not applicable · versions were compared with public malware reports"
     if _compromise_check.is_compromise_finding(t):
         return "**Code check:** not applicable · fixed patterns were matched; what the code does is open"
+    if _secret_check.is_secret_finding(t):
+        return "**Code check:** not applicable · fixed rules matched the values; no credential was tried"
     if _dependency_check.is_dependency_finding(t):
         return (
             "**Code check:** not applicable · versions were compared; whether the code uses the affected part is open"
@@ -19775,6 +19795,7 @@ def render(
         (t.get("risk") or t.get("severity") or "").strip().lower() == "critical"
         and not _dependency_check.is_dependency_finding(t)
         and not _compromise_check.is_compromise_finding(t)
+        and not _secret_check.is_secret_finding(t)
         for t in yaml_data.get("threats") or []
     )
     _open_questions = _team_questions.select_open_questions(

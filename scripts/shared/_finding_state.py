@@ -169,6 +169,7 @@ def code_check(threat: dict | None) -> str | None:
         "deployment-check",
         "dependency-check",
         "compromise-check",
+        "secret-check",
     ):
         return None
     if is_review_contradicted(threat) or is_refuted(threat):
@@ -220,6 +221,8 @@ def reliability(threat: dict | None) -> str:
         return "low"
     if threat.get("source") == "deployment-check":
         return "high"  # REQ-053: the recorded response shows it; no claim about the source needs a second method.
+    if threat.get("source") == "secret-check":
+        return "medium"  # REQ-062: the value is in the source; whether it still gives access is open.
     if threat.get("source") == "compromise-check":
         return "medium"  # REQ-058: the pattern is in the source, but it can have a legitimate reason.
     if threat.get("source") == "dependency-check":
@@ -244,8 +247,9 @@ def raises_verdict(threat: dict | None) -> bool:
 
     Outdated dependencies count as a finding but leave the verdict alone, because the check does not
     show that the application uses the vulnerable code; malware raises it (REQ-057). Signs of a compromise
-    leave it alone too, because they ask for a check and prove nothing (REQ-058)."""
-    if isinstance(threat, dict) and threat.get("source") == "compromise-check":
+    leave it alone too, because they ask for a check and prove nothing (REQ-058), and so do credentials that only
+    fixed rules found, because nobody has checked what they give access to (REQ-062)."""
+    if isinstance(threat, dict) and threat.get("source") in ("compromise-check", "secret-check"):
         return False
     if isinstance(threat, dict) and threat.get("source") == "dependency-check" and threat.get("cwe") != "CWE-506":
         return False
