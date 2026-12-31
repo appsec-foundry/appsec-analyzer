@@ -44,6 +44,10 @@ An item can have further pairs in other languages, each in a subdirectory named 
 | TC-DATA-03 | Signs sessions with a secret written in the code. | Reads the secret from the environment and refuses to start without it. |
 | TC-DATA-04 | Turns off certificate checks and sends the API key in the URL over a plain HTTP listener. | Sends the key in a header and serves HTTPS with HSTS. |
 | TC-DATA-05 | Logs payment bodies and returns stack traces and the request body on errors. | Stores and logs only needed fields and returns a reference on errors. |
+| TC-SECRET-01 | Falls back to the host name when the signing secret is missing. | Refuses to start without a secret of at least 32 characters. |
+| TC-SECRET-02 | One key signs sessions and partner tokens and is handed to partners; a cluster role reads all secrets. | Separate keys per purpose and partner; the role reads one named secret. |
+| TC-SECRET-03 | API tokens never expire and cannot be revoked. | Tokens expire, can be revoked, and name one of several accepted keys. |
+| TC-SECRET-04 | Logs the mail password and passes the registry token as a build argument. | Logs only the user name and mounts the registry credentials as a build secret. |
 | TC-AI-01 | Ticket text can make the model refund any order, and the refund runs at once. | The model can only propose a refund for the ticket's own customer, and staff approve it. |
 | TC-AI-02 | Inserts the model's answer into HTML unescaped. | Escapes the answer. |
 | TC-AI-03 | Reads any document the model names. | Accepts only the expected tool and reads only the caller's documents. |

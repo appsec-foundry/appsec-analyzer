@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
+from model import secret_finding
 
 from appsec_analyzer import secret_check
 from tests.test_controller_fixture import _seed
@@ -251,3 +252,16 @@ def test_credentials_the_general_masking_misses_stay_out_of_model_input():
     # A short word is masked only where it is the key; elsewhere it is ordinary text.
     assert HEX not in masked and "'kekse'" in masked.splitlines()[2] and everywhere == [HEX]
     assert secret_check.hide("server.js", masked) == (masked, [])
+
+
+def test_one_value_in_two_files_is_named_as_shared():
+    row = {"line": 3, "kind": "password", "captured": True, "near": {3}, "uses": set()}
+    rows = [{**row, "path": "deploy/test.yaml", "credential": 0}, {**row, "path": "deploy/prod.yaml", "credential": 0}]
+
+    def scenario(rows):
+        model = {"meta": {}, "threats": [], "mitigations": []}
+        secret_finding.add(model, {"files": 2, "rows": rows, "left_out": 0, "unread": []})
+        return model["threats"][0]["scenario"]
+
+    assert "1 value is stored in more than one file" in scenario(rows)
+    assert "more than one file" not in scenario([rows[0], {**rows[1], "credential": 1}])

@@ -23,7 +23,8 @@
 # Standard and thorough verify SessionMgmt since 2026-11-12, so that cross-site request forgery,
 # SameSite, and session fixation get an outcome per item. Estimated from the thorough run
 # juice-parallel-4 (25 verification jobs over five aspects for USD 6.27), one more aspect costs
-# about USD 1 per Juice Shop run; no run has measured it yet. Standard and thorough set
+# about USD 1 per Juice Shop run; no run has measured it yet. The same estimate holds for SecretMgmt,
+# which both verify since 2026-12-31. Standard and thorough set
 # abuse_cases to the highest allowed value, so the limit no longer cuts built-in business cases:
 # one case cost about USD 0.05 in the run of
 # 2026-11-01. The bound stays because case files found in the assessed repository count toward it.
@@ -38,14 +39,14 @@ depths:
     actor_discovery: false
     budget: 12
   standard:
-    verify: [AuthN, SessionMgmt, AuthZ, InputVal, AI]
+    verify: [AuthN, SessionMgmt, AuthZ, InputVal, SecretMgmt, AI]
     abuse_cases: 16
     derived_abuse_cases: 0
     architect_review: false
     actor_discovery: true
     budget: 20
   thorough:
-    verify: [AuthN, SessionMgmt, AuthZ, InputVal, DataProt, AI]
+    verify: [AuthN, SessionMgmt, AuthZ, InputVal, DataProt, SecretMgmt, AI]
     abuse_cases: 16
     derived_abuse_cases: 3
     architect_review: true

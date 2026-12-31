@@ -84,7 +84,7 @@ properties:
     $ref: "#/$defs/abuse_case_ids"
   outputs:
     type: array
-    maxItems: 7
+    maxItems: 8
     uniqueItems: true
     items:
       enum:
@@ -121,7 +121,7 @@ $defs:
   test_case_aspects:
     type: array
     minItems: 1
-    maxItems: 7
+    maxItems: 8
     uniqueItems: true
     items:
       enum:
@@ -131,6 +131,7 @@ $defs:
       - AuthZ
       - InputVal
       - DataProt
+      - SecretMgmt
       - AI
   depth_settings:
     type: object
@@ -140,7 +141,7 @@ $defs:
       verify:
         description: Security aspects that verification checks beside the survey; an empty list runs the survey only.
         type: array
-        maxItems: 7
+        maxItems: 8
         uniqueItems: true
         items:
           enum:
@@ -150,6 +151,7 @@ $defs:
           - AuthZ
           - InputVal
           - DataProt
+          - SecretMgmt
           - AI
       abuse_cases:
         description: Optional business abuse cases checked; 0 checks only cases that are asked for.

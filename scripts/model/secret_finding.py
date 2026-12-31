@@ -24,7 +24,9 @@ _MAX_EVIDENCE = 10
 _STRONG = frozenset({"private-key", "provider-token", "connection-password"})
 # Weaknesses that say "a credential is stored in the source", and those that say so only at the place itself.
 _HARDCODED = frozenset({"CWE-798", "CWE-321", "CWE-259", "CWE-547", "CWE-260", "CWE-1392"})
-_EXPOSED = frozenset({"CWE-522", "CWE-540", "CWE-256", "CWE-312", "CWE-313", "CWE-200", "CWE-526", "CWE-538"})
+_EXPOSED = frozenset(
+    {"CWE-522", "CWE-1188", "CWE-540", "CWE-256", "CWE-312", "CWE-313", "CWE-200", "CWE-526", "CWE-538"}
+)
 
 
 def is_secret_finding(finding: object) -> bool:
@@ -95,6 +97,19 @@ def add(model: dict, found: Mapping) -> str | None:
     if not own:
         return None
     rating = "High" if any(row["kind"] in _STRONG for row in own) else "Medium"
+    # Equal values in several files are the one sign of shared secrets that no model can see, because it reads
+    # masked values.
+    files: dict[int, set[str]] = {}
+    for row in found["rows"]:
+        if row["credential"] not in reported:
+            files.setdefault(row["credential"], set()).add(row["path"])
+    shared = sum(len(paths) > 1 for paths in files.values())
+    reuse = (
+        f" {shared} {'value is' if shared == 1 else 'values are'} stored in more than one file, so systems or "
+        "environments may share a credential."
+        if shared
+        else ""
+    )
     captured = {(row["path"], row["line"]) for row in found["rows"] if row["captured"]}
     evidence = [{"file": r["path"], "line": r["line"]} for r in own if (r["path"], r["line"]) in captured]
     threat_id, fix_id = _next_id(model, "T"), _next_id(model, "M")
@@ -109,7 +124,7 @@ def add(model: dict, found: Mapping) -> str | None:
             "title": TITLE,
             "scenario": "Fixed rules found passwords, keys or tokens in code or configuration files. Everyone who can "
             "read the repository, a copy of it or its history can use them. The check does not test whether a "
-            "credential is still valid.",
+            "credential is still valid." + reuse,
             "impact_description": "Whoever has a valid credential gets the access it gives, for example to a "
             "database, a cloud account or the ability to forge sessions.",
             "likelihood": rating,

@@ -16689,6 +16689,19 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
             ),
             "",
         ]
+    # A result about the source never answers these, whatever its outcome (REQ-063).
+    applied = {
+        case["aspect"]
+        for case in cases
+        for row in by_id.get(case["id"]) or []
+        if row.get("outcome") not in ("not_applicable", "disabled")
+        # An item that applies everywhere says nothing about the component.
+        and {"signal": "always"} not in case["applies_when"]
+    }
+    for aspect in catalog.get("aspects") or []:
+        if aspect.get("open_question") and aspect["id"] in applied:
+            title, question = _table_text(aspect["title"]), _table_text(aspect["open_question"])
+            lines += [f"**{title}, open because the source cannot show it:** {question}", ""]
     if controls:
         lines += [
             "### Controls evidenced",
