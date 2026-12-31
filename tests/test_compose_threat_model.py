@@ -7454,11 +7454,15 @@ def test_a_contradicted_finding_is_listed_apart_and_counts_nowhere(tmp_path: Pat
         evidence_basis="llm-verified",
         evidence_tier="confirmed-exploitable",
         confirmed=True,
+        evidence={"file": "routes/search.ts", "line": 23},
         evidence_review_contradicted={"reason": "The guard in <server.ts> runs first."},
     )
     total = len(data["threats"])
     fid = data["threats"][0]["t_id"].replace("T-", "F-")
     _with_model(out, threats=data["threats"])
+    # The verdict gate refuses a verdict that cites the finding (`verdict_floor_errors`).
+    verdict = out / ".fragments" / "ms-verdict.json"
+    verdict.write_text(verdict.read_text().replace('"T-001"', '"T-003"'))
     before = (out / "threat-model.yaml").read_text()
     rendered, _ = compose.render(CONTRACT, out)
     assert (out / "threat-model.yaml").read_text() == before
@@ -7466,7 +7470,10 @@ def test_a_contradicted_finding_is_listed_apart_and_counts_nowhere(tmp_path: Pat
     counted, dismissed = register.split("### Dismissed by the code check (1)")
     assert fid not in counted and f"#### {fid} ·" in dismissed
     assert f"**Total findings: {total - 1}**" in counted
-    assert "The guard in &lt;`server.ts`&gt; runs first." in dismissed and "**Location:** `" in dismissed
+    assert (
+        "The guard in &lt;`server.ts`&gt; runs first." in dismissed
+        and "**Location:** `routes/search.ts:23`" in dismissed
+    )
     assert "**Fix:**" not in dismissed and "**Issue:**" not in dismissed
     assert rendered.count(f'<a id="{fid.lower()}"></a>') == 1
     summary = rendered.split("## Management Summary", 1)[1].split("## 1. ", 1)[0]
