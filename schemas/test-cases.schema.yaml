@@ -119,6 +119,8 @@ properties:
                   - client_route
                   - mobile_code
                   - llm_features
+                  - mcp_usage
+                  - vector_store
                   - tenant_identifier
                   - iac_files
               iac_type:

@@ -11,7 +11,7 @@
 #
 # unmapped_rules lists scanner rules that are deliberately not a starting point.
 version: 1
-catalog_version: '8'
+catalog_version: '9'
 aspects:
 - id: AuthN
   title: Authentication
@@ -1264,6 +1264,7 @@ test_cases:
   objective: Determine whether untrusted content that reaches a model prompt can cause privileged actions.
   applies_when:
   - signal: llm_features
+  - signal: mcp_usage
   starting_points:
     rules: []
     abuse_cases:
@@ -1280,6 +1281,8 @@ test_cases:
   post:
   - check: site-reached
     site: llm_call
+  - check: site-reached
+    site: ai_tool
   references: []
   fixtures: tests/fixtures/test-cases/TC-AI-01/
 - id: TC-AI-02
@@ -1332,11 +1335,15 @@ test_cases:
   objective: Determine whether tools, objects, and destinations that a model selects are authorized for the caller and restricted by an allow-list.
   applies_when:
   - signal: llm_features
+  - signal: mcp_usage
   starting_points:
     rules:
     - AUTHZ-LLM-001
     - INJ-LLM-004
+    - INJ-TOOL-001
+    - INJ-TOOL-002
     facts:
+    - code_sites.ai_tool
     - code_sites.llm_call
   guidance: Check MCP servers and tool registries together with the authorization of each tool call. The candidates are code sites that fixed patterns found; examine other sites of the component too.
   scope: component
@@ -1348,6 +1355,8 @@ test_cases:
   post:
   - check: site-reached
     site: llm_call
+  - check: site-reached
+    site: ai_tool
   references: []
   fixtures: tests/fixtures/test-cases/TC-AI-03/
 - id: TC-AI-04
@@ -1364,9 +1373,11 @@ test_cases:
   objective: Determine whether retrieved documents and stored memories are limited to what the caller may access.
   applies_when:
   - signal: llm_features
+  - signal: vector_store
   starting_points:
     rules: []
     facts:
+    - code_sites.ai_retrieval
     - code_sites.llm_call
   guidance: Check access filters on vector queries and shared caches or memories across users. The candidates are code sites that fixed patterns found; examine other sites of the component too.
   scope: component
@@ -1378,6 +1389,8 @@ test_cases:
   post:
   - check: site-reached
     site: llm_call
+  - check: site-reached
+    site: ai_retrieval
   references: []
   fixtures: tests/fixtures/test-cases/TC-AI-04/
 - id: TC-AI-05
@@ -1393,6 +1406,7 @@ test_cases:
   objective: Determine whether a caller, or content the model reads, can make this component's language model features perform actions, reveal data or instructions, or grant benefits beyond what the caller may receive, by any path.
   applies_when:
   - signal: llm_features
+  - signal: mcp_usage
   starting_points:
     rules: []
   guidance: Start from the attacker's goal, not from a weakness class. List what the model can do or reveal in this component, such as the tools it may call, the data and system instructions in its context, and the decisions it makes for the caller, and check every way a caller or the content the model reads can steer it there. Add a candidate for each path that achieves a goal. A finding that another test case of this aspect covers belongs to that test case.
@@ -1406,6 +1420,8 @@ test_cases:
   post:
   - check: site-reached
     site: llm_call
+  - check: site-reached
+    site: ai_tool
   references: []
   fixtures: tests/fixtures/test-cases/TC-AI-05/
 - id: TC-INFRA-01

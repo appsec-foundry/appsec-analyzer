@@ -352,10 +352,10 @@ The findings overview counts these results before duplicates are merged, so the 
 | Sessions, including cross-site request forgery (`SessionMgmt`) | – | ✓ | ✓ |
 | Access rights (`AuthZ`) | – | ✓ | ✓ |
 | Input handling (`InputVal`) | – | ✓ | ✓ |
-| Use of language models (`AI`) | – | ✓ | ✓ |
+| Language models, agents, and MCP servers (`AI`) | – | ✓ | ✓ |
 | Data protection (`DataProt`) | – | – | ✓ |
 
-`AI` applies only to components that call a language model. No depth selects `AuthNRoutes`, which checks every route for a login. In Juice Shop, it added almost nothing to `AuthZ`. You can [change the selection](#configure-verification).
+`AI` applies only to components that use a language model, an agent framework, MCP, or a vector store. No depth selects `AuthNRoutes`, which checks every route for a login. In Juice Shop, it added almost nothing to `AuthZ`. You can [change the selection](#configure-verification).
 
 Before verification starts, `assess` estimates its cost and says whether the budget covers it. Checks that don't fit are skipped, and the report marks the area as incomplete.
 
@@ -438,7 +438,7 @@ On the console, `Dataflow` shows this review and its results.
 
 #### What the review covers
 
-Scanner rules look for unsafe SQL, commands, outbound requests, and file paths in Python, JavaScript, TypeScript, Java, Go, C#, PHP, and Ruby. For Kotlin and Dart, they cover selected mobile SQL calls. C, C++, Rust, Scala, and Swift have no rules of this kind, but the survey and verification can still find such weaknesses.
+Scanner rules look for unsafe SQL, commands, outbound requests, and file paths in Python, JavaScript, TypeScript, Java, Go, C#, PHP, and Ruby. For Kotlin and Dart, they cover selected mobile SQL calls. C, C++, Rust, Scala, and Swift have no rules of this kind, but the survey and verification can still find such weaknesses. In Python, JavaScript, and TypeScript, the rules also look for tools offered to a language model or an MCP client that pass an argument unchecked to such a call. They don't follow the argument into another file.
 
 The review then follows the value through the code. The depth limits how far:
 

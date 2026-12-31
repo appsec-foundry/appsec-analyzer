@@ -176,6 +176,15 @@ def test_read_pyproject_poetry_block(tmp_path: Path):
     assert data["name"] == "poet"
 
 
+def test_read_pyproject_poetry_dependencies_are_a_table(tmp_path: Path):
+    """Stopped the assessment of damn-vulnerable-mcp-server on 2026-12-31 with a KeyError."""
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.poetry]\nname = "poet"\n[tool.poetry.dependencies]\n'
+        'python = "^3.10"\nfastapi = ">=0.95"\nmcp = {extras = ["cli"], version = ">=0.5"}\n'
+    )
+    assert R._read_pyproject_toml(ctx_for(tmp_path))["runtime"] == "Python ^3.10, fastapi, mcp"
+
+
 def test_read_pyproject_no_project_table(tmp_path: Path):
     (tmp_path / "pyproject.toml").write_text("[build-system]\nrequires = []\n")
     assert R._read_pyproject_toml(ctx_for(tmp_path)) == {}
@@ -206,6 +215,11 @@ def test_read_cargo_full(tmp_path: Path):
     assert data["author"] == "Dev <d@e.com>"
     assert data["runtime"] == "Rust 1.70"
     assert data["license"] == "Apache-2.0"
+
+
+def test_read_cargo_authors_of_the_workspace(tmp_path: Path):
+    (tmp_path / "Cargo.toml").write_text('[package]\nname = "c"\nauthors.workspace = true\n')
+    assert R._read_cargo_toml(ctx_for(tmp_path))["author"] is None
 
 
 def test_read_cargo_no_package(tmp_path: Path):

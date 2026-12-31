@@ -8,6 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+### Added
+
+- Assessments [check](docs/security-assessment.md#what-each-depth-verifies) MCP servers, more agent frameworks, and vector stores with the AI questions, not only code that calls a known model library. This can add model calls for applications with such parts.
+- Scanner rules report tools of AI agents and MCP servers that pass an argument unchecked to code, a command, SQL, a request, or a file path, in Python, JavaScript, and TypeScript. Finding counts and scores of such applications can change.
+
+### Fixed
+
+- Hidden instructions in a tool are no longer reported under the title of npm install scripts.
+- An assessment no longer stops because of an unusual `package.json`, `composer.json`, `pyproject.toml` or `Cargo.toml` in the project, for example a Poetry table of dependencies or a file that is not UTF-8. Values it cannot use are left out.
+
 ## 0.2.5 (2026-12-30)
 
 ### Changed

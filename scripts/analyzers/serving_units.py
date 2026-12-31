@@ -350,7 +350,7 @@ def component_for(unit: dict, repo_root: Path, taken: set[str]) -> dict | None:
     try:
         manifest = json.loads((repo_root / root / "package.json").read_text(encoding="utf-8"))
         label = str(manifest.get("name") or label) if isinstance(manifest, dict) else label
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         pass
     base = re.sub(r"[^a-z0-9]+", "-", f"{root or 'repository'}-{'client' if client else 'api'}".lower()).strip("-")
     cid = next(c for c in (base, *(f"{base}-{n}" for n in range(2, len(taken) + 3))) if c not in taken)
@@ -498,7 +498,7 @@ def _workspace_packages(repo_root: Path, files: list[str]) -> dict[str, str]:
             continue
         try:
             name = json.loads((repo_root / rel).read_text(encoding="utf-8")).get("name")
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, AttributeError, RecursionError):
             continue
         if isinstance(name, str) and name:
             packages[name] = rel.rsplit("/", 1)[0]

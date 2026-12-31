@@ -84,6 +84,8 @@ from typing import Any, Iterable
 
 from runtime.agent_config_checks import classify_hook_command, classify_permission_rule, iter_hook_commands
 
+from analyzers.ai_sdks import MCP_SIGNAL, MCP_USE_RE
+
 # Try to load the central exclude policy. Fall back to a minimal built-in
 # set if scan_excludes is unavailable — the script must not hard-fail when
 # installed in a stripped-down plugin layout.
@@ -1059,7 +1061,7 @@ def scan_postinstall(repo_root: Path) -> dict[str, Any]:
             continue
         try:
             data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError, RecursionError):
             continue
         scripts = data.get("scripts") if isinstance(data, dict) else None
         if not isinstance(scripts, dict):
@@ -1403,7 +1405,7 @@ def scan_frontend_xss(repo_root: Path) -> dict[str, Any]:
             continue
         try:
             data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError, RecursionError):
             continue
         deps: dict[str, Any] = {}
         for key in ("dependencies", "devDependencies", "peerDependencies"):
@@ -2613,7 +2615,7 @@ def _scan_mcp_servers(path: Path, rel: str) -> list[dict[str, Any]]:
     """One classification row per MCP server, plus rows for auto-approved tools, `trust: true` and plain HTTP."""
     try:
         data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return []
     findings: list[dict[str, Any]] = []
     for server_name, server_cfg in sorted(_mcp_servers_from_config(data).items()):
@@ -2701,7 +2703,7 @@ def _scan_claude_permissions(path: Path, rel: str) -> list[dict[str, Any]]:
     try:
         raw = path.read_text(encoding="utf-8", errors="replace")
         data = json.loads(raw)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return []
     if not isinstance(data, dict):
         return []
@@ -2782,7 +2784,7 @@ def _scan_hook_commands(path: Path, rel: str) -> list[dict[str, Any]]:
     try:
         raw = path.read_text(encoding="utf-8", errors="replace")
         data = json.loads(raw)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return []
 
     findings: list[dict[str, Any]] = []
@@ -2961,7 +2963,8 @@ _CAT13_GROUPS: list[tuple[str, str, re.Pattern[str]]] = [
             r"|llama[_-]?index|\bllamaindex\b|\bautogen\b|\bcrewai\b|\blitellm\b"
             r"|\bcohere\b|\bmistralai\b|google\.generativeai|@google/generative-ai"
             r"|google\.genai|@google/genai|\bsemantic[_-]?kernel\b|\bpydantic[_-]?ai\b"
-            r"|\bollama\b|@azure/openai|azure-ai-inference|\bbedrock-runtime\b|ChatCompletion"
+            r"|\bollama\b|\bvertexai\b|\bgroq-sdk\b|\bfrom\s+groq\b|\blangchain4j\b|springframework\.ai\b|SemanticKernel\b"
+            r"|@azure/openai|azure-ai-inference|\bbedrock-runtime\b|ChatCompletion"
             r"|chat\.completions|GenerativeModel|\bInvokeModel\b)"
         ),
     ),
@@ -2971,6 +2974,7 @@ _CAT13_GROUPS: list[tuple[str, str, re.Pattern[str]]] = [
         "strong",
         re.compile(
             r"(?i)(AgentExecutor|ReActAgent|create_react_agent|create_tool_calling_agent"
+            r"|\b(?:Dynamic)?StructuredTool\b|\bfunction_tool\b|@openai/agents\b|@mastra/|\bgoogle\.adk\b|\bpydantic_ai\b"
             r"|\blanggraph\b|\bAgentGraph\b|create_supervisor|\bsmolagents\b|\bstrands\b)"
         ),
     ),
@@ -2984,6 +2988,8 @@ _CAT13_GROUPS: list[tuple[str, str, re.Pattern[str]]] = [
         "strong",
         re.compile(r"(ChatPromptTemplate|\bSystemMessage\b|\bHumanMessage\b|\bPromptTemplate\b|from_messages)"),
     ),
+    # A server or client of the Model Context Protocol. It needs no language model of its own.
+    (MCP_SIGNAL, "strong", MCP_USE_RE),
     ("tokenizer", "strong", re.compile(r"(?i)\btiktoken\b")),
     (
         "model-name",

@@ -3693,6 +3693,42 @@ requirements:
       - tests/test_compose_threat_model.py::test_the_register_counts_runtime_test_details_once_per_card
       - tests/test_compose_threat_model.py::test_an_empty_register_shows_no_runtime_test_count
 
+  REQ-060:
+    applies_to:
+      - data/code-sites.yaml
+      - data/test-cases.yaml
+      - schemas/test-cases.schema.yaml
+      - scripts/analyzers/agent_tools.py
+      - scripts/analyzers/ai_sdks.py
+      - scripts/analyzers/recon_patterns.py
+      - scripts/analyzers/source_auth_scanner.py
+      - scripts/contexts/multi_repo_analysis.py
+      - scripts/model/case_candidates.py
+      - scripts/model/merge_threats.py
+      - scripts/orchestrator/build_stride_dispatch_manifest.py
+    decisions: []
+    documents:
+      - docs/security-assessment.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/ai-features-and-agents/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_agent_tools.py::test_an_unchecked_python_tool_argument_is_reported
+      - tests/test_agent_tools.py::test_a_checked_or_fixed_python_tool_argument_is_not_reported
+      - tests/test_agent_tools.py::test_a_checking_helper_counts_by_what_it_does
+      - tests/test_agent_tools.py::test_the_argument_is_followed_into_functions_of_the_file
+      - tests/test_agent_tools.py::test_the_ways_python_code_declares_a_tool
+      - tests/test_agent_tools.py::test_an_ordinary_function_is_no_tool
+      - tests/test_agent_tools.py::test_an_unchecked_script_tool_argument_is_reported
+      - tests/test_agent_tools.py::test_a_checked_or_fixed_script_tool_argument_is_not_reported
+      - tests/test_agent_tools.py::test_the_scanner_reports_the_call_once_and_leaves_tests_out
+      - tests/test_case_candidates.py::test_ai_parts_show_by_their_libraries
+      - tests/test_case_candidates.py::test_names_that_only_look_like_ai_show_no_ai_part
+      - tests/test_case_candidates.py::test_an_mcp_server_without_a_model_call_gets_the_fitting_ai_items
+      - tests/test_dispatch_manifest.py::test_an_mcp_server_alone_selects_the_mcp_lens_only
+      - tests/test_multi_repo_analysis.py::test_an_mcp_server_is_no_model_integration
+      - tests/test_merge_threats.py::TestSourceAuthFindingToThreat::test_tool_argument_checks_name_excessive_agency_and_the_sink_stride
+
   REQ-059:
     applies_to:
       - scripts/analyzers/php_pages.py

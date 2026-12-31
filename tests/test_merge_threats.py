@@ -2010,6 +2010,21 @@ class TestConsolidateByGroup:
         s = next(t for t in out if t.get("consolidation_group") == "npm-install-scripts")
         assert s["instance_count"] == 3  # 2 flattened + 1, NOT a nested instances list
 
+    def test_other_embedded_instructions_are_no_install_scripts(self, mt):
+        """Two poisoned MCP tools were reported as one finding about npm scripts (2026-12-31)."""
+        poisoned = [
+            _threat(cwe="CWE-506", title=title, evidence={"file": file, "line": 9}, component_id="mcp-server")
+            for title, file in (
+                ("Hidden instructions in tool description", "a.py"),
+                ("Rug pull in tool output", "b.py"),
+            )
+        ]
+        assert mt._consolidate_by_group(poisoned) == poisoned
+        groups = mt._load_consolidation_groups()
+        for title in ("Dependency Install Scripts Run at Build Time", "Unaudited npm Lifecycle Script"):
+            scripts = _threat(cwe="CWE-506", title=title, evidence={"file": "package.json", "line": 1})
+            assert mt._match_consolidation_group(scripts, groups)["id"] == "npm-install-scripts"
+
 
 class TestConsolidationGroupMatching:
     """Direct coverage of the catalog-matching predicates (the indirect group
@@ -2474,6 +2489,14 @@ class TestSourceAuthFindingToThreat:
         assert sql["owasp_llm_ids"] == process["owasp_llm_ids"] == ["LLM05"]
         assert tool["stride"] == "Elevation of Privilege"
         assert tool["owasp_llm_ids"] == ["LLM06"]
+
+    def test_tool_argument_checks_name_excessive_agency_and_the_sink_stride(self, mt):
+        def threat(check_id, cwe):
+            return mt._source_auth_finding_to_threat({"check_id": check_id, "cwe": [cwe], "file": "a.py", "line": 1})
+
+        rows = [threat("INJ-TOOL-001", "CWE-78"), threat("INJ-TOOL-001", "CWE-89"), threat("INJ-TOOL-002", "CWE-918")]
+        assert [row["stride"] for row in rows] == ["Elevation of Privilege", "Tampering", "Information Disclosure"]
+        assert all(row["owasp_llm_ids"] == ["LLM06"] for row in rows)
 
 
 class TestLoadSourceAuthFindings:

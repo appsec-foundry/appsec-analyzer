@@ -237,6 +237,12 @@ kinds:
   - '\bConverse(?:Stream)?Command\b|\.\s*converse(?:_stream)?\s*\('
   - '\blitellm\s*\.\s*a?completion\s*\('
   - '->\s*chat\s*\(\s*\)\s*->\s*create\s*\('
+  - '\bgenerate_content(?:_stream|_async)?\s*\('
+  - '\bollama\s*\.\s*(?:chat|generate)\s*\('
+  # Agent frameworks: the call that starts a model, a chain or an agent, or that builds the agent.
+  - '(?i:\b\w*(?:llm|chain|agent|graph|model|executor|crew|workflow)\w*\s*\.\s*a?(?:invoke|stream|batch|kickoff|run|run_sync)\s*\()'
+  - '\bRunner\s*\.\s*run(?:_sync|_streamed)?\s*\(|\bnew\s+(?:Agent|AgentExecutor)\s*\('
+  - '\b(?:create_react_agent|createReactAgent|create_tool_calling_agent|createToolCallingAgent|initialize_agent|AgentExecutor(?:\s*\.\s*from\w+)?)\s*\('
   matches:
   - 'const result = streamText({ model, system: systemPrompt, messages })'
   - 'const completion = await client.chat.completions.create({ model, messages })'
@@ -249,11 +255,67 @@ kinds:
   - 'const response = await client.send(new ConverseCommand(input))'
   - 'response = litellm.completion(model=model, messages=messages)'
   - '$result = $client->chat()->create($parameters);'
+  - 'answer = llm_with_tools.invoke(messages)'
+  - 'state = await graph.ainvoke({"messages": messages}, config)'
+  - 'result = await Runner.run(triage_agent, question)'
+  - 'const agent = createReactAgent({ llm, tools })'
   ignores:
   - 'const text = generateId()'
   - 'const invoke = handlers[name]'
   - 'messages.push(message)'
   - 'const completion = await completions.next()'
+  - 'const stream = file.stream()'
+  - 'result = handlers.invoke(name)'
+- kind: ai_tool
+  description: code offers a function to a language model or an MCP client as a tool
+  patterns:
+  - '^[ \t]*@(?:[\w.]+\.)?(?:tool|tool_plain|call_tool|function_tool|kernel_function|ai_function|Tool|McpServerTool)\b'
+  - '^[ \t]*\[(?:KernelFunction|McpServerTool)\b'
+  - '(?<![\w$.])(?:tool|createTool|defineTool|dynamicTool)\s*\('
+  - '\.\s*(?:registerTool|addTool|defineTool|AddTool)\s*\(|\b(?:server|mcp)\w*\s*\.\s*tool\s*\('
+  - '\bsetRequestHandler\s*\(\s*CallToolRequestSchema\b'
+  - '\b(?:StructuredTool|FunctionTool|Tool)(?:\s*\.\s*from\w*)?\s*\(\s*(?:$|func|fn|name|\w+\s*[,)])'
+  - '\bnew\s+(?:Dynamic(?:Structured)?Tool|FunctionTool)\s*\('
+  - '^[ \t]*class\s+\w+\s*(?:\([^)]*\bBaseTool\b|extends\s+(?:Structured)?Tool\b)'
+  - '[''"]tools/call[''"]'
+  matches:
+  - '@mcp.tool()'
+  - '@tool'
+  - '@Tool("Looks up an order")'
+  - '[KernelFunction("lookup_order")]'
+  - "server.registerTool('lookup_order', { inputSchema }, async ({ id }) => {"
+  - "server.tool('lookup_order', { id: z.string() }, async ({ id }) => {"
+  - 'server.setRequestHandler(CallToolRequestSchema, async (request) => {'
+  - 'lookup = StructuredTool.from_function(func=lookup_order)'
+  - 'lookupOrder: tool({ description, inputSchema, execute })'
+  - 'class LookupOrder(BaseTool):'
+  - 'if method == "tools/call":'
+  ignores:
+  - 'const tooltip = createTooltip(element)'
+  - 'const answer = client.tool.name'
+  - 'toolbar.addButton(button)'
+  - '@toolbar_item()'
+- kind: ai_retrieval
+  description: code reads or writes a knowledge base or the memory of a language model
+  patterns:
+  - '\b(?:a?similarity_search|similaritySearch|max_marginal_relevance_search|maxMarginalRelevanceSearch)\w*\s*\('
+  - '\b(?:as_retriever|asRetriever|get_relevant_documents|getRelevantDocuments|query_points|near_text|nearText)\s*\('
+  - '\b(?:query_texts|query_embeddings|queryTexts|queryEmbeddings)\b'
+  - '(?i:\b\w*(?:collection|vector|retriever|knowledge|embedding)\w*\s*\.\s*(?:query|search|invoke|ainvoke|add|upsert|add_documents|addDocuments)\s*\()'
+  - '(?i:\b\w*memor(?:y|ies)\w*\s*\.\s*(?:add|search|get_all|getAll|save_context|saveContext|load_memory_variables)\s*\()'
+  - '\bcheckpointer\s*[=:]|\b(?:MemorySaver|InMemorySaver|PostgresSaver|RedisSaver|ConversationBufferMemory)\s*\('
+  matches:
+  - 'docs = store.similarity_search(question, k=4)'
+  - 'const docs = await store.similaritySearch(question, 4)'
+  - 'found = notes.query(query_texts=[question], n_results=5)'
+  - 'vector_store.add_documents(documents)'
+  - 'memories = memory.search(question, user_id=user_id)'
+  - 'graph = builder.compile(checkpointer=saver)'
+  ignores:
+  - 'const memory = process.memoryUsage()'
+  - 'rows = db.query(statement)'
+  - 'from langgraph.checkpoint.memory import InMemorySaver'
+  - 'results = search(term)'
 - kind: token_handling
   description: code signs, decodes, or verifies a token
   anchor: site

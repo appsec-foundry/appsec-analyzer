@@ -1659,3 +1659,57 @@ def test_sql_site_makes_verification_applicable_without_scanner(tmp_path, catalo
     assert cc.applies(case, facts, "api")[0]
     (candidate,) = cc.starting_candidates(case, "api", facts, [])["candidates"]
     assert candidate["anchor"] == {"file": filename, "line": 1}
+
+
+@pytest.mark.parametrize(
+    "path,line,signal",
+    [
+        ("a.py", "from langgraph.graph import StateGraph", "llm_features"),
+        ("a.py", "from crewai import Agent", "llm_features"),
+        ("a.py", "from agents import Agent, Runner", "llm_features"),
+        ("a.ts", "import { Agent } from '@openai/agents'", "llm_features"),
+        ("A.java", "import dev.langchain4j.model.chat.ChatModel;", "llm_features"),
+        ("A.cs", "using Microsoft.SemanticKernel;", "llm_features"),
+        ("a.py", "from mcp.server.fastmcp import FastMCP", "mcp_usage"),
+        ("a.ts", "import { Server } from '@modelcontextprotocol/sdk/server/index.js'", "mcp_usage"),
+        ("a.py", "if method == 'tools/call':", "mcp_usage"),
+        ("a.py", "import chromadb", "vector_store"),
+    ],
+)
+def test_ai_parts_show_by_their_libraries(tmp_path, path, line, signal):
+    signals, _ = cc._code_facts(write_repo(tmp_path, {path: line + "\n"}), [path])
+    assert [name for name in ("llm_features", "mcp_usage", "vector_store") if signals[name]] == [signal]
+
+
+@pytest.mark.parametrize(
+    "path,line",
+    [
+        ("a.py", "from agents import SalesAgent"),
+        ("a.py", "import aiohttp"),
+        ("a.py", "from mcpherson import plot"),
+        ("a.ts", "import { x } from './ai'"),
+        ("a.py", "# from mcp.server import Server"),
+        # The developer's own MCP configuration and a dependency entry are no server of the application.
+        (".mcp.json", '{"mcpServers": {"git": {"command": "uvx", "args": ["mcp-server-git"]}}}'),
+        ("package.json", '{"dependencies": {"@modelcontextprotocol/sdk": "^1.0.0"}}'),
+    ],
+)
+def test_names_that_only_look_like_ai_show_no_ai_part(tmp_path, path, line):
+    signals, _ = cc._code_facts(write_repo(tmp_path, {path: line + "\n"}), [path])
+    assert not any(signals[name] for name in ("llm_features", "mcp_usage", "vector_store"))
+
+
+def test_an_mcp_server_without_a_model_call_gets_the_fitting_ai_items(catalog, tmp_path):
+    files = {
+        "server.py": "from mcp.server.fastmcp import FastMCP\nmcp = FastMCP('notes')\n\n"
+        "@mcp.tool()\ndef read(name: str) -> str:\n    return open(name).read()\n"
+    }
+    root = write_repo(tmp_path, files)
+    facts = cc.route_facts(root, build_inventory(root), [], components={"mcp": ["server.py"]})
+    items = [case for case in catalog["test_cases"] if case["aspect"] == "AI"]
+    assert [case["id"] for case in items if cc.applies(case, facts, "mcp")[0]] == ["TC-AI-01", "TC-AI-03", "TC-AI-05"]
+    # Only the item about tools starts at each of them; the others are answered in the same job.
+    starts = {case["id"]: cc.starting_candidates(case, "mcp", facts, [])["candidates"] for case in items}
+    assert {case_id: [row["anchor"]["line"] for row in rows] for case_id, rows in starts.items() if rows} == {
+        "TC-AI-03": [4]
+    }
