@@ -46,7 +46,7 @@ from ..static_evidence import (
     WEAKNESS_IN_CODE,
     code_no_result,
 )
-from .annotation_view import context_note, findings, image_note, rating_change, summary
+from .annotation_view import NO_SCREENSHOT, context_note, findings, image_note, rating_change, summary
 from .poc import TARGET_DATA_NOTE
 from .report import (
     _RESULT_BADGE,
@@ -55,14 +55,14 @@ from .report import (
     _application,
     _display_id,
     _evidence_images,
-    _evidence_markdown,
+    _evidence_reviews,
     _fenced,
     _lead,
     _poc_markdown,
     _proof_limits,
     _shown,
     _supporting_lines,
-    _technical_review_markdown,
+    _variant_names,
     _when,
     write_text_atomically,
 )
@@ -159,8 +159,7 @@ def annotate_report(markdown: str, annotated: dict, doc: dict) -> str:
                   ""]
         for t in unplaced:
             lines += [f"#### {_md_text(_display_id(t.get('id')))} · {_md_text(t.get('title'))}", "",
-                      context_note(t["dynamic_verification"]), "",
-                      *_section(t, results), ""]
+                      *_section(t, results, placed=False), ""]
     return "\n".join(lines) + "\n"
 
 
@@ -273,10 +272,15 @@ def _section_end(lines: list[str], fenced: list[bool], anchor: int) -> int:
 
 
 def _summary_insert(lines: list[str], fenced: list[bool]) -> int:
-    """Before the first second-level section that is neither the changelog nor the table of contents."""
-    for i, line in enumerate(lines):
-        if not fenced[i] and line.startswith("## ") and line[3:].strip() not in ("Changelog", "Table of Contents"):
-            return i
+    """Before the section after the Management Summary, so the overall result comes first. A report without one gets
+    it before the first second-level section that is neither the changelog nor the table of contents."""
+    sections = [i for i, line in enumerate(lines) if not fenced[i] and line.startswith("## ")
+                and line[3:].strip() not in ("Changelog", "Table of Contents")]
+    for i, following in zip(sections, sections[1:], strict=False):
+        if lines[i][3:].strip() == "Management Summary":
+            return following
+    if sections:
+        return sections[0]
     for i, line in enumerate(lines):
         if not fenced[i] and line.startswith("# "):
             return i + 1
@@ -390,13 +394,21 @@ def _no_result(block: dict) -> str:
     return " · ".join([*said, note, *block.get("review_flags", [])])
 
 
+def _images(block: dict) -> list[str]:
+    """The recorded kinds of image. That a page screenshot is missing matters only beside a verified result."""
+    kinds = image_note(block).split(" · ")
+    if block["verdict"] not in VERIFIED_VERDICTS:
+        kinds = [k for k in kinds if k != NO_SCREENSHOT]
+    return kinds
+
+
 def _mark(t: dict) -> str:
     """Keep runtime conclusions and changed severity next to the original heading."""
     block = t["dynamic_verification"]
     if block["verdict"] in CODE_STANDS:
         return (f"**{_code_label(block['verdict']).capitalize()}** ({ATTRIBUTION})\n\n{_md_text(_no_result(block))} · "
-                f"{image_note(block)} · [details below](#{_section_id(t)})\n\n"
-                f"{context_note(block)}\n\n**Static assessment**")
+                f"{''.join(f'{k} · ' for k in _images(block))}[details below](#{_section_id(t)})\n\n"
+                "**Static assessment**")
     badge = _RESULT_BADGE.get(block["verdict"], "▫")
     parts = [f"{badge} **Runtime test: {_md_text(_verdict(block))}**"]
     if block["contradiction"]:
@@ -406,8 +418,10 @@ def _mark(t: dict) -> str:
     if block["reason"] and not block["unsupported"]:
         parts.append(_md_text(block["reason"]))
     if block["tested"]:
-        parts.extend([image_note(block), f"[result below](#{_section_id(t)})"])
-    return " · ".join(parts) + f"\n\n{context_note(block)}\n\n**Static assessment**"
+        parts.extend([*_images(block), f"[result below](#{_section_id(t)})"])
+    # The details of a tested finding name the sources of its requests; an untested one has no details.
+    context = "" if block["tested"] else f"\n\n{context_note(block)}"
+    return " · ".join(parts) + f"{context}\n\n**Static assessment**"
 
 
 def _leading_image(rows: list[dict]) -> dict | None:
@@ -420,20 +434,22 @@ def _leading_image(rows: list[dict]) -> dict | None:
     return next((e for e in images if e.get("overview")), images[0] if images else None)
 
 
-def _section(t: dict, results: dict, *, head: bool = True) -> list[str]:
+def _section(t: dict, results: dict, *, head: bool = True, placed: bool = True) -> list[str]:
     """A tested finding's section; without `head`, for the HTML copy that draws its own, no anchor, heading or
-    result square."""
+    result square. The mark at the top of the finding's entry names the result, so the section repeats it only for a
+    finding the report has no entry for (`placed` false)."""
     block = t["dynamic_verification"]
     square = f"{_RESULT_BADGE.get(block['verdict'], '')} " if head else ""
     out = [f'<a id="{_section_id(t)}"></a>', "##### Dynamic verification", ""] if head else []
     at = block.get("verified_at")
     when = f"tested {_md_text(_when(at))}" if at else "no single test time"
-    if block["verdict"] in CODE_STANDS:
-        said = _md_text(_no_result(block))
+    if placed:
+        said = when[:1].upper() + when[1:]
+    elif block["verdict"] in CODE_STANDS:
+        said = f"{_md_text(_no_result(block))} · {when}"
     else:
-        said = f"**Verdict:** {square}{_md_text(_verdict(block))}"
-    out += [f"{said} · {when} "
-            f"by AppSec Verifier {_md_text(block.get('verifier_version'))}",
+        said = f"**Verdict:** {square}{_md_text(_verdict(block))} · {when}"
+    out += [f"{said} by AppSec Verifier {_md_text(block.get('verifier_version'))}",
             "", "**Rating after verification:** unchanged, a test without a result does not change it."
             if block["verdict"] in CODE_STANDS else _rating_line(block["rating"])]
     if block["contradiction"]:
@@ -451,7 +467,7 @@ def _section(t: dict, results: dict, *, head: bool = True) -> list[str]:
         if limits := _proof_limits(rows):
             out += ["", "**Limits:** " + limits]
     # Keep application observations visible. The more verbose exchanges and reviews start folded.
-    details = []
+    details = ["", context_note(block)]
     leading = None if head else _leading_image(rows)      # only the HTML copy embeds images
     if leading:
         out += ["", "###### Exploit in the HTTP exchange", "",
@@ -471,7 +487,7 @@ def _section(t: dict, results: dict, *, head: bool = True) -> list[str]:
             out += ["", "Retained from a previous run. Tested build: "
                     + _md_text(build.get("detected_build") or build.get("build_match") or "unknown") + "."]
         if r.get("rationale"):            # the model's words as text, as in verification.md: no section, no markup
-            details += ["", "**Test agent's explanation** (not proof)", "", _fenced(str(r["rationale"]), "text")]
+            details += ["", "**Test agent's explanation** (not proof)", "", _fenced(_explanation(r), "text")]
         rest = {**r, "evidence": [e for e in r["evidence"] if e is not leading]} if leading else r    # shown once
         proof = _poc_markdown(rest, level=6, links=f"{_slug(t.get('id'))}-{_slug(ref)}", portable=True)
         destination = details
@@ -482,10 +498,39 @@ def _section(t: dict, results: dict, *, head: bool = True) -> list[str]:
             if head and (image := _MD_IMAGE.fullmatch(line)):
                 line = f"Run file · {_md_text(image.group(1))}"
             destination.append(line)
-        details += _technical_review_markdown(r, 6)
-    details += _evidence_markdown(rows, 6)
+    details += _open_issues(rows)
     if any(details):
         out += ["", "<details>", "<summary>Evidence, test steps and review</summary>", "", *details, "", "</details>"]
+    return out
+
+
+def _explanation(r: dict) -> str:
+    """The test agent's explanation without the instructions a refused proof gave it: they address the agent, and
+    verification.md keeps them."""
+    text = str(r["rationale"])
+    missing = [str(m) for m in (r.get("proof") or {}).get("missing") or []]
+    text = text.removesuffix(" Earlier proof attempt was not accepted: " + "; ".join(missing)) if missing else text
+    for reason in missing:
+        text = text.replace(f": {reason}. Agent's claim: ", ". Agent's claim: ", 1)
+    return text
+
+
+def _open_issues(rows: list[dict]) -> list[str]:
+    """What the reviews left open (VER-042, VER-046); verification.md has their full record. Model text, so fenced."""
+    names, out = _variant_names(rows), []
+    for title, reviews in (("Open technical questions", [r.get("technical_review") or {} for r in rows]),
+                           ("Open issues with the evidence", _evidence_reviews(rows))):
+        text = []
+        for review in reviews:
+            issues = review.get("issues") or []
+            if not issues and review.get("status") in ("needs-attention", "stopped"):
+                text.append(review.get("reason"))
+            for issue in issues:
+                variant = issue.get("variant")
+                said = " ".join(filter(None, (issue.get("detail"), issue.get("question"))))
+                text.append(f"{names.get(variant, variant)}: {said}" if variant else said)
+        if text := list(dict.fromkeys(filter(None, text))):
+            out += ["", f"###### {title}", "", _fenced("\n".join(f"- {line}" for line in text), "text")]
     return out
 
 
@@ -758,14 +803,20 @@ def _html_label(page: str, label: str) -> list[tuple[int, int, str]]:
 
 
 def _html_summary_insert(page: str) -> tuple[int, str | None]:
-    """Before the first second-level section outside the contents that is neither the changelog nor the table of
-    contents, with that section's id; else after the title, else at the start of the body."""
+    """Where _summary_insert puts it, with the id of the section it precedes; without a section after the title, else
+    at the start of the body."""
     navs = [m.span() for m in _HTML_NAV.finditer(page)]
+    sections = []
     for m in _HTML_H2.finditer(page):
         found = _HTML_ID.search(m.group(1))
         target = found.group(1) if found else None
         if target not in ("changelog", "table-of-contents") and not any(a <= m.start() < b for a, b in navs):
-            return m.start(), target
+            sections.append((m.start(), target))
+    for (_, target), following in zip(sections, sections[1:], strict=False):
+        if target == "management-summary":
+            return following
+    if sections:
+        return sections[0]
     for pattern in (r"</h1>", r"<body\b[^>]*>"):
         m = re.compile(pattern, re.I).search(page)
         if m:
@@ -815,16 +866,17 @@ def _html_mark(t: dict) -> str:
     if block["reason"] and not block["unsupported"] and block["verdict"] not in CODE_STANDS:
         parts.append(html.escape(block["reason"]))
     if block["tested"]:
-        parts.extend([image_note(block), f'<a href="#{_section_id(t)}">Runtime details</a>'])
+        parts.extend([*_images(block), f'<a href="#{_section_id(t)}">Runtime details</a>'])
     return ('<p class="ver-mark">' + " · ".join(parts) + "</p>\n"
-            f'<small class="ver-context">{context_note(block)}</small>\n<strong>Static assessment</strong>')
+            "<strong>Static assessment</strong>")
 
 
-def _html_section(t: dict, results: dict, out_dir: Path) -> str:
+def _html_section(t: dict, results: dict, out_dir: Path, *, placed: bool = True) -> str:
     block = t["dynamic_verification"]
+    badge = "" if placed else f"{_html_badge(block)} "
     return (f'<div class="ver-box {_kind(block["verdict"])}" id="{_section_id(t)}">\n'
-            f'<p class="ver-head">{_html_badge(block)} <strong>Dynamic verification</strong></p>\n'
-            f"{_md_html(_section(t, results, head=False), out_dir, portable=True)}\n</div>")
+            f'<p class="ver-head">{badge}<strong>Dynamic verification</strong></p>\n'
+            f"{_md_html(_section(t, results, head=False, placed=placed), out_dir, portable=True)}\n</div>")
 
 
 def _filters(has_tests: bool, in_code: bool = False, weakness: bool = False,
@@ -890,9 +942,11 @@ def _html_row(t: dict, placed: set) -> str:
     if block["contradiction"]:
         badge += f"<br>{_CONTRADICTS}"
     before = html.escape(_one_line(rating["analyzer"]["severity"])) or "—"
+    # Where a test's requests came from stands with its test steps.
+    note = "" if block["tested"] else f'<small class="ver-context">{context_note(block)}</small>'
     return (f'<tr class="{" ".join(classes)}" data-context="{block["context"]["status"]}">'
             f'<td>{finding} {html.escape(_one_line(t.get("title")))}'
-            f'<small class="ver-context">{context_note(block)}</small></td>'
+            f'{note}</td>'
             f'<td data-label="Result">{badge}</td><td data-label="Severity (Analyzer)">{before}</td>'
             f'<td data-label="After verification">{after}</td></tr>')
 
@@ -928,8 +982,7 @@ def _html_unplaced(unplaced: list[dict], results: dict, out_dir: Path) -> str:
            "<p>These tested findings have no unique anchor in the Analyzer's report, so their results stand here.</p>"]
     for t in unplaced:
         out += [f"<h4>{html.escape(_one_line(_display_id(t.get('id'))))} · {html.escape(_one_line(t.get('title')))}"
-                "</h4>", f'<small class="ver-context">{context_note(t["dynamic_verification"])}</small>',
-                _html_section(t, results, out_dir)]
+                "</h4>", _html_section(t, results, out_dir, placed=False)]
     return "\n".join(out) + "\n"
 
 
