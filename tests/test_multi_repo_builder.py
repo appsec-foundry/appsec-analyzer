@@ -371,6 +371,7 @@ def _verification(
     scanner=False,
     combine_texts=None,
     review_verification=None,
+    review_repeats=None,
     assemble=False,
 ):
     """One survey finding per component and verification findings of the first component at its location.
@@ -378,7 +379,8 @@ def _verification(
     Each of ``changes`` edits one verification finding; ``scanner`` makes the first component's finding a
     scanner finding instead of a survey finding. The first repository also holds ``SHARED``, a file of no
     component. ``assemble`` returns the scope and the assembler's inputs instead of the merge alone.
-    ``review_verification`` stands for the evidence review of verification findings of their own.
+    ``review_verification`` stands for the evidence review of verification findings of their own,
+    ``review_repeats`` for the merge review of those that may repeat another finding.
     """
     from model.finding_intake import apply_intake
 
@@ -440,6 +442,7 @@ def _verification(
         verification_threats={first["id"]: findings},
         combine_texts=combine_texts,
         review_verification=review_verification,
+        review_repeats=review_repeats,
     )
     if assemble:
         return scope, _assembly(components, receipt, flows, merged), first["id"]
@@ -733,6 +736,32 @@ def test_a_verification_finding_in_a_file_of_no_component_stays_with_its_compone
     document, _ = build_assessment_model(scope, **kwargs)
     (threat,) = [t for t in document["threats"] if t["evidence"][0]["file"] == SHARED]
     assert threat["component"] == first
+
+
+@pytest.mark.parametrize("repeats", [True, False])
+def test_a_verification_finding_beside_a_survey_finding_joins_it_only_when_the_merge_review_agrees(tmp_path, repeats):
+    """REQ-040: neighbouring lines of one operation are one finding; every location and method stays named."""
+    asked = []
+
+    def review(verdict, groups):
+        asked.extend(groups)
+        merge = {"action": "merge", "merge_target_index": 1} if repeats else {"action": "keep"}
+        return [
+            {"group_id": group["group_id"], "member_indices": [0, 1], "rationale": "x", **merge} for group in groups
+        ]
+
+    confirm = _decided("verified")[0]
+    scope, kwargs, _ = _verification(
+        tmp_path, _elsewhere, review_verification=confirm, review_repeats=review, assemble=True
+    )
+    assert [group["group_key"] for group in asked] == ["verification_repeat"]
+    document, _ = build_assessment_model(scope, **kwargs)
+    validate_portable_model(document)
+    assert len(document["threats"]) == (2 if repeats else 3)
+    held = next(t for t in document["threats"] if t.get("verification"))
+    assert held["found_by"] == (["survey", "verification"] if repeats else ["verification"])
+    if repeats:
+        assert {(i["file"], i["line"]) for i in held["instances"]} == {("app.py", 1), ("app.py", 2)}
 
 
 def _owned_by_another_component(kwargs):

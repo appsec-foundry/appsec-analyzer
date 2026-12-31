@@ -2207,6 +2207,16 @@ def test_merge_review_decides_every_group_in_bounded_tool_less_exchanges(count, 
     assert all(line.startswith("Reviewing merge candidates (verified,") for line in progress)
 
 
+def test_each_merge_review_stage_has_its_own_job_selector():
+    """Two reviews of one run with the same selector would share one stored answer."""
+    selectors, group = set(), {**_merge_groups(1)[0], "group_id": "GV-0a1b2c3d"}
+    for stage in ("merge", "repeat-merge", "late-merge"):
+        jobs = _MergerJobs(action="merge")
+        controller._assessment_merge_review(jobs, "verified", [group], progress=lambda line: None, stage=stage)
+        selectors.add(jobs.requests[0]["selector"])
+    assert len(selectors) == 3
+
+
 def test_merge_review_rejects_a_decision_set_that_omits_a_group():
     """The rejection is a correction the exchange returns to the merger, not the end of the run."""
     from runtime.assessment_host import Rejection
