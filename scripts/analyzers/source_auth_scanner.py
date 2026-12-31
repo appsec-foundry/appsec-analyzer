@@ -14,11 +14,15 @@ browser-rendering, interpreter, resource, or action sink without the matching
 local guard. Multi-file, reflective, or otherwise ambiguous flows remain for
 the LLM05/LLM06 STRIDE lens instead of being promoted speculatively.
 
-A second pre-pass (`_scan_expression_inputs`) follows request input and
+`analyzers/agent_tools.py` finds the tools an application offers to a language model or
+an MCP client and reports an argument that reaches code, a command, SQL, a request's
+destination, or a file path unchecked (INJ-TOOL-001/002).
+
+A further pre-pass (`_scan_expression_inputs`) follows request input and
 record reads within one Node handler into a `$where` predicate, code
 execution, or template compilation (INJ-NODE-006/007/008) and emits them as
 insecure practices, not confirmed exploits. `--check-prefix` runs only the
-matching catalog checks and skips both pre-passes.
+matching catalog checks and skips these pre-passes.
 
 Catalog rows with `flow: php-sql` or `flow: php-shell` (INJ-PHP-001/002) carry no
 regex: `analyzers/php_flow.py` reports them only where request input reaches the
@@ -86,7 +90,7 @@ from shared._injection import INJECTION_CWES
 from shared._path_guard import is_safe_to_read
 from shared._source_lex import call_end, code_only, rejecting_check, without_comments
 
-from analyzers import injection_source, php_flow
+from analyzers import agent_tools, injection_source, php_flow
 
 try:
     import yaml  # type: ignore[import-untyped]
@@ -1624,6 +1628,59 @@ def _scan_llm_output_file(file_abs: Path, file_rel: str) -> list[Finding]:
     return findings
 
 
+# Per kind of call: CWE, finding type, severity, title and what the argument decides there.
+_TOOL_ARGUMENT_SINKS = {
+    agent_tools.CODE: ("CWE-94", "FT-020", "Critical", "Code Injection through a Tool Argument", "code it executes"),
+    agent_tools.PROCESS: (
+        "CWE-78",
+        "FT-003",
+        "Critical",
+        "Command Injection through a Tool Argument",
+        "command it runs",
+    ),
+    agent_tools.SQL: ("CWE-89", "FT-001", "High", "SQL Injection through a Tool Argument", "SQL statement it runs"),
+    agent_tools.URL: ("CWE-918", "FT-070", "High", "Unrestricted Tool Destination", "destination it requests"),
+    agent_tools.PATH: ("CWE-22", "FT-060", "High", "Unrestricted Tool File Path", "file it accesses"),
+}
+
+
+def _scan_tool_arguments(file_abs: Path, file_rel: str) -> list[Finding]:
+    """Arguments of a tool offered to a model or an MCP client that reach a dangerous call unchecked."""
+    if file_abs.suffix.lower() not in agent_tools.SUFFIXES or _matches_any_glob(file_rel, _LLM_OUTPUT_EXCLUDE_GLOBS):
+        return []
+    text = _read_source(file_abs)
+    if not text:
+        return []
+    lines = text.splitlines()
+    findings = []
+    for hit in agent_tools.scan(text, file_rel):
+        cwe, finding_type, severity, title, decides = _TOOL_ARGUMENT_SINKS[hit.sink]
+        interpreter = hit.sink in {agent_tools.CODE, agent_tools.PROCESS, agent_tools.SQL}
+        findings.append(
+            _llm_finding(
+                check_id="INJ-TOOL-001" if interpreter else "INJ-TOOL-002",
+                file_rel=file_rel,
+                line_idx=hit.line - 1,
+                lines=lines,
+                title=title,
+                scenario=(
+                    f"An argument of a tool decides the {decides}, and no check limits it. The language model or the "
+                    "MCP client that calls the tool chooses the argument, so content that steers the model can "
+                    "choose it too."
+                ),
+                severity=severity,
+                cwe=cwe,
+                finding_type=finding_type,
+                remediation=(
+                    "Accept only fixed operations and pass values as data, never as code, command or SQL text."
+                    if interpreter
+                    else "Limit the argument to an allowlist of destinations, or to one directory after resolving the path."
+                ),
+            )
+        )
+    return findings
+
+
 def _title_with_location(check: Check, file: str, line: int) -> str:
     # "<check name> — <file>:<line>": scripts/model/emit_clean_finding_titles.py
     # strips the locator to the form in agents/shared/finding-title-contract.md.
@@ -2298,8 +2355,8 @@ def _drop_identity_bound_owner_ids(findings: list[Finding], scripts: dict[str, s
 def scan_repo(repo_root: Path, checks: list[Check], *, catalog_only: bool = False) -> list[Finding]:
     """Scan every readable repo file and number the findings `SAF-NNN` by file, line and check.
 
-    Unless `catalog_only`, LLM-output and expression-input findings are added; an LLM-output finding
-    replaces any other hit with the same line and CWE.
+    Unless `catalog_only`, LLM-output, tool-argument and expression-input findings are added; the first two
+    replace any other hit with the same line and CWE.
     """
     findings: list[Finding] = []
     scripts: dict[str, str] = {}
@@ -2314,6 +2371,9 @@ def scan_repo(repo_root: Path, checks: list[Check], *, catalog_only: bool = Fals
             scripts[rel.replace("\\", "/")] = without_comments(_read_source(path) or "", python=False)
         catalog_findings = scan_file(path, rel, checks)
         llm_findings = [] if catalog_only else _scan_llm_output_file(path, rel)
+        if not catalog_only:
+            shown = {(f.line, tuple(f.cwe)) for f in llm_findings}
+            llm_findings += [f for f in _scan_tool_arguments(path, rel) if (f.line, tuple(f.cwe)) not in shown]
         expression_findings = [] if catalog_only else _scan_expression_inputs(path, rel)
         # Prefer the source-aware LLM finding when a broad catalog rule matched
         # the same sink and CWE. Both rows describe one affected statement and

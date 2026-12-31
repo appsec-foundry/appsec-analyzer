@@ -84,6 +84,8 @@ from typing import Any, Iterable
 
 from runtime.agent_config_checks import classify_hook_command, classify_permission_rule, iter_hook_commands
 
+from analyzers.ai_sdks import MCP_SIGNAL, MCP_USE_RE
+
 # Try to load the central exclude policy. Fall back to a minimal built-in
 # set if scan_excludes is unavailable — the script must not hard-fail when
 # installed in a stripped-down plugin layout.
@@ -2961,7 +2963,8 @@ _CAT13_GROUPS: list[tuple[str, str, re.Pattern[str]]] = [
             r"|llama[_-]?index|\bllamaindex\b|\bautogen\b|\bcrewai\b|\blitellm\b"
             r"|\bcohere\b|\bmistralai\b|google\.generativeai|@google/generative-ai"
             r"|google\.genai|@google/genai|\bsemantic[_-]?kernel\b|\bpydantic[_-]?ai\b"
-            r"|\bollama\b|@azure/openai|azure-ai-inference|\bbedrock-runtime\b|ChatCompletion"
+            r"|\bollama\b|\bvertexai\b|\bgroq-sdk\b|\bfrom\s+groq\b|\blangchain4j\b|springframework\.ai\b|SemanticKernel\b"
+            r"|@azure/openai|azure-ai-inference|\bbedrock-runtime\b|ChatCompletion"
             r"|chat\.completions|GenerativeModel|\bInvokeModel\b)"
         ),
     ),
@@ -2971,6 +2974,7 @@ _CAT13_GROUPS: list[tuple[str, str, re.Pattern[str]]] = [
         "strong",
         re.compile(
             r"(?i)(AgentExecutor|ReActAgent|create_react_agent|create_tool_calling_agent"
+            r"|\b(?:Dynamic)?StructuredTool\b|\bfunction_tool\b|@openai/agents\b|@mastra/|\bgoogle\.adk\b|\bpydantic_ai\b"
             r"|\blanggraph\b|\bAgentGraph\b|create_supervisor|\bsmolagents\b|\bstrands\b)"
         ),
     ),
@@ -2984,6 +2988,8 @@ _CAT13_GROUPS: list[tuple[str, str, re.Pattern[str]]] = [
         "strong",
         re.compile(r"(ChatPromptTemplate|\bSystemMessage\b|\bHumanMessage\b|\bPromptTemplate\b|from_messages)"),
     ),
+    # A server or client of the Model Context Protocol. It needs no language model of its own.
+    (MCP_SIGNAL, "strong", MCP_USE_RE),
     ("tokenizer", "strong", re.compile(r"(?i)\btiktoken\b")),
     (
         "model-name",

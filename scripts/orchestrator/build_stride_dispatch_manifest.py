@@ -41,6 +41,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from analyzers.ai_sdks import MCP_SIGNAL  # noqa: E402
 from shared._path_guard import run_path_arg  # noqa: E402
 
 _AI_SOURCE_SUFFIXES = {
@@ -75,6 +76,7 @@ _AI_SIGNAL_KINDS = {
     "model-config",
     "vector-semantic",
     "tool-use",
+    MCP_SIGNAL,
 }
 _AI_CONFIG_DIRS = {".claude", ".cursor", ".continue", ".codeium", ".aider", ".windsurf", ".kiro", ".vscode"}
 
@@ -102,11 +104,20 @@ def _cat13_supplement(output_dir: Path, paths: list | None = None) -> str:
     return _ai_signal_summary(_owned_ai_signals(output_dir, paths or []))
 
 
+def shows_model(findings: list[dict]) -> bool:
+    """A strong signal of a language model; the Model Context Protocol alone is none."""
+    return any(f.get("strength") == "strong" and f["subcategory"] != MCP_SIGNAL for f in findings)
+
+
 def _ai_signal_summary(findings: list[dict]) -> str:
     """Name every signal kind and up to ten locations; empty without a signal."""
     kinds = sorted({f["subcategory"] for f in findings})
     if not kinds:
         return ""
+    if not shows_model(findings) and MCP_SIGNAL in kinds:
+        # Weak kinds count only beside a model; an MCP server alone names tools and models in passing.
+        kinds = [MCP_SIGNAL]
+        findings = [f for f in findings if f["subcategory"] == MCP_SIGNAL]
     parts, seen = [], set()
     for f in sorted(findings, key=lambda f: (f["subcategory"], f["file"], str(f.get("line", "")))):
         key = (f["subcategory"], f["file"])
@@ -381,6 +392,12 @@ _LLM_RE = re.compile(
 )
 
 
+def _names_model(known_llm: str) -> bool:
+    """Whether the flag says more than that the component uses the Model Context Protocol."""
+    text = known_llm.strip().lower()
+    return bool(text) and text.split(";", 1)[0] not in {f"signal kinds: {MCP_SIGNAL}", MCP_SIGNAL}
+
+
 def _is_llm(c: dict) -> bool:
     # A populated `known_llm_patterns` is an affirmative analyst/recon flag that
     # this component carries an LLM surface — honour it even when id/name/type
@@ -398,7 +415,7 @@ def _is_llm(c: dict) -> bool:
     ):
         return True
     klp = c.get("known_llm_patterns")
-    if klp and (klp if isinstance(klp, str) else " ".join(str(x) for x in klp)).strip():
+    if klp and _names_model(klp if isinstance(klp, str) else " ".join(str(x) for x in klp)):
         return True
     stack = " ".join(str(x) for x in (c.get("tech_stack") or []))
     return bool(_LLM_RE.search(_component_text(c)) or _LLM_RE.search(stack))
@@ -414,6 +431,9 @@ def _stride_lens_ids(component: dict, context: dict) -> list[str]:
     authored, separator, supplement = known_llm.partition("signal kinds: ")
     if separator:
         known_llm = authored + " " + supplement.split(";", 1)[0]
+    uses_mcp = bool(separator) and MCP_SIGNAL in supplement.split(";", 1)[0].split(", ")
+    if not _names_model(known_llm):
+        known_llm = ""
     capabilities = {
         row.get("capability")
         for row in component.get("capabilities") or []
@@ -429,7 +449,7 @@ def _stride_lens_ids(component: dict, context: dict) -> list[str]:
         marker in known_llm for marker in ("vector-db", "vector-semantic", "agent-memory")
     ):
         lenses.add("rag")
-    if capabilities & {"mcp-client", "mcp-server"}:
+    if uses_mcp or capabilities & {"mcp-client", "mcp-server"}:
         lenses.add("mcp")
     if _is_frontend(component):
         lenses.add("spa")

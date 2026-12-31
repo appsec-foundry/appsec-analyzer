@@ -2475,6 +2475,14 @@ class TestSourceAuthFindingToThreat:
         assert tool["stride"] == "Elevation of Privilege"
         assert tool["owasp_llm_ids"] == ["LLM06"]
 
+    def test_tool_argument_checks_name_excessive_agency_and_the_sink_stride(self, mt):
+        def threat(check_id, cwe):
+            return mt._source_auth_finding_to_threat({"check_id": check_id, "cwe": [cwe], "file": "a.py", "line": 1})
+
+        rows = [threat("INJ-TOOL-001", "CWE-78"), threat("INJ-TOOL-001", "CWE-89"), threat("INJ-TOOL-002", "CWE-918")]
+        assert [row["stride"] for row in rows] == ["Elevation of Privilege", "Tampering", "Information Disclosure"]
+        assert all(row["owasp_llm_ids"] == ["LLM06"] for row in rows)
+
 
 class TestLoadSourceAuthFindings:
     def test_missing_file_empty(self, mt, tmp_path):

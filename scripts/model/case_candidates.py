@@ -43,6 +43,7 @@ from typing import Any, Iterable, Mapping
 
 import yaml
 from analyzers import authz_confirm
+from analyzers.ai_sdks import MCP_USE_RE, MODEL_USE_RE, VECTOR_STORE_RE
 from analyzers.capability_signals import _TEST_PATH_RE
 from analyzers.egress_clients import scan as egress_scan
 from analyzers.handler_resolver import HandlerResolver
@@ -266,16 +267,9 @@ _SIGNAL_CODE: dict[str, re.Pattern] = {
         r"|\b(?:from|require\s*\(\s*)\s*['\"]react-native['\"]|['\"]package:flutter/",
         re.MULTILINE,
     ),
-    "llm_features": re.compile(
-        r"\b(?:require|import)\s*\(?\s*['\"](?:openai|@anthropic-ai/sdk|@google/generative-ai|@google/genai"
-        r"|langchain|@langchain/[\w-]+|ai|@ai-sdk/[\w-]+|ollama|cohere-ai|@mistralai/mistralai|groq-sdk)['\"]"
-        r"|\bfrom\s+['\"](?:openai|@anthropic-ai/sdk|@google/generative-ai|@google/genai|langchain|@langchain/[\w-]+"
-        r"|ai|@ai-sdk/[\w-]+|ollama|cohere-ai|@mistralai/mistralai|groq-sdk)['\"]"
-        r"|^[ \t]*(?:import|from)\s+(?:openai|anthropic|langchain\w*|llama_index|litellm|ollama|cohere|mistralai"
-        r"|google\.generativeai|google\.genai|groq|vertexai)\b"
-        r"|\bchat\s*\.\s*completions\s*\.\s*create\s*\(|\bChatCompletion\s*\.\s*create\s*\(|\bgenerateContent\s*\(",
-        re.MULTILINE,
-    ),
+    "llm_features": MODEL_USE_RE,
+    "mcp_usage": MCP_USE_RE,
+    "vector_store": VECTOR_STORE_RE,
     "tenant_identifier": re.compile(r"(?i)\btenant\w*|\b(?:org|organization|workspace)_?id\b"),
 }
 # Signals that a file's path alone shows; its content then is not needed.
@@ -314,6 +308,8 @@ APPLIES_REASONS = {
     "frontend_code": "the component contains browser code",
     "mobile_code": "the component contains mobile app code",
     "llm_features": "the code calls a language model",
+    "mcp_usage": "the code uses the Model Context Protocol",
+    "vector_store": "the code uses a vector store",
     "tenant_identifier": "the code handles a tenant or organization identifier",
 }
 # Signals the validated architecture can show for a component, where the code patterns miss them, such as a

@@ -868,6 +868,8 @@ _AUTHZ_TO_STRIDE: dict[str, str] = {
     "INJ-LLM-002": "Tampering",  # Model output rendered as active content
     "INJ-LLM-003": "Elevation of Privilege",  # Model output reaches an interpreter
     "INJ-LLM-004": "Information Disclosure",  # Model-selected URL/path
+    "INJ-TOOL-001": "Elevation of Privilege",  # Tool argument reaches an interpreter
+    "INJ-TOOL-002": "Information Disclosure",  # Tool argument chooses a URL or path
     "AUTHZ-LLM-001": "Elevation of Privilege",  # Model-selected object/tool without authz
 }
 
@@ -908,7 +910,7 @@ def _source_auth_finding_to_threat(f: dict, components: list | None = None) -> d
     cwe = cwes[0] if cwes else ""
     check_id = f.get("check_id") or ""
     stride = _AUTHZ_TO_STRIDE.get(check_id) or _CWE_TO_STRIDE.get(cwe) or "Tampering"
-    if check_id == "INJ-LLM-003" and cwe == "CWE-89":
+    if check_id in {"INJ-LLM-003", "INJ-TOOL-001"} and cwe == "CWE-89":
         stride = "Tampering"
     severity = f.get("severity") or "Medium"
     file_path = f.get("file") or ""
@@ -951,7 +953,7 @@ def _source_auth_finding_to_threat(f: dict, components: list | None = None) -> d
         threat["mechanism_id"] = "weak-cryptographic-primitives"
     if check_id.startswith("INJ-LLM-"):
         threat["owasp_llm_ids"] = ["LLM05"]
-    elif check_id == "AUTHZ-LLM-001":
+    elif check_id == "AUTHZ-LLM-001" or check_id.startswith("INJ-TOOL-"):
         threat["owasp_llm_ids"] = ["LLM06"]
     apply_intake(
         threat,

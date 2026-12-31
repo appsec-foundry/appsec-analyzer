@@ -926,6 +926,13 @@ def test_model_integration_leads_cite_only_lines_the_evidence_rule_accepts(tmp_p
     assert all(_cited_line_problem(text[line - 1], allow_imports=False) is None for line in lines)
 
 
+def test_an_mcp_server_is_no_model_integration(tmp_path):
+    source = b"from mcp.server.fastmcp import FastMCP\nserver = FastMCP('notes')\n"
+    scope, component = _owned_sources(tmp_path, {"svc/server.py": source}, ["svc/server.py"])
+    assert stage.analysis_lenses(scope, component)[0] == ["mcp"]
+    assert stage.model_integration_leads(scope, [component]) == []
+
+
 def test_model_integration_gap_closes_only_with_a_flow_to_an_inference_service(tmp_path):
     source = b"// assistant\nimport OpenAI from 'openai'\nconst client = new OpenAI()\n"
     scope, component = _owned_sources(tmp_path, {"assist/reply.ts": source}, ["assist/reply.ts"])

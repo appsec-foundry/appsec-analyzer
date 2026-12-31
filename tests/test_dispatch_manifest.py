@@ -2047,6 +2047,24 @@ def test_rag_mcp_and_agency_are_independent_evidenced_capabilities():
     assert bm._stride_lens_ids({"capabilities": [{"capability": "llm-tools", "evidence": []}]}, {}) == []
 
 
+def test_an_mcp_server_alone_selects_the_mcp_lens_only(tmp_path):
+    def lenses(*kinds):
+        findings = [
+            {"subcategory": kind, "strength": strength, "file": "src/run.py", "line": line}
+            for line, (kind, strength) in enumerate(kinds, 1)
+        ]
+        (tmp_path / ".recon-patterns.json").write_text(json.dumps({"categories": {"13": {"findings": findings}}}))
+        components = [{"id": "worker", "name": "Worker", "paths": ["src/run.py"]}]
+        (tmp_path / ".components.json").write_text(json.dumps({"schema_version": 1, "components": components}))
+        (row,) = bm.build(tmp_path, "thorough", {}, PLUGIN_ROOT)["components"]
+        return row["lens_ids"]
+
+    assert lenses(("mcp-sdk", "strong")) == ["mcp"]
+    # A weak word beside it, such as "tool use", shows no language model.
+    assert lenses(("mcp-sdk", "strong"), ("tool-use", "weak")) == ["mcp"]
+    assert lenses(("mcp-sdk", "strong"), ("llm-sdk", "strong")) == ["llm", "mcp"]
+
+
 def test_signal_location_name_cannot_activate_an_agentic_lens(tmp_path):
     source = "src/tool-use/agent-framework.py"
     findings = [{"subcategory": "llm-sdk", "strength": "strong", "file": source, "line": 1}]

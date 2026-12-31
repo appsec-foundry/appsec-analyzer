@@ -419,6 +419,18 @@ Test and example code, include files, command-line scripts and pages that refuse
 
 Intended and negative cases cover each framework, nested groups and prefixes, resource options, a path that is not a literal, a missing controller action, a callback that only loads the user, include files and guarded pages, a router that is not supported, and a Go file as a gap.
 
+## REQ-060: Examine AI features and agents
+
+At the depths that verify AI use (REQ-040), a component with an AI part gets the AI test cases that fit it. The part shows by its library or protocol: a model SDK or agent framework in Python, JavaScript, TypeScript, Java, C#, or Go; the Model Context Protocol, also in a server without an SDK; or a vector store. An MCP server gets the questions about untrusted content, tools, and the attacker's goal even when it calls no model itself. It counts neither as a model integration nor as an agent. A dependency entry and a developer's own MCP configuration are no part of the application.
+
+Tools an application offers and calls that read a knowledge base or memory are starting points of the questions about them.
+
+Fixed rules report a tool argument that reaches code, a command, an SQL statement, the destination of a request, or a file path unchecked. They cover Python, JavaScript, and TypeScript and follow the argument through functions of the same file. A fixed list of allowed values, a containment check for paths, a fixed host, a number, or a parameterized query gives no hit; a list of forbidden values does. A hit goes through the evidence review of REQ-004. A call in another file and tools in other languages remain for the model.
+
+Questions about approval by a person, limits on cost and loops, identity of and communication between agents, poisoned knowledge bases and memory, and the origin of models and plugins follow in a later step; until then the assessment covers these only where another question or the survey finds them.
+
+Intended and negative cases cover each library family and names that only resemble one, an MCP server without a model call, each kind of dangerous call with and without an effective check, a check in one branch only, a helper function in the same file, and an ordinary function that is no tool.
+
 ## REQ-055: Find your way in a result
 
 `assess` writes `README.md` into every completed result directory; no option leaves it out. Analyzer builds it from a packaged template and the saved model without a model call. The run records it with its hash like every other result file, so `review` and `export` refuse a result whose guide was changed. Saved results without a guide keep opening in `review` and `export`. A `README.md` in the output directory that Analyzer did not write stays as it is; the run then writes no guide and says so.

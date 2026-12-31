@@ -1046,6 +1046,7 @@ def model_integration_leads(scope, components: list[dict]) -> list[dict]:
     comment or blank line names the SDK but cannot evidence the call, and a
     lead on it invites a citation that rule rejects.
     """
+    from analyzers.ai_sdks import MCP_SIGNAL
     from validators.validate_fragment import _cited_line_problem
 
     repos = {r.repository_id: r for r in scope.repositories}
@@ -1053,7 +1054,7 @@ def model_integration_leads(scope, components: list[dict]) -> list[dict]:
     for component in components:
         strong = []
         for row in _owned_ai_signals(scope, component):
-            if row["strength"] != "strong":
+            if row["strength"] != "strong" or row["subcategory"] == MCP_SIGNAL:
                 continue
             problem = _cited_line_problem(row["text"], allow_imports=False)
             if problem is None:
