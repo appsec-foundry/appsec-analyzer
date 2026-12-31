@@ -562,7 +562,7 @@ def step_roles(ctx, history: list[dict], shown: list[tuple[int, dict]]) -> dict[
     refused), `attack`, or `effect` (the owner's read after another account's change). Only the latest accepted
     test plan, the declared test resource and the finding's markers decide; a step they do not place gets no
     role, nothing is guessed (VER-035)."""
-    from ..agent.experiments import existing_collection, latest_plan, normal_roles, observed_by, token
+    from ..agent.experiments import existing_collection, latest_plan, normal_roles, observed_by, record_key, token
 
     cls, marker = getattr(ctx.plan, "cls", None), getattr(ctx, "marker", None) or ("", "")
     _, plan = latest_plan(history)
@@ -634,7 +634,7 @@ def step_roles(ctx, history: list[dict], shown: list[tuple[int, dict]]) -> dict[
             collection = existing_collection(plan.get("path", ""))
             listing = {n for n, _ in shown
                        if collection and urlsplit(args[n].get("path") or "").path.rstrip("/") == collection}
-            owner_paths = {args[n].get("path") for n, _ in shown if role[n] == owner and n not in listing}
+            owner_records = {record_key(args[n]) for n, _ in shown if role[n] == owner and n not in listing}
             for n, _ in shown:
                 # The other account's own list and record are allowed reads, the contrast, not a refused control.
                 if n in listing:
@@ -644,7 +644,7 @@ def step_roles(ctx, history: list[dict], shown: list[tuple[int, dict]]) -> dict[
                     roles[n] = ("normal", "owner reads its record")
                 elif role[n] is None:
                     roles[n] = ("control", "without login")
-                elif args[n].get("path") in owner_paths:
+                elif record_key(args[n]) in owner_records:
                     roles[n] = ("attack", "another account reads the owner's record")
                 else:
                     roles[n] = ("normal", "another account reads its own record")

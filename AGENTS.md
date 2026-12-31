@@ -68,6 +68,7 @@ Add a [changelog](CHANGELOG.md) entry under `Unreleased` only for changes users 
 | --- | --- |
 | `appsec_verifier/cli.py` | argparse entry point: `scope`, `verify`, `preflight`, `export`, `runs`, `update`; without a command the guided run (`guided.py`) |
 | `loader.py`, `matchkey.py`, `locations.py` | read the assessment, classify and select findings, narrow a grouped finding to each location (VER-082) (offline) |
+| `graphql.py` | GraphQL requests (VER-086): an argument as an input, mutations as writes, answers of errors alone (offline) |
 | `scope/guard.py` | `ScopeGuard`: allows or refuses each host, port, path and scheme |
 | `preflight.py` | confirmation gate (VER-002) and the pre-flight checks before the first finding (VER-032) |
 | `run_plan.py` | the model's plan of the run before the first test: its input, the check of the answer, the order and each finding's part (VER-084) |

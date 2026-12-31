@@ -101,7 +101,7 @@ A finding that runs out of steps ends `inconclusive`, and the run goes on. When 
 
 ### Write requests
 
-By default the Verifier sends only GET, HEAD and OPTIONS. Some findings, such as stored XSS or a change to another account's record, can only be shown with a write. `--allow-intrusive` allows POST, PUT and PATCH. DELETE is never sent. Each write carries a marker of its finding, and the Verifier refuses a write that would change an existing record.
+By default the Verifier sends only GET, HEAD and OPTIONS, and no GraphQL mutation by GET. A GraphQL query sent as POST counts as a write. Some findings, such as stored XSS or a change to another account's record, can only be shown with a write. `--allow-intrusive` allows POST, PUT and PATCH. DELETE is never sent. Each write carries a marker of its finding, and the Verifier refuses a write that would change an existing record.
 
 What a write creates stays on the target. Use intrusive mode only on a test instance you can reset, and check the target before you confirm: a `localhost` reached through `ssh -L` or `kubectl port-forward` is a remote system.
 

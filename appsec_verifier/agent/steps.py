@@ -23,6 +23,7 @@ from jsonschema import Draft202012Validator
 
 from ..auth.accounts import FIELDS_ACTION
 from ..auth.model_data import model_data, prompt_json
+from ..graphql import concerns
 from ..verification_context import bounded
 from ..verify.presentation import PRESENTATION_HELP, PRESENTATION_SCHEMA
 from .experiments import normal_roles, observation_problem
@@ -98,19 +99,23 @@ def _access_rule(rule: dict) -> bool:
             or condition.get("required") in (["change"], ["records"]))
 
 
-def _identity_plan_schema(schema: dict, cls: str, records: bool = False) -> dict:
+def _identity_plan_schema(schema: dict, cls: str, records: bool = False, graphql: bool = False) -> dict:
     """Only the fields of the access-control or session plan, without changing the shared validator. `records`
-    (VER-078) is offered where the run has the two normal accounts an existing-record plan needs."""
+    (VER-078) is offered where the run has the two normal accounts an existing-record plan needs, the input and JSON
+    fields only for a finding on a GraphQL endpoint (VER-086)."""
     fields = {"kind", "hypothesis", "variant", "note", "path", "method", "role", "resource"}
     if cls == "access-control":
         fields.update(("owner", "change", "reference", "signed_in", "existing", "fixed"))
+        if graphql and records:
+            fields.update(("input_location", "input_name"))
         if records:
             fields.add("records")
     properties = {k: v for k, v in schema["properties"].items() if k in fields}
     properties["kind"] = {"enum": [cls]}
     if "fixed" in properties:  # The comparison without credentials accepts query inputs only (VER-057).
         fixed = properties["fixed"]
-        properties["fixed"] = {**fixed, "properties": {"params": fixed["properties"]["params"]}}
+        properties["fixed"] = {**fixed, "properties": {
+            k: fixed["properties"][k] for k in (("params", "json") if graphql else ("params",))}}
     shown = {**schema, "properties": properties}
     rules = shown.pop("allOf", [])
     if cls == "access-control" and rules:
@@ -129,7 +134,8 @@ def _offered_schema(tool: dict, ctx=None) -> dict:
         return {**schema, "properties": {k: v for k, v in schema["properties"].items() if k != "path_inputs"}}
     if tool["name"] == "plan_test":
         if cls in ("access-control", "session"):
-            return _identity_plan_schema(schema, cls, len(normal_roles(getattr(ctx, "identities", None))) > 1)
+            return _identity_plan_schema(schema, cls, len(normal_roles(getattr(ctx, "identities", None))) > 1,
+                                         concerns(ctx.plan))
         hidden = {"strategy", "signed_in", "existing", "records"}
         cwe = getattr(getattr(ctx, "plan", None), "cwe", None)
         if cwe != "CWE-943":

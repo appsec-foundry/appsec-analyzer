@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 
 from ..auth.accounts import FIELDS_ACTION, FIELDS_SCHEMA
 from ..auth.model_data import model_data, prompt_json
+from ..graphql import concerns
 from ..run_plan import for_agent
 from ..verification_context import missing_capabilities, proof_limitations, record_segment
 from ..verify.presentation import PRESENTATION_HELP
@@ -346,7 +347,7 @@ def _system(ctx) -> str:
         "can be tested only with a write, request that write once: it is refused and kept for the report; then "
         "submit_verdict not-attempted"
     )
-    return _common(ctx, mode, roles) + _class_rules(ctx) + _closing() + _marker_hint(ctx)
+    return _common(ctx, mode, roles) + _class_rules(ctx) + _closing() + _marker_hint(ctx) + _graphql_hint(ctx)
 
 
 def _common(ctx, mode, roles) -> str:
@@ -511,6 +512,22 @@ def _injection_rules() -> str:
         "For timing, alternate two baseline and two delayed requests with the same response; use only a "
         "2 to 5 second delay supported by the evidenced dialect. "
     )
+
+
+def _graphql_hint(ctx) -> str:
+    """How to test one argument of a GraphQL operation (VER-086), only for a finding on a GraphQL endpoint."""
+    if not concerns(ctx.plan) or ctx.plan.cls not in ("injection", "access-control"):
+        return ""
+    hint = ("\nGraphQL: an argument is an input of its own, variables.<name>. Keep the operation in fixed with that "
+            "argument as a variable, and any other argument beside it, e.g. method POST, input_location json, "
+            "input_name variables.id, fixed {\"json\": {\"query\": \"query($id: ID) {item(id: $id) {name}}\", "
+            "\"variables.size\": 1}}; for a GET use params instead of json. ")
+    if ctx.plan.cls == "injection":
+        return hint + ("Results are under /data. A mutation needs POST and the finding marker, for example in the "
+                       "operation's name.")
+    return hint + ("With existing, give records as each account's value of that argument. For signed_in give fixed "
+                   "without input_name. Only operations that read are compared; as POST they need intrusive mode and "
+                   "normal accounts. An answer with only errors counts as refused.")
 
 
 def _creates(ctx) -> bool:
