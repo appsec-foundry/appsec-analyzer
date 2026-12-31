@@ -75,7 +75,6 @@ def _normalize_ms_component_refs(output_dir: Path, fragments_dir: Path) -> None:
 # which fragments validate against which schemas.
 FRAGMENT_SCHEMAS: dict[str, str] = {
     "verdict": "verdict.schema.json",
-    "critical-attack-tree": "critical-attack-tree.schema.json",
     "compound-chains": "compound-chains.schema.json",
     "operational-strengths-overrides": "operational-strengths-overrides.schema.json",
     "security-posture-attack-paths": "security-posture-attack-paths.schema.json",
@@ -117,7 +116,6 @@ _PRE_RENDER_REPAIR_MAX_ATTEMPTS = 3
 # fragments, they are aggregator inputs (live at OUTPUT_DIR/.X.json).
 _FRAGMENT_FILENAMES: dict[str, str] = {
     "verdict": "ms-verdict.json",
-    "critical-attack-tree": "ms-critical-attack-tree.json",
     "compound-chains": "compound-chains.json",
     "operational-strengths-overrides": "operational-strengths-overrides.json",
     "security-posture-attack-paths": "security-posture-attack-paths.json",
@@ -1059,7 +1057,6 @@ def _fragment_type_for_file(path: Path) -> str | None:
 #: the pre-render gate below.
 MS_RENDERER_FRAGMENT_TYPES = (
     "verdict",
-    "critical-attack-tree",
     "security-posture-attack-paths",
     "anti-patterns",
 )
@@ -1137,8 +1134,7 @@ def _drop_unpublished_list_items(text: str, published: set[int]) -> tuple[str, l
 def _fill_emptied_relevant_findings(text: str) -> str:
     """Give each `**Relevant findings**` label without a list item the scaffold's `- None.` entry.
 
-    The §6 scaffold (`pregenerate_fragments._no_attributed_finding_line`) always
-    writes at least one item, so a label left bare by the removal above means the
+    The §6 scaffold always writes at least one item, so a label left bare by the removal above means the
     control has no published finding.
     """
     lines = text.splitlines(keepends=True)

@@ -9,8 +9,7 @@
 #   * `.triage-flags.json`           → triage ranking (v2+)
 #   * `.fragments/<section-id>.json` → LLM-authored data fragments for
 #                                       sections that need prose (verdict,
-#                                       architecture-assessment themes,
-#                                       critical-attack-tree, …)
+#                                       architecture-assessment themes, …)
 #   * `.fragments/<section-id>.md`   → LLM-authored raw-markdown fragments
 #                                       for the few sections that are pure
 #                                       prose (system-overview, assets,
@@ -58,12 +57,6 @@ document:
     - { id: quick_mode_notice, condition: "is_quick_depth" }
     - toc
     - management_summary
-    # The unnumbered `## Critical Findings by Root Cause` section sits
-    # between the Management Summary and §1. It links each Critical
-    # finding to the weakness records that explain it; the producer is
-    # renderers/pregenerate_fragments.py (`ms-critical-attack-tree.json`).
-    # The section is gated on `critical_count >= 2`.
-    - { id: critical_attack_tree, condition: "has_multi_critical" }
     - system_overview
     - { id: identified_actors, condition: "has_resolved_actors" }
     - { id: trust_boundary_catalog, condition: "has_trust_boundaries" }
@@ -143,8 +136,6 @@ document:
         - { id: quick_mode_notice, condition: "is_quick_depth" }
         - toc
         - management_summary
-        # Critical Findings by Root Cause — see the main `order:` block.
-        - { id: critical_attack_tree, condition: "has_multi_critical" }
         - system_overview
         - { id: identified_actors, condition: "has_resolved_actors" }
         - { id: trust_boundary_catalog, condition: "has_trust_boundaries" }
@@ -386,23 +377,6 @@ sections:
     anchor: "7-weakness-register"
     fragment_type: computed
     conditional: "has_weakness_register"
-
-  # -- Critical Findings by Root Cause (post-MS, unnumbered) ---------------
-  # The template also keeps the earlier anchors `critical-attack-tree` and
-  # `critical-attack-chain` for external deep-links.
-  critical_attack_tree:
-    heading: "## Critical Findings by Root Cause"
-    heading_numbered: false
-    anchor: "critical-findings-by-root-cause"
-    fragment_type: data
-    fragment: "ms-critical-attack-tree.json"
-    schema:   "critical-attack-tree.schema.json"
-    template: "critical-attack-tree.md.j2"
-    # Skipped when there are 0 or 1 Critical findings — one finding has
-    # nothing to group. The condition
-    # grammar only supports bare names, so the >=2 check is computed
-    # in renderers/compose_threat_model.py and exposed as `has_multi_critical`.
-    conditional: "has_multi_critical"
 
   # -- MS sub-sections ------------------------------------------------------
 
@@ -857,9 +831,8 @@ sections:
     # `sequenceDiagram` showing `alt Current state` / `else After mitigation`.
     #
     # The retired §3.1 "Attack Chain Overview" cross-finding view (graph LR
-    # kill-chains) has been removed — the cross-finding/strategic picture now
-    # lives solely in the `## Critical Findings by Root Cause` section above §1, so the
-    # plugin no longer narrates attack paths in two competing places.
+    # kill-chains) has been removed — which root cause a finding belongs to is in
+    # Remediation Priorities and the Weakness Register.
     #
     # No specific sub-section is mandated by title here; the per-Critical
     # coverage is enforced by `per_critical_subsection` + check_walkthrough_coverage.

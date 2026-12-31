@@ -144,7 +144,10 @@ def chk_render_required_sections_present(y: dict, md: str, required: list[str]) 
 
 
 def chk_render_mitigation_register_substance(y: dict, md: str) -> tuple[bool, str]:
-    if not (y.get("mitigations") or []):
+    from renderers._severity_rollup import report_model
+
+    # The report leaves out the measures only findings contradicted by the evidence review ask for (REQ-040).
+    if not (report_model(y).get("mitigations") or []):
         return True, ""  # self-gate
     has_card = bool(re.search(r"(?m)^#{2,4}\s.*\bM-\d{2,}", md)) or '<a id="m-' in md.lower()
     return (has_card, "§10 present but contains no M-NNN mitigation card (boilerplate only)")

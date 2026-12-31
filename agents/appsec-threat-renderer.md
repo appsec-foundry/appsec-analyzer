@@ -89,7 +89,6 @@ Author only the fragments that require LLM judgement or explicitly requested enr
 - `.fragments/ms-verdict.json` — do NOT cite exact severity counts in the `opening` prose (e.g. "eight Critical and eleven High"); those drift from the real totals. The composer injects an authoritative deterministic `**Risk distribution:** 🔴 Critical: N · 🟠 High: M · …` line directly under the opening. Describe posture + consequence in words; let the injected line carry the numbers.
 - `.fragments/ms-anti-patterns.json` when one or more §6 control blocks carry an `⚠ Anti-pattern:` label — derive from those labels. **Omit the file entirely** when no §6 anti-pattern is tagged; the schema requires `minItems:1` and the composer soft-skips the section when the fragment is absent.
 - Do not write `.fragments/ms-ai-exposure.json`: `renderers/pregenerate_fragments.py` generates it from the findings' OWASP LLM and Agentic tags.
-- Do not write `.fragments/ms-critical-attack-tree.json`: `renderers/pregenerate_fragments.py` generates it from the Critical findings and their weakness records.
 - `.fragments/security-posture-attack-paths.json` unless `SKIP_ATTACK_PATHS_AUTHORING=true`
 - `.fragments/requirements-compliance.md` when `CHECK_REQUIREMENTS=true` — see authoring contract below
 - Never write `.fragments/top-threats-architecture.md` (Figure 1): the composer builds it deterministically (`_render_top_threats_architecture`), and a file here would override it in the no-attack-paths fallback.

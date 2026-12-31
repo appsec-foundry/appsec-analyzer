@@ -74,7 +74,7 @@ def test_unused_automatic_roles_never_reappear_in_report_or_diagram(prefix, tmp_
     for index, actor in enumerate(data["actors"], 1):
         actor["id"] = f"{prefix}-{index}"
     data["threats"][0]["actor_ids"] = []
-    ctx = SimpleNamespace(yaml_data=data, output_dir=tmp_path, triage={}, severity_for_ref=lambda ref: "")
+    ctx = SimpleNamespace(dismissed=[], yaml_data=data, output_dir=tmp_path, triage={}, severity_for_ref=lambda ref: "")
     assert composer._render_identified_actors(ctx, None, {}) == ""
     assert scenarios_from_attack_paths(data, paths(), TAXONOMY) == scenarios_from_attack_paths(
         model(), paths(), TAXONOMY
@@ -161,7 +161,7 @@ def test_inventory_names_configured_roles_inside_their_drawn_group_and_escapes_t
     data["actors"][0]["label"] = "<img src=x> | [link](https://invalid) `x`"
     data["actors"].append({**data["actors"][1], "id": "ACT-R-21", "label": "unrelated-role"})
     monkeypatch.setattr(composer, "_load_attack_paths_fragment", lambda *args: paths())
-    ctx = SimpleNamespace(yaml_data=data, output_dir=tmp_path)
+    ctx = SimpleNamespace(dismissed=[], yaml_data=data, output_dir=tmp_path)
     text = composer._render_identified_actors(ctx, None, {})
     rows = [line for line in text.splitlines() if line.startswith("| ") and "---" not in line][1:]
     assert len(rows) == 1 and rows[0].startswith("| Privileged User | Attacker |")

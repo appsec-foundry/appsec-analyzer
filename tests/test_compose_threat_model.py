@@ -154,12 +154,7 @@ def test_render_produces_canonical_ms_structure(tmp_path: Path) -> None:
     out = _prepare_output_dir(tmp_path)
     rendered, warnings = compose.render(CONTRACT, out)
 
-    # Item 3 (2026-05-28): the dormant Critical Attack Tree fragment
-    # producer was activated but the test fixture predates the fragment
-    # producer. Soft-skip warnings for it are expected — filter them
-    # out before asserting the warnings list is otherwise empty.
-    filtered = [w for w in warnings if not w.startswith("critical_attack_tree: fragment missing")]
-    assert filtered == [], f"unexpected warnings: {filtered}"
+    assert warnings == [], f"unexpected warnings: {warnings}"
 
     # Management Summary must be unnumbered.
     assert "## Management Summary\n" in rendered
@@ -1466,9 +1461,9 @@ def test_evidence_check_badge_omits_refuted_candidates_and_renders_ambiguous(tmp
 
     assert "#### F-001 ·" not in rendered
     assert "~~" not in rendered
-    # The review's verdict reads in the Reliability line; a verdict without prose adds no Evidence field.
+    # The review's verdict reads in the Code check line; a verdict without prose adds no Evidence field.
     assert "◌ ambiguous" not in rendered and "✓ verified" not in rendered
-    assert "**Reliability:** Low · not confirmed" in rendered
+    assert "❔ Not decided · reliability low, this may be a false positive" in rendered
     # The unchecked verdict stays silent.
     assert "(evidence unchecked)" not in rendered
 
@@ -2700,59 +2695,6 @@ def test_mitigation_register_derived_from_yaml(tmp_path: Path) -> None:
         assert f'<a id="{mid}"></a>' in rendered
 
 
-def _attack_tree_data(n_leaves: int) -> dict:
-    """Synthesize a critical-attack-tree fragment with `n_leaves` leaves spread
-    across two capability OR-nodes feeding a single goal."""
-    nodes = [
-        {"id": "G_ROOT", "label": "Full takeover", "class": "goal"},
-        {"id": "OR_A", "label": "Capability A", "class": "or_node"},
-        {"id": "OR_B", "label": "Capability B", "class": "or_node"},
-    ]
-    edges = [
-        {"from": "OR_A", "to": "G_ROOT", "label": "OR"},
-        {"from": "OR_B", "to": "G_ROOT", "label": "OR"},
-    ]
-    for i in range(n_leaves):
-        lid = f"L_T{i:03d}"
-        cap = "OR_A" if i % 2 == 0 else "OR_B"
-        nodes.append({"id": lid, "label": f"T-{i:03d} finding", "class": "leaf"})
-        edges.append({"from": lid, "to": cap, "label": "OR"})
-    return {"mermaid": {"orientation": "TD", "nodes": nodes, "edges": edges}}
-
-
-def test_attack_tree_renders_single_lr_block() -> None:
-    """The whole tree renders as ONE `graph LR` diagram, every leaf present,
-    leaf boxes labelled `T-NNN — <short title>` (id + title, 2026-05-30), and
-    only the four classDefs the tree actually uses."""
-    blocks = compose._build_attack_tree_blocks(_attack_tree_data(4))
-    assert len(blocks) == 1
-    assert blocks[0]["title"] is None
-    src = blocks[0]["src"]
-    assert src.splitlines()[:2] == [compose._ATTACK_TREE_INIT, "graph LR"]
-    assert "classDef goal" in src
-    # Trimmed palette — the unused classes are gone.
-    assert "classDef attacker" not in src and "classDef crit" not in src
-    for i in range(4):
-        assert f"L_T{i:03d}" in src  # internal node id retained (not reader-visible)
-        assert f'["F-{i:03d} — finding"]' in src  # visible leaf label: T-NNN → F-NNN
-
-
-def test_attack_tree_wide_still_single_block() -> None:
-    """A wide tree (well past the old split threshold) still renders as ONE
-    `graph LR` block carrying every leaf — the cross-branch convergence view is
-    no longer fragmented into per-capability sub-diagrams."""
-    blocks = compose._build_attack_tree_blocks(_attack_tree_data(8))
-    assert len(blocks) == 1
-    src = blocks[0]["src"]
-    assert src.splitlines()[:2] == [compose._ATTACK_TREE_INIT, "graph LR"]
-    assert "graph TD" not in src
-    assert "OR_A" in src and "OR_B" in src
-    assert all(f"L_T{i:03d}" in src for i in range(8))
-    # Every leaf appears exactly once in the single diagram (no loss, no dup).
-    for i in range(8):
-        assert src.count(f'L_T{i:03d}["') == 1
-
-
 def test_codify_inline_identifiers_no_mid_token_backticks() -> None:
     """Story-Card prose path wrapping must not split a path/extension mid-token.
 
@@ -2900,76 +2842,6 @@ def _root_cause_tree(unlinked: bool) -> dict:
     return {"mermaid": {"orientation": "TD", "nodes": nodes, "edges": edges}, "fixes": fixes}
 
 
-def test_root_cause_overview_counts_causes_fixes_and_unlinked_findings() -> None:
-    overview = compose._root_cause_overview(_root_cause_tree(unlinked=True))
-    assert overview["summary"] == (
-        "3 of 4 Critical findings trace back to 2 root causes; fixing a root cause addresses every "
-        "finding linked to it. 1 has no root cause linked yet."
-    )
-    assert overview["fixes"][0] == {
-        "weakness": "W-001",
-        "anchor": "#w-001",
-        "recommendation": "Use one parameterised query path",
-        "findings": ["F-011", "F-012"],
-    }
-    assert overview["unlinked"] == ["F-014"]
-
-
-def test_root_cause_overview_without_unlinked_findings_or_weaknesses() -> None:
-    linked = compose._root_cause_overview(_root_cause_tree(unlinked=False))
-    assert linked["summary"].startswith("3 of 3 Critical findings trace back to 2 root causes;")
-    assert "no root cause linked" not in linked["summary"] and linked["unlinked"] == []
-    bare = {
-        "mermaid": {
-            "nodes": [
-                {"id": "GOAL", "label": "2 Critical findings", "class": "goal"},
-                {"id": "UNLINKED", "label": "No root cause linked", "class": "unassigned"},
-                {"id": "T001", "label": "T-001 A", "class": "leaf"},
-                {"id": "T002", "label": "T-002 B", "class": "leaf"},
-            ],
-            "edges": [
-                {"from": "UNLINKED", "to": "GOAL"},
-                {"from": "T001", "to": "UNLINKED"},
-                {"from": "T002", "to": "UNLINKED"},
-            ],
-        }
-    }
-    overview = compose._root_cause_overview(bare)
-    assert overview["summary"] == (
-        "No weakness record links the 2 Critical findings to a root cause yet. "
-        "See the [§8 Findings Register](#8-findings-register)."
-    )
-    assert overview["fixes"] == [] and overview["unlinked"] == ["F-001", "F-002"]
-
-
-def test_root_cause_overview_names_criticals_left_out_by_the_node_cap() -> None:
-    data = _root_cause_tree(unlinked=False) | {"critical_count": 9}
-    assert compose._root_cause_overview(data)["summary"] == (
-        "3 of 9 Critical findings trace back to 2 root causes; fixing a root cause addresses every finding "
-        "linked to it. 6 more are listed only in the [§8 Findings Register](#8-findings-register)."
-    )
-
-
-def test_root_cause_tree_draws_attribution_without_and_or_labels() -> None:
-    src = compose._build_attack_tree_blocks(_root_cause_tree(unlinked=True))[0]["src"]
-    assert '    W001["W-001<br/>Queries are concatenated"]:::rootcause' in src
-    assert '    T011["F-011 — SQL injection in report export<br/>export.py"]:::leaf' in src
-    assert "    T011 --> W001" in src and "    W001 --> GOAL" in src and "    T014 --> UNLINKED" in src
-    assert '|"OR"|' not in src and '|"AND"|' not in src
-    assert "classDef rootcause" in src and "classDef unassigned" in src
-
-
-def test_root_cause_leaf_title_is_cut_at_a_word_boundary() -> None:
-    label = compose._attack_tree_node_label(
-        {
-            "label": "T-009 Sensitive Routes Registered Without Authentication Middleware",
-            "class": "leaf",
-            "detail": "a.ts",
-        }
-    )
-    assert label == "F-009 — Sensitive Routes Registered Without Authentication…<br/>a.ts"
-
-
 def test_is_bare_finding_ref_line() -> None:
     """The bare-finding-ref predicate matches the contracted compact contexts."""
     f = compose._is_bare_finding_ref_line
@@ -2982,9 +2854,6 @@ def test_is_bare_finding_ref_line() -> None:
     assert f("- Unverified evidence: confirm or rule it out before scheduling the fix. ([F-014](#f-014))")
     # A question whose own text ends in a parenthetical is not a reference tail.
     assert not f("- Which policy should own authorization (per route or per service)?")
-    # Structural-fix list under Critical Findings by Root Cause.
-    assert f("- **[W-002](#w-002)** — Use one query path _(closes [F-003](#f-003), [F-004](#f-004))_")
-    assert f("- **No root cause linked** — [F-009](#f-009): see the [§8 Findings Register](#8-findings-register)")
     # Normal contexts keep their enrichment.
     assert not f("- **[W-002](#w-002)** — Queries are concatenated. Proven by [F-003](#f-003).")
     assert not f("- 🔴 **[W-001](#w-001) — X** (Critical) — d. _Proven by [F-013](#f-013)._")
@@ -4359,10 +4228,9 @@ class TestFormatIdListScalarString:
     """format_id_list must treat a scalar string as a SINGLE id, not iterate
     it character-by-character.
 
-    Regression for the 2026-05-28 juice-shop run: the critical-attack-tree
-    template renders the singular `mitigation_breakpoints[].mitigation` field
-    (a string like "M-002") through the list filter `format_id_list`. Before
-    the fix, "M-002" rendered as
+    Regression for the 2026-05-28 juice-shop run: a template rendered a singular
+    mitigation field (a string like "M-002") through the list filter
+    `format_id_list`. Before the fix, "M-002" rendered as
     `[M](#m)<br/>[-](#-)<br/>[0](#0)<br/>[0](#0)<br/>[2](#2)` and spawned bogus
     #m / #- / #0 anchors that broke toc_closure.
     """
@@ -5484,8 +5352,8 @@ def _two_bullets() -> list[dict]:
     ]
 
 
-def test_verdict_names_findings_and_risks_when_folding_changes_the_tally(tmp_path: Path) -> None:
-    """A Critical folded under its weakness leaves the risk tally, so the verdict names both tallies."""
+def test_verdict_names_one_total_when_practice_sites_fold(tmp_path: Path) -> None:
+    """The verdict counts the cards of the register and names no second total beside them."""
     ctx, env, section = _verdict_ctx_with_abuse(tmp_path, bullets=_two_bullets(), abuse_cases=None)
     ctx.yaml_data = {
         "threats": [
@@ -5504,9 +5372,7 @@ def test_verdict_names_findings_and_risks_when_folding_changes_the_tally(tmp_pat
     out = compose._render_verdict(ctx, env, section)
     findings = out.split("**Findings:** ", 1)[1].split("<br/>", 1)[0]
     assert findings.startswith("3 · 🔴 Critical: 2 · 🟠 High: 1 · 🟡 Medium: 0")
-    risks = out.split("**Risks:** ", 1)[1].split("<br/>", 1)[0]
-    assert risks.startswith("1 · 🔴 Critical: 1 · 🟠 High: 0 · 🟡 Medium: 0")
-    assert "a practice found in several places counts once" in risks
+    assert "**Risks:**" not in out and "Dismissed" not in out
     assert "Risk distribution" not in out and "Findings register" not in out
 
 
@@ -5595,7 +5461,7 @@ def test_verdict_counts_root_causes_that_several_carded_findings_share(tmp_path:
     assert "**Root causes:** 1 shared by several findings — see [§7 Weakness Register](#7-weakness-register)" in out
 
 
-def test_verdict_badges_bullet_anchoring_fully_viable_chain(tmp_path: Path) -> None:
+def test_verdict_saves_which_bullet_anchors_a_fully_viable_chain(tmp_path: Path) -> None:
     ctx, env, section = _verdict_ctx_with_abuse(
         tmp_path,
         bullets=[
@@ -5608,15 +5474,16 @@ def test_verdict_badges_bullet_anchoring_fully_viable_chain(tmp_path: Path) -> N
         ],
     )
     out = compose._render_verdict(ctx, env, section)
-    # Fully-viable chain badges the bullet without exposing an abuse-case ID.
-    assert "✓ cited finding in a code-verified chain" in out
+    # The report does not name the chain; the saved verdict carries it for other tools.
+    assert "code-verified chain" not in out
+    assert [b["verified_attack_path"] for b in ctx.verdict_export["bullets"]] == [True, False]
     assert "AC-T-001" not in out
     # 2026-07-14 (user point 7): each bullet cites its findings; the abuse-case ID
     # itself stays hidden (readers get the finding + weakness, not chain mechanics).
     assert "[F-001](#f-001)" in out and "[F-002](#f-002)" in out
 
 
-def test_verdict_badge_normalises_t_ref_and_omits_when_no_chain(tmp_path: Path) -> None:
+def test_verdict_chain_mark_normalises_t_ref_and_omits_when_no_chain(tmp_path: Path) -> None:
     ctx, env, section = _verdict_ctx_with_abuse(
         tmp_path,
         bullets=[
@@ -5626,11 +5493,9 @@ def test_verdict_badge_normalises_t_ref_and_omits_when_no_chain(tmp_path: Path) 
         abuse_cases=[{"id": "AC-T-002", "chain_verdict": "fully_viable", "matched_finding_ids": ["F-003"]}],
     )
     out = compose._render_verdict(ctx, env, section)
-    # T-003 ref normalises to F-003 internally and receives a generic badge.
-    assert "✓ cited finding in a code-verified chain" in out
+    # T-003 ref normalises to F-003 internally; the bullet without a chain-anchoring finding is not marked.
     assert "AC-T-002" not in out
-    # The bullet with no chain-anchoring finding is left un-badged.
-    assert out.count("✓ cited finding in a code-verified chain") == 1
+    assert [b["verified_attack_path"] for b in ctx.verdict_export["bullets"]] == [True, False]
 
 
 def test_verdict_no_badge_when_abuse_sidecar_absent(tmp_path: Path) -> None:
@@ -7377,35 +7242,26 @@ def test_verdict_discloses_no_harm_without_hiding_critical_findings(tmp_path, co
         assert "Declared business impact:" not in text
 
 
-@pytest.mark.parametrize("fold", [False, True], ids=["same-basis", "folded-practice"])
-def test_section8_names_its_basis_when_it_differs_from_the_summary(tmp_path: Path, fold: bool) -> None:
-    """RA-7: a register tally on another basis than the Management Summary says so."""
-    import renderers._severity_rollup as _severity_rollup
-
+def test_section8_and_summary_name_the_same_total(tmp_path: Path) -> None:
+    """RA-7: also when practice sites fold under a weakness."""
     out = _prepare_output_dir(tmp_path)
     model_path = out / "threat-model.yaml"
     model = yaml.safe_load(model_path.read_text())
-    if fold:
-        model["threats"][0]["evidence_tier"] = "insecure-practice"
-        site = model["threats"][0].get("id") or model["threats"][0].get("t_id")
-        model["weaknesses"] = [
-            {
-                "id": "W-001",
-                "kind": "implementation",
-                "severity": "High",
-                "observable_backing": {"practice_evidence": [{"id": site}]},
-            }
-        ]
-        model_path.write_text(yaml.safe_dump(model, sort_keys=False))
+    model["threats"][0]["evidence_tier"] = "insecure-practice"
+    site = model["threats"][0].get("id") or model["threats"][0].get("t_id")
+    model["weaknesses"] = [
+        {
+            "id": "W-001",
+            "kind": "implementation",
+            "severity": "High",
+            "observable_backing": {"practice_evidence": [{"id": site}]},
+        }
+    ]
+    model_path.write_text(yaml.safe_dump(model, sort_keys=False))
     rendered, _ = compose.render(CONTRACT, out)
-
-    summary_total = sum(_severity_rollup.risk_distribution_counts(model).values())
-    notes = [line for line in rendered.splitlines() if line.startswith("*This register counts every finding card")]
-    assert (summary_total != len(model["threats"])) is fold
-    if not fold:
-        assert notes == []
-    else:
-        assert notes and f"(Total: {summary_total})" in notes[0]
+    total = len(model["threats"])
+    assert f"**Findings:** {total} · " in rendered and f"**Total findings: {total}**" in rendered
+    assert "This register counts every finding card" not in rendered
 
 
 def test_no_strength_cluster_claims_to_address_ssrf() -> None:
@@ -7567,10 +7423,13 @@ def test_the_register_counts_runtime_test_details_once_per_card(tmp_path: Path) 
     rendered, _ = compose.render(CONTRACT, out)
     again, _ = compose.render(CONTRACT, out)
     overview = rendered.split('id="findings-overview"', 1)[1].split("### ", 1)[0]
+    register = rendered.split("## 8. Findings Register", 1)[1].split("## 9. ", 1)[0]
     line = "**Runtime-test details:** 4 findings · 1 with variants · 1 without a variant · 2 without details"
-    assert overview.count(line) == 1
+    # The counts close the register: they describe the analysis, not a finding.
+    assert "Runtime-test details" not in overview
+    assert register.index(line) > register.rindex("**Classification:**")
     assert overview.count('<a href="#f-') == len(data["threats"]) == 4
-    assert "not test results" in overview
+    assert "not test results" in register
     # The planning notes stay in YAML: no card shows variants, unknowns or the gap note.
     assert rendered.count("**Runtime-test details:**") == 1
     assert _GAP_NOTE not in rendered
@@ -7587,20 +7446,32 @@ def test_an_empty_register_shows_no_runtime_test_count(tmp_path: Path) -> None:
     assert "Runtime-test details:**" not in rendered
 
 
-def test_card_and_overview_agree_on_a_contradicted_finding(tmp_path: Path) -> None:
+def test_a_contradicted_finding_is_listed_apart_and_counts_nowhere(tmp_path: Path) -> None:
+    """REQ-040: whichever method found it, only its location and the review's reason are left in the report."""
     out = _prepare_output_dir(tmp_path)
     data = yaml.safe_load((out / "threat-model.yaml").read_text())
     data["threats"][0].update(
         evidence_basis="llm-verified",
         evidence_tier="confirmed-exploitable",
         confirmed=True,
-        evidence_review_contradicted=True,
+        evidence_review_contradicted={"reason": "The guard in <server.ts> runs first."},
     )
+    total = len(data["threats"])
+    fid = data["threats"][0]["t_id"].replace("T-", "F-")
     _with_model(out, threats=data["threats"])
+    before = (out / "threat-model.yaml").read_text()
     rendered, _ = compose.render(CONTRACT, out)
-    overview = rendered.split('id="findings-overview"', 1)[1].split("### ", 1)[0]
-    assert "**Code check:** ❌ Contradicted · the evidence review contradicts this finding" in rendered
-    assert "❌ Contradicted" in overview and "🔶" not in overview
+    assert (out / "threat-model.yaml").read_text() == before
+    register = rendered.split("## 8. Findings Register", 1)[1].split("## 9. ", 1)[0]
+    counted, dismissed = register.split("### Dismissed by the code check (1)")
+    assert fid not in counted and f"#### {fid} ·" in dismissed
+    assert f"**Total findings: {total - 1}**" in counted
+    assert "The guard in &lt;`server.ts`&gt; runs first." in dismissed and "**Location:** `" in dismissed
+    assert "**Fix:**" not in dismissed and "**Issue:**" not in dismissed
+    assert rendered.count(f'<a id="{fid.lower()}"></a>') == 1
+    summary = rendered.split("## Management Summary", 1)[1].split("## 1. ", 1)[0]
+    assert f"**Findings:** {total - 1} · " in summary and "**Dismissed by the code check:** 1, " in summary
+    assert fid not in summary and f"#{fid.lower()}" not in summary
 
 
 _LOGIN_TRACE = {

@@ -9,9 +9,8 @@ no repair loop, no QA-fixer pass.
 
 §3 is a flat list of per-Critical walkthroughs (`### 3.1`, `### 3.2`, …).
 The §3.1 "Attack Chain Overview" cross-finding view (graph LR kill-chains)
-was retired — the cross-finding/strategic picture is the standalone
-`## Critical Findings by Root Cause` section above §1, so attack paths are not narrated
-in two competing places.
+was retired — Remediation Priorities and the Weakness Register show which root
+cause a finding belongs to.
 
 Contract (see `data/sections-contract.yaml → sections.attack_walkthroughs`):
 
@@ -44,7 +43,7 @@ from repairs.apply_prose_fixes import format_inline_code
 from shared import _finding_state
 from shared._finding_locator import title_without_locator
 
-from renderers._severity_rollup import has_root_cause_section, register_severity
+from renderers._severity_rollup import register_severity, report_model
 
 # ---------------------------------------------------------------------------
 # Constants — bound the output and pin contract-required strings.
@@ -881,12 +880,14 @@ def select_walkthrough_picks(yaml_data: dict, cap: int | None = None) -> list[di
     cap = max(1, min(int(cap), MAX_WALKTHROUGHS_CEILING))
     # A finding without an attacker (vektor `n-a`, e.g. a detection gap) has no attack to walk through, and a
     # dependency finding compares versions without tracing one (REQ-057). Signs of a compromise only ask for a check (REQ-058).
+    # The report describes no attack for a finding the evidence review contradicted (REQ-040).
     threats = [
         t
         for t in (yaml_data.get("threats") or [])
         if isinstance(t, dict)
         and t.get("vektor") != "n-a"
         and t.get("source") not in ("dependency-check", "compromise-check")
+        and not _finding_state.is_review_contradicted(t)
     ]
     # A triage-elevated finding stays eligible, but never ahead of one whose own
     # `risk` is Critical. §8 and the headline count base `risk`, so an elevated
@@ -1482,14 +1483,6 @@ def render_cross_references(
 
 
 # ---------------------------------------------------------------------------
-# (§3.1 Attack Chain Overview was retired — Critical Findings by Root Cause above
-# §1 is the single cross-finding/strategic view. The deterministic chain
-# catalogue, its label helpers, and the per-chain renderer were removed with
-# it; §3 now renders only the per-finding walkthroughs below.)
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
 # Top-level rendering — assemble the final §3 fragment.
 # ---------------------------------------------------------------------------
 
@@ -1592,9 +1585,7 @@ def _render_walkthrough_block(
     confirmed = _finding_state.is_confirmed(threat)
     if not confirmed:
         reason = (
-            "the evidence review contradicts this finding"
-            if _finding_state.is_review_contradicted(threat)
-            else "the code shows the weakness, but not an attack that works with it alone"
+            "the code shows the weakness, but not an attack that works with it alone"
             if _finding_state.evidence_established(threat)
             else "the code read so far does not decide this finding"
         )
@@ -1656,6 +1647,7 @@ def render_attack_walkthroughs_md(
     """
 
     templates = load_templates(template_dir or DEFAULT_TEMPLATE_DIR)
+    yaml_data = report_model(yaml_data)  # REQ-040: no walkthrough of a contradicted finding, and no count of it
     picks = select_walkthrough_picks(yaml_data)
     _all_threats = [t for t in (yaml_data.get("threats") or []) if isinstance(t, dict)]
     _n_critical_total = sum(1 for t in _all_threats if register_severity(t) == "Critical")
@@ -1694,17 +1686,6 @@ def render_attack_walkthroughs_md(
         out.append("<!-- generated:walkthrough_renderer -->")
         return "\n".join(out).rstrip() + "\n"
 
-    # Only a report that has the root-cause section points to it; one Critical has nothing to group.
-    root_causes = (
-        "Which root cause each Critical traces back to is in "
-        "[Critical Findings by Root Cause](#critical-findings-by-root-cause); "
-        if has_root_cause_section(yaml_data)
-        else ""
-    )
-
-    def _register_sentence(text: str) -> str:
-        return root_causes + text if root_causes else text[:1].upper() + text[1:]
-
     _exploited = "are" if all(_finding_state.is_confirmed(t) for t in picks) else "could be"
     if _capped:
         out.append(
@@ -1714,25 +1695,21 @@ def render_attack_walkthroughs_md(
             f"Access Control and LLM Abuse represented when present. Each walkthrough "
             f"has attack steps, a focused sequence diagram, and the primary "
             f"mitigation. "
-            + _register_sentence(
-                "every other Critical, plus full per-finding context (severity rationale, "
-                "assets, detection signals), is in the [§8 Findings Register](#8-findings-register)."
-            )
+            "Every other Critical, plus full per-finding context (severity rationale, "
+            "assets, detection signals), is in the [§8 Findings Register](#8-findings-register)."
         )
     else:
         out.append(
             f"This section walks through how the highest-risk findings {_exploited} "
             "exploited — one short walkthrough per Critical, each with attack "
             "steps, a focused sequence diagram, and the primary mitigation. "
-            + _register_sentence(
-                "full per-finding context (severity rationale, assets, detection signals) is in the "
-                "[§8 Findings Register](#8-findings-register)."
-            )
+            "Full per-finding context (severity rationale, assets, detection signals) is in the "
+            "[§8 Findings Register](#8-findings-register)."
         )
     out.append("")
 
     # §3.1+ per-finding walkthroughs (the cross-finding chain overview was
-    # retired — Critical Findings by Root Cause above §1 is the single strategic view).
+    # retired).
     for i, threat in enumerate(picks, start=1):
         block = _render_walkthrough_block(
             threat,

@@ -776,13 +776,9 @@ class TestComposeSmokeAllFourInvariants:
         # === Sanity — render produced no warnings other than the expected
         # soft-skip notices. The test fixture deliberately authors only the
         # four P1-relevant LLM fragments and runs no Stage 2 narrative-fill
-        # pass, so two warnings are expected and unrelated to the P1
+        # pass, so one warning is expected and unrelated to the P1
         # invariants under test:
         #   • NARRATIVE_PLACEHOLDER survival — the §7 placeholders the
         #     pregenerator writes survive into the markdown (no fill pass).
-        #   • `critical_attack_tree: fragment missing` — the fixture does not
-        #     author `ms-critical-attack-tree.json`, so the optional MS
-        #     attack-tree section is soft-skipped.
-        _ignorable = ("NARRATIVE_PLACEHOLDER", "critical_attack_tree: fragment missing")
-        non_placeholder_warnings = [w for w in warnings if not any(tok in w for tok in _ignorable)]
+        non_placeholder_warnings = [w for w in warnings if "NARRATIVE_PLACEHOLDER" not in w]
         assert non_placeholder_warnings == [], f"unexpected compose warnings: {non_placeholder_warnings}"
