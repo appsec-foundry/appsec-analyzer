@@ -106,7 +106,7 @@ def collect_dependencies(repo_root: Path) -> set[str]:
             continue
         try:
             data = json.loads(pkg.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError, RecursionError):
             continue
         if not isinstance(data, dict):
             continue

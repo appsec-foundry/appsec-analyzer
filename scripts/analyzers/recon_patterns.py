@@ -1061,7 +1061,7 @@ def scan_postinstall(repo_root: Path) -> dict[str, Any]:
             continue
         try:
             data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError, RecursionError):
             continue
         scripts = data.get("scripts") if isinstance(data, dict) else None
         if not isinstance(scripts, dict):
@@ -1405,7 +1405,7 @@ def scan_frontend_xss(repo_root: Path) -> dict[str, Any]:
             continue
         try:
             data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError, RecursionError):
             continue
         deps: dict[str, Any] = {}
         for key in ("dependencies", "devDependencies", "peerDependencies"):
@@ -2615,7 +2615,7 @@ def _scan_mcp_servers(path: Path, rel: str) -> list[dict[str, Any]]:
     """One classification row per MCP server, plus rows for auto-approved tools, `trust: true` and plain HTTP."""
     try:
         data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return []
     findings: list[dict[str, Any]] = []
     for server_name, server_cfg in sorted(_mcp_servers_from_config(data).items()):
@@ -2703,7 +2703,7 @@ def _scan_claude_permissions(path: Path, rel: str) -> list[dict[str, Any]]:
     try:
         raw = path.read_text(encoding="utf-8", errors="replace")
         data = json.loads(raw)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return []
     if not isinstance(data, dict):
         return []
@@ -2784,7 +2784,7 @@ def _scan_hook_commands(path: Path, rel: str) -> list[dict[str, Any]]:
     try:
         raw = path.read_text(encoding="utf-8", errors="replace")
         data = json.loads(raw)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return []
 
     findings: list[dict[str, Any]] = []

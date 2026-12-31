@@ -962,7 +962,9 @@ def _package_deps(repo_root: Path) -> dict:
         return {}
     try:
         data = json.loads(pj.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
+        return {}
+    if not isinstance(data, dict):
         return {}
     deps: dict = {}
     for k in ("dependencies", "devDependencies", "optionalDependencies"):
@@ -1441,7 +1443,9 @@ def _manifest_dependencies(repo_root: Path) -> list[tuple[str, dict]]:
             continue
         try:
             data = json.loads((repo_root / rel).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
+            continue
+        if not isinstance(data, dict):
             continue
         deps: dict = {}
         for key in ("dependencies", "optionalDependencies", "peerDependencies"):
