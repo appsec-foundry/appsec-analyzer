@@ -136,6 +136,10 @@ def manifest_display_name(pkg: dict[str, Any]) -> str | None:
     return name if "/" in name else name.replace("-", " ").replace("_", " ").title()
 
 
+def _list(value: Any) -> list:
+    return value if isinstance(value, list) else []
+
+
 def _read_pyproject_toml(ctx: RenderContext) -> dict[str, Any]:
     """PEP 621 [project] block."""
     import tomllib
@@ -153,7 +157,7 @@ def _read_pyproject_toml(ctx: RenderContext) -> dict[str, Any]:
             proj = (data.get("tool") or {}).get("poetry") or {}
         if not proj:
             continue
-        authors = proj.get("authors") or []
+        authors = _list(proj.get("authors"))
         author = None
         if authors:
             first = authors[0]
@@ -171,8 +175,14 @@ def _read_pyproject_toml(ctx: RenderContext) -> dict[str, Any]:
         reqs = proj.get("requires-python")
         if reqs:
             runtime_parts.append(f"Python {reqs}")
-        deps = proj.get("dependencies") or []
-        for d in deps[:5]:
+        deps = proj.get("dependencies")
+        if isinstance(deps, dict):
+            # Poetry keeps a table of names, with the Python version among them.
+            python = deps.get("python")
+            if isinstance(python, str) and not reqs:
+                runtime_parts.append(f"Python {python}")
+            deps = [name for name in deps if name != "python"]
+        for d in _list(deps)[:5]:
             if isinstance(d, str):
                 name = re.split(r"[<>=~! ]", d, 1)[0].strip()
                 if name:
@@ -205,7 +215,8 @@ def _read_cargo_toml(ctx: RenderContext) -> dict[str, Any]:
         pkg = data.get("package") or {}
         if not pkg:
             continue
-        authors = pkg.get("authors") or []
+        # `authors.workspace = true` takes the value from the workspace manifest and is a table here.
+        authors = _list(pkg.get("authors"))
         author = authors[0] if authors else None
         rust_ver = pkg.get("rust-version")
         runtime = f"Rust {rust_ver}" if rust_ver else "Rust (Cargo)"
