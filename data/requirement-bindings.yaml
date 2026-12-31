@@ -3729,6 +3729,44 @@ requirements:
       - tests/test_multi_repo_analysis.py::test_an_mcp_server_is_no_model_integration
       - tests/test_merge_threats.py::TestSourceAuthFindingToThreat::test_tool_argument_checks_name_excessive_agency_and_the_sink_stride
 
+  REQ-061:
+    applies_to:
+      - data/open-review-policy.md
+      - data/stride-analysis-policy.md
+      - data/test-case-investigation-policy.md
+      - schemas/route-inventory.schema.json
+      - scripts/analyzers/graphql_js.py
+      - scripts/analyzers/graphql_operations.py
+      - scripts/analyzers/graphql_python.py
+      - scripts/analyzers/graphql_sdl.py
+      - scripts/analyzers/handler_resolver.py
+      - scripts/analyzers/route_inventory.py
+      - scripts/analyzers/source_handlers.py
+      - scripts/contexts/multi_repo_analysis.py
+      - scripts/model/case_candidates.py
+      - scripts/orchestrator/assessment_test_cases.py
+    decisions: []
+    documents:
+      - docs/security-assessment.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/graphql-in-code/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_graphql_operations.py::test_schema_in_a_template_names_the_resolver_the_endpoint_and_the_arguments
+      - tests/test_graphql_operations.py::test_schema_file_operations_lead_to_resolvers_in_other_modules
+      - tests/test_graphql_operations.py::test_renamed_root_types_and_a_root_value
+      - tests/test_graphql_operations.py::test_schema_objects_in_javascript
+      - tests/test_graphql_operations.py::test_decorated_resolvers_replace_the_schema_file_written_from_them
+      - tests/test_graphql_operations.py::test_graphene_types_across_modules
+      - tests/test_graphql_operations.py::test_strawberry_and_ariadne
+      - tests/test_graphql_operations.py::test_a_schema_that_cannot_be_read_is_a_gap
+      - tests/test_graphql_operations.py::test_code_without_a_graphql_api_adds_nothing
+      - tests/test_graphql_operations.py::test_an_endpoint_the_source_leaves_open_is_not_named
+      - tests/test_graphql_operations.py::test_same_operation_in_two_services_keeps_its_own_resolver
+      - tests/test_graphql_operations.py::test_the_model_gets_the_request_and_a_sink_leads_to_its_operation
+      - tests/test_graphql_operations.py::test_a_token_check_by_name_is_a_guard_but_a_call_on_request_data_is_not
+      - tests/test_route_inventory.py::test_graphql_schema_operations_are_logical_entry_points
+
   REQ-059:
     applies_to:
       - scripts/analyzers/php_pages.py

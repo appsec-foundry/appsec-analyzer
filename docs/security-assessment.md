@@ -389,10 +389,11 @@ Verification can check only the routes that Analyzer finds in the source:
 
 | Language | Routes |
 | --- | --- |
-| JavaScript, TypeScript, Java, Kotlin, Scala, C#, GraphQL | Read from the source, including those that `finale-rest` and `epilogue` create |
+| JavaScript, TypeScript, Java, Kotlin, Scala, C# | Read from the source, including those that `finale-rest` and `epilogue` create |
 | Python | Including FastAPI with its prefixes, and Connexion if `add_api()` loads the OpenAPI file |
 | PHP | Laravel, Symfony, Slim, and pages that a web server runs directly |
 | Ruby | Rails and Sinatra, but not routes that a package adds, such as `devise_for` |
+| GraphQL | Queries, mutations, and subscriptions from schema files and from JavaScript, TypeScript, and Python code, but not from Nexus, Pothos, `graphql-compose`, or `graphql-core` objects |
 | Go | Not read |
 
 Some parts can stay unknown, such as a prefix from an environment variable or an access check with an unusual name.

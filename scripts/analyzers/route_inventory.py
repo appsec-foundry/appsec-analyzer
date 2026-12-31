@@ -12,7 +12,8 @@ Route extractors:
   * Python FastAPI / Flask / Django: @app.METHOD / @router.METHOD / path() / url()
   * Spring / JAX-RS: @GetMapping / @RequestMapping / @Path
   * ASP.NET minimal APIs: app.MapGet / MapPost / MapPut / MapDelete
-  * GraphQL SDL operations: type Query / Mutation / Subscription fields
+  * GraphQL operations of schema files and of JavaScript, TypeScript and Python
+    code with their resolvers (`analyzers/graphql_operations.py`)
   * Connexion: the operations of an OpenAPI file the code loads with `add_api`
     (`analyzers/connexion_routes.py`); `handler_file` names the function an
     `operationId` points to, or the operation in the file when none is found
@@ -21,7 +22,7 @@ Route extractors:
   * Rails and Sinatra (`analyzers/ruby_routes.py`)
 Go files have no route extractor. A Go file that registers routes in a common
 way is listed under `coverage.unsupported_route_files`, so the gap stays
-visible. So is a PHP or Ruby file whose routes could not be read completely,
+visible. So is a PHP, Ruby or GraphQL file whose routes could not be read completely,
 and an OpenAPI file that a Connexion call loads but that cannot be read. Test,
 mock and example code is not listed. When no route and no such file is found,
 `coverage.frameworks_without_routes` names the web frameworks the dependency
@@ -77,6 +78,8 @@ from shared._path_guard import is_safe_to_read
 
 from analyzers import tech_stack
 from analyzers.connexion_routes import connexion_routes
+from analyzers.graphql_operations import SCHEMA_EXTS as GRAPHQL_SCHEMA_EXTS
+from analyzers.graphql_operations import GraphqlInventory, graphql_operations
 from analyzers.handler_resolver import HandlerResolver
 from analyzers.php_routes import php_routes
 from analyzers.rest_generators import _call_routes, generator_app, resource_calls
@@ -399,33 +402,6 @@ _ASPNET_MAP_RE = re.compile(
     """
 )
 
-_GRAPHQL_OPERATION_RE = re.compile(
-    r"""(?imsx)
-    ^\s*(?:extend\s+)?type\s+
-    (?P<op>Query|Mutation|Subscription)\b
-    (?P<header>[^{]*)
-    \{
-    (?P<body>.*?)
-    ^\s*\}
-    """
-)
-
-_GRAPHQL_FIELD_RE = re.compile(
-    r"""(?x)
-    ^\s*
-    (?P<name>[_A-Za-z][_0-9A-Za-z]*)
-    \s*
-    (?:\((?P<args>[^)]*)\))?
-    \s*:\s*
-    (?P<returns>[^@#]+?)
-    \s*
-    (?P<directives>@.*)?
-    $
-    """
-)
-
-_GRAPHQL_ARG_NAME_RE = re.compile(r"\b([_A-Za-z][_0-9A-Za-z]*)\s*:")
-
 _GRAPHQL_AUTHN_RE = re.compile(
     r"(?i)@(?:auth|authenticated|requires?Auth|loginRequired|isAuthenticated|guard|aws_auth|aws_cognito_user_pools)\b"
 )
@@ -435,7 +411,10 @@ _GRAPHQL_AUTHZ_RE = re.compile(
     r"\b(?:roles?|permissions?|scopes?|policy|requires)\s*:)"
 )
 
-_GRAPHQL_OBJECT_ARG_RE = re.compile(r"(?i)(^id$|_id$|Id$|ID$|uuid|slug|key)")
+#: Argument names an operation's row keeps.
+_MAX_GRAPHQL_ARGUMENTS = 16
+
+_GRAPHQL_OBJECT_ARG_RE = re.compile(r"(?i)(^id$|_id$|Id$|ID$|uuid|slug|key$)")
 
 _GRAPHQL_SENSITIVE_RE = re.compile(
     r"(?i)(user|account|tenant|org|order|invoice|payment|card|wallet|address|email|"
@@ -452,7 +431,8 @@ _AUTHN_PATTERNS = re.compile(
     r"authenticate|requireAuth|requireUser|isAuthenticated|ensureAuthenticated|"
     r"passport\.authenticate|verifyToken|"
     r"@?login_required|IsAuthenticated|AuthenticationFilter|"
-    r"requires_auth|auth_required|"
+    r"requires_auth|auth_required|jwt_required|token_required|"
+    r"(?:authenticate|validate|verify|check|require)(?:Token|Jwt)(?!\s*\(\s*[^\s)])|"
     # Common Express/Juice-Shop-style gate names (the gate is named for the
     # authZ check but is the de-facto authN boundary — without a session it
     # rejects). Including these fixes the "every route auth=unknown" miss.
@@ -780,6 +760,8 @@ class RouteCandidate:
     handler_module_line: int | None = None
     operation_permission_present: bool = False
     guard_lines: list[int] = field(default_factory=list)
+    #: The endpoint, when the source shows it, and the arguments of a GraphQL operation.
+    graphql: dict | None = None
     # Not serialized: the registering object, the path as written there, and
     # the router mounts (outermost first) that `_compose_js_routers` joined.
     router_obj: str | None = None
@@ -1645,27 +1627,6 @@ def _extract_aspnet(path: Path, lines: list[str]) -> list[RouteCandidate]:
     return out
 
 
-def _strip_graphql_comments(line: str) -> str:
-    """Remove GraphQL # comments for schema parsing.
-
-    GraphQL descriptions can contain comment-like text inside quoted strings,
-    but route inventory only needs operation signatures. Keeping this simple
-    avoids treating human schema comments as instructions or executable input.
-    """
-    return line.split("#", 1)[0].strip()
-
-
-def _graphql_arg_names(args: str | None) -> list[str]:
-    if not args:
-        return []
-    return [m.group(1) for m in _GRAPHQL_ARG_NAME_RE.finditer(args)]
-
-
-def _graphql_return_name(raw: str) -> str:
-    value = re.sub(r"[\[\]!]", "", raw or "").strip()
-    return value.split()[0] if value else ""
-
-
 def _graphql_has_object_arg(arg_names: list[str]) -> bool:
     return any(_GRAPHQL_OBJECT_ARG_RE.search(name or "") for name in arg_names)
 
@@ -1675,73 +1636,80 @@ def _graphql_is_sensitive(operation: str, field_name: str, return_name: str, arg
     return bool(_GRAPHQL_SENSITIVE_RE.search(haystack))
 
 
-def _extract_graphql(path: Path, lines: list[str]) -> list[RouteCandidate]:
-    """Extract logical GraphQL operations from SDL schema files.
+def _graphql_routes(found: GraphqlInventory) -> list[RouteCandidate]:
+    """GraphQL operations as logical entry points.
 
     A GraphQL API normally exposes one HTTP mount (often `/graphql`), but the
     security-relevant entry points are the Query/Mutation/Subscription fields:
     `Mutation updateUser` is materially different from `Query products`. The
-    inventory records those logical operations so §5 and architecture coverage
-    can reason about authn/authz hypotheses instead of collapsing everything
-    into a single POST /graphql row.
+    inventory records those operations so §5 and architecture coverage can
+    reason about authn/authz hypotheses per operation.
     """
     out: list[RouteCandidate] = []
-    text = "".join(lines)
-    for block in _GRAPHQL_OPERATION_RE.finditer(text):
-        op_type = block.group("op")
-        header = block.group("header") or ""
-        body = block.group("body") or ""
-        body_start_line = text.count("\n", 0, block.start("body")) + 1
-        header_authn = bool(_GRAPHQL_AUTHN_RE.search(header) or _GRAPHQL_AUTHZ_RE.search(header))
-        header_authz = bool(_GRAPHQL_AUTHZ_RE.search(header))
-
-        for offset, raw_line in enumerate(body.splitlines(), start=0):
-            line = _strip_graphql_comments(raw_line)
-            if not line or line.startswith(("}", "@")):
-                continue
-            # Multi-line argument lists are intentionally left to the LLM
-            # fallback for now; the deterministic pass handles the common
-            # single-line SDL form without pretending to understand every schema.
-            m = _GRAPHQL_FIELD_RE.match(line)
-            if not m:
-                continue
-            field_name = m.group("name")
-            if field_name.startswith("__"):
-                continue
-            directives = m.group("directives") or ""
-            auth_blob = f"{header} {directives}"
-            authz = bool(header_authz or _GRAPHQL_AUTHZ_RE.search(auth_blob))
-            authn = bool(header_authn or authz or _GRAPHQL_AUTHN_RE.search(auth_blob))
-            arg_names = _graphql_arg_names(m.group("args"))
-            return_name = _graphql_return_name(m.group("returns"))
-            object_access = _graphql_has_object_arg(arg_names)
-            sensitive = _graphql_is_sensitive(op_type, field_name, return_name, arg_names)
-            notes = [f"GraphQL {op_type}"]
-            if arg_names:
-                notes.append("args: " + ",".join(arg_names[:5]))
-            if return_name:
-                notes.append(f"returns: {return_name}")
-            if object_access:
-                notes.append("object-id argument")
-            if sensitive:
-                notes.append("sensitive-name signal")
-
-            out.append(
-                RouteCandidate(
-                    method="GRAPHQL",
-                    path=f"{op_type} {field_name}",
-                    framework="graphql",
-                    handler_file=str(path).replace("\\", "/"),
-                    handler_line=body_start_line + offset,
-                    authn_signal="decorator_present" if authn else "unknown",
-                    authz_signal="decorator_present" if authz else "unknown",
-                    management_surface=False,
-                    notes=notes,
-                    confidence="medium",
-                )
+    mounted = _scan_auth_text(found.endpoint.guards) if found.endpoint else ("unknown", "unknown")
+    for op in found.operations:
+        authz = bool(_GRAPHQL_AUTHZ_RE.search(op.guards))
+        authn = bool(authz or _GRAPHQL_AUTHN_RE.search(op.guards))
+        code_authn, code_authz = _scan_auth_text(op.guards)
+        if op.checks_identity:
+            code_authn = "middleware_present"
+        signals = [
+            "decorator_present" if declared else in_code if in_code != "unknown" else around
+            for declared, in_code, around in ((authn, code_authn, mounted[0]), (authz, code_authz, mounted[1]))
+        ]
+        object_access = _graphql_has_object_arg(op.args)
+        notes = [f"GraphQL {op.kind}"]
+        if found.endpoint:
+            notes.append(f"endpoint: {found.endpoint.path}")
+        if op.args:
+            notes.append("args: " + ",".join(op.args[:5]))
+        if op.returns:
+            notes.append(f"returns: {op.returns}")
+        if object_access:
+            notes.append("object-id argument")
+        if _graphql_is_sensitive(op.kind, op.name, op.returns, op.args):
+            notes.append("sensitive-name signal")
+        out.append(
+            RouteCandidate(
+                method="GRAPHQL",
+                path=f"{op.kind} {op.name}",
+                framework="graphql",
+                handler_file=op.file,
+                handler_line=op.line,
+                authn_signal=signals[0],
+                authz_signal=signals[1],
+                notes=notes,
+                handler_module=op.module,
+                handler_module_line=op.module_line,
+                graphql={
+                    **({"endpoint": found.endpoint.path} if found.endpoint else {}),
+                    "arguments": op.args[:_MAX_GRAPHQL_ARGUMENTS],
+                },
             )
-
+        )
     return out
+
+
+def _collect_graphql_operations(
+    repo_root: Path,
+    all_routes: list[RouteCandidate],
+    frameworks_seen: set[str],
+    usage: dict,
+    unsupported: list[str],
+    resolver: HandlerResolver,
+) -> None:
+    """Add the operations of GraphQL schemas in files and code, and list the files that could not be read completely."""
+    texts = {
+        rel: "".join(_read_lines(path))
+        for path in _walk_sources(repo_root)
+        if path.suffix.lower() in {*_JS_EXTS, *GRAPHQL_SCHEMA_EXTS, ".py"}
+        and usage.get(rel := path.relative_to(repo_root).as_posix(), {}).get("kind") not in NOT_EXECUTED
+    }
+    found = graphql_operations(texts, resolver)
+    if found.operations:
+        frameworks_seen.add("graphql")
+    all_routes.extend(_graphql_routes(found))
+    unsupported.extend(sorted(rel for rel in found.unread if _is_served(rel)))
 
 
 def _extract_file(repo_root: Path, path: Path) -> list[RouteCandidate]:
@@ -1761,8 +1729,6 @@ def _extract_file(repo_root: Path, path: Path) -> list[RouteCandidate]:
         routes = _extract_java(rel, lines)
     elif suffix in {".cs", ".vb"}:
         routes = _extract_aspnet(rel, lines)
-    elif suffix in {".graphql", ".gql", ".graphqls"}:
-        routes = _extract_graphql(rel, lines)
     else:
         routes = []
 
@@ -1996,7 +1962,7 @@ def _lift_auth_signals(
         "mounts": r.mounts,
     }
     handler = resolver.route_signal(route_ref)
-    # The PHP and Ruby readers have resolved the controller already.
+    # The PHP, Ruby and GraphQL readers have resolved the handler already.
     if r.handler_module is None:
         r.handler_module, r.handler_module_line = resolver.handler_site(route_ref) or (None, None)
     if r.framework in {"flask", "fastapi", "connexion"}:
@@ -2411,6 +2377,8 @@ def _serialize_route(i: int, r: RouteCandidate) -> dict:
         ordered["handler_module"] = d["handler_module"]
         if d["handler_module_line"]:
             ordered["handler_module_line"] = d["handler_module_line"]
+    if d["graphql"]:
+        ordered["graphql"] = d["graphql"]
     if d["guard_lines"]:
         ordered["guard_lines"] = d["guard_lines"]
     if d["authentication_methods"]:
@@ -2463,13 +2431,14 @@ def build_inventory(repo_root: Path) -> dict:
     )
     _collect_connexion_routes(repo_root, all_routes, frameworks_seen, usage, unsupported)
     _collect_php_and_ruby_routes(repo_root, all_routes, frameworks_seen, unsupported)
+    resolver = HandlerResolver(repo_root)
+    _collect_graphql_operations(repo_root, all_routes, frameworks_seen, usage, unsupported, resolver)
     actuator = _actuator_routes(repo_root)
     if actuator:
         frameworks_seen.add("spring")
         all_routes.extend(actuator)
 
     # Apply prefix guards + compute the missing-auth advisory flag.
-    resolver = HandlerResolver(repo_root)
     all_routes = _compose_js_routers(
         repo_root,
         all_routes,

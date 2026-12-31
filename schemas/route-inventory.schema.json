@@ -41,7 +41,7 @@
           "type": "array",
           "items": { "type": "string" },
           "uniqueItems": true,
-          "description": "Files that register routes but could not be read: a language without route extraction, a PHP or Ruby file of which only some routes were read, an OpenAPI file Connexion loads that is unreadable or incomplete, or the Python file whose `add_api` call names a file that could not be resolved."
+          "description": "Files that register routes but could not be read: a language without route extraction, a PHP, Ruby or GraphQL file of which only some routes were read, an OpenAPI file Connexion loads that is unreadable or incomplete, or the Python file whose `add_api` call names a file that could not be resolved."
         },
         "frameworks_without_routes": {
           "type": "array",
@@ -241,6 +241,19 @@
           "type": "integer",
           "minimum": 1,
           "description": "Line in handler_module where that handler is defined. handler_file and handler_line keep naming the registration."
+        },
+        "graphql": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["arguments"],
+          "properties": {
+            "endpoint": {
+              "type": "string",
+              "description": "HTTP path of the GraphQL endpoint. Absent when the source shows none or several."
+            },
+            "arguments": { "type": "array", "maxItems": 16, "items": { "type": "string" } }
+          },
+          "description": "Request parts of a GraphQL operation, whose path holds only the operation type and name."
         },
         "guard_lines": {
           "type": "array",

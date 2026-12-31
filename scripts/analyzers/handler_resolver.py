@@ -1398,8 +1398,8 @@ class HandlerResolver:
 
     def handler_site(self, route: dict) -> tuple[str, int] | None:
         """(file, line) defining the route's own handler, or None; ``handler_module`` names its file."""
-        if route.get("framework") in SOURCE_FRAMEWORKS:
-            # The PHP and Ruby route readers record the handler in the inventory.
+        if route.get("framework") in SOURCE_FRAMEWORKS or route.get("framework") == "graphql":
+            # The PHP, Ruby and GraphQL readers record the handler in the inventory.
             module, line = route.get("handler_module"), route.get("handler_module_line")
             return (module, line) if module and line else None
         if route.get("framework") in _CALL_FRAMEWORKS:
