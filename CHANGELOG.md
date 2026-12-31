@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; move them under a dated heading at release. -->
 
+- Findings on GraphQL endpoints can be tested through a single argument of an operation, for injection and for access to another account's record. A GraphQL query sent as POST needs `--allow-intrusive`.
+- An answer that holds only GraphQL errors counts as no access although its status is 200, so it no longer confirms missing authentication, and a GraphQL mutation sent as GET is treated as a write.
+
 ## 0.1.1 (2026-12-30)
 
 - The test agent no longer reads further files that hold secrets, such as `prod.env`, `credentials.json`, `secrets.yml` or a Terraform state, and the passwords and keys in a `wp-config.php` are masked.

@@ -1979,6 +1979,7 @@ def _blocker(plan, *, identities, browser, listener, scope, safe, source=None) -
     from .agent.access_policy import access_rule, rule_requests
     from .agent.experiments import EXPOSURE_CWES, RECORD_CWES, access_methods, existing_collection, named_roles
     from .endpoints import WRITE_METHODS
+    from .graphql import concerns
     from .verification_context import missing_capabilities, record_segment
 
     if plan.cls == "session" and not any(r["finding_id"] == plan.id for r in scope.get("session_checks", [])):
@@ -2051,7 +2052,8 @@ def _blocker(plan, *, identities, browser, listener, scope, safe, source=None) -
         ):
             return "resource", "a declared test resource names roles unavailable in this run"
         writes = [p for m, p in named if m in ("POST", "PUT", "PATCH", "ALL")]
-        reads = any(m in ("GET", "PAGE", "ALL") for m, _ in named)
+        # VER-086: in intrusive mode a GraphQL query is also read as POST.
+        reads = any(m in ("GET", "PAGE", "ALL") for m, _ in named) or not safe and concerns(plan)
         creates = any(record_segment(p) is None for p in writes)
         changes = any(record_segment(p) is not None for p in writes)
         if named and not source and "resource" not in methods and not (

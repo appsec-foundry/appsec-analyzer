@@ -82,6 +82,7 @@ from urllib.parse import unquote, urlsplit
 
 import httpx
 
+from .. import graphql
 from ..output_files import write_output
 from ..verify.poc import (
     BODY_RESOURCE_TYPES,
@@ -249,8 +250,9 @@ def answer(method: str, url: str, headers: dict, body: bytes | None, *, http, id
     Identity headers are added only for the target's own origin; `timeout`
     bounds the request. LimitExceeded propagates so the caller can stop the check."""
     method = (method or "GET").upper()
-    if safe and method not in _SAFE_METHODS:
-        return Abort(f"{method} blocked in safe/read-only mode")
+    if safe and graphql.writes(method, url):
+        what = method if method not in _SAFE_METHODS else f"{method} mutation"      # VER-086
+        return Abort(f"{what} blocked in safe/read-only mode")
     send = {k: v for k, v in (headers or {}).items() if k.lower() not in _DROP_REQUEST_HEADERS}
     if identity_headers and same_origin(url, target_base):
         for key, value in identity_headers.items():

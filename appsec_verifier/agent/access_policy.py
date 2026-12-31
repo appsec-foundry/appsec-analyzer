@@ -13,7 +13,7 @@ import re
 from urllib.parse import urlsplit
 
 from ..verification_context import record_segment, route_matches
-from .experiments import change_sender, latest_plan, normal_roles
+from .experiments import answer_status, change_sender, latest_plan, normal_roles
 
 
 def restriction(ctx, history, cited):
@@ -58,7 +58,7 @@ def restriction(ctx, history, cited):
             path = actual.path
             if (h.get("tool") == "http_request" and not actual.fragment
                     and path == policy["path"] and args.get("method", "GET").upper() == policy.get("method", "GET")
-                    and type(result.get("status")) is int and 200 <= result["status"] < 300):
+                    and type(result.get("status")) is int and 200 <= answer_status(result) < 300):
                 seen.add(args.get("role") or "anonymous")
         if seen & denied & tested_denied:
             return {"method": policy.get("method", "GET"),

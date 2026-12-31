@@ -41,6 +41,7 @@ import re
 from collections import Counter
 from urllib.parse import parse_qsl, unquote, urlsplit
 
+from .. import graphql
 from ..limits import LimitExceeded, execution_deadline
 from ..tools.http import SAFE_METHODS, same_origin
 from ..verification_context import path_values, planned_route, record_segment, record_segments
@@ -209,6 +210,8 @@ class Controller:
         that later checks know it is none of the finding's requests."""
         if method != "GET":
             raise ToolError("a prerequisite read is a GET only (VER-047)")
+        if graphql.writes(method, path, args.get("params")):
+            raise ToolError("a mutation is a write, also when sent as GET, and no prerequisite read (VER-086)")
         key = f"{method} {path}"
         privileged = args.get("role") in privileged_roles(self.ctx.identities)
         if key not in self.prerequisites:
@@ -352,7 +355,7 @@ class Controller:
         # authorises no route. The other two requests of the comparison pass the checks below like any read.
         plan = self.plan or {}
         if name == "http_request" and args.get("comparison") and plan.get("control_path") == path:
-            if method != "GET" or args.get("role") or not comparison_plan(plan):
+            if method != plan.get("method", "GET") or args.get("role") or not comparison_plan(plan):
                 raise ToolError("the random path of a comparison is read once without credentials (VER-057)")
             return
         # VER-011: the GET an accepted experiment reads after each control, which only the Verifier sends
@@ -443,7 +446,7 @@ class Controller:
         change_write = bool(name == "http_request" and change and method == change["method"]
                             and (not args.get("role") or args["role"] in normal_roles(self.ctx.identities)
                                  and args["role"] != plan.get("owner")) and self._matches(change["path"], route_path))
-        if name == "http_request" and method not in SAFE_METHODS and not any(
+        if name == "http_request" and graphql.writes(method, path, args.get("params")) and not any(
                 r["finding_id"] == self.ctx.plan.id and r["path"] == path and r.get("method", "GET") == method
                 for r in self.ctx.scope.get("test_resources", [])):
             named = change_write and isinstance(change, dict) and change.get("id_field")
@@ -548,9 +551,9 @@ class Controller:
             supplied = {"query": query, "json": set(args.get("json") or {}), "form": set(args.get("form") or {}),
                         "path": set(args.get("path_inputs") or {}) | (filled if name != "plan_test" else set())}
             if name == "plan_test":
-                if all(supplied[k] <= names[k] for k in ("query", "json", "form", "path")):
+                if all(graphql.within(supplied[k], names[k]) for k in ("query", "json", "form", "path")):
                     return
-            elif all(names[k] <= supplied[k] for k in ("query", "json", "form", "path")):
+            elif all(graphql.supplies(names[k], supplied[k]) for k in ("query", "json", "form", "path")):
                 return
         seen = []
         for d in declared:
@@ -624,6 +627,12 @@ class Controller:
     def before(self, name, args, *, experiment=False):
         self._counted = self._preparing = self._own_record = self._written = None
         self.check()
+        if name == "http_request" and not experiment and not any(
+                r["finding_id"] == self.ctx.plan.id for r in self.ctx.scope.get("test_resources", [])):
+            # VER-086: the recorded step and every check see each argument of a GraphQL operation as one input. A
+            # request the operator declares stays as declared.
+            args.update(graphql.canonical(name, args, (getattr(self.ctx, "marker", None) or ("",))[0]
+                                          if str(args.get("method", "GET")).upper() == "POST" else ""))
         if name in ("http_request", "browser_check", "plan_test"):
             if not experiment and (reason := refusal(self.ctx, name, args)):
                 raise ToolError(reason)
@@ -646,7 +655,8 @@ class Controller:
                                         "the finding's experiment allowance is exhausted (at most three)")
                 self._experiment_runs.add(group)
             key = token(["experiment-control", plan_key, key])
-        is_write = name == "http_request" and args.get("method", "GET").upper() not in SAFE_METHODS
+        is_write = name == "http_request" and graphql.writes(args.get("method", "GET"), args.get("path"),
+                                                             args.get("params"))
         # A write is capped at a single send so it cannot repeat a state change (VER-014). The one exception is
         # the probe of an accepted boolean/timing experiment: the proof needs each declared control at least
         # twice (tools.experiment_requests emits two, experiments.injection_check requires >= 2 per group), and

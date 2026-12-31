@@ -1,5 +1,5 @@
 """Declared experiments and observations over recorded answers (VER-008, VER-010, VER-011, VER-013, VER-041,
-VER-049, VER-053, VER-054, VER-055, VER-057, VER-061, VER-066, VER-067, VER-078)."""
+VER-049, VER-053, VER-054, VER-055, VER-057, VER-061, VER-066, VER-067, VER-078, VER-086)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import re
 import secrets
 from urllib.parse import parse_qsl, unquote, urlsplit
 
+from .. import graphql
 from ..planning import STRATEGY_SCHEMA
 from ..verification_context import _PLACEHOLDER, planned_route, record_segments, route_matches
 
@@ -163,8 +164,9 @@ PLAN_SCHEMA = {
         "existing": {"type": "string", "minLength": 1, "maxLength": 80},
         # VER-078: with existing, each normal account's own record as one concrete path of the planned route; the
         # Verifier then sends the reads of the comparison itself.
+        # VER-086: with a GraphQL argument as the input, each account's own record is a value of that argument.
         "records": {"type": "object", "minProperties": 2, "maxProperties": 4,
-                    "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 2000}},
+                    "additionalProperties": {"type": ["string", "integer"], "minLength": 1, "maxLength": 2000}},
         "strategy": STRATEGY_SCHEMA,
         # One template, or up to three candidates the Verifier tries in turn when the template does not form a valid
         # statement: a server error, or an engine error in the answer (VER-011).
@@ -443,11 +445,17 @@ def compare_roles(identities) -> list[str]:
     return [*privileged_roles(identities)[:1], *normal_roles(identities)[:2]]
 
 
+def comparison_request(plan) -> dict:
+    """What every request of a comparison in code shares (VER-057): the method, GET except for a GraphQL query the
+    target answers only as POST (VER-086), and the fixed inputs."""
+    fixed = {k: dict(v) for k, v in (plan.get("fixed") or {}).items() if v}
+    return {"method": plan.get("method", "GET"), "comparison": True, **fixed}
+
+
 def compare_requests(plan, identities) -> list[dict]:
     """The reads of a function's comparison (VER-078): the GET as each identity, the same GET without credentials,
     and the random path next to it without credentials (VER-057)."""
-    params = dict((plan.get("fixed") or {}).get("params") or {})
-    base = {"method": "GET", "comparison": True, **({"params": params} if params else {})}
+    base = comparison_request(plan)
     return [*({**base, "path": plan["path"], "role": role} for role in compare_roles(identities)),
             {**base, "path": plan["path"]}, {**base, "path": plan["control_path"]}]
 
@@ -455,9 +463,16 @@ def compare_requests(plan, identities) -> list[dict]:
 def record_requests(plan) -> list[dict]:
     """The reads of an existing-record comparison (VER-067, VER-078): each account's GET of the collection where
     the route has one, then every record as its account, without credentials and as each other account. The
-    planned owner's record comes first."""
+    planned owner's record comes first. Where a GraphQL argument names the record (VER-086), every request sends the
+    same operation and differs only in that argument."""
     records = plan["records"]
     roles = sorted(records, key=lambda role: role != plan.get("existing"))
+    if graphql.is_variable(plan.get("input_name")):
+        location = plan["input_location"]
+        return [{"method": plan.get("method", "GET"), "path": plan["path"],
+                 location: {**plan["fixed"][location], plan["input_name"]: records[owner]},
+                 **({"role": role} if role else {})}
+                for owner in roles for role in (owner, None, *(r for r in roles if r != owner))]
     collection = existing_collection(plan["path"])
     requests = [{"method": "GET", "path": collection, "role": role} for role in roles] if collection else []
     for owner in roles:
@@ -649,7 +664,7 @@ def operator_controls(plan):
     parameter they travel in bracket notation (bracket_params), whose values arrive as text, so they are text there
     too."""
     baseline = plan["baseline"]
-    if plan.get("input_location") in ("params", "query"):
+    if _text_input(plan):
         baseline = str(baseline)
     absent = "vrf" + secrets.token_hex(16)
     return {
@@ -666,7 +681,13 @@ _BRACKET = re.compile(r"\[(\$[a-z]{2,10})\](\[\])?")
 
 def brackets(plan) -> bool:
     """Whether the plan's controls travel as bracket notation in a query parameter (VER-011)."""
-    return bool(plan.get("operator_challenge")) and plan.get("input_location") in ("params", "query")
+    return bool(plan.get("operator_challenge")) and _text_input(plan)
+
+
+def _text_input(plan) -> bool:
+    """Whether the input is a query parameter, whose value arrives as text; a GraphQL argument there travels as JSON
+    and keeps its type (VER-086)."""
+    return plan.get("input_location") in ("params", "query") and not graphql.is_variable(plan.get("input_name"))
 
 
 def bracket_params(name: str, value) -> dict:
@@ -1563,6 +1584,13 @@ def auth_artifact_check(ctx, history, cited):
     return None
 
 
+def answer_status(res, refused: int = 400) -> int:
+    """The status an access comparison judges an answer by (VER-086): a GraphQL answer that holds only errors is no
+    access although its status is 200. It counts as a client error, `refused` where the comparison itself shows that
+    the same request is a valid one for another account."""
+    return refused if res.get("graphql_errors_only") else res["status"]
+
+
 def access_observations(ctx, history, cited):
     _, plan = latest_plan(history)
     resources = (getattr(ctx, "scope", {}) or {}).get("test_resources", [])
@@ -1605,7 +1633,7 @@ def access_observations(ctx, history, cited):
             (
                 args.get("role") or "anonymous",
                 response.get("identity"),
-                res["status"],
+                answer_status(res),
                 bool(present and res.get("length")),
             )
         )
@@ -1659,7 +1687,7 @@ def owned_check(ctx, history, cited, *, negative=False, blocked=False):
     writes, reads, error = _access_steps(ctx, history, cited, plan)
     if error:
         return error
-    if not writes or any(role != owner or not 200 <= res["status"] < 300 for _, role, res in writes):
+    if not writes or any(role != owner or not 200 <= answer_status(res) < 300 for _, role, res in writes):
         return "cite the owner's answered write that carries the marker"
     if not any(marker in _sent(history[n - 1]["args"]) for n, _, _ in writes):
         return "no cited write of the owner carries the marker"
@@ -1672,7 +1700,7 @@ def owned_check(ctx, history, cited, *, negative=False, blocked=False):
         present = marker in response.get("body", "")
         if not present and not response.get("complete"):
             return "a response is incomplete, so the marker's absence is not established"
-        seen.append((role, response.get("identity"), res["status"], present and 200 <= res["status"] < 300))
+        seen.append((role, response.get("identity"), answer_status(res), present and 200 <= answer_status(res) < 300))
     owners = {i for role, i, _, present in seen if role == owner and present}
     if not owners:
         return "the owner's read does not show the marker"
@@ -1742,6 +1770,13 @@ def _json_values(body: str) -> tuple[set[str], set[str]]:
 _NOT_REFUSALS = {401, 407, 408, 429}
 
 
+def record_key(args) -> str:
+    """What tells one record read from another: the path, and the inputs where the request has any, such as the
+    GraphQL argument that names the record (VER-086)."""
+    inputs = {k: args[k] for k in ("params", "json", "form") if args.get(k)}
+    return args.get("path", "") + ("\n" + token(inputs) if inputs else "")
+
+
 def existing_check(ctx, history, cited, *, negative=False, blocked=False, plan=None):
     """A record the owner already has (VER-067). It is the owner's when the owner's complete answer names the owner's
     user name and no other normal account's, or when the owner's read of the record's collection lists its
@@ -1771,15 +1806,16 @@ def existing_check(ctx, history, cited, *, negative=False, blocked=False, plan=N
             return f"proof needs answered target requests; step {n} is none"
         path, role = args.get("path", ""), args.get("role") or None
         listing = bool(collection) and urlsplit(path).path.rstrip("/") == collection
-        if (args.get("method") or "GET").upper() != "GET" or not (route_matches(plan["path"], path) or listing):
-            return (f"every cited request must be a GET of the planned path {plan['path']}"
+        method = plan.get("method", "GET")
+        if (args.get("method") or "GET").upper() != method or not (route_matches(plan["path"], path) or listing):
+            return (f"every cited request must be a {method} of the planned path {plan['path']}"
                     + (f" or of its collection {collection}" if collection else "") + f"; step {n} is not")
         response = getattr(ctx, "responses", {}).get(n)
         if not response:
             return "the resource observation is missing"
         if not listing:
-            reads.append((role, path, res["status"], response))
-        elif role in normal and 200 <= res["status"] < 300 and response.get("complete"):
+            reads.append((role, record_key(args), answer_status(res), response))
+        elif role in normal and 200 <= answer_status(res) < 300 and response.get("complete"):
             lists.setdefault(role, {}).setdefault(path, _json_values(response.get("body", "")))
 
     def listed(role, against):
@@ -1803,7 +1839,7 @@ def existing_check(ctx, history, cited, *, negative=False, blocked=False, plan=N
         """How `role`'s answered read at `path` is shown to be its own record and not `against`'s."""
         if names_only(response, role):
             return "named"
-        if _record_id(plan["path"], path) in listed(role, against):
+        if _record_id(plan["path"], path.split("\n", 1)[0]) in listed(role, against):
             return "listed"
         return None
 
@@ -1940,7 +1976,7 @@ def changed_check(ctx, history, cited, *, negative=False, blocked=False):
         return error
     responses, created = getattr(ctx, "responses", {}), getattr(ctx, "owned", None) or set()
     creates = [n for n, role, res in writes
-               if role == owner and 200 <= res["status"] < 300 and first in _sent(history[n - 1]["args"])]
+               if role == owner and 200 <= answer_status(res) < 300 and first in _sent(history[n - 1]["args"])]
     if not creates:
         return "cite the owner's answered write that carries the marker"
     owner_ids = {responses.get(n, {}).get("identity") for n in creates}
@@ -1973,14 +2009,14 @@ def changed_check(ctx, history, cited, *, negative=False, blocked=False):
     if any(first in _sent(history[n - 1]["args"]) or second in _sent(history[n - 1]["args"]) for n, *_ in reads):
         return "a read that sends a marker itself does not count"
     owner_reads = sorted((n, response, res) for n, role, response, res in reads if role == owner)
-    if not any(min(creates) < n < step and first in response.get("body", "") and 200 <= res["status"] < 300
+    if not any(min(creates) < n < step and first in response.get("body", "") and 200 <= answer_status(res) < 300
                for n, response, res in owner_reads):
         return "the owner's read does not show the marker before the change"
     after = [(response, res) for n, response, res in owner_reads if n > step]
     if not after:
         return "cite the owner's read after the change"
     response, res = after[0]                                    # the owner's next read decides
-    ok = 200 <= res["status"] < 300
+    ok = 200 <= answer_status(res) < 300
     shows_second, shows_first = ok and second in response.get("body", ""), ok and first in response.get("body", "")
     if not shows_second and not response.get("complete"):
         return "the owner's read after the change is incomplete, so the second marker's absence is not established"
@@ -2014,7 +2050,7 @@ def reference_unavailable(ctx, history: list[dict]) -> dict | None:
     h = history[-1]
     args, res = h.get("args") or {}, h.get("result") or {}
     if (h.get("tool") == "http_request" and not args.get("role") and not args.get("prerequisite")
-            and isinstance(res.get("status"), int) and 200 <= res["status"] < 300 and res.get("length")
+            and isinstance(res.get("status"), int) and 200 <= answer_status(res) < 300 and res.get("length")
             and planned_route(plan.get("path") or "", args.get("path") or "")):
         return {"reason": REFERENCE_ANONYMOUS,
                 "next": "plan_test with signed_in set to an account of this run and the same path, or plan another "
@@ -2034,17 +2070,19 @@ def privileged_check(ctx, history, cited, *, negative=False, blocked=False, plan
     if error or writes:
         return error or "a privileged comparison only reads"
     reference = [(response.get("identity"), response["digest"]) for _, role, response, res in reads
-                 if role == plan["reference"] and 200 <= res["status"] < 300 and res.get("length")
+                 if role == plan["reference"] and 200 <= answer_status(res) < 300 and res.get("length")
                  and response.get("digest")]
     if not reference:
         return "the privileged account's request was not answered with content"
-    statuses = [res["status"] for _, role, _, res in reads if role is None]
+    # The same request is a valid one, since the privileged account got content, so errors alone refuse (VER-086).
+    statuses = [answer_status(res, 403) for _, role, _, res in reads if role is None]
     if not blocked and (not statuses or any(s not in (401, 403) for s in statuses)):
         if any(200 <= s < 300 for s in statuses):
             return REFERENCE_ANONYMOUS
         return "a request without a role must be refused with 401 or 403"
     ids, roles = {i for i, _ in reference}, normal_roles(getattr(ctx, "identities", None))
-    normal = [(response.get("identity"), res["status"], response.get("digest")) for _, role, response, res in reads
+    normal = [(response.get("identity"), answer_status(res, 403), response.get("digest"))
+              for _, role, response, res in reads
               if role in roles and response.get("identity") not in ids]
     same = [i for i, status, digest in normal
             if 200 <= status < 300 and digest and digest in {d for _, d in reference}]
@@ -2076,10 +2114,11 @@ def signed_in_check(ctx, history, cited, *, negative=False, blocked=False, plan=
         h = history[n - 1] if type(n) is int and 1 <= n <= len(history) else {}
         args, res = h.get("args") or {}, h.get("result") or {}
         if (h.get("tool") != "http_request" or args.get("comparison") is not True
-                or (args.get("method") or "GET").upper() != "GET" or type(res.get("status")) is not int):
+                or (args.get("method") or "GET").upper() != plan.get("method", "GET")
+                or type(res.get("status")) is not int):
             return f"cite only the comparison the Verifier sent for the plan; step {n} is not part of it"
         response = getattr(ctx, "responses", {}).get(n) or {}
-        reads.append((args.get("role") or None, args.get("path"), res["status"], res.get("length"),
+        reads.append((args.get("role") or None, args.get("path"), answer_status(res), res.get("length"),
                       response.get("identity"), response.get("digest")))
     signed = [(i, d) for role, p, status, length, i, d in reads
               if role == account and p == path and 200 <= status < 300 and length and d]
@@ -2213,7 +2252,7 @@ def existing_citation(ctx, history, cited, verdict: str | None) -> dict | None:
     def counts(n):
         h = history[n - 1]
         args, path = h.get("args") or {}, (h.get("args") or {}).get("path", "")
-        return (h.get("tool") == "http_request" and (args.get("method") or "GET").upper() == "GET"
+        return (h.get("tool") == "http_request" and (args.get("method") or "GET").upper() == plan.get("method", "GET")
                 and (route_matches(plan["path"], path)
                      or bool(collection) and urlsplit(path).path.rstrip("/") == collection))
 

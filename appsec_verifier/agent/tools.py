@@ -1,6 +1,6 @@
 """The exact, narrow tool surface the verification agent is confined to
-(VER-017, VER-049, VER-061, VER-062, VER-066, VER-067, VER-078). The agent never gets a shell or raw network: it can
-issue an HTTP request to the target as one of the configured identities (scope-guarded),
+(VER-017, VER-049, VER-061, VER-062, VER-066, VER-067, VER-078, VER-086). The agent never gets a shell or raw
+network: it can issue an HTTP request to the target as one of the configured identities (scope-guarded),
 read the evidenced source (repository-confined), and, for XSS findings, load a
 page in the proof browser whose requests go through the same guard (VER-009,
 VER-018); for a single-page application that keeps its session in web storage
@@ -76,6 +76,7 @@ from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 import httpx
 from jsonschema import Draft202012Validator
 
+from .. import graphql
 from ..auth.sessions import AuthError
 from ..planning import evidence_name
 from ..scope.guard import ScopeGuard
@@ -97,6 +98,7 @@ from .experiments import (
     compare_roles,
     comparison_path,
     comparison_plan,
+    comparison_request,
     control_values,
     engine_error_signature,
     finding_language,
@@ -422,6 +424,9 @@ class AgentTools:
             plan = {**plan, "input_location": "params"}
         if isinstance(plan.get("fixed"), dict) and "query" in plan["fixed"] and "params" not in plan["fixed"]:
             plan = {**plan, "fixed": {("params" if k == "query" else k): v for k, v in plan["fixed"].items()}}
+        # VER-086: one spelling for an argument of a GraphQL operation, whichever the agent used.
+        plan = graphql.canonical("plan_test", plan, (getattr(self.ctx, "marker", None) or ("",))[0]
+                                 if plan.get("method") == "POST" else "")
         if not Draft202012Validator(PLAN_SCHEMA).is_valid(plan):
             raise ToolError("invalid experiment declaration: " + _declaration_problems(plan))
         # VER-011: up to three candidate templates; the first is checked and run now, the others only when its
@@ -480,17 +485,21 @@ class AgentTools:
                 needs_writes.append(f"{plan.get('method')} {plan.get('path')}, each control twice")
         if problem := observation_problem(plan):
             problems.append(problem)
+        if problem := graphql.plan_problem(plan):
+            problems.append(problem)
         if plan.get("observe_path") is not None and (problem := self._observing_problem(plan)):
             problems.append(problem)
-        if plan.get("fixed") and not (plan["kind"] == "access-control" and plan.get("signed_in")):
-            # A comparison without credentials (VER-057) takes its query inputs from fixed; checked below.
+        if plan.get("fixed") and not (plan["kind"] == "access-control" and (
+                plan.get("signed_in") or plan.get("records") and graphql.plan_document(plan))):
+            # A comparison without credentials (VER-057) takes its query inputs from fixed, and one of records named
+            # by a GraphQL argument (VER-086) its operation; checked below.
             cwe = getattr(self.ctx.plan, "cwe", "")
             if cwe == "CWE-78":
                 # Command probes send nothing but the harmless arithmetic controls (_check_steering).
                 problems.append("command injection probes carry no other values, so fixed is not available")
             elif not generates_controls(plan) and plan["kind"] not in ("boolean", "timing"):
-                problems.append("fixed applies to generated injection controls and to the comparison without "
-                                "credentials (signed_in); omit it here")
+                problems.append("fixed applies to generated injection controls, to the comparison without "
+                                "credentials (signed_in) and to records named by a GraphQL argument; omit it here")
             elif not generates_controls(plan):
                 # VER-043: name the declarations that take fixed and what they keep, so the next plan is accepted.
                 forms = fixed_forms(cwe, plan.get("input_location"))
@@ -743,7 +752,7 @@ class AgentTools:
                 plan.get("kind") in ("boolean", "timing")
                 and not derived
                 and inputs
-                and not any(i["location"] == location and i["name"] == plan["input_name"] for i in inputs)
+                and not any(i["location"] == location and graphql.fills(i["name"], plan["input_name"]) for i in inputs)
             ):
                 raise ToolError(f"the input does not match the finding variant; variant {variant['id']!r} declares "
                                 + ", ".join(f"{i['location']}:{i['name']}" for i in inputs[:6]))
@@ -762,7 +771,8 @@ class AgentTools:
                          for loc, values in (plan.get("fixed") or {}).items() for name in values}
                 given.add((location, plan["input_name"]))
                 given |= {("path", name) for name in path_values(vreq["path"], plan["path"])}
-                absent = [i for i in inputs if (i["location"], i["name"]) not in given]
+                absent = [i for i in inputs
+                          if not any(loc == i["location"] and graphql.fills(i["name"], n) for loc, n in given)]
                 if absent:
                     first = absent[0]
                     example = jsonlib.dumps({"params" if first["location"] == "query" else first["location"]:
@@ -779,9 +789,17 @@ class AgentTools:
                                      self.ctx.identities, writes=not (self.ctx.safe or self.ctx.read_only))
             if "resource" in methods:
                 raise ToolError("the operator-declared test resource takes precedence; plan with its resource id")
-            if plan.get("method", "GET") != "GET":
-                raise ToolError("the resource or function is read with GET; a write the finding names goes into "
-                                "change, sent by another account to what the owner created")
+            if graphql.post_read(plan) and (plan.get("signed_in") or plan.get("records")):
+                # VER-086: many targets answer a GraphQL query only as POST; it stays a write for safe mode.
+                if self.ctx.safe or self.ctx.read_only:
+                    raise ToolError("a GraphQL query sent as POST counts as a write and needs --allow-intrusive "
+                                    "(VER-030, VER-086); the same query as GET, in fixed.params, does not")
+                if plan.get("signed_in") and self._privileged(plan["signed_in"]):
+                    raise ToolError("a privileged account sends no POST (VER-041); set signed_in to a normal account")
+            elif plan.get("method", "GET") != "GET":
+                raise ToolError("the resource or function is read with GET, or a GraphQL query with POST under "
+                                "signed_in or records; a write the finding names goes into change, sent by another "
+                                "account to what the owner created")
             if plan.get("owner"):
                 if "owner" not in methods:
                     raise ToolError("creating a resource needs two normal accounts and --allow-intrusive (VER-010)")
@@ -817,8 +835,22 @@ class AgentTools:
                     if plan["existing"] not in records or any(role not in normal for role in records):
                         raise ToolError("records names the record of existing and of each other normal account, "
                                         "by role")
-                    if len(set(records.values())) != len(records) or any(
-                            not p.startswith("/") or "?" in p or "#" in p or not planned_route(plan["path"], p)
+                    if graphql.is_variable(plan.get("input_name")):
+                        # VER-086: the records are values of one argument of the operation in fixed.
+                        if ("?" in plan["path"] or "#" in plan["path"] or not graphql.reads_only(
+                                ((plan.get("fixed") or {}).get(plan.get("input_location")) or {}).get("query"))
+                                or (plan["input_location"] == "json") != (plan.get("method") == "POST")
+                                or set(plan["fixed"]) != {plan["input_location"]}
+                                or plan["input_name"] in plan["fixed"][plan["input_location"]]):
+                            raise ToolError("records named by a GraphQL argument need the endpoint's path without "
+                                            "query, and an operation that only reads, in fixed.params.query with "
+                                            "input_location params for a GET, or in fixed.json.query with "
+                                            "input_location json for a POST; fixed does not set the argument itself")
+                        if len({str(v) for v in records.values()}) != len(records):
+                            raise ToolError("each account's record is a different value of the argument")
+                    elif len(set(records.values())) != len(records) or any(
+                            not isinstance(p, str) or not p.startswith("/") or "?" in p or "#" in p
+                            or not planned_route(plan["path"], p)
                             or any(_PLACEHOLDER.fullmatch(s) for s in p.split("/")) for p in records.values()):
                         raise ToolError("each record is one concrete path of the planned route, a different one "
                                         "per account, such as /api/items/7")
@@ -834,8 +866,9 @@ class AgentTools:
                         or any(_PLACEHOLDER.fullmatch(s) for s in path.split("/"))):
                     raise ToolError("the comparison sends one concrete GET: give path as /a/b with every placeholder "
                                     "filled in, and query inputs in fixed.params")
-                if any(k != "params" for k in plan.get("fixed") or {}):
-                    raise ToolError("the comparison is a GET; fixed may give params only")
+                if any(k != ("json" if graphql.post_read(plan) else "params") for k in plan.get("fixed") or {}):
+                    raise ToolError("the comparison is a GET; fixed may give params only, or json for a GraphQL "
+                                    "query sent as POST")
                 part = (getattr(self.ctx, "marker", None) or ("",))[0] or "verifier-"
                 plan = {**plan, "control_path": comparison_path(path, part + secrets.token_hex(4))}
             else:
@@ -853,6 +886,7 @@ class AgentTools:
                     raise ToolError("the reference must be a privileged account")
             forms, path = compare_forms(methods), plan["path"]
             if (forms and not plan.get("owner") and not plan.get("records") and path.startswith("/")
+                    and plan.get("method", "GET") == "GET"
                     and "?" not in path and "#" not in path
                     and not any(_PLACEHOLDER.fullmatch(s) for s in path.split("/"))):
                 # VER-078: a function's read on one concrete path, whichever comparison the plan named. The
@@ -1022,8 +1056,7 @@ class AgentTools:
             # VER-057: the account's GET, the same GET without credentials, and the random path next to it.
             if write:
                 raise ToolError("the comparison already ran when the plan was accepted")
-            params = dict((plan.get("fixed") or {}).get("params") or {})
-            base = {"method": "GET", "comparison": True, **({"params": params} if params else {})}
+            base = comparison_request(plan)
             return [{**base, "path": plan["path"], "role": plan["signed_in"]},
                     {**base, "path": plan["path"]},
                     {**base, "path": plan["control_path"]}]
@@ -1086,7 +1119,10 @@ class AgentTools:
             return [*(f"as {role}" for role in compare_roles(self.ctx.identities)),
                     "without credentials", "random path"]
         if plan.get("kind") == "access-control" and plan.get("records"):
-            return [f"{r.get('role') or 'without credentials'}: {r['path']}" for r in record_requests(plan)]
+            named = plan.get("input_name")
+            return [f"{r.get('role') or 'without credentials'}: "
+                    + (f"{named} {r[plan['input_location']][named]}" if graphql.is_variable(named) else r["path"])
+                    for r in record_requests(plan)]
         if plan.get("kind") == "access-control" and plan.get("signed_in"):
             return ["as the account", "without credentials", "random path"]
         positive = "delayed" if plan.get("kind") == "timing" else "true"
@@ -1526,8 +1562,9 @@ class AgentTools:
             plan = getattr(self, "_experiment", None) or {}
             roles = compare_roles(self.ctx.identities) if plan.get("compare") else [plan.get("signed_in")]
             if not (plan.get("kind") == "access-control" and comparison_plan(plan)
-                    and m == "GET"
-                    and json is None and form is None and path_inputs is None
+                    and m == plan.get("method", "GET")
+                    and (json is None if m == "GET" else graphql.post_read(plan) and json == plan["fixed"]["json"])
+                    and form is None and path_inputs is None
                     and (path, role or None) in (*((plan["path"], r) for r in roles), (plan["path"], None),
                                                  (plan.get("control_path"), None))):
                 raise ToolError("a comparison request must be one the accepted comparison sends (VER-057)")
@@ -1539,6 +1576,9 @@ class AgentTools:
                     and json is None and form is None and path_inputs is None):
                 raise ToolError("an observing request is the GET the accepted experiment names in observe_path "
                                 "(VER-011)")
+        # VER-086: a GraphQL mutation in the query string is a write, whatever the method.
+        write = graphql.writes(m, path, params)
+        shown = f"{m} mutation" if write and m in SAFE_METHODS else m
         # VER-057: what anyone can read, the answer without credentials to the finding's path, is kept and shown.
         exposed = bool(comparison) and not role and path == (getattr(self, "_experiment", None) or {}).get("path")
         original_path = path
@@ -1588,10 +1628,10 @@ class AgentTools:
             raise ToolError(f"{m} is never sent; allowed methods are {', '.join(ALLOWED_METHODS)} (VER-014)"
                             + ("; no proof covers a DELETE: where the finding's only request deletes, submit "
                                "not-attempted and say so" if m == "DELETE" else ""))
-        if m not in SAFE_METHODS and (self.ctx.safe or self.ctx.read_only) and self._ask_writes() is None:
-            raise ToolError(f"{m} is disabled in safe/read-only mode (VER-014/030); use --allow-intrusive; "
+        if write and (self.ctx.safe or self.ctx.read_only) and self._ask_writes() is None:
+            raise ToolError(f"{shown} is disabled in safe/read-only mode (VER-014/030); use --allow-intrusive; "
                             + refused_write(self.ctx, m, urlsplit(path).path or "/"))
-        if m not in SAFE_METHODS and role and self._privileged(role):
+        if write and role and self._privileged(role):
             raise ToolError(f"{role} is a privileged account and only reads (VER-041); write as a normal account")
         if self.ctx.http is None or not self.ctx.target_base:
             raise ToolError("no HTTP transport is wired for this run")
@@ -1645,12 +1685,15 @@ class AgentTools:
             raise ToolError(f"{m} is disabled in safe/read-only mode (VER-014/030); {foreseen} before the run, so "
                             "--allow-intrusive decides it and the operator is not asked (VER-052); "
                             + refused_write(self.ctx, m, urlsplit(url).path or "/"))
-        if m not in SAFE_METHODS and not self._may_write([f"{m} {urlsplit(url).path or '/'}"], role or ""):
-            raise ToolError(f"{m} is disabled in safe/read-only mode (VER-014/030); the operator did not allow "
+        if write and not self._may_write([f"{shown} {urlsplit(url).path or '/'}"], role or ""):
+            raise ToolError(f"{shown} is disabled in safe/read-only mode (VER-014/030); the operator did not allow "
                             "write requests for this finding (VER-052); "
                             + refused_write(self.ctx, m, urlsplit(url).path or "/"))
         if role:
             headers = self._session_headers(role)
+        operation = graphql.is_request(path, params, json)
+        reads = graphql.reads_only((json or {}).get("query"))
+        params, json = graphql.wire(path, params, json)      # VER-086: the arguments as the target expects them
         try:
             resp = self._send(m, url, headers, params, json, form)
             from .session_proof import cookie_observations
@@ -1672,7 +1715,7 @@ class AgentTools:
             # VER-028: re-obtain the session once when the target rejects it as unauthenticated (401), unless a
             # new session already met a 401 (sessions.renew). A 403 is an authorisation answer, often the very
             # result under test; a new login cannot change it.
-            if m in SAFE_METHODS and sessions is not None and getattr(resp, "status_code", None) == 401 \
+            if not write and sessions is not None and getattr(resp, "status_code", None) == 401 \
                     and sessions.renew(role):
                 headers = self._session_headers(role)
                 resp = self._send(m, url, headers, params, json, form)
@@ -1684,6 +1727,8 @@ class AgentTools:
         except (httpx.HTTPError, httpx.InvalidURL, OSError) as exc:
             raise ToolError(f"request failed: {type(exc).__name__}") from exc
         text = _body_text(resp)
+        # VER-086: decided from the real body, before any of it is withheld.
+        refused = operation and getattr(resp, "status_code", None) == 200 and graphql.refuses(text)
         from ..auth.model_data import model_data
 
         redacted = model_data(text, self.ctx.sessions)
@@ -1768,6 +1813,8 @@ class AgentTools:
         }
         if withheld:
             out["body_withheld"] = True
+        if refused:
+            out["graphql_errors_only"] = True
         resp_headers = getattr(resp, "headers", None) or {}
         location = resp_headers.get("Location") or resp_headers.get("location")
         if isinstance(status, int) and 300 <= status < 400 and location:
@@ -1783,7 +1830,7 @@ class AgentTools:
             out["engine_error"] = bool(engine_error)    # the code's observation; the error text is withheld
         if name_test:
             out["name_error"] = bool(name_error)        # likewise (VER-066)
-        if m == "POST" and isinstance(status, int) and 200 <= status < 300:
+        if m == "POST" and not reads and isinstance(status, int) and 200 <= status < 300:
             # VER-047: the record this finding's own write created, by the id its answer returns, may be read back.
             if getattr(self.ctx, "written", None) is None:
                 self.ctx.written = set()
