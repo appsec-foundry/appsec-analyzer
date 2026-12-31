@@ -423,6 +423,22 @@ What the check finds is masked in model input at its place, and a distinctive va
 
 Intended and negative cases cover each kind and file format, a fallback, a key passed to a call, references to settings, placeholders, tests, comments and documentation, the same credential reported by the survey, by a contradicted finding and at another place, one value in two files, an unread file, a run without a hit, and a complete run whose report, exports, logs and model requests hold no value.
 
+## REQ-065: Check OAuth and OpenID Connect for insecure use
+
+The questions belong to the aspect `AuthN` and follow the rules of REQ-040. A component gets only those that fit its part in the protocol:
+
+- **Sign-in at a provider (`TC-AUTHN-06`):** the response belongs to its request, redirect addresses are fixed, the identity is validated, and it joins an existing account only on proof that both belong to one person.
+- **APIs that accept a provider's tokens (`TC-AUTHN-02`, `TC-AUTHN-03`):** signature, issuer, audience, and expiry.
+- **Authorization server of its own, or the clients registered at a provider (`TC-AUTHN-09`):** redirect addresses, flows, use of codes, client authentication, lifetimes.
+- **Tokens after the exchange (`TC-AUTHN-10`):** scopes, storage, renewal, and revocation.
+- **Tokens in URLs and the password grant (`TC-AUTHN-07`).**
+
+Fixed patterns find the starting points: common libraries and hand-written flows in JavaScript, TypeScript, Python, Java, Kotlin, C#, Go, PHP, and Ruby, Spring settings, Keycloak realm exports, and Terraform. A JSON file counts as a realm export by its name or directory. Clients that Keycloak creates itself start nothing. A code exchange starts the sign-in question, a comparison with the same grant the question about an authorization server.
+
+A library default counts as a control only when the result names it and nothing disables it. A setting that only the provider decides is undecidable, never a finding. One fixed line in the appendix of verification items names what no source shows, if one of the three questions `TC-AUTHN-06`, `TC-AUTHN-09`, or `TC-AUTHN-10` applied.
+
+Intended and negative cases cover each part with code that has the weakness and code that does not, each language and settings format, comments, tests, other JSON files, built-in clients, and the open line. Whether a model tells the examples apart needs a run with a model.
+
 ## REQ-063: Check how secrets are managed
 
 The aspect `SecretMgmt` belongs to the default selection of `thorough` and follows the rules of REQ-040. It asks whether secrets are embedded in the source (`TC-DATA-03`), arrive in a protected way and stop the application when missing (`TC-SECRET-01`), are separate per purpose and environment and readable only by those who need them (`TC-SECRET-02`), can be replaced and expire (`TC-SECRET-03`), and stay out of logs, build output, command lines and images (`TC-SECRET-04`).

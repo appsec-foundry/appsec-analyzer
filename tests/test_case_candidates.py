@@ -1414,7 +1414,7 @@ def test_insecure_authentication_methods_start_from_where_credentials_travel(cat
 def test_the_route_check_is_an_aspect_of_its_own(catalog):
     aspects = {case["id"]: case["aspect"] for case in catalog["test_cases"] if case["id"].startswith("TC-AUTHN-")}
     assert aspects.pop("TC-AUTHN-01") == "AuthNRoutes"
-    assert set(aspects.values()) == {"AuthN"} and len(aspects) == 7
+    assert set(aspects.values()) == {"AuthN"} and len(aspects) == 9
 
 
 @pytest.mark.parametrize(
@@ -1425,6 +1425,9 @@ def test_the_route_check_is_an_aspect_of_its_own(catalog):
         "password_field",
         "channel",
         "sso_flow",
+        "token_handling",
+        "oauth_server",
+        "oauth_token",
         "auth_scheme",
         *sorted(cc._SECRET_SITES),
     ],
@@ -1435,10 +1438,81 @@ def test_authentication_and_secret_site_patterns_take_linear_time_on_hostile_fil
     import time
 
     pattern = cc.site_kinds()[0][kind]["pattern"]
-    for text in ("\n" * 20_000, " \t\n" * 7_000, ("hash(" + "a" * 1990 + "\n") * 10, ("@" + "a" * 1990 + "\n") * 10):
+    texts = ["\n" * 20_000, " \t\n" * 7_000, ("hash(" + "a" * 1990 + "\n") * 10, ("@" + "a" * 1990 + "\n") * 10]
+    # An opening before a run of blanks, and a word that repeats the opening.
+    texts += ["scope=" + " " * 20_000, "claims." + " " * 20_000, "claims" * 4_000, "class a(" * 3_000]
+    for text in texts:
         started = time.perf_counter()
         pattern.search(text)
         assert time.perf_counter() - started < 0.5, (kind, text[:8])
+
+
+def _oauth_items(catalog, tmp_path, files):
+    root = write_repo(tmp_path, files)
+    facts = cc.route_facts(root, build_inventory(root), [], components={"app": list(files)})
+    items = [_case(catalog, f"TC-AUTHN-{number}") for number in ("03", "06", "09", "10")]
+    return {
+        case["id"]: [
+            (row["anchor"]["file"], row["anchor"]["line"])
+            for row in cc.starting_candidates(case, "app", facts, [])["candidates"]
+        ]
+        for case in items
+        if cc.applies(case, facts, "app")[0]
+    }
+
+
+@pytest.mark.parametrize(
+    ("path", "source", "item"),
+    [
+        ("auth.kt", "http { oauth2Login { } }", "TC-AUTHN-06"),
+        ("Users.java", "public OidcUser loadUser(OidcUserRequest request) {", "TC-AUTHN-06"),
+        ("auth.php", "$user = Socialite::driver('google')->user();", "TC-AUTHN-06"),
+        ("auth.go", 'token, err := conf.Exchange(ctx, r.URL.Query().Get("code"))', "TC-AUTHN-06"),
+        ("google.strategy.ts", "class G extends PassportStrategy(Strategy, 'google') {}", "TC-AUTHN-06"),
+        ("login.py", 'data = {"grant_type": "authorization_code", "code": code}', "TC-AUTHN-06"),
+        ("Sec.java", "http.oauth2ResourceServer(o -> o.jwt(withDefaults()));", "TC-AUTHN-03"),
+        ("Program.cs", "builder.Services.AddAuthentication().AddJwtBearer(o => {});", "TC-AUTHN-03"),
+        ("src/main/resources/application.yml", "      resourceserver:", "TC-AUTHN-03"),
+        ("server.ts", "const server = new OAuth2Server({ model })", "TC-AUTHN-09"),
+        ("settings.py", "OAUTH2_PROVIDER = {}", "TC-AUTHN-09"),
+        ("infra/idp.tf", 'resource "auth0_client" "shop" {', "TC-AUTHN-09"),
+        ("deploy/keycloak/shop.json", '"clientId": "shop",', "TC-AUTHN-09"),
+        ("server.js", "app.post('/oauth/refresh', renew)", "TC-AUTHN-09"),
+        ("login.js", "await axios.post('https://github.com/login/oauth/access_token', body)", "TC-AUTHN-06"),
+        ("api.py", "answer = requests.post(INTROSPECTION_URL, data=data)", "TC-AUTHN-03"),
+        ("sync.js", "const body = { grant_type: 'refresh_token', refresh_token: token }", "TC-AUTHN-10"),
+        ("auth.ts", "createAuth({ cacheLocation: 'localstorage' })", "TC-AUTHN-10"),
+    ],
+)
+def test_each_oauth_role_starts_the_questions_that_fit_it(catalog, tmp_path, path, source, item):
+    assert _oauth_items(catalog, tmp_path, {path: source + "\n"}) == {item: [(path, 1)]}
+
+
+@pytest.mark.parametrize(
+    ("path", "source"),
+    [
+        ("auth.js", "// const server = new OAuth2Server({ model })"),
+        ("data/clients.json", '"clientId": "shop",'),
+        ("deploy/realm.json", '"clientId": "realm-management",'),
+        ("tests/keycloak/realm.json", '"clientId": "shop",'),
+        ("scope.js", "const scope = angular.element(node).scope()"),
+        ("account.py", 'if user.email == request.form["email"]:'),
+    ],
+)
+def test_code_that_only_resembles_oauth_starts_no_oauth_question(catalog, tmp_path, path, source):
+    assert _oauth_items(catalog, tmp_path, {path: source + "\n"}) == {}
+
+
+def test_a_realm_export_starts_at_each_client_of_the_application(catalog, tmp_path):
+    clients = ["account", "shop-web", "broker", "master-realm", "shop-api"]
+    export = json.dumps({"revokeRefreshToken": False, "clients": [{"clientId": name} for name in clients]}, indent=1)
+    found = _oauth_items(catalog, tmp_path, {"shop-realm.json": export})
+    lines = export.split("\n")
+    assert [lines[line - 1].strip() for _, line in found["TC-AUTHN-09"]] == [
+        '"revokeRefreshToken": false,',
+        '"clientId": "shop-web"',
+        '"clientId": "shop-api"',
+    ]
 
 
 @pytest.mark.parametrize("signal", ["sso_usage", "credential_transport"])

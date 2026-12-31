@@ -109,7 +109,9 @@ _HASH_COMMENT_EXTS = frozenset({".py", ".rb"})
 _CONFIG_PATH = re.compile(
     r"\.(?:ya?ml|properties|toml|ini|cfg|conf|config|tf|tfvars|hcl|sh|bash|ps1|gradle|kts)$"
     r"|(?:^|/)(?:[^/]*Dockerfile[^/]*|Containerfile|Jenkinsfile|Makefile)$"
-    r"|(?:^|/)(?:appsettings[^/]*|[^/]*polic(?:y|ies)[^/]*)\.json$",
+    r"|(?:^|/)(?:appsettings[^/]*|[^/]*polic(?:y|ies)[^/]*)\.json$"
+    # The export of an identity provider's realm, by its name or its directory.
+    r"|(?:^|/)[^/]*(?:realm|keycloak)[^/]*(?:/[^/]*)?\.json$",
     re.IGNORECASE,
 )
 _CONFIG_COMMENT_RE = re.compile(r"^[ \t]*(?:#|;|//)[^\n]*", re.MULTILINE)
@@ -301,10 +303,12 @@ APPLIES_REASONS = {
     "client_route": "a client calls a route of the component",
     "object_id_routes": "the component registers routes that take an object identifier in the path or a request body",
     "webhook_routes": "the component registers routes that receive webhooks",
-    "jwt_usage": "the code issues, verifies or decodes JSON Web Tokens",
+    "jwt_usage": "the code issues, verifies or decodes tokens",
     "password_handling": "the code handles passwords",
     "secret_usage": "the code or its configuration obtains, uses, grants access to or may output secrets",
     "sso_usage": "the code signs users in through OAuth, OpenID Connect or SAML",
+    "oauth_server": "the code or its configuration defines an OAuth authorization server or the clients of a provider",
+    "oauth_tokens": "the code requests, stores, renews or revokes the tokens of an OAuth provider",
     "credential_transport": "the code passes credentials or tokens in URLs, by Basic authentication or an OAuth grant, "
     "or encodes a password itself",
     "session_handling": "the code creates or stores sessions or session tokens",
@@ -378,6 +382,15 @@ CODE_SITES = Path(__file__).resolve().parents[2] / "data" / "code-sites.yaml"
 _CODE_SITES_SCHEMA = CODE_SITES.parents[1] / "schemas" / "code-sites.schema.yaml"
 # The kinds that show that a component handles secrets of its own (the signal ``secret_usage``).
 _SECRET_SITES = frozenset({"secret_source", "key_use", "secret_access", "secret_output"})
+# The signal a site of a kind shows by itself, also in configuration, which no code pattern reads.
+_SITE_SIGNALS = {
+    **dict.fromkeys(_SECRET_SITES, "secret_usage"),
+    "raw_query": "database_access",
+    "sso_flow": "sso_usage",
+    "token_handling": "jwt_usage",
+    "oauth_server": "oauth_server",
+    "oauth_token": "oauth_tokens",
+}
 # Sites per kind and repository; longer lines are minified or generated code.
 _MAX_SITES = 400
 _MAX_SITE_LINE = 2_000
@@ -779,7 +792,7 @@ def _code_facts(root: Path, files: list[str]) -> tuple[dict[str, list[str]], dic
     Both read comment-blanked code. A site also counts only without ``//``
     before it on its line, because comment blanking loses track after a regex
     literal; each kind keeps at most ``_MAX_SITES`` sites."""
-    found: dict[str, list[str]] = {signal: [] for signal in (*_SIGNAL_CODE, "secret_usage")}
+    found: dict[str, list[str]] = {signal: [] for signal in (*_SIGNAL_CODE, *_SITE_SIGNALS.values())}
     kinds, model_file = site_kinds()
     sites: dict[str, list[list]] = {kind: [] for kind in kinds}
     for rel in files:
@@ -814,10 +827,8 @@ def _code_facts(root: Path, files: list[str]) -> tuple[dict[str, list[str]], dic
                     before = line[: match.start()].replace("://", "") if match else ""
                     if match and len(sites[kind]) < _MAX_SITES and (hash_comments or "//" not in before):
                         sites[kind].append([rel, number])
-                        if kind == "raw_query":
-                            hits.add("database_access")
-                        elif kind in _SECRET_SITES:
-                            hits.add("secret_usage")
+                        if kind in _SITE_SIGNALS:
+                            hits.add(_SITE_SIGNALS[kind])
         for signal in sorted(hits):
             found[signal].append(rel)
     # Only a destination the request chooses makes an outbound call a starting point.

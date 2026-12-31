@@ -541,6 +541,15 @@ def test_findings_below_the_threshold_are_counted_with_the_badge_below_it(tmp_pa
     assert "TCF-009" not in out and "Item details" not in out
 
 
+def test_what_only_the_identity_provider_decides_is_one_open_line(tmp_path):
+    title = "OAuth and OpenID Connect, open because the source cannot show it"
+    applied = [_row("TC-AUTHN-06", "finding", "weakness"), _row("TC-AUTHN-10", "no_finding", "none")]
+    assert _appendix(tmp_path, applied).count(title) == 1
+    # Another sign-in question or an item that does not apply says nothing about a provider.
+    other = [_row("TC-AUTHN-04", "finding", "weakness"), _row("TC-AUTHN-09", "not_applicable", "no signal")]
+    assert title not in _appendix(tmp_path, other)
+
+
 def test_not_decided_groups_places_by_reason_and_leads_with_open_questions(tmp_path):
     from orchestrator.assessment_test_cases import NO_CANDIDATE_REASON
 

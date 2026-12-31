@@ -3845,6 +3845,29 @@ requirements:
       - tests/test_secret_check.py::test_a_file_name_cannot_break_out_of_the_report
       - tests/test_secret_check.py::test_credentials_the_general_masking_misses_stay_out_of_model_input
       - tests/test_secret_check.py::test_one_value_in_two_files_is_named_as_shared
+  REQ-065:
+    applies_to:
+      - data/code-sites.yaml
+      - data/test-cases.yaml
+      - schemas/test-cases.schema.yaml
+      - scripts/model/case_candidates.py
+      - scripts/renderers/compose_threat_model.py
+    decisions: []
+    documents:
+      - docs/security-assessment.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/oauth-insecure-use/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_case_candidates.py::test_each_oauth_role_starts_the_questions_that_fit_it
+      - tests/test_case_candidates.py::test_code_that_only_resembles_oauth_starts_no_oauth_question
+      - tests/test_case_candidates.py::test_a_realm_export_starts_at_each_client_of_the_application
+      - tests/test_case_candidates.py::test_sso_sign_in_starts_from_hand_built_flows_and_libraries
+      - tests/test_case_candidates.py::test_authentication_and_secret_site_patterns_take_linear_time_on_hostile_files
+      - tests/test_case_fixtures.py::test_the_vulnerable_fixture_gives_the_test_case_candidates
+      - tests/test_case_fixtures.py::test_a_language_variant_applies_by_its_own_signal
+      - tests/test_case_outcomes.py::test_what_only_the_identity_provider_decides_is_one_open_line
+
   REQ-063:
     applies_to:
       - appsec_analyzer/profiles.py

@@ -1,0 +1,25 @@
+{
+  "realm": "shop",
+  "sslRequired": "none",
+  "revokeRefreshToken": false,
+  "clients": [
+    {
+      "clientId": "admin-cli",
+      "publicClient": true
+    },
+    {
+      "clientId": "shop-web",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": [
+        "*"
+      ],
+      "webOrigins": [
+        "*"
+      ],
+      "attributes": {}
+    }
+  ]
+}
