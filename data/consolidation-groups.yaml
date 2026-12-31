@@ -71,11 +71,14 @@ groups:
       - title_pattern: '(?i)dependabot'
         file_glob: ['**/dependabot.yml', '**/dependabot.yaml']
 
+  # CWE-506 also covers other embedded instructions, such as a poisoned tool of
+  # an MCP server, so the title has to name the install scripts.
   - id: npm-install-scripts
     title: "Untrusted npm Install/Postinstall Scripts Enabled"
     scope: per-component
     match_any:
       - cwe: [CWE-506]
+        title_pattern: '(?i)\b(?:pre|post)?-?install\b|\blifecycle\b|\bignore-scripts\b'
 
   - id: unauth-websocket-channel
     title: "Unauthenticated WebSocket Channel"
