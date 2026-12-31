@@ -322,6 +322,7 @@ Then Analyzer merges findings that name the same line and the same kind of weakn
 | Result | What you see in the report |
 | --- | --- |
 | Survey and verification found it | One finding with all locations and the highest severity, marked "found by survey and verification" |
+| Survey and verification report it at different places, such as a tool and the function it calls | One finding if the review of possible duplicates confirms it, otherwise two |
 | Only verification found it | A separate finding, marked "found by verification" |
 | Only the survey found it | The survey finding, unchanged |
 | The survey found it, but verification found a protection there | The finding, marked "Contradicted by verification" |

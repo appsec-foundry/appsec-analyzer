@@ -126,6 +126,17 @@ members that report the same defect, for example a missing lockfile and a
 setting that disables it; keep the rest. A finding may also appear in another
 group; finalize merges it at most once.
 
+A `verification_repeat` group (`GV-`) asks one question about its member 0:
+does it report the same weakness as one of the other members, which cite the
+same code (`shared_code`)? The rules of Step 2 for similar defects in several
+places do not apply. Merge only when one change to the code would fix both,
+because they mean the same operation, or the same missing check for the same
+object. Different lines do not speak against it when one member names a tool
+or route and the other the function it calls; compare `mechanism_trace`,
+`route_ids` and `affected_parameter`. Keep when they concern different
+operations, routes, objects or checks, or when it is unclear. A merge names
+exactly two members, member 0 and the one it repeats; never `consolidate`.
+
 **Field rules:**
 
 - `group_id` — copy verbatim from `candidate_groups[].group_id`

@@ -1271,12 +1271,13 @@ test_cases:
     - AC-T-007
     facts:
     - code_sites.llm_call
-  guidance: Follow documents, web content, and user input into prompts and check which tools or data the model can then use. The candidates are code sites that fixed patterns found; examine other sites of the component too.
+    - code_sites.ai_tool
+  guidance: Follow documents, web content, and user input into prompts and check which tools or data the model can then use. A tool's result is such content too, also in an MCP server, whose client's model reads it. At a tool, check whether its result carries text that someone other than its caller wrote, such as a message, a ticket, or a web page, and which privileged tools the same model can then call without a confirmation or a limit in code. A tool that returns only the caller's own data or computed values, or whose model has no privileged action to call, is no finding. The candidates are code sites that fixed patterns found; examine other sites of the component too.
   scope: component
   controls:
   - LLM Output Filtering
   evidence:
-    finding: untrusted content path into a prompt and the privileged action it can cause
+    finding: untrusted content path into a prompt or a tool result and the privileged action it can cause
     control: location of the control that limits the action regardless of model output
   post:
   - check: site-reached
