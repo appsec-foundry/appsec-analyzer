@@ -175,6 +175,24 @@ def post_read(plan) -> bool:
     return plan.get("method") == "POST" and reads_only(((plan.get("fixed") or {}).get("json") or {}).get("query"))
 
 
+def reads_by_post(plan, args) -> bool:
+    """Whether a request under a post_read plan is such a read itself and not a mutation to the same endpoint."""
+    return (post_read(plan) and str(args.get("method") or "GET").upper() == "POST"
+            and reads_only((args.get("json") or {}).get("query")))
+
+
+def argument_problem(plan) -> str | None:
+    """Why one argument of the plan's operation cannot name the record an access comparison reads, or None."""
+    location, fixed = plan.get("input_location"), plan.get("fixed") or {}
+    if ("?" in plan["path"] or "#" in plan["path"] or not reads_only((fixed.get(location) or {}).get("query"))
+            or (location == "json") != (plan.get("method") == "POST")
+            or set(fixed) != {location} or plan["input_name"] in fixed[location]):
+        return ("records named by a GraphQL argument need the endpoint's path without query, and an operation that "
+                "only reads, in fixed.params.query with input_location params for a GET, or in fixed.json.query with "
+                "input_location json for a POST; fixed does not set the argument itself")
+    return None
+
+
 def wire(path, params, body) -> tuple:
     """(params, body) as the target receives them: the arguments of a GraphQL request in one `variables` object,
     which a query string carries as JSON text."""

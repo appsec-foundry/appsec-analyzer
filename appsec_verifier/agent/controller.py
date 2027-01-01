@@ -470,6 +470,11 @@ class Controller:
         # VER-067: under an existing-record plan, the GET of the record's collection, whose lists show the owner.
         listing = (name == "http_request" and method == "GET" and bool(self.plan) and bool(self.plan.get("existing"))
                    and urlsplit(route_path).path.rstrip("/") == existing_collection(self.plan.get("path", "")))
+        if (name == "http_request" and plan.get("owner") and not owner_write and not change_write
+                and graphql.post_read(plan) and method == "POST" and not graphql.reads_by_post(plan, args)):
+            # VER-086, VER-010: the plan's POST only reads; no one but the owner sends a mutation to its endpoint.
+            raise ToolError("under this plan another identity sends only the GraphQL query it reads with; the "
+                            f"mutation that creates the record is {plan['owner']}'s (VER-010, VER-086)")
         if (name != "plan_test" and self.plan
                 and (self.plan.get("kind") in ("boolean", "timing", "access-control") or self.plan.get("resource"))
                 and not owner_write and not change_write and not listing and not own_write and (
@@ -676,7 +681,8 @@ class Controller:
         self._prepares = bool(self._own_record or self._preparing)
         owner = (self.plan or {}).get("owner")
         if self._prepares or (name == "http_request" and args.get("method", "GET").upper() == "POST"
-                              and not experiment and (not owner or args.get("role") == owner)):
+                              and not experiment and (not owner or args.get("role") == owner)
+                              and not graphql.reads_by_post(self.plan or {}, args)):
             self._written = set(getattr(self.ctx, "written", None) or ())
         if self._own_record:
             # VER-008, VER-014: sent, whatever comes back; a derivation alone, such as one with a wrong prefix, uses

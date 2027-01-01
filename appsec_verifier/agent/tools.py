@@ -490,8 +490,8 @@ class AgentTools:
         if plan.get("observe_path") is not None and (problem := self._observing_problem(plan)):
             problems.append(problem)
         if plan.get("fixed") and not (plan["kind"] == "access-control" and (
-                plan.get("signed_in") or plan.get("records") and graphql.plan_document(plan))):
-            # A comparison without credentials (VER-057) takes its query inputs from fixed, and one of records named
+                plan.get("signed_in") or (plan.get("records") or plan.get("owner")) and graphql.plan_document(plan))):
+            # A comparison without credentials (VER-057) takes its query inputs from fixed, and one of a record named
             # by a GraphQL argument (VER-086) its operation; checked below.
             cwe = getattr(self.ctx.plan, "cwe", "")
             if cwe == "CWE-78":
@@ -499,7 +499,11 @@ class AgentTools:
                 problems.append("command injection probes carry no other values, so fixed is not available")
             elif not generates_controls(plan) and plan["kind"] not in ("boolean", "timing"):
                 problems.append("fixed applies to generated injection controls, to the comparison without "
-                                "credentials (signed_in) and to records named by a GraphQL argument; omit it here")
+                                "credentials (signed_in) and, for a record named by a GraphQL argument, to owner or "
+                                "to existing with records; "
+                                + ("declare existing together with records, the value of the argument for each "
+                                   "normal account" if plan.get("existing") and graphql.plan_document(plan)
+                                   else "omit it here"))
             elif not generates_controls(plan):
                 # VER-043: name the declarations that take fixed and what they keep, so the next plan is accepted.
                 forms = fixed_forms(cwe, plan.get("input_location"))
@@ -789,7 +793,7 @@ class AgentTools:
                                      self.ctx.identities, writes=not (self.ctx.safe or self.ctx.read_only))
             if "resource" in methods:
                 raise ToolError("the operator-declared test resource takes precedence; plan with its resource id")
-            if graphql.post_read(plan) and (plan.get("signed_in") or plan.get("records")):
+            if graphql.post_read(plan) and (plan.get("signed_in") or plan.get("records") or plan.get("owner")):
                 # VER-086: many targets answer a GraphQL query only as POST; it stays a write for safe mode.
                 if self.ctx.safe or self.ctx.read_only:
                     raise ToolError("a GraphQL query sent as POST counts as a write and needs --allow-intrusive "
@@ -798,14 +802,21 @@ class AgentTools:
                     raise ToolError("a privileged account sends no POST (VER-041); set signed_in to a normal account")
             elif plan.get("method", "GET") != "GET":
                 raise ToolError("the resource or function is read with GET, or a GraphQL query with POST under "
-                                "signed_in or records; a write the finding names goes into change, sent by another "
-                                "account to what the owner created")
+                                "owner, signed_in or records; a write the finding names goes into change, sent by "
+                                "another account to what the owner created")
             if plan.get("owner"):
                 if "owner" not in methods:
                     raise ToolError("creating a resource needs two normal accounts and --allow-intrusive (VER-010)")
                 if plan["owner"] not in normal_roles(self.ctx.identities):
                     raise ToolError("the owner must be a normal account; a privileged account only reads (VER-041)")
                 marker = "".join(self.ctx.marker)
+                if graphql.plan_document(plan):
+                    # VER-086: the agent reads what the owner created with this operation, as each identity.
+                    if plan.get("change"):
+                        raise ToolError("no write proof covers a record read with a GraphQL operation; declare owner "
+                                        "without change, which compares who can read the record")
+                    if graphql.is_variable(plan.get("input_name")) and (problem := graphql.argument_problem(plan)):
+                        raise ToolError(problem)
                 if plan.get("change"):
                     named = plan["change"].get("id_field")
                     if not record_segments(plan["change"]["path"]):
@@ -837,15 +848,8 @@ class AgentTools:
                                         "by role")
                     if graphql.is_variable(plan.get("input_name")):
                         # VER-086: the records are values of one argument of the operation in fixed.
-                        if ("?" in plan["path"] or "#" in plan["path"] or not graphql.reads_only(
-                                ((plan.get("fixed") or {}).get(plan.get("input_location")) or {}).get("query"))
-                                or (plan["input_location"] == "json") != (plan.get("method") == "POST")
-                                or set(plan["fixed"]) != {plan["input_location"]}
-                                or plan["input_name"] in plan["fixed"][plan["input_location"]]):
-                            raise ToolError("records named by a GraphQL argument need the endpoint's path without "
-                                            "query, and an operation that only reads, in fixed.params.query with "
-                                            "input_location params for a GET, or in fixed.json.query with "
-                                            "input_location json for a POST; fixed does not set the argument itself")
+                        if problem := graphql.argument_problem(plan):
+                            raise ToolError(problem)
                         if len({str(v) for v in records.values()}) != len(records):
                             raise ToolError("each account's record is a different value of the argument")
                     elif len(set(records.values())) != len(records) or any(
