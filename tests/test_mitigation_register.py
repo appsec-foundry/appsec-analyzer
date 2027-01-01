@@ -166,7 +166,7 @@ def test_an_undecided_evidence_review_asks_to_read_the_cited_code_first(tmp_path
         "Read the code around `routes/search.ts:23` and keep, downgrade or remove this finding (M-002)."
     ) in card
     assert "Verify it by hand." not in card
-    assert card.index("**Reliability:**") < card.index("**Check first:**") < card.index("**Fix:**")
+    assert card.index("**Code check:**") < card.index("**Check first:**") < card.index("**Fix:**")
 
 
 def test_a_fix_reference_joins_the_classification_once(tmp_path):
@@ -466,9 +466,9 @@ def test_proposed_code_cannot_leave_its_code_block_or_add_markup(tmp_path):
     assert "<script>" not in prose and "javascript:" not in card and "It fulfils" not in card
 
 
-def test_a_change_without_a_project_part_says_that_none_was_found(tmp_path):
+def test_a_change_without_a_project_part_names_none(tmp_path):
     card = _card(tmp_path, _proposal(built_on=[], requirement_ids=[]))
-    assert "**Built on:** no suitable framework feature or helper was found in the repository." in card
+    assert "**Built on:**" not in card
     assert "**Proposed change:** untested. The term is bound" in card
 
 

@@ -70,7 +70,7 @@ from contexts.prepare_trust_boundary_context import boundary_endpoints_valid
 from model.build_plane import build_component_ids, is_build_component
 from shared._boundary_interface import is_internal_interface
 
-from renderers._severity_rollup import register_severity, register_threats, risk_distribution_counts
+from renderers._severity_rollup import register_counts, register_severity, register_threats
 from renderers.actor_presentation import attacker_display
 from renderers.figure1_security import (
     authentication_profile,
@@ -2794,9 +2794,9 @@ def _render(
         n["kind"] != "ext" for group in dropped.values() for n in group
     )
     boundary_label = _boundary_count_label(tbs, interfaces=not d.get("_overview"))
-    threat_total = sum(risk_distribution_counts(d).values())
+    threat_total = sum(register_counts(d).values())
     # Figure 1a keeps the model-wide tally the Management Summary shows (RA-29) and says so.
-    threat_label = f"{threat_total} risks in the model" if d.get("_runtime_view") else f"{threat_total} risks"
+    threat_label = f"{threat_total} findings in the model" if d.get("_runtime_view") else f"{threat_total} findings"
     c.text(
         MARGIN,
         42,

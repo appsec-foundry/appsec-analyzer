@@ -39,7 +39,6 @@ DETERMINISTIC_FRAGMENTS = (
     "out-of-scope.md",
     "attack-walkthroughs.md",
     "ms-ai-exposure.json",
-    "ms-critical-attack-tree.json",
 )
 
 

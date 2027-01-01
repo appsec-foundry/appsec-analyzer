@@ -440,54 +440,6 @@ class TestNormalizeTidToFid:
         assert compose._normalize_tid_to_fid("M-1") == "M-1"
 
 
-class TestAttackTreeNodeLabel:
-    def test_goal_label_kept(self):
-        assert compose._attack_tree_node_label({"label": "Goal", "class": "goal"}) == "Goal"
-
-    def test_leaf_id_plus_title(self):
-        out = compose._attack_tree_node_label({"label": "T-001 — SQL injection login bypass", "class": "leaf"})
-        assert out.startswith("F-001 — ")
-
-    def test_leaf_id_only(self):
-        out = compose._attack_tree_node_label({"label": "T-002", "class": "leaf"})
-        assert out == "F-002"
-
-    def test_leaf_long_title_truncated(self):
-        out = compose._attack_tree_node_label({"label": "F-003 — " + "x" * 80, "class": "leaf"})
-        assert out.endswith("…")
-
-
-class TestAttackTreeEdgeLine:
-    def test_or_node_label(self):
-        line = compose._attack_tree_edge_line({"from": "A", "to": "B"}, {"B": {"class": "or_node"}})
-        assert '|"OR"|' in line
-
-    def test_authored_label_fallback(self):
-        line = compose._attack_tree_edge_line({"from": "A", "to": "B", "label": "custom"}, {"B": {}})
-        assert '|"custom"|' in line
-
-    def test_no_label(self):
-        line = compose._attack_tree_edge_line({"from": "A", "to": "B"}, {"B": {}})
-        assert line == "    A --> B"
-
-
-class TestBuildAttackTreeBlocks:
-    def test_single_block(self):
-        data = {
-            "mermaid": {
-                "nodes": [
-                    {"id": "G", "label": "Goal", "class": "goal"},
-                    {"id": "L1", "label": "T-001 — leaf", "class": "leaf"},
-                ],
-                "edges": [{"from": "L1", "to": "G"}],
-            }
-        }
-        blocks = compose._build_attack_tree_blocks(data)
-        assert len(blocks) == 1
-        assert "graph LR" in blocks[0]["src"]
-        assert "F-001" in blocks[0]["src"]
-
-
 class TestStripFindingLocation:
     def test_strips_tail(self):
         out = compose._strip_finding_location("SQL Injection routes/login.ts:18")
@@ -2811,7 +2763,7 @@ class TestRiskDistributionCounts:
             "threats": [{"risk": "High", "evidence_tier": "confirmed-exploitable"}],
             "weaknesses": [{"id": "W-001", "kind": "design", "severity": "Critical", "severity_basis": "design-risk"}],
         }
-        c = compose._risk_distribution_counts(yd)
+        c = compose._severity_rollup.risk_distribution_counts(yd)
         assert c["critical"] == 1  # the design-risk weakness — now visible
         assert c["high"] == 1  # the confirmed threat
 
@@ -2822,7 +2774,7 @@ class TestRiskDistributionCounts:
             "threats": [{"risk": "Critical", "evidence_tier": "confirmed-exploitable"}],
             "weaknesses": [{"id": "W-001", "kind": "design", "severity": "Critical", "severity_basis": "confirmed"}],
         }
-        assert compose._risk_distribution_counts(yd)["critical"] == 1
+        assert compose._severity_rollup.risk_distribution_counts(yd)["critical"] == 1
 
     def test_folded_practice_excluded_weakness_counted_once(self):
         yd = {
@@ -2837,7 +2789,7 @@ class TestRiskDistributionCounts:
                 }
             ],
         }
-        assert compose._risk_distribution_counts(yd)["high"] == 1
+        assert compose._severity_rollup.risk_distribution_counts(yd)["high"] == 1
 
     def test_no_weaknesses_counts_threats_plainly(self):
-        assert compose._risk_distribution_counts({"threats": [{"risk": "High"}]})["high"] == 1
+        assert compose._severity_rollup.risk_distribution_counts({"threats": [{"risk": "High"}]})["high"] == 1
