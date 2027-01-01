@@ -133,7 +133,7 @@ PLAN_SCHEMA = {
         "note": {"type": "string", "maxLength": 2000},
         "path": {"type": "string", "minLength": 1, "maxLength": 2000},
         "method": {"enum": ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"]},
-        "input_location": {"enum": ["params", "query", "json", "form", "path"]},
+        "input_location": {"enum": ["params", "query", "json", "form", "path", "header"]},
         "input_name": {"type": "string", "minLength": 1, "maxLength": 128},
         # The identity the Verifier sends the generated read-only controls as; omit or null for unauthenticated.
         "role": {"type": ["string", "null"], "maxLength": 80},
@@ -1090,7 +1090,8 @@ def experiment_groups(history, cited, accepted=None):
             value = sent["path_inputs"].pop(plan.get("input_name"), None)
             signatures.add(token([args.get("role"), path, sent]))
         else:
-            values = sent["params" if plan.get("input_location") == "query" else plan.get("input_location", "params")]
+            values = sent[{"query": "params", "header": "headers"}.get(plan.get("input_location"),
+                                                                       plan.get("input_location", "params"))]
             value = take_sink(values, plan.get("input_name"), brackets(plan))
             signatures.add(token([args.get("role"), path, sent]))
         bucket = next((k for k, v in control_map.items() if token(value) == token(v)), None)

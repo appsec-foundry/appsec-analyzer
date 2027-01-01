@@ -539,8 +539,9 @@ _EXPERIMENT_ROLES = {"baseline": ("normal", "baseline input"), "positive": ("att
 
 def _sink(plan: dict, args: dict):
     """The value a request sent for the experiment's declared input, as the proof check reads it (VER-011)."""
-    location = {"path": "path_inputs", "query": "params"}.get(plan.get("input_location"),
-                                                               plan.get("input_location") or "params")
+    location = {"path": "path_inputs", "query": "params", "header": "headers"}.get(plan.get("input_location"),
+                                                                                   plan.get("input_location")
+                                                                                   or "params")
     raw = args.get(location)
     values = dict(raw) if isinstance(raw, dict) else {}
     if location == "params":

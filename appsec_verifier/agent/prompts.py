@@ -179,6 +179,13 @@ def _tool_defs(cls: str | None = None) -> list[dict]:
                         "description": "An injection experiment's declared path input only; keep the plan path "
                                        "template. Tool-encoded.",
                     },
+                    "headers": {
+                        "type": "object", "maxProperties": 5,
+                        "additionalProperties": {"type": "string", "maxLength": 4000},
+                        "description": "A request header the finding names as its input, with its value. Only a "
+                                       "header declared as an input is sent; the identity, Host and proxy headers "
+                                       "are never set here. Omit unless the finding's input is a header.",
+                    },
                     "params": {
                         "type": "object",
                         "additionalProperties": {"type": ["string", "integer", "number", "boolean"]},
@@ -393,7 +400,7 @@ def _common(ctx, mode, roles) -> str:
         "questions, never permission: resolve them with recorded evidence or a justified supported follow-up "
         "through these same tools. Limits, repetition counts and proof rules never reset. "
         "Tools support queries, JSON/forms, source reads and browser navigation. Writes need permission. "
-        "Custom headers and browser clicks are unavailable; missing capabilities never mean a negative result. "
+        "Browser clicks are unavailable; missing capabilities never mean a negative result. "
     )
 
 

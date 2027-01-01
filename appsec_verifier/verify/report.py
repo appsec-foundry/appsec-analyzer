@@ -62,6 +62,7 @@ from ..static_evidence import (
     weakness_no_result,
 )
 from ..static_evidence import LABEL as IN_CODE_LABEL
+from ..verification_context import _is_auth_header
 from ..version_info import resource_root
 from .annotation_context import annotation_context, context_counts
 from .poc import ROLE_TITLES, TARGET_DATA_NOTE
@@ -784,9 +785,11 @@ def why_not_confirmed(r: dict, variant: dict | None = None) -> str | None:
     if crashed := re.fullmatch(r"probe failed: (\S+)", rationale):     # verify/runner.py: the test itself failed
         return (f"Verifier error: the test stopped on an internal error ({crashed.group(1)}); failed-findings.json "
                 "in the run directory has the details.")
+    # The authentication header a test identity supplies is sendable; only a model-chosen header is not (VER-017).
     header = next((i.get("name") for i in ((variant or {}).get("request") or {}).get("inputs") or []
-                   if isinstance(i, dict) and i.get("location") == "header"), None)
-    if header:                                       # the Verifier never sends a model-chosen header (VER-017)
+                   if isinstance(i, dict) and i.get("location") == "header" and not _is_auth_header(i.get("name", ""))),
+                  None)
+    if header:
         return f"Not possible: the input is the {header} header, and the Verifier sends no custom headers."
     if limit == "stagnation":
         return f"Agent stuck: {_stuck(rationale)}. A new run may get further."

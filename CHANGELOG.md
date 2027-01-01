@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A finding about another account's record can be confirmed when the record is readable without a login, if your access rule reserves it or a list in the application shows it to its owner only. Records that a list shows to others count as public. An access rule `anyone` in the scope file excludes requests that are meant to be public.
 - The test agent can read routes and names such as `/user/role` when the password of a test account is the same plain word, here `user`. The password is still masked where it stands as a value, but the model can read the word if the target prints it in running text.
 - With the `claude` profile, a finding no longer ends without a result because the model took its actions for unavailable ("No such tool available"). The step is asked for once more, which costs one further model call.
+- A finding whose input is a request header can now be tested. An ordinary header, such as `X-Forwarded-For`, `Referer` or `True-Client-IP`, is sent with the value the test needs; a finding that names the `Authorization` or `Cookie` header as its input is tested with the test account's session. The `Host` and proxy headers are still not set from a finding's input.
 
 ## 0.1.1 (2026-12-30)
 
