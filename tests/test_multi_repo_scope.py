@@ -419,6 +419,23 @@ def test_snapshot_reads_are_frozen_and_publication_rejects_changed_secondary_roo
         admitted.verify_unchanged()
 
 
+def test_slices_of_one_file_mask_it_once_and_do_not_share_their_lines(tmp_path, monkeypatch):
+    root = tmp_path / "service"
+    repository(root)
+    (root / "app.py").write_text('password = "fixture-value-0123"\n' + "value = 1\n" * 900)
+    source = scope.admit([str(root)], str(tmp_path / "out"), minimum=1)
+    masked = []
+    original = scope._masked_source
+    monkeypatch.setattr(scope, "_masked_source", lambda text: masked.append(1) or original(text))
+    rid = source.repositories[0].repository_id
+    first = source.read(rid, "app.py", 1, 400)
+    assert "fixture-value-0123" not in first["lines"][0]
+    first["lines"][0] = "changed by the caller"
+    assert source.read(rid, "app.py", 401, 800)["lines"] == ["value = 1"] * 400
+    assert "changed" not in source.read(rid, "app.py", 1, 1)["lines"][0]
+    assert masked == [1]
+
+
 def test_post_admission_link_replacement_cannot_change_a_slice(tmp_path):
     roots = pair(tmp_path)
     admitted = scope.admit(roots, str(tmp_path / "out"))

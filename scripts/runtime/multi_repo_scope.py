@@ -373,6 +373,17 @@ class RepositoryView:
         return MappingProxyType({path: masked_file(path, data) for path, data in self.files.items()})
 
     @cached_property
+    def _served_lines(self) -> dict[str, list[str]]:
+        return {}
+
+    def served_lines(self, path: str) -> list[str]:
+        """The masked lines of one file. A role reads a file in many slices; masking it once is enough."""
+        if path not in self._served_lines:
+            text = _masked_source(self.files[path].decode("utf-8"))
+            self._served_lines[path] = _lines(_hidden(path, text))
+        return self._served_lines[path]
+
+    @cached_property
     def _file_rows(self) -> tuple[dict, ...]:
         """Hash each file once per immutable view; the inventory is asked for again and again."""
         return tuple(
@@ -615,7 +626,7 @@ class AssessmentScope:
         if repo is None or path not in repo.files:
             raise ScopeError("Source reference is outside admitted scope")
         data = repo.files[path]
-        lines = _lines(_hidden(path, _masked_source(data.decode("utf-8"))))
+        lines = repo.served_lines(path)
         if start > len(lines):
             raise ScopeError("Source line range does not exist")
         selected = lines[start - 1 : end]
