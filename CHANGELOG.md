@@ -27,6 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- An assessment no longer stops at the final report check when a heading ends in code in braces, such as `{@html}` or `/users/{id}`. The report kept a link to the heading but removed the braces from it.
 - Express and Koa routes have their full path, such as `/api/users`, when the application passes its router to a function that adds the routes, or loads the router inside `use` with `require`. Before, the prefix was missing in findings and in requests for further tests.
 - ASP.NET Core actions with the same name, such as a form page and the request that submits it, are all listed as entry points, not only the first. This can add model calls for such applications.
 - Hard-coded fallbacks such as `process.env.KEY || '...'` and keys passed directly to a call are masked before source reaches a model.

@@ -3506,6 +3506,21 @@ class TestHeadingAttributeStrip:
         assert not report.fixes
         assert md.read_text() == before
 
+    @pytest.mark.parametrize("code", ["{@html}", "{html}", "/users/{id}", "{{name}}", "{}"])
+    def test_code_in_braces_at_the_end_keeps_its_links(self, tmp_path: Path, code: str):
+        slug = qa._github_render_slug(f"6.7.1 Output through {code}")
+        md = _write_minimal_model(tmp_path, f"- [6.7.1](#{slug})\n\n#### 6.7.1 Output through {code}\n")
+        before = md.read_text()
+        report, _ = qa.strip_heading_attribute_artifacts(md)
+        assert not report.fixes and md.read_text() == before
+        assert not qa.check_toc_closure(md).issues
+
+    @pytest.mark.parametrize("trailer", ["{#a}", "{.wide}", "{: #a}", "{#a .b key=v}", '{title="two words"}'])
+    def test_strips_every_form_of_attribute_list(self, tmp_path: Path, trailer: str):
+        md = _write_minimal_model(tmp_path, f"### 6.1 Overview {trailer}\n")
+        qa.strip_heading_attribute_artifacts(md)
+        assert "### 6.1 Overview\n" in md.read_text()
+
     def test_hygiene_flags_residual_attribute_syntax(self, tmp_path: Path):
         """If strip didn't run (or new variants slip through), hygiene
         must surface the issue rather than silently passing.

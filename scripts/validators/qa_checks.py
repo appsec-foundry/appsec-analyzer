@@ -5183,7 +5183,11 @@ _HEADING_RE = re.compile(r"^(?P<hashes>\s{0,3}#{1,6})\s+(?P<text>.*?)\s*$", re.M
 # upstream tooling or hallucinating LLM passes append to heading text.
 # These never belong in the visible heading — they break TOC slug
 # resolution and render as literal text in gfm. Stripped before hygiene.
-_HEADING_ATTR_TRAILER_RE = re.compile(r"\s*\{[^{}]*\}\s*$")
+# Only an attribute list counts (`#id`, `.class`, `key=value`): a title may end
+# in code such as `{@html}` or `/users/{id}`, which its links were built from.
+_HEADING_ATTR_TRAILER_RE = re.compile(
+    r"\s*\{:?\s*(?:#[\w:.-]+|\.[\w-]+|[\w:-]+=(?:\"[^\"{}]*\"|[^\s{}]+))(?:\s[^{}]*)?\}\s*$"
+)
 _HEADING_DATA_SOURCE_RE = re.compile(r"\s*\{?\s*#?[\w-]*\s*data-source-line\s*=[^}]*\}?\s*$")
 
 
