@@ -1,5 +1,6 @@
 """The exact, narrow tool surface the verification agent is confined to
-(VER-017, VER-049, VER-061, VER-062, VER-066, VER-067, VER-078, VER-086, VER-088, VER-089). The agent never gets a shell or raw
+(VER-017, VER-049, VER-061, VER-062, VER-066, VER-067, VER-078, VER-086, VER-088, VER-089).
+The agent never gets a shell or raw
 network: it can issue an HTTP request to the target as one of the configured identities (scope-guarded),
 read the evidenced source (repository-confined), and, for XSS findings, load a
 page in the proof browser whose requests go through the same guard (VER-009,
