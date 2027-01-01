@@ -149,7 +149,7 @@ diagram_annotations:
       mechanisms: [route-by-route-authorization]
     Improper Privilege Management:
       tie_break_order: 190
-      cwes: [CWE-250, CWE-266, CWE-269]
+      cwes: [CWE-250, CWE-266, CWE-269, CWE-272]
     Improper Permission Assignment:
       tie_break_order: 180
       cwes: [CWE-276, CWE-732]

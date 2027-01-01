@@ -11,7 +11,7 @@
 #
 # unmapped_rules lists scanner rules that are deliberately not a starting point.
 version: 1
-catalog_version: '10'
+catalog_version: '11'
 aspects:
 - id: AuthN
   title: Authentication
@@ -46,6 +46,10 @@ aspects:
   title: Supply chain and CI
 - id: DevTooling
   title: Developer tooling
+open_questions:
+- title: OAuth and OpenID Connect
+  question: Which redirect addresses, flows, token lifetimes, and additional sign-in factors does the identity provider allow for these applications?
+  test_cases: [TC-AUTHN-06, TC-AUTHN-09, TC-AUTHN-10]
 test_cases:
 - id: TC-AUTHN-01
   title: Sensitive routes, operations, and channels require authentication
@@ -139,7 +143,7 @@ test_cases:
     - AUTHZ-CS-003
     facts:
     - code_sites.token_handling
-  guidance: Distinguish explicitly disabled claim checks from library defaults and name the default when relying on it.
+  guidance: Distinguish explicitly disabled claim checks from library defaults and name the default when relying on it. An API that accepts a provider's tokens must check that they are meant for it, because the provider issues tokens to other clients too; Spring's issuer-uri alone checks the issuer but not the audience. An ID token is not a credential for an API.
   scope: component
   controls:
   - Session Token Expiry
@@ -237,14 +241,14 @@ test_cases:
   - CWE-345
   - CWE-347
   mode: seeded
-  objective: Determine whether every OAuth 2.0, OpenID Connect, or SAML sign-in uses the authorization code flow with PKCE or a confidential client, binds the response to its request with state or nonce, redirects only to exactly registered URIs, and validates the token, user info, or assertion it receives before it signs a user in.
+  objective: Determine whether every OAuth 2.0, OpenID Connect, or SAML sign-in uses the authorization code flow with PKCE or a confidential client, binds the response to its request with state or nonce, redirects only to exactly registered URIs, validates the token, user info, or assertion it receives before it signs a user in, and joins the identity with an existing account only on proof that both belong to the same person.
   applies_when:
   - signal: sso_usage
   starting_points:
     rules: []
     facts:
     - code_sites.sso_flow
-  guidance: Check the authorization request, the callback, the token exchange, and the step that turns the provider's answer into a local session, in browser and server code. The implicit flow and tokens in the URL fragment are weaknesses; a browser or mobile client needs PKCE. A library default counts as a control only when you name it and nothing disables it. Signing a user in from an access token or profile without checking that the provider issued it for this client is a weakness.
+  guidance: Check the authorization request, the callback, the token exchange, and the step that turns the provider's answer into a local session, in browser and server code. The implicit flow and tokens in the URL fragment are weaknesses; a browser or mobile client needs PKCE. A library default counts as a control only when you name it and nothing disables it. Signing a user in from an access token or profile without checking that the provider issued it for this client is a weakness. So is finding the local account by an e-mail address that the provider has not verified; the stable key is issuer and subject. Check that the page a user returns to after sign-in cannot be another site.
   scope: component
   controls:
   - Social Login Adapter (OAuth / OIDC)
@@ -313,6 +317,64 @@ test_cases:
   post: []
   references: []
   fixtures: tests/fixtures/test-cases/TC-AUTHN-08/
+- id: TC-AUTHN-09
+  title: An authorization server and its client settings allow only safe flows and addresses
+  aspect: AuthN
+  stride:
+  - Spoofing
+  - Elevation of Privilege
+  cwe:
+  - CWE-601
+  - CWE-287
+  - CWE-294
+  - CWE-613
+  mode: seeded
+  objective: Determine whether an authorization server that the component implements or configures, and the clients it registers at an identity provider, accept only exact redirect addresses, use the authorization code flow with PKCE, bind each code to its client and accept it once, authenticate confidential clients, and limit the lifetime and scope of tokens.
+  applies_when:
+  - signal: oauth_server
+  starting_points:
+    rules: []
+    facts:
+    - code_sites.oauth_server
+  guidance: Check the server's code, its library settings, and provider settings kept in the repository, such as a Keycloak realm export or Terraform. Wildcard redirect addresses, a prefix comparison, the implicit or password grant, a public client without PKCE, a code that can be used twice or by another client, and refresh tokens of public clients that are neither rotated nor bound are weaknesses. A library default counts as a control only when you name it and nothing disables it. An address on localhost in a development profile is no weakness, and neither is a grant that the client does not enable. What only the running provider decides is undecidable with external-control.
+  scope: component
+  controls:
+  - Social Login Adapter (OAuth / OIDC)
+  evidence:
+    finding: client registration, grant, or endpoint and the unsafe address, flow, or missing check
+    control: location of the exact address comparison, the PKCE requirement, or the grant and lifetime settings
+  post: []
+  references: []
+  fixtures: tests/fixtures/test-cases/TC-AUTHN-09/
+- id: TC-AUTHN-10
+  title: Tokens of an identity provider are limited, kept out of reach, renewed, and revoked
+  aspect: AuthN
+  stride:
+  - Information Disclosure
+  - Elevation of Privilege
+  cwe:
+  - CWE-522
+  - CWE-613
+  - CWE-272
+  mode: seeded
+  objective: Determine whether the component requests only the scopes it uses, keeps access and refresh tokens where scripts, other users, and logs cannot read them, sends them only to the intended service, and ends their use at logout or when an account is disconnected.
+  applies_when:
+  - signal: oauth_tokens
+  starting_points:
+    rules: []
+    facts:
+    - code_sites.oauth_token
+  guidance: Check where tokens go after the exchange. A refresh token in browser storage or in an unencrypted record that others can read, a scope that no code uses and that grants write or offline access, a token sent to an address the caller chooses, and a renewed refresh token that the code drops or does not replace are weaknesses. Access tokens in memory, an encrypted cookie, or a server session are controls. Do not report a missing revocation when the token expires within an hour and no refresh token is kept. The application's own session tokens belong to the session test cases.
+  scope: component
+  controls:
+  - Social Login Adapter (OAuth / OIDC)
+  - API Key / Bearer Token Authentication
+  evidence:
+    finding: place that requests, stores, sends, or keeps the token and the missing limit
+    control: location of the narrow scope, the protected storage, the renewal, or the revocation
+  post: []
+  references: []
+  fixtures: tests/fixtures/test-cases/TC-AUTHN-10/
 - id: TC-SESSION-01
   title: Session tokens are renewed at login and protected in storage, transport, lifetime, and logout
   aspect: SessionMgmt

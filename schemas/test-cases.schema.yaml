@@ -34,6 +34,30 @@ properties:
           type: string
           minLength: 1
           maxLength: 200
+  # What the source never shows about a part of an aspect; the report names it when one of the test cases applied.
+  open_questions:
+    type: array
+    minItems: 1
+    items:
+      type: object
+      additionalProperties: false
+      required: [title, question, test_cases]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 60
+        question:
+          type: string
+          minLength: 1
+          maxLength: 200
+        test_cases:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            pattern: ^TC-[A-Z]+-[0-9]{2}$
   test_cases:
     type: array
     minItems: 1
@@ -112,6 +136,8 @@ properties:
                   - password_handling
                   - secret_usage
                   - sso_usage
+                  - oauth_server
+                  - oauth_tokens
                   - credential_transport
                   - session_handling
                   - database_access

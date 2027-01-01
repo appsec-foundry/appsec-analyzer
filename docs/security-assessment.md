@@ -349,7 +349,7 @@ The end of the findings register counts these results before duplicates are merg
 
 | Area | `quick` | `standard` | `thorough` |
 | --- | :---: | :---: | :---: |
-| Sign-in (`AuthN`) | – | ✓ | ✓ |
+| Sign-in, including [OAuth and OpenID Connect](#sign-in-through-an-identity-provider) (`AuthN`) | – | ✓ | ✓ |
 | Sessions, including cross-site request forgery (`SessionMgmt`) | – | ✓ | ✓ |
 | Access rights (`AuthZ`) | – | ✓ | ✓ |
 | Input handling (`InputVal`) | – | ✓ | ✓ |
@@ -539,6 +539,15 @@ This works for any provider, such as Keycloak, Microsoft Entra ID, Okta, or Auth
 - **Other sign-in methods in JavaScript and TypeScript:** HTTP Basic with express-basic-auth, API keys in `x-api-key`, passwords checked with bcrypt, bcryptjs, or Argon2 or in a SQL lookup, session lookups, and one-time codes with otplib
 
 A provider address that comes only from an environment variable isn't recognized this way, and token checks in Java and C# routes stay unknown. The figure shows which method is used, not whether it is implemented correctly.
+
+At `standard` and `thorough` depth, [verification](#verification) checks for insecure use. Depending on the part your application plays, it asks:
+
+- **Sign-in at a provider:** Does each response belong to its request, are redirect addresses fixed, and does a sign-in join an existing account only if both belong to the same person?
+- **APIs that accept a provider's tokens:** Are signature, issuer, audience, and expiry checked?
+- **An authorization server of your own, or provider settings in the repository:** Are only exact redirect addresses and safe flows allowed? Analyzer reads Keycloak realm exports, if `realm` or `keycloak` is part of the file or directory name, and Terraform.
+- **Tokens after the sign-in:** Are they limited to what the code needs, stored safely, renewed, and revoked?
+
+What you set only at the provider stays an open question. The report names it in one line under the verification items.
 
 ## Known threats
 

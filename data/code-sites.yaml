@@ -318,14 +318,19 @@ kinds:
   - 'from langgraph.checkpoint.memory import InMemorySaver'
   - 'results = search(term)'
 - kind: token_handling
-  description: code signs, decodes, or verifies a token
+  description: code signs, decodes, or verifies a token, or settings make an application accept a provider's tokens
   anchor: site
+  files: all
   patterns:
   - '\b(?:jwt|jws|jose|jsonwebtoken|JWT|Jwts|jwtService|JwtService)\s*\.\s*(?:sign|verify|decode|encode|parse|Parse|require|create|parser|builder)\w{0,24}\b'
   - '\b(?:jwtVerify|jwtDecrypt|compactVerify|decodeJwt|jwtDecode|jwt_decode|expressjwt|expressJwt|koaJwt)\s*\('
   - '\bnew\s+(?:JwtStrategy|SignJWT|JwtSecurityTokenHandler)\b'
   - '\.(?:ValidateToken|ReadJwtToken)\s*\('
   - '\bJWT::(?:encode|decode)\s*\('
+  - '\boauth2ResourceServer\s{0,9}[({]|@EnableResourceServer\b|\b(?:JwtDecoders|ReactiveJwtDecoders|NimbusJwtDecoder|NimbusReactiveJwtDecoder)\s{0,9}\.|\bAdd(?:JwtBearer|MicrosoftIdentityWebApi|OAuth2Introspection|IdentityServerAuthentication)\w{0,20}\s{0,9}\('
+  - '\b(?:createRemoteJWKSet|expressJwtSecret|passportJwtSecret|jwksRsa|jwksClient|PyJWKClient|JWTBearerTokenValidator|introspect_token|introspectToken|tokenIntrospection)\s{0,9}\(|\bkeycloak\s{0,9}\.\s{0,9}protect\s{0,9}\(|\bissuerBaseURL\s{0,9}:'
+  - '\.\s{0,9}Verifier(?:Context)?\s{0,9}\(\s{0,9}&?oidc\.Config\b|\bSkip(?:ClientIDCheck|IssuerCheck|ExpiryCheck)\s{0,9}:|\bresourceserver\b(?![''"])'
+  - '(?i:\bintrospect(?:ion)?_?(?:url|uri|endpoint)\b)'
   matches:
   - 'jwt.verify(token, publicKey, (err: Error | null, decoded: any) => {'
   - 'export const isAuthorized = () => expressJwt(({ secret: publicKey }) as any)'
@@ -334,12 +339,22 @@ kinds:
   - 'DecodedJWT decoded = JWT.require(algorithm).build().verify(token);'
   - 'passport.use(new JwtStrategy(options, verify))'
   - 'const verifyToken = promisify(jwt.verify)'
+  - 'http.oauth2ResourceServer(oauth2 -> oauth2.jwt(withDefaults()));'
+  - '        oauth2ResourceServer { jwt { } }'
+  - 'builder.Services.AddAuthentication().AddJwtBearer(options => {'
+  - 'const JWKS = createRemoteJWKSet(new URL(jwksUri))'
+  - 'app.get(''/orders'', keycloak.protect(''realm:user''), list)'
+  - 'verifier := provider.Verifier(&oidc.Config{SkipClientIDCheck: true})'
+  - '      resourceserver:'
+  - 'spring.security.oauth2.resourceserver.jwt.issuer-uri=https://idp.example.com/realms/shop'
+  - 'r = requests.post(INTROSPECTION_URL, data={''token'': token}, auth=(CID, CSECRET))'
   ignores:
   - '(err: jwt.VerifyErrors | null) => {'
   - 'const options: jwt.SignOptions = { expiresIn }'
   - "import jwt from 'jsonwebtoken'"
   - 'const jwtSecret = process.env.JWT_SECRET'
   - 'const token = req.headers.authorization'
+  - 'const types = await introspectSchema(url)'
 - kind: password_hash
   description: code hashes, compares, or checks a password
   anchor: site
@@ -403,6 +418,7 @@ kinds:
 - kind: sso_flow
   description: code starts, completes, or checks an OAuth, OpenID Connect, or SAML sign-in
   anchor: site
+  files: all
   patterns:
   - '\bresponse_type=|[''"]response_type[''"]\s*:|\bredirect_uri=|[#&?]access_token='
   - '\bnew\s+\w{0,40}(?:OAuth2?|OIDC|OpenIDConnect|OpenIdConnect|Saml|SAML|Google|Azure\w{0,12})Strategy\s*\('
@@ -412,6 +428,18 @@ kinds:
   - '\boauth2\s*\.\s*Config\s*\{|\boauth\s*\.\s*register\s*\('
   # openid-client 6 exposes functions instead of the Issuer and Client classes.
   - '\b(?:authorizationCodeGrant|buildAuthorizationUrl(?:WithPAR|WithJAR)?|randomPKCECodeVerifier|calculatePKCECodeChallenge)\s*\(|\bdiscovery\s*\(\s*new\s+URL\s*\('
+  - '\bnew\s+\w{0,30}(?:GitHub|Github|Facebook|Microsoft|Apple|LinkedIn|Discord|Gitlab|GitLab|Twitter|Auth0|Okta|Keycloak|Oidc)Strategy\s{0,9}\(|\bPassportStrategy\s{0,9}\(\s{0,9}\w{1,40}\s{0,9},\s{0,9}[''"](?:google|github|facebook|microsoft|azure|apple|gitlab|linkedin|discord|twitter|oidc|oauth|openid|saml|keycloak|auth0|okta)'
+  - '\b(?:NextAuth|betterAuth|createAuth0Client|initAuth0)\s{0,9}\(|<(?:Auth0Provider|GoogleOAuthProvider|GoogleLogin|MsalProvider)\b|\bnew\s+(?:Keycloak|UserManager|PublicClientApplication|ConfidentialClientApplication|OAuth2Client|Auth0Client)\s{0,9}\('
+  - '\b(?:signInWith(?:OAuth|Popup|Redirect|Credential|IdToken)|verifyIdToken|verify_id_token|verify_oauth2_token|verify_firebase_token)\s{0,9}\(|\bgoogle\.accounts\.(?:id|oauth2)\.\w+\s{0,9}\(|\bGoogleIdTokenVerifier\b'
+  # A code exchange written by hand; a comparison with the same value belongs to an authorization server.
+  - '\bgrant_type[''"]?\s{0,9}(?:[:,]|=>|=(?![=]))\s{0,9}[''"]?authorization_code\b|\.\s{0,9}Exchange\s{0,9}\(\s{0,9}(?:ctx|context|r\.Context)\b|\bgoth\.UseProviders\s{0,9}\(|\bgothic\.\w+\s{0,9}\('
+  - '\boauth2Login\s{0,9}\{|\bClientRegistration\s{0,9}\.\s{0,9}with\w{0,40}\s{0,9}\(|\bCommonOAuth2Provider\s{0,9}\.|\bloadUser\s{0,9}\(\s{0,9}(?:\w+\s{0,9}:\s{0,9})?(?:OAuth2|Oidc)UserRequest\b|\bspring\.security\.oauth2\.client\.registration\b'
+  - '\bAdd(?:MicrosoftIdentityWebApp|Facebook|GitHub|Twitter|OktaMvc|Auth0WebApp)\w{0,20}\s{0,9}\(|\bUseOpenIdConnectAuthentication\s{0,9}\(|\bExternalLogin(?:SignIn|Info)\w{0,10}\s{0,9}\('
+  - '\bSocialite::\w+\s{0,9}\(|\bnew\s+(?:GenericProvider|OpenIDConnectClient)\s{0,9}\(|\bprovider\s{0,9}\(?\s{0,9}:(?:google_oauth2|github|facebook|openid_connect|azure\w{0,40}|saml|gitlab|apple|auth0)\b|\bomniauth\.auth\b|\bconfig\.omniauth\s'
+  # The last ones show how an identity from a provider joins an account the application already has.
+  - '\bmake_\w{1,30}_blueprint\s{0,9}\(|\b(?:SOCIALACCOUNT|SOCIAL_AUTH|OIDC)_\w{1,60}\s{0,9}=(?!=)|\bdef\s+pre_social_login\b|\ballowDangerousEmailAccountLinking\b'
+  - '(?i:\b\w{0,30}(?:claims?|profile|user_?info|payload|idinfo|id_?token|principal|attributes)\w{0,30}\s{0,9}(?:\??\.\s{0,9}(?:get\w{0,20}\s{0,9}(?:<\w{1,20}>\s{0,9})?\(\s{0,9})?|\[\s{0,9})[''"]?email_?verified\b)'
+  - '\bhttps?://[^\s''"`]{1,120}/oauth2?/(?:v\d(?:\.\d)?/)?(?:access_token|token|authorize)\b|^[ \t]{0,40}(?:spring\.security\.oauth2\.client[\w.-]{0,80}\.)?(?:authorization-grant-type|client-authentication-method|redirect-uri)[ \t]{0,9}[:=]'
   matches:
   - 'this.windowRefService.nativeWindow.location.replace(`${oauthProviderUrl}?client_id=${this.clientId}&response_type=token&scope=email&redirect_uri=${this.redirectUri}`)'
   - "if (path.includes('#access_token=')) {"
@@ -423,12 +451,100 @@ kinds:
   - 'const tokens = await client.authorizationCodeGrant(config, currentUrl, { pkceCodeVerifier, expectedState })'
   - 'const url = client.buildAuthorizationUrl(config, parameters)'
   - 'const config = await client.discovery(new URL(issuerUrl), clientId, clientSecret)'
+  - 'export class GoogleStrategy extends PassportStrategy(Strategy, ''google'') {'
+  - 'return Socialite::driver(''google'')->redirect();'
+  - 'body: new URLSearchParams({ grant_type: ''authorization_code'', code })'
+  - 'data = {"grant_type": "authorization_code", "code": code}'
+  - 'token, err := conf.Exchange(ctx, code)'
+  - 'public OAuth2User loadUser(OAuth2UserRequest request) {'
+  - 'override fun loadUser(request: OAuth2UserRequest): OAuth2User {'
+  - 'builder.Services.AddMicrosoftIdentityWebAppAuthentication(builder.Configuration);'
+  - 'provider :google_oauth2, ENV[''GOOGLE_ID''], ENV[''GOOGLE_SECRET'']'
+  - 'GoogleProvider({ clientId, clientSecret, allowDangerousEmailAccountLinking: true })'
+  - 'SOCIALACCOUNT_EMAIL_AUTHENTICATION = True'
+  - 'if (!claims.email_verified) return deny(res)'
+  - 'if not userinfo.get("email_verified"):'
+  - 'idinfo = id_token.verify_oauth2_token(token, requests.Request(), CLIENT_ID)'
+  - 'const { data } = await supabase.auth.signInWithOAuth({ provider: ''github'' })'
+  - 'const { data } = await axios.post(''https://github.com/login/oauth/access_token'', body)'
+  - '            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"'
   ignores:
   - "const services = await registry.discovery('orders')"
   - "import { OAuthComponent } from './oauth/oauth.component'"
   - 'public oauthUnavailable = true'
   - 'const redirectUrl = req.query.next'
   - "const accessToken = localStorage.getItem('token')"
+  - 'export class JwtStrategy extends PassportStrategy(Strategy, ''jwt'') {'
+  - 'if (req.body.grant_type === ''authorization_code'') {'
+  - 'const rate = await exchange.Exchange(currency)'
+  - 'if user.email == email:'
+  - 'updated.meta.email_verified = property;'
+  - 'const docs = ''https://example.com/oauth/tokens-explained'''
+- kind: oauth_server
+  description: code or configuration defines an authorization server of its own or the clients of a provider
+  anchor: site
+  files: all
+  patterns:
+  - '\bnew\s+(?:\w+\.)?(?:OAuth2?Server|AuthorizationServer)\s{0,9}\(|\boauth2orize\s{0,9}\.\s{0,9}createServer\s{0,9}\(|(?:\bfrom|\brequire\s{0,9}\(|\bimport\s{0,9}\()\s{0,9}[''"]oidc-provider[''"]'
+  - '\bRegisteredClient\s{0,9}\.\s{0,9}with\w+\s{0,9}\(|@EnableAuthorizationServer\b|\b(?:OAuth2)?AuthorizationServer(?:Settings|Configurer?)\s{0,9}\.\s{0,9}\w+\s{0,9}\(|\bapplyDefaultSecurity\s{0,9}\('
+  - '\bAddOpenIddict\s{0,9}\(|\bAddIdentityServer\s{0,9}\(|\bAllowedGrantTypes\s{0,9}=|\bAllow(?:Implicit|Password|AuthorizationCode|Hybrid)Flow\s{0,9}\(|\bRequireProofKeyForCodeExchange\s{0,9}\(|\bRequirePkce\s{0,9}='
+  - '\bOAUTH2_PROVIDER\s{0,9}=(?!=)|\bclass\s+\w{1,60}\([^)\n]{0,120}\b(?:AuthorizationCodeGrant|RefreshTokenGrant|OAuth2Validator|OAuth2ClientMixin)\b|\.\s{0,9}register_grant\s{0,9}\(|\bvalidate_redirect_uri\s{0,9}\(|\bcheck_redirect_uri\s{0,9}\('
+  - '\bPassport::(?:tokensExpireIn|refreshTokensExpireIn|personalAccessTokensExpireIn|enableImplicitGrant|enablePasswordGrant|tokensCan)\s{0,9}\(|\benableGrantType\s{0,9}\(|\bDoorkeeper\.configure\b|^[ \t]{0,9}grant_flows\b|\bcompose\.Compose\w{0,40}\s{0,9}\(\s{0,9}&?(?:fosite|config)'
+  - '\bgrant_?[tT]ype\b[''")\]]{0,3}\s{0,9}(?:===?|!==?|\.equals\s{0,9}\()\s{0,9}[''"](?:authorization_code|refresh_token|password|client_credentials)[''"]|\bcase\s+[''"]authorization_code[''"]'
+  # One place per client of the application; a realm export also lists the provider's own clients.
+  - '"clientId"\s{0,9}:\s{0,9}"(?!(?:account|account-console|admin-cli|broker|realm-management|security-admin-console)"|[\w-]{1,60}-realm"|\$\{)|"(?:revokeRefreshToken|sslRequired)"\s{0,9}:'
+  - '\bresource\s+"(?:keycloak_openid_client|auth0_client|okta_app_oauth|azuread_application|azuread_application_registration|aws_cognito_user_pool_client|zitadel_application_oidc)"|^[ \t]{0,9}(?:-[ \t]{0,9})?redirectUR[Ii]s\s{0,9}:'
+  - '(?:\.\s{0,9}(?:get|post|all|route|add|MapGet|MapPost)|@\w{1,20}Mapping|\bpath|\bHandleFunc)\s{0,9}\(\s{0,9}(?:(?:value|path)\s{0,9}=\s{0,9})?[''"](?:/?[\w-]{1,40}){0,3}/?(?:oauth2?|oidc|connect)/(?:authorize|token|refresh|introspect|revoke)/?[''"]'
+  matches:
+  - 'const server = new OAuth2Server({ model })'
+  - 'import Provider from ''oidc-provider'''
+  - 'RegisteredClient client = RegisteredClient.withId(id).clientId("shop").build();'
+  - 'builder.Services.AddOpenIddict().AddServer(options => {'
+  - 'class CodeGrant(grants.AuthorizationCodeGrant):'
+  - 'Passport::refreshTokensExpireIn(now()->addDays(30));'
+  - 'if (req.body.grant_type === ''authorization_code'') {'
+  - 'if request.form[''grant_type''] == ''refresh_token'':'
+  - '      "clientId": "shop-web",'
+  - '  "revokeRefreshToken": false,'
+  - 'resource "aws_cognito_user_pool_client" "web" {'
+  - '    redirectURIs:'
+  - 'OAUTH2_PROVIDER = {'
+  - 'app.get(''/oauth/authorize'', (req, res) => {'
+  - '@PostMapping("/oauth2/token")'
+  - '    path(''oauth/token/'', token),'
+  ignores:
+  - '      "clientId": "admin-cli",'
+  - '      "clientId": "master-realm",'
+  - 'body: new URLSearchParams({ grant_type: ''authorization_code'', code })'
+  - 'redirect_uris: [CALLBACK],'
+  - 'const clientId = config.clientId'
+  - 'const server = http.createServer(app)'
+  - 'await http.post(''https://idp.example.com/oauth/token'', body)'
+  - 'app.get(''/oauth/callback'', finish)'
+- kind: oauth_token
+  description: code requests scopes from a provider or stores, renews, or revokes its tokens
+  anchor: site
+  patterns:
+  - '\bgrant_type[''"]?\s{0,9}(?:[:,]|=>|=(?![=]))\s{0,9}[''"]?refresh_token\b|\b(?:refreshAccessToken|refresh_access_token|getTokenSilently|acquireTokenSilent\w{0,10}|signinSilent)\s{0,9}\(|\b\w{0,20}(?:client|oauth\w{0,10})\s{0,9}\.\s{0,9}revoke(?:_token|Token)?\s{0,9}\('
+  - '\boffline_access\b|\baccess_type[''"]?\s{0,9}[:=]\s{0,9}[''"]?offline\b|\bAccessTypeOffline\b|\bSaveTokens\s{0,9}=|\buseRefreshTokens\b|\bcacheLocation\b|\bWebStorageStateStore\s{0,9}\(|\bauthorizedClient(?:Service|Repository|Manager)\s{0,9}\.\s{0,9}\w+\s{0,9}\('
+  - '\bscopes?\b[''"]?\s{0,9}(?:[:=(]|=>)\s{0,9}[\[({]?\s{0,9}[''"]?[^''"\n]{0,80}\b(?:openid|https://www\.googleapis\.com/auth|https://graph\.microsoft\.com)\b|[?&]scope='
+  - '\b(?:post_logout_redirect_uri|postLogoutRedirectUri|end_session_endpoint|endSessionUrl|revocation_endpoint|OidcClientInitiatedLogoutSuccessHandler)\b'
+  matches:
+  - 'body: new URLSearchParams({ grant_type: ''refresh_token'', refresh_token: stored })'
+  - 'scope: ''openid profile email offline_access'','
+  - 'scopes = [''openid'', ''email'']'
+  - 'scope: ''https://www.googleapis.com/auth/drive'''
+  - 'cache: { cacheLocation: ''localStorage'' }'
+  - 'options.SaveTokens = true;'
+  - 'await client.revoke_token(url, token=token)'
+  - 'res.redirect(client.endSessionUrl({ id_token_hint }))'
+  - 'url := conf.AuthCodeURL(state, oauth2.AccessTypeOffline)'
+  ignores:
+  - 'if (req.body.grant_type === ''refresh_token'') {'
+  - 'const scope = angular.element(node).scope()'
+  - 'const refreshToken = newToken()'
+  - 'self._get_token_validator().revoke_token(token)'
+  - 'logger.info(''offline access disabled'')'
 - kind: auth_scheme
   description: code passes a credential or token in a URL, uses Basic authentication or a deprecated OAuth grant, or encodes a password itself
   anchor: site
