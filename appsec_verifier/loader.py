@@ -23,7 +23,7 @@ from .endpoints import Endpoint, finding_brief, finding_endpoints, preparation_e
 from .locations import split
 from .matchkey import match_key
 from .static_evidence import confirmed_in_code, contradicted_in_code, weakness_in_code
-from .verification_context import context_errors, finding_context
+from .verification_context import context_errors, finding_context, read_context
 from .version_info import resource_root
 
 _SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
@@ -246,13 +246,29 @@ def read_assessment(assessment_path: Path) -> dict:
     return qualified(doc)
 
 
+def _readable(threat: dict) -> dict:
+    """The finding with the part of its verification context this version reads; `doc` keeps all of it, for the
+    annotated copy."""
+    context = read_context(threat["verification_context"])[0] if "verification_context" in threat else None
+    return threat if context is None else {**threat, "verification_context": context}
+
+
+def left_out_context(doc: dict) -> dict[str, list[str]]:
+    """Finding id → the parts of its verification context left out because of a value this version cannot read."""
+    notes = {t["id"]: read_context(t["verification_context"])[1] for t in doc["threats"] if "verification_context" in t}
+    return {i: n for i, n in notes.items() if n}
+
+
 def plans_from(doc: dict) -> list[FindingPlan]:
     from .planning import enrich
 
     doc = qualified(doc)
     catalog = load_verifiable_cwes()
     labels = set(repository_labels(doc).values())
-    plans = [classify(t, catalog, doc.get("attack_surface")) for t in doc["threats"]]
+    plans = [classify(_readable(t), catalog, doc.get("attack_surface")) for t in doc["threats"]]
+    # The rating counts every variant of the assessment, as the annotated copy does (VER-039).
+    plans = [replace(p, rating={**p.rating, "verification_context": t.get("verification_context")})
+             for p, t in zip(plans, doc["threats"], strict=True)]
     plans = [replace(p, repository=p.instance.split("/", 1)[0])
              if p.instance and p.instance.split("/", 1)[0] in labels else p for p in plans]
     return enrich(plans, doc)

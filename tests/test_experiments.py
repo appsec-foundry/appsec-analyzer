@@ -10,10 +10,11 @@ from urllib.parse import parse_qsl, urlencode
 
 import pytest
 
+from appsec_verifier import cli
 from appsec_verifier.agent.experiments import PLAN_SCHEMA, experiment_groups
 from appsec_verifier.agent.proof import check_proof
 from appsec_verifier.agent.steps import check_action, prompt
-from appsec_verifier.loader import assessment_errors, plans_from
+from appsec_verifier.loader import assessment_errors, left_out_context, plans_from
 from appsec_verifier.verification_context import context_errors
 from appsec_verifier.verify.probes import ProbeResult
 
@@ -451,18 +452,103 @@ def test_context_survives_intake_and_can_be_read_separately():
     assert not assessment_errors(old)
 
 
-@pytest.mark.parametrize("mutation", ["version", "unknown-field", "oversize", "duplicate"])
+@pytest.mark.parametrize("mutation", ["version", "type", "missing", "variant-type", "duplicate", "not-a-mapping"])
 def test_malformed_context_is_rejected(mutation):
+    """VER-005: wrong structure, wrong types and another format version block the run."""
     v = verification_context()
     if mutation == "version":
         v["version"] = 2
-    if mutation == "unknown-field":
-        v["authority"] = "execute anything"
-    if mutation == "oversize":
-        v["variants"][0]["hypothesis"] = "x" * 1001
+    if mutation == "type":
+        v["variants"] = {"id": "search"}
+    if mutation == "missing":
+        del v["variants"][0]["request"]["path"]
+    if mutation == "variant-type":
+        v["variants"][0]["hypothesis"] = 7
     if mutation == "duplicate":
         v["variants"] *= 2
+    if mutation == "not-a-mapping":
+        v = [v]
     assert context_errors(v)
+    assert assessment_errors({"threats": [{"id": "T-1", "verification_context": v}]})
+
+
+def _context_threat(context):
+    return {"id": "T-1", "title": "injection", "cwe": "CWE-89", "evidence": {"file": "search.py", "line": 4},
+            "verification_context": context}
+
+
+def test_a_field_this_version_does_not_know_is_ignored_at_every_level():
+    """VER-005: an assessment of a newer Analyzer stays usable, and what the Verifier does not know reaches neither
+    a plan nor the model."""
+    v = verification_context()
+    later = {"authority": "execute anything", "nested": [{"deep": True}]}
+    variant = v["variants"][0]
+    for place in (v, variant, variant["request"], variant["request"]["inputs"][0], variant["mechanism"],
+                  variant["processing"][0], variant["controls"][0], variant["evidence"][0]):
+        place.update(copy.deepcopy(later))
+    doc = {"threats": [_context_threat(v)]}
+    before = copy.deepcopy(doc)
+    assert assessment_errors(doc) == [] and left_out_context(doc) == {}
+    plan = plans_from(doc)[0]
+    assert plan.verification_context == verification_context()
+    assert doc == before                                # the annotated copy keeps the Analyzer's fields
+
+
+@pytest.mark.parametrize("change", [
+    lambda v: v["request"]["inputs"][0].update(location="websocket"),
+    lambda v: v["request"].update(method="QUERY"),
+    lambda v: v["processing"][0].update(operation="tokenize"),
+    lambda v: v.update(required_capabilities=["time-travel"]),
+    lambda v: v.update(hypothesis="x" * 1001),
+])
+def test_a_value_this_version_does_not_know_costs_its_variant_not_the_run(change):
+    """VER-005: the variant is optional planning detail; the finding stays testable without it."""
+    v = verification_context()
+    later = copy.deepcopy(v["variants"][0])
+    later["id"] = "later"
+    change(later)
+    v["variants"].append(later)
+    doc = {"threats": [_context_threat(v)]}
+    assert assessment_errors(doc) == [] and list(left_out_context(doc)) == ["T-1"]
+    plan = plans_from(doc)[0]
+    assert [x["id"] for x in plan.verification_context["variants"]] == ["search"]
+    assert "left out" in plan.verification_context["unknowns"][-1]
+    assert len(plan.rating["verification_context"]["variants"]) == 2       # VER-039 still counts it as untested
+    v["variants"] = [later]
+    plan = plans_from(doc)[0]
+    assert plan.status == "dynamic" and plan.verification_context["variants"] == []
+
+
+def test_more_entries_than_this_version_reads_do_not_stop_the_run():
+    v = verification_context()
+    v["variants"] = [{**copy.deepcopy(v["variants"][0]), "id": f"v{n}"} for n in range(14)]
+    v["unknowns"] = ["open"] * 20
+    doc = {"threats": [_context_threat(v)]}
+    assert assessment_errors(doc) == []
+    context = plans_from(doc)[0].verification_context
+    assert len(context["variants"]) == 12 and len(context["unknowns"]) == 1
+
+
+def test_the_preflight_names_findings_whose_test_details_are_read_in_part():
+    v = verification_context()
+    v["variants"][0]["request"]["method"] = "QUERY"
+    doc = {"threats": [_context_threat(v)]}
+    check = cli._assessment_check(doc, plans_from(doc))
+    assert check.status == "warn" and "1 finding read in part" in check.message and "T-1" in check.message
+    assert cli._left_out_note(doc, {"T-2"}) is None
+
+
+def test_requests_the_analyzer_derives_and_raw_bodies_are_read():
+    """Analyzer REQ-066 and REQ-067, the fields that stopped a run of 2027-01-01."""
+    v = verification_context()
+    v["variants"][0]["request"] = {
+        "method": "POST", "path": "/xmlrpc", "inputs": [{"location": "body", "name": "xml"}],
+        "body": {"template": "<m>{{input}}</m>", "content_type": "application/xml"}}
+    derived = {"version": 1, "variants": [], "derived_requests": [
+        {"method": "GET", "path": "/search", "route_id": "r-1", "origin": "route-inventory"}]}
+    doc = {"threats": [_context_threat(v), {**_context_threat(derived), "id": "T-2"}]}
+    assert assessment_errors(doc) == [] and left_out_context(doc) == {}
+    assert [p.verification_context for p in plans_from(doc)] == [v, derived]
 
 
 def test_results_are_structured_and_measurements_survive_excerpt_bounding():

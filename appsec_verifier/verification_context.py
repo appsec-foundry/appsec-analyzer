@@ -18,16 +18,57 @@ def context_validator():
     return Draft202012Validator(schema)
 
 
+# Rules about a value, as opposed to the structure and the types a context must have (VER-005).
+_VALUE_RULES = ("const", "enum", "minLength", "maxLength", "minItems", "maxItems", "uniqueItems", "pattern", "minimum")
+
+
+def _known(value, schema: dict):
+    """`value` without the fields `schema` does not name, at every level."""
+    if isinstance(value, dict) and "properties" in schema:
+        fields = schema["properties"]
+        return {k: _known(v, fields[k]) for k, v in value.items() if k in fields}
+    if isinstance(value, list) and "items" in schema:
+        return [_known(v, schema["items"]) for v in value]
+    return value
+
+
+def read_context(value) -> tuple[dict | None, list[str], list[str]]:
+    """What this version reads of a finding's context, what it left out of it, and why it cannot be read at all.
+
+    The Analyzer may be newer than the schema here. A field the schema does not name is ignored (VER-005), so it
+    reaches neither a test nor the model. The context only helps to plan a test, so a value outside the schema's
+    rules, such as an input location added later, costs the variant or optional field that holds it, which is
+    listed, not the run. Wrong structure, wrong types and another format version are errors."""
+    validator = context_validator()
+    schema = validator.schema
+    context = _known(value, schema)
+    notes, errors, variants, fields, limit = [], [], set(), set(), None
+    for e in validator.iter_errors(context):
+        path, said = list(e.path), f"verification_context/{'/'.join(map(str, e.path))}: invalid {e.validator}"
+        if e.validator not in _VALUE_RULES or not path or path[0] == "version":
+            errors.append(said)
+            continue
+        notes.append(said)
+        if path == ["variants"]:
+            limit = schema["properties"]["variants"]["maxItems"]
+        elif path[0] == "variants":
+            variants.add(path[1])
+        else:
+            fields.add(path[0])
+    if errors:
+        return None, [], errors[:10]
+    kept = [v for n, v in enumerate(context["variants"]) if n not in variants][:limit]
+    if len({v["id"] for v in kept}) != len(kept):
+        return None, [], ["verification_context: variant ids must be unique"]
+    context = {**{k: v for k, v in context.items() if k not in fields}, "variants": kept}
+    if left := len(value["variants"]) - len(kept):
+        context["unknowns"] = [*context.get("unknowns", []),
+                               f"{left} recorded test variant(s) left out: they use values this version cannot read."]
+    return context, notes, []
+
+
 def context_errors(value) -> list[str]:
-    errors = [
-        f"verification_context/{'/'.join(map(str, e.path))}: invalid {e.validator}"
-        for e in context_validator().iter_errors(value)
-    ]
-    if not errors:
-        ids = [v["id"] for v in value["variants"]]
-        if len(ids) != len(set(ids)):
-            errors.append("verification_context: variant ids must be unique")
-    return errors[:10]
+    return read_context(value)[2]
 
 
 def bounded(value, *, depth=0):
