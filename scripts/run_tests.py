@@ -90,6 +90,7 @@ GROUPS = {
         figure_deployment
         figure_details
         figure_theme
+        threat_overview
         final_render_guards
         fragment_authoring_fidelity
         fragment_invariant_parity
@@ -1904,6 +1905,15 @@ SOURCE_TESTS = {
         multi_repo_figures
     """
     ),
+    "scripts/renderers/threat_overview.py": _tests("""
+        check_target_specificity
+        compose_threat_model
+        e2e_pipeline
+        figure_theme
+        report_anatomy
+        threat_fixture
+        threat_overview
+    """),
     "scripts/renderers/figure2_svg.py": _tests("""
         actor_presentation
         analysis_version_upgrade

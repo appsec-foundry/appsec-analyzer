@@ -1348,6 +1348,7 @@ _MS_REQUIRED_SUBSECTIONS: tuple[str, ...] = (
 
 _MS_CANONICAL_SUBSECTION_ORDER: tuple[str, ...] = (
     "Verdict",
+    "Threat Overview",
     "Remediation Priorities",
     "Open Questions for the Team",
     "Dependencies (SCA)",
@@ -10683,7 +10684,7 @@ def check_security_posture_structure(md_path: Path) -> Report:
     invariants declared in
     `data/sections-contract.yaml > security_posture_at_a_glance.invariants`.
 
-    Layout: Figure 1 is an optional fixed vertical architecture stack
+    Layout: Figure 1, which opens §2, is an optional fixed vertical architecture stack
     (External Actors → Client → Application → Data). Figure 2 is the
     forward-only Mermaid heatmap — 3 columns (ACTORS / TIERS / IMPACT) with
     explicit attack arrows, dashed consequence arrows and cross-subgraph
@@ -10705,9 +10706,14 @@ def check_security_posture_structure(md_path: Path) -> Report:
     report = Report("posture_structure")
     text = md_path.read_text(encoding="utf-8")
 
+    chapter = re.search(r"^## 2\. Architecture Diagrams$.*?(?=^### |^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    if chapter:
+        _check_figure1_architecture_layout(report, chapter.group(0))
+
     sec_start = text.find("### Security Posture & Top Threats")
     if sec_start < 0:
-        report.ok = 1
+        if not report.issues:
+            report.ok = 1
         return report
     sec_end = text.find("\n### ", sec_start + 1)
     if sec_end < 0:
@@ -10715,8 +10721,6 @@ def check_security_posture_structure(md_path: Path) -> Report:
     if sec_end < 0:
         sec_end = len(text)
     section = text[sec_start:sec_end]
-
-    _check_figure1_architecture_layout(report, section)
 
     # Figure 2 PRIMARY form (renderers/figure2_svg.py): a portable SVG image instead of an
     # inline ELK Mermaid block. The SVG carries the semantics the D/E/F/C rules

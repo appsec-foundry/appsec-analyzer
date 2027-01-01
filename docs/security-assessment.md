@@ -534,7 +534,7 @@ If only a call shows the connection, its authentication is unknown and it isn't 
 
 ## Sign-in through an identity provider
 
-If users sign in through OAuth 2.0 or OpenID Connect, Figure 1 of the report shows the steps that the code contains: the sign-in, the token request, and the requests with the access token. Numbered hexagons name the method, such as authorization code with PKCE. A grey `0` marks public data, such as the provider's signing keys.
+If users sign in through OAuth 2.0 or OpenID Connect, Figure 1 in the chapter Architecture Diagrams of the report shows the steps that the code contains: the sign-in, the token request, and the requests with the access token. Numbered hexagons name the method, such as authorization code with PKCE. A grey `0` marks public data, such as the provider's signing keys.
 
 This works for any provider, such as Keycloak, Microsoft Entra ID, Okta, or Auth0. Analyzer looks at paths, settings, and library calls. Recognized libraries include:
 
