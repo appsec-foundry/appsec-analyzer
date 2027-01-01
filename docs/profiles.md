@@ -157,7 +157,7 @@ Each assessment depth has default settings, which Analyzer ships in [data/assess
 
 | Setting | quick | standard | thorough | Meaning |
 | --- | --- | --- | --- | --- |
-| `verify` | `[]` | `[AuthN, SessionMgmt, AuthZ, InputVal, AI]` | `[AuthN, SessionMgmt, AuthZ, InputVal, DataProt, AI]` | Security aspects that [verification](security-assessment.md#survey-and-verification) checks beside the survey; `[]` runs the survey only. |
+| `verify` | `[]` | `[AuthN, SessionMgmt, AuthZ, InputVal, AI]` | `[AuthN, SessionMgmt, AuthZ, InputVal, DataProt, SecretMgmt, AI]` | Security aspects that [verification](security-assessment.md#survey-and-verification) checks beside the survey; `[]` runs the survey only. |
 | `abuse_cases` | 0 | 16 | 16 | Optional business abuse cases checked, at most 16, that is, attack scenarios against the application's rules. Set a lower value to save model calls. With 0, a run checks abuse cases only when they are asked for, for example with `--abuse-cases`. |
 | `derived_abuse_cases` | 0 | 0 | 3 | Business abuse cases the model may add from the application's own rules, at most 6. |
 | `architect_review` | false | false | true | A second model call reviews the findings. |
@@ -196,7 +196,7 @@ For `assess` without `--budget`, a `budget` that the scan profile sets under `de
 
 The `test_cases` object supports two optional fields:
 
-- `aspects`: a nonempty selection of `AuthN`, `AuthNRoutes`, `SessionMgmt`, `AuthZ`, `InputVal`, `DataProt`, and `AI`. It applies to depths whose `verify` the scan profile does not set. Omit it to keep depth defaults.
+- `aspects`: a nonempty selection of `AuthN`, `AuthNRoutes`, `SessionMgmt`, `AuthZ`, `InputVal`, `DataProt`, `SecretMgmt`, and `AI`. It applies to depths whose `verify` the scan profile does not set. Omit it to keep depth defaults.
 - `disable`: catalog items to skip, each with a unique `id` and a `reason` of 1–300 printable characters. The report marks the item `disabled` and retains linked scanner findings.
 
 Invalid settings, unknown depths or aspects, unknown catalog IDs, and invalid reasons fail before the host check or repository retrieval.

@@ -1,0 +1,10 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: links
+  namespace: links
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["links-signing-keys"]
+    verbs: ["get"]

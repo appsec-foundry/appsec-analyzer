@@ -879,14 +879,15 @@ def select_walkthrough_picks(yaml_data: dict, cap: int | None = None) -> list[di
         cap = DEFAULT_MAX_WALKTHROUGHS
     cap = max(1, min(int(cap), MAX_WALKTHROUGHS_CEILING))
     # A finding without an attacker (vektor `n-a`, e.g. a detection gap) has no attack to walk through, and a
-    # dependency finding compares versions without tracing one (REQ-057). Signs of a compromise only ask for a check (REQ-058).
+    # dependency finding compares versions without tracing one (REQ-057). Signs of a compromise and
+    # credentials found by fixed rules only ask for a check (REQ-058, REQ-062).
     # The report describes no attack for a finding the evidence review contradicted (REQ-040).
     threats = [
         t
         for t in (yaml_data.get("threats") or [])
         if isinstance(t, dict)
         and t.get("vektor") != "n-a"
-        and t.get("source") not in ("dependency-check", "compromise-check")
+        and t.get("source") not in ("dependency-check", "compromise-check", "secret-check")
         and not _finding_state.is_review_contradicted(t)
     ]
     # A triage-elevated finding stays eligible, but never ahead of one whose own

@@ -11,7 +11,7 @@
 #
 # unmapped_rules lists scanner rules that are deliberately not a starting point.
 version: 1
-catalog_version: '9'
+catalog_version: '10'
 aspects:
 - id: AuthN
   title: Authentication
@@ -25,6 +25,9 @@ aspects:
   title: Input handling
 - id: DataProt
   title: Data protection
+- id: SecretMgmt
+  title: Secret management
+  open_question: Are secrets replaced regularly, do test and production use different ones, and who can read them, the logs, and older images?
 - id: Crypto
   title: Cryptography
 - id: FrontendSec
@@ -937,7 +940,7 @@ test_cases:
   fixtures: tests/fixtures/test-cases/TC-DATA-02/
 - id: TC-DATA-03
   title: Secrets are not embedded in code, client bundles, or deployment files
-  aspect: DataProt
+  aspect: SecretMgmt
   stride:
   - Information Disclosure
   cwe:
@@ -1029,6 +1032,119 @@ test_cases:
   - check: route-registered
   references: []
   fixtures: tests/fixtures/test-cases/TC-DATA-05/
+- id: TC-SECRET-01
+  title: Secrets reach the application by a protected way, and a missing one stops it
+  aspect: SecretMgmt
+  stride:
+  - Information Disclosure
+  - Spoofing
+  cwe:
+  - CWE-1188
+  - CWE-522
+  - CWE-1392
+  mode: seeded
+  objective: Determine whether passwords, keys, and tokens reach the component from the environment, a mounted file, or a secret store, and whether the component refuses to start or to serve the function when one is missing, empty, or still a default.
+  applies_when:
+  - signal: secret_usage
+  starting_points:
+    rules: []
+    facts:
+    - code_sites.secret_source
+  guidance: Follow each secret from where it is read to where it is used. A usable fallback value, a secret generated from guessable data, or a check that is skipped when the secret is missing is a weakness. Reading a secret from an environment variable is not a weakness, and neither is a repository that names no secret store. Where only the deployment decides how the value arrives, answer undecidable with external-control and name the question in the note. A literal secret without a fallback role belongs to TC-DATA-03.
+  scope: component
+  controls:
+  - Secret Management
+  evidence:
+    finding: place that reads the secret and what happens when it is missing or a default
+    control: location that refuses a missing or default secret
+  post: []
+  references: []
+  fixtures: tests/fixtures/test-cases/TC-SECRET-01/
+- id: TC-SECRET-02
+  title: Environments and purposes use separate secrets, readable only by those who need them
+  aspect: SecretMgmt
+  stride:
+  - Elevation of Privilege
+  - Information Disclosure
+  cwe:
+  - CWE-250
+  - CWE-522
+  - CWE-732
+  mode: seeded
+  objective: Determine whether one secret serves several purposes, tenants, or environments, and whether policies, roles, and workflows give access only to the secrets each identity needs.
+  applies_when:
+  - signal: secret_usage
+  starting_points:
+    rules: []
+    facts:
+    - code_sites.key_use
+    - code_sites.secret_access
+  guidance: Compare which secret each signing, encryption, session, and service call uses; the names of variables and settings show reuse, because values are masked. Report one key for unrelated purposes only where a leak or a feature of one purpose gives access to the other. Report a wildcard or a foreign path in an access policy for secrets. Whether production uses other values than test is visible only if the source names both; otherwise answer undecidable with external-control.
+  scope: component
+  controls:
+  - Secret Management
+  evidence:
+    finding: places that share the secret, or the policy that grants too much access
+    control: location of the separate secrets or of the narrow access policy
+  post: []
+  references: []
+  fixtures: tests/fixtures/test-cases/TC-SECRET-02/
+- id: TC-SECRET-03
+  title: Secrets can be replaced without a code change and do not stay valid forever
+  aspect: SecretMgmt
+  stride:
+  - Spoofing
+  - Information Disclosure
+  cwe:
+  - CWE-324
+  - CWE-613
+  - CWE-798
+  mode: seeded
+  objective: Determine whether keys, API tokens, and service credentials can be replaced without changing code and without breaking existing data, and whether credentials the component issues or creates expire and can be revoked.
+  applies_when:
+  - signal: secret_usage
+  starting_points:
+    rules: []
+    facts:
+    - code_sites.key_use
+  guidance: Look for a key identifier or a list of accepted keys, for an expiry and a way to revoke API tokens the component issues, and for static cloud access keys where the platform offers short-lived identities. A secret read from the environment can be replaced by a restart, so the lack of a key identifier alone is no weakness. Whether keys are actually replaced, and how often, is never visible in the source, so do not report it; answer undecidable with external-control. A user session that stays valid too long belongs to the session test cases.
+  scope: component
+  controls:
+  - Secret Management
+  evidence:
+    finding: credential that cannot be replaced, revoked, or that never expires
+    control: location of the expiry, key identifier, rotation, or revocation
+  post: []
+  references: []
+  fixtures: tests/fixtures/test-cases/TC-SECRET-03/
+- id: TC-SECRET-04
+  title: Secrets do not leak through logs, build output, command lines, or images
+  aspect: SecretMgmt
+  stride:
+  - Information Disclosure
+  cwe:
+  - CWE-532
+  - CWE-538
+  - CWE-214
+  mode: seeded
+  objective: Determine whether passwords, keys, or tokens can end up in application logs, error output, build and pipeline logs, process arguments, image layers, or files the build publishes.
+  applies_when:
+  - signal: secret_usage
+  starting_points:
+    rules:
+    - IAC-014
+    facts:
+    - code_sites.secret_output
+  guidance: Check whether the value itself is written, not only its name. Look at request and configuration dumps, error handlers, debug flags, build arguments and environment entries of an image, and command lines other local users can read. A pipeline platform masks registered secrets in its logs, but not values derived from them. A masked or shortened value that does not identify the secret is a control. Report only the kind and location of the secret, never its value.
+  scope: component
+  controls:
+  - Secret Management
+  evidence:
+    finding: place that writes the secret and who can read the output
+    control: location of the masking, or of the build secret mount
+  post: []
+  references: []
+  fixtures: tests/fixtures/test-cases/TC-SECRET-04/
 - id: TC-CRYPTO-01
   title: Cryptographic primitives are current and not hand-rolled
   aspect: Crypto

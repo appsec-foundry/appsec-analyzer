@@ -225,6 +225,29 @@ def test_appendix_lists_every_catalog_test_case_and_never_shows_an_unexamined_on
     assert "### Controls evidenced" not in out
 
 
+def test_the_appendix_names_what_the_source_cannot_answer_in_one_line(catalog, tmp_path):
+    """REQ-063: whether secrets are really replaced is a question for people, whatever the outcome of the items."""
+    from renderers import compose_threat_model as compose
+
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    def appendix(*rows):
+        block = {**tcr.build_block(tmp_path, []), "results": list(rows)}
+        return compose._render_appendix_test_cases(_mk_ctx(tmp_path, yaml_data={"test_case_results": block}), None, {})
+
+    rows = [
+        tcr.component_outcome(_case(catalog, f"TC-SECRET-0{number}"), component, [_cand("control")])
+        for number in (1, 3)
+        for component in ("api", "web")
+    ]
+    (line,) = [line for line in appendix(*rows).splitlines() if "the source cannot show it" in line]
+    assert line.startswith("**Secret management, open") and "Are secrets replaced regularly" in line
+    # Nothing is open where no item of the aspect applied; the item on embedded secrets applies everywhere.
+    embedded = tcr.component_outcome(_case(catalog, "TC-DATA-03"), "api", [_cand("control")])
+    skipped = [{**row, "outcome": "not_applicable"} for row in rows]
+    assert "the source cannot show it" not in appendix(embedded, *skipped)
+
+
 def test_appendix_is_absent_without_results(tmp_path):
     from renderers import compose_threat_model as compose
 

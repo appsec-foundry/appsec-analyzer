@@ -1418,9 +1418,18 @@ def test_the_route_check_is_an_aspect_of_its_own(catalog):
 
 
 @pytest.mark.parametrize(
-    "kind", ["token_handling", "password_hash", "password_field", "channel", "sso_flow", "auth_scheme"]
+    "kind",
+    [
+        "token_handling",
+        "password_hash",
+        "password_field",
+        "channel",
+        "sso_flow",
+        "auth_scheme",
+        *sorted(cc._SECRET_SITES),
+    ],
 )
-def test_authentication_site_patterns_take_linear_time_on_hostile_files(kind):
+def test_authentication_and_secret_site_patterns_take_linear_time_on_hostile_files(kind):
     # Repository text reaches these patterns, first as a whole file. A pattern that backtracks over a run of
     # blank lines takes seconds here instead of milliseconds.
     import time
@@ -1714,3 +1723,34 @@ def test_an_mcp_server_without_a_model_call_gets_the_fitting_ai_items(catalog, t
         "TC-AI-01": [4],
         "TC-AI-03": [4],
     }
+
+
+def test_secret_sites_are_read_from_code_and_from_deployment_files(tmp_path):
+    files = {
+        "app/mail.py": 'password = os.environ.get("MAIL_PASSWORD", "")\n',
+        "deploy/role.yaml": "rules:\n  # resources: [secrets]\n  - resources: [secrets]\n",
+        "Dockerfile": "FROM node:22\nARG NPM_TOKEN\n",
+        "infra/main.tf": 'actions = ["secretsmanager:*"]\n',
+        # Data that only resembles code or configuration, and a test, start nothing.
+        "data/catalog.json": '{"note": "secretsmanager:*"}\n',
+        "tests/deploy.yaml": "- resources: [secrets]\n",
+        "docs/setup.md": "ARG NPM_TOKEN\n",
+        # A kind for program code alone does not read configuration.
+        "config/queries.yaml": "run: db.query(sql)\n",
+    }
+    signals, sites = cc._code_facts(write_repo(tmp_path, files), list(files))
+    assert sites["secret_source"] == [["app/mail.py", 1]]
+    assert sites["secret_access"] == [["deploy/role.yaml", 3], ["infra/main.tf", 1]]
+    assert sites["secret_output"] == [["Dockerfile", 2]]
+    assert not sites["raw_query"] and not signals["database_access"]
+    assert sorted(signals["secret_usage"]) == ["Dockerfile", "app/mail.py", "deploy/role.yaml", "infra/main.tf"]
+
+
+def test_secret_management_does_not_apply_to_a_component_without_secrets(catalog, tmp_path):
+    files = {"a/server.js": "app.listen(3000)\n", "b/mail.js": "send(process.env.MAIL_PASSWORD)\n"}
+    root = write_repo(tmp_path, files)
+    facts = cc.route_facts(root, build_inventory(root), [], components={"a": ["a/server.js"], "b": ["b/mail.js"]})
+    for number in range(1, 5):
+        case = _case(catalog, f"TC-SECRET-0{number}")
+        assert cc.applies(case, facts, "a") == (False, cc.NOT_APPLICABLE_REASON)
+        assert cc.applies(case, facts, "b") == (True, cc.APPLIES_REASONS["secret_usage"])

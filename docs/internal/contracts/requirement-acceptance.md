@@ -409,6 +409,30 @@ Without a sign, Scope names what was searched for and says that this does not sh
 
 Intended and negative cases cover each sign with its line, decoding and execution in separate steps, emoji, decoding without execution, a variable that is overwritten, a commented-out setting, other hooks, an unread file, an automatic start command alone and beside another sign, a run without a sign, a file name with control characters, a declared and an undeclared alias, two lockfiles with equal and different checksums, a patched package, a broken lockfile, and a lockfile too large for the capture.
 
+## REQ-062: Report secrets found in the source
+
+Run the check in every `assess` run with fixed rules, without a model, a network connection or an option to turn it off. `scan-sources`, `score` and the separate scan of REQ-042 stay as they are. A found credential is never used, sent anywhere or tested.
+
+Read the admitted source and also files the capture leaves out because of their name, such as `.env` or `*.pem`. Those are read on the user's machine only; no model and no scanner receives them. Values from both exist in memory for the duration of the check. The report, the saved model, exports, the console and logs hold file, line and kind.
+
+A credential counts by its format (private keys, tokens with a provider's prefix), by its place (a password in a connection address, an entry of a Kubernetes Secret), or by the name beside a literal value, including a literal fallback for a missing setting and a literal passed as a key to a known call. A fallback or key that is a guessable word counts too, because the application uses it. Test and placeholder values, tests, examples, comments and documentation, and passwords of a pipeline's own database do not count; only keys and provider tokens count in documentation. Scope states how many places were left out and which files could not be read.
+
+Add at most one finding, with the source `secret-check` and CWE-798, and one fix. It is rated High when a private key, a provider token or a connection password is among its locations, otherwise Medium. It joins the model after all model work, leaves the overall verdict unchanged, and gets no attack walkthrough, CVSS score or pentest task. A credential that another finding already reports, at its place, at a use of its name or by the same value in another file, is linked to that finding; one the evidence review contradicted does not count. The finding says when a value is stored in more than one file. Without a hit, Scope says that this does not show a source without credentials.
+
+What the check finds is masked in model input at its place, and a distinctive value everywhere (REQ-051).
+
+Intended and negative cases cover each kind and file format, a fallback, a key passed to a call, references to settings, placeholders, tests, comments and documentation, the same credential reported by the survey, by a contradicted finding and at another place, one value in two files, an unread file, a run without a hit, and a complete run whose report, exports, logs and model requests hold no value.
+
+## REQ-063: Check how secrets are managed
+
+The aspect `SecretMgmt` belongs to the default selection of `thorough` and follows the rules of REQ-040. It asks whether secrets are embedded in the source (`TC-DATA-03`), arrive in a protected way and stop the application when missing (`TC-SECRET-01`), are separate per purpose and environment and readable only by those who need them (`TC-SECRET-02`), can be replaced and expire (`TC-SECRET-03`), and stay out of logs, build output, command lines and images (`TC-SECRET-04`).
+
+Fixed patterns find the starting points in program code and in deployment files such as Dockerfiles, workflows, manifests, Terraform and settings files. The four `TC-SECRET` questions do not apply to a component without such a place, and a component without any starting point gets no model job. Deployment files count only for the component they belong to.
+
+A secret from an environment variable, a repository that names no secret store, and a missing key identifier alone are no weaknesses. A control that only the deployment decides is undecidable, never a finding. What no source shows is one fixed line in the appendix of verification items, not a list. It appears when at least one of the four questions applied, whatever the outcome. Secret values stay masked, so reuse shows through names; equal stored values are the business of REQ-062.
+
+Intended and negative cases cover each question with code that has the weakness and code that does not, a component without secrets, comments, tests and data files, a deployment file with a wide and a narrow access policy, and the open line for an applicable and none for an inapplicable question. Whether a model tells the examples apart needs a run with a model.
+
 ## REQ-059: Find entry points in PHP, Ruby, and Go applications
 
 Read the routes of Laravel, Symfony and Slim, PHP pages a web server runs directly, Rails and Sinatra from source, without a model and without running the code. Go (`net/http`, Gin, Echo and Chi) follows in a later step; until then its route files are reported as a gap (REQ-003).

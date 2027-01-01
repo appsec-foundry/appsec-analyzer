@@ -104,6 +104,15 @@ _CODE_EXTS = frozenset(
     }
 )
 _HASH_COMMENT_EXTS = frozenset({".py", ".rb"})
+# Deployment and configuration files, which only code site kinds with ``files: all`` read. JSON counts only
+# where its name says settings or policy, since most of it is data.
+_CONFIG_PATH = re.compile(
+    r"\.(?:ya?ml|properties|toml|ini|cfg|conf|config|tf|tfvars|hcl|sh|bash|ps1|gradle|kts)$"
+    r"|(?:^|/)(?:[^/]*Dockerfile[^/]*|Containerfile|Jenkinsfile|Makefile)$"
+    r"|(?:^|/)(?:appsettings[^/]*|[^/]*polic(?:y|ies)[^/]*)\.json$",
+    re.IGNORECASE,
+)
+_CONFIG_COMMENT_RE = re.compile(r"^[ \t]*(?:#|;|//)[^\n]*", re.MULTILINE)
 _MARKUP_EXTS = frozenset({".html", ".htm", ".vue", ".svelte"})
 _MARKUP_COMMENT_RE = re.compile(r"<!--[\s\S]*?(?:-->|\Z)")
 _NOT_NEWLINE_RE = re.compile(r"[^\n]")
@@ -294,6 +303,7 @@ APPLIES_REASONS = {
     "webhook_routes": "the component registers routes that receive webhooks",
     "jwt_usage": "the code issues, verifies or decodes JSON Web Tokens",
     "password_handling": "the code handles passwords",
+    "secret_usage": "the code or its configuration obtains, uses, grants access to or may output secrets",
     "sso_usage": "the code signs users in through OAuth, OpenID Connect or SAML",
     "credential_transport": "the code passes credentials or tokens in URLs, by Basic authentication or an OAuth grant, "
     "or encodes a password itself",
@@ -366,6 +376,8 @@ _CALLER_IDENTITY = re.compile(
 # examples in data/code-sites.yaml.
 CODE_SITES = Path(__file__).resolve().parents[2] / "data" / "code-sites.yaml"
 _CODE_SITES_SCHEMA = CODE_SITES.parents[1] / "schemas" / "code-sites.schema.yaml"
+# The kinds that show that a component handles secrets of its own (the signal ``secret_usage``).
+_SECRET_SITES = frozenset({"secret_source", "key_use", "secret_access", "secret_output"})
 # Sites per kind and repository; longer lines are minified or generated code.
 _MAX_SITES = 400
 _MAX_SITE_LINE = 2_000
@@ -767,7 +779,7 @@ def _code_facts(root: Path, files: list[str]) -> tuple[dict[str, list[str]], dic
     Both read comment-blanked code. A site also counts only without ``//``
     before it on its line, because comment blanking loses track after a regex
     literal; each kind keeps at most ``_MAX_SITES`` sites."""
-    found: dict[str, list[str]] = {signal: [] for signal in _SIGNAL_CODE}
+    found: dict[str, list[str]] = {signal: [] for signal in (*_SIGNAL_CODE, "secret_usage")}
     kinds, model_file = site_kinds()
     sites: dict[str, list[list]] = {kind: [] for kind in kinds}
     for rel in files:
@@ -775,20 +787,24 @@ def _code_facts(root: Path, files: list[str]) -> tuple[dict[str, list[str]], dic
             continue
         hits = {signal for signal, pattern in _SIGNAL_PATHS.items() if pattern.search(rel)}
         suffix = Path(rel).suffix.lower()
-        if suffix in _CODE_EXTS:
-            code = _code(root / rel, suffix)
+        config = suffix not in _CODE_EXTS and bool(_CONFIG_PATH.search(rel))
+        if suffix in _CODE_EXTS or config:
+            code = _code(root / rel, suffix, config=config)
             hits.update(
-                signal for signal, pattern in _SIGNAL_CODE.items() if signal not in hits and pattern.search(code)
+                signal
+                for signal, pattern in _SIGNAL_CODE.items()
+                if not config and signal not in hits and pattern.search(code)
             )
             defines_models = bool(model_file.search(code))
             present = {
                 kind: entry["pattern"]
                 for kind, entry in kinds.items()
                 if entry["pattern"] is not None
+                and (not config or entry.get("files") == "all")
                 and (entry.get("scope") != "model" or defines_models)
                 and entry["pattern"].search(code)
             }
-            hash_comments = suffix in _HASH_COMMENT_EXTS
+            hash_comments = config or suffix in _HASH_COMMENT_EXTS
             for number, line in enumerate(code.split("\n") if present else (), 1):
                 if len(line) > _MAX_SITE_LINE:
                     continue
@@ -800,6 +816,8 @@ def _code_facts(root: Path, files: list[str]) -> tuple[dict[str, list[str]], dic
                         sites[kind].append([rel, number])
                         if kind == "raw_query":
                             hits.add("database_access")
+                        elif kind in _SECRET_SITES:
+                            hits.add("secret_usage")
         for signal in sorted(hits):
             found[signal].append(rel)
     # Only a destination the request chooses makes an outbound call a starting point.
@@ -816,7 +834,7 @@ def _code_facts(root: Path, files: list[str]) -> tuple[dict[str, list[str]], dic
     return found, sites
 
 
-def _code(path: Path, suffix: str) -> str:
+def _code(path: Path, suffix: str, *, config: bool = False) -> str:
     """A file's text with its comments blanked; empty when it cannot be read or is too large."""
     try:
         if path.stat().st_size > _MAX_FILE_BYTES:
@@ -824,6 +842,8 @@ def _code(path: Path, suffix: str) -> str:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
+    if config:
+        return _CONFIG_COMMENT_RE.sub("", text)
     if suffix in _MARKUP_EXTS:
         text = _MARKUP_COMMENT_RE.sub(lambda m: _NOT_NEWLINE_RE.sub(" ", m[0]), text)
         if suffix in {".html", ".htm"}:

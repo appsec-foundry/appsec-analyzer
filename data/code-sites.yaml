@@ -10,7 +10,8 @@
 # applicability ``signal`` of the same name in model/case_candidates.py, or
 # from ``source: egress_clients``, the outbound calls whose destination the
 # request chooses. ``scope: model`` limits a kind to files that define data
-# models. ``anchor: site`` makes every site a candidate of its own, also where
+# models. ``files: all`` also reads deployment and configuration files, such as
+# Dockerfiles, workflows, manifests and Terraform. ``anchor: site`` makes every site a candidate of its own, also where
 # routes reach it, and lists those routes in ``reached_by``: the site answers
 # the test case for each route that runs it, as a token check in a shared
 # guard does. ``matches`` and ``ignores`` are lines the pattern must and must not
@@ -447,3 +448,99 @@ kinds:
   - "this.router.navigate(['/search'], { queryParams: { q: value } })"
   - 'const tokenizer = query.tokenize(text)'
   - 'this.totpUrl = `otpauth://totp/${appName}:${email}?secret=${secret}&issuer=${appName}`'
+- kind: secret_source
+  description: code or configuration obtains a password, key, or token from the environment, a settings file, or a secret store
+  anchor: site
+  files: all
+  ignore_case: true
+  patterns:
+  - '\bprocess\.env\s*(?:\.\s*|\[\s*[''"])\w{0,60}(?:secret|passw(?:or)?d|passphrase|(?:api|private|access|signing|encryption|master)_?key|token(?!s)|credential)'
+  - '\b(?:os\.environ(?:\.get)?|getenv|lookupenv|env(?:\.fetch)?|_env|getenvironmentvariable)\s*[\[(]\s*[''"]\w{0,60}(?:secret|passw(?:or)?d|passphrase|(?:api|private|access|signing|encryption|master)_?key|token(?!s)|credential)'
+  - '\b\w{0,30}(?:config|configuration|settings|environment)\s*(?:\.\s*\w{0,20}get\w{0,20}\s*(?:<\w{1,30}>\s*)?\(|\[)\s*[''"][\w.:-]{0,80}(?:secret|passw(?:or)?d|passphrase|(?:api|private|access|signing|encryption|master)_?key|token(?!s)|credential)'
+  - '@Value\s*\(\s*"\$\{[\w.-]{0,80}(?:secret|passw(?:or)?d|passphrase|(?:api|private|access|signing|encryption|master)_?key|token(?!s)|credential)'
+  - '\b(?:getsecretvalue(?:command)?|get_secret(?:_value)?|access_?secret_?version|secretclient|secretmanagerserviceclient|vaulttemplate|hvac\.client)\s*\('
+  - '\b(?:secretKeyRef|secretRef|remoteRef)\s*:'
+  - '^[ \t]*(?:-[ \t]*)?[\w.-]{0,60}(?:secret|passw(?:or)?d|passphrase|(?:api|private|access|signing|encryption|master)_?key|token(?!s)|credential)\s*[:=]\s*[''"]?\$\{\w{1,80}'
+  matches:
+  - "const secret = process.env.SESSION_SECRET || 'change-me'"
+  - 'key = os.environ.get("PAYMENT_API_KEY", "")'
+  - 'String password = System.getenv("DB_PASSWORD");'
+  - 'var key = builder.Configuration["Jwt:SigningKey"];'
+  - '@Value("${app.jwt.secret:changeit}")'
+  - "config.secret_token = ENV.fetch('SECRET_TOKEN')"
+  - 'const value = await client.send(new GetSecretValueCommand({ SecretId }))'
+  - '              secretKeyRef:'
+  - '      DB_PASSWORD: ${DB_PASSWORD:-postgres}'
+  ignores:
+  - 'const port = process.env.PORT || 3000'
+  - 'const password = req.body.password'
+  - 'const theme = settings.get("theme")'
+  - 'max_tokens = inference_config.get("maxTokens")'
+  - '      LOG_LEVEL: ${LOG_LEVEL}'
+- kind: key_use
+  description: code signs, encrypts, or protects sessions with an application key, or configuration creates or rotates a long-lived key
+  anchor: site
+  files: all
+  patterns:
+  - '\b(?:jwt|jws|jsonwebtoken|JWT)\s*(?:\.|::)\s*(?:sign|encode)\s*\(|\bnew\s+SignJWT\s*\(|\.\s*signWith\s*\(|\bKeys\s*\.\s*hmacShaKeyFor\s*\('
+  - '\bcreate(?:Hmac|Cipheriv)\s*\(|\bhmac\s*\.\s*[nN]ew\s*\(|\bFernet\s*\(|\bAES(?:GCM)?\s*(?:\.\s*new\s*)?\(|\baes\s*\.\s*NewCipher\s*\('
+  - '\bnew\s+(?:SecretKeySpec|SymmetricSecurityKey|HMACSHA\d{3})\s*\(|\b(?:hash_hmac|openssl_encrypt)\s*\('
+  - '\b(?:URLSafe(?:Timed)?Serializer|cookieParser|expressSession|cookieSession)\s*\(|\bsession\s*\(\s*\{|(?<!self\.)\bsecret_key\s*=|\bSECRET_KEY\s*='
+  - '\b(?:aws_iam_access_key|google_service_account_key|azuread_application_password|enable_key_rotation|rotation_(?:rules|period|policy)|aws_secretsmanager_secret_rotation)\b'
+  matches:
+  - "const token = jwt.sign({ sub: user.id }, secret, { expiresIn: '1h' })"
+  - "const mac = crypto.createHmac('sha256', key).update(body).digest('hex')"
+  - 'cipher = Fernet(settings.DATA_KEY)'
+  - 'Key key = new SecretKeySpec(bytes, "AES");'
+  - 'app.secret_key = os.environ["SECRET_KEY"]'
+  - 'app.use(session({ secret, resave: false }))'
+  - 'resource "aws_iam_access_key" "deploy" {'
+  - '  enable_key_rotation = false'
+  ignores:
+  - 'const user = jwt.verify(token, key)'
+  - "const digest = createHash('sha256').update(file).digest('hex')"
+  - 'const session = await loadSession(id)'
+- kind: secret_access
+  description: a policy, role, or workflow gives access to stored secrets or keys
+  anchor: site
+  files: all
+  patterns:
+  - '\b(?:secretsmanager|kms|ssm):(?:\*|Get\w{0,30}|Decrypt|BatchGet\w{0,30})'
+  - '\broles/(?:secretmanager|cloudkms)\.\w{1,40}|\b(?:secret|key|certificate)_permissions\s*=|\bKey Vault (?:Administrator|Secrets \w{1,20})\b'
+  - '\bresources\s*:\s*\[[^\]\n]{0,200}\bsecrets\b|^[ \t]*-[ \t]*[''"]?secrets[''"]?\s*$|^[ \t]*secrets\s*:\s*inherit\b'
+  - '^[ \t]*path\s+"[^"\n]{0,120}(?:secret|kv|transit)[^"\n]{0,120}"\s*\{'
+  matches:
+  - '      "Action": ["secretsmanager:GetSecretValue"],'
+  - '    actions = ["kms:*"]'
+  - '    resources: ["configmaps", "secrets"]'
+  - '      - secrets'
+  - '    secrets: inherit'
+  - 'path "secret/data/*" {'
+  ignores:
+  - '    resources: ["pods"]'
+  - '    secrets:'
+  - 'const secrets = await loadSecrets()'
+- kind: secret_output
+  description: code or configuration may write a password, key, or token to a log, build output, command line, or image
+  anchor: site
+  files: all
+  ignore_case: true
+  patterns:
+  - '\b(?:console\.\w{1,10}|log(?:ger|ging)?\s*\.\s*\w{1,15}|println?|printf|sprintln|puts|error_log|var_dump|print_r)\s*[( ][^\n]{0,300}[,+({\[]\s*[$\w.\[\]]{0,80}(?:secret|passw(?:or)?d|passphrase|(?:api|private|access|signing|encryption|master)_?key|token(?!s)|credential)'
+  - '\b(?:console\.\w{1,10}|log(?:ger|ging)?\s*\.\s*\w{1,15}|print|puts)\s*\([^\n]{0,200}\b(?:process\.env|os\.environ|ENV)\b\s*[,)}]'
+  - '\becho\b[^\n]{0,200}\$[{(]?\w{0,60}(?:secret|passw(?:or)?d|passphrase|(?:api|private|access|signing|encryption|master)_?key|token(?!s)|credential)|^[ \t]*(?:RUN[ \t]+|-[ \t]*(?:run:[ \t]*)?|run:[ \t]*)?(?:printenv|env)[ \t]*$'
+  - '^[ \t]*(?:ARG|ENV)[ \t]+\w{0,60}(?:secret|passw(?:or)?d|passphrase|(?:api|private|access|signing|encryption|master)_?key|token(?!s)|credential)|--build-arg[ =]\w{0,60}(?:secret|passw(?:or)?d|passphrase|(?:api|private|access|signing|encryption|master)_?key|token(?!s)|credential)'
+  - '[ \t]--?(?:password|token|secret|api-?key)[= ][''"]?\$'
+  matches:
+  - 'console.log("login", user, req.body.password)'
+  - 'logger.info(f"connecting with {db_password}")'
+  - 'console.log(process.env)'
+  - '        run: echo "$DEPLOY_TOKEN"'
+  - 'ARG NPM_TOKEN'
+  - 'docker build --build-arg API_KEY=$API_KEY .'
+  - 'mysqldump --password=$DB_PASS app'
+  ignores:
+  - 'logger.info("Password reset requested")'
+  - 'console.log("listening on", port)'
+  - 'ENV NODE_ENV production'
+  - 'echo "Build finished"'

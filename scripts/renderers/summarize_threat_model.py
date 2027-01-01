@@ -792,6 +792,8 @@ def completion_rows(output_dir: Path) -> list[tuple[str, str]]:
         rows.append(("Dependencies", summary["dependency_line"]))
     if summary.get("compromise_line"):
         rows.append(("Compromise", summary["compromise_line"]))
+    if summary.get("secret_line"):
+        rows.append(("Credentials", summary["secret_line"]))
     return rows
 
 
@@ -911,12 +913,14 @@ def _completion_summary(output_dir: Path) -> dict | None:
     }
     if line := abuse_case_line(data.get("abuse_case_analysis")):
         summary["abuse_case_line"] = line
-    from renderers import compromise_check, dependency_check
+    from renderers import compromise_check, dependency_check, secret_check
 
     if line := dependency_check.completion_line(data):
         summary["dependency_line"] = line
     if line := compromise_check.completion_line(data):
         summary["compromise_line"] = line
+    if line := secret_check.completion_line(data):
+        summary["secret_line"] = line
     block = data.get("test_case_results")
     results = block.get("results") if isinstance(block, dict) else None
     if isinstance(results, list) and results:

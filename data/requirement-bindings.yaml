@@ -3813,6 +3813,63 @@ requirements:
       - tests/test_ruby_routes.py::test_verbs_of_another_router_stay_a_gap
       - tests/test_route_inventory.py::test_route_files_without_extractor_are_listed_as_unsupported
 
+  REQ-062:
+    applies_to:
+      - appsec_analyzer/secret_check.py
+      - schemas/threat-model.output.schema.yaml
+      - schemas/threat-model.output-v2.schema.yaml
+      - scripts/exporters/export_sarif.py
+      - scripts/model/secret_finding.py
+      - scripts/orchestrator/assessment_workspace.py
+      - scripts/orchestrator/orchestration_controller.py
+      - scripts/renderers/compose_threat_model.py
+      - scripts/renderers/secret_check.py
+      - scripts/runtime/multi_repo_scope.py
+      - scripts/shared/_finding_state.py
+    decisions: [FE-5]
+    documents:
+      - README.md
+      - docs/security-assessment.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/secrets-in-source/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_secret_check.py::test_each_form_is_found_with_its_kind
+      - tests/test_secret_check.py::test_references_labels_and_public_values_are_neither_found_nor_counted
+      - tests/test_secret_check.py::test_test_and_placeholder_values_are_left_out_and_counted
+      - tests/test_secret_check.py::test_credentials_of_test_and_example_files_are_only_counted
+      - tests/test_secret_check.py::test_files_the_capture_leaves_out_are_read_and_unreadable_ones_named
+      - tests/test_secret_check.py::test_a_credential_another_finding_reports_is_not_reported_again
+      - tests/test_secret_check.py::test_the_rating_follows_the_kind
+      - tests/test_secret_check.py::test_a_long_generated_line_is_skipped_and_large_files_stay_fast
+      - tests/test_secret_check.py::test_a_run_reports_the_credentials_without_their_values
+      - tests/test_secret_check.py::test_without_a_hit_the_report_gives_no_all_clear
+      - tests/test_secret_check.py::test_a_file_name_cannot_break_out_of_the_report
+      - tests/test_secret_check.py::test_credentials_the_general_masking_misses_stay_out_of_model_input
+      - tests/test_secret_check.py::test_one_value_in_two_files_is_named_as_shared
+  REQ-063:
+    applies_to:
+      - appsec_analyzer/profiles.py
+      - data/assessment-depths.yaml
+      - data/code-sites.yaml
+      - data/test-cases.yaml
+      - scripts/model/case_candidates.py
+      - scripts/orchestrator/assessment_test_cases.py
+      - scripts/renderers/compose_threat_model.py
+    decisions: []
+    documents:
+      - docs/profiles.md
+      - docs/security-assessment.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/secret-management/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_case_candidates.py::test_every_code_site_kind_marks_its_examples_and_only_those
+      - tests/test_case_candidates.py::test_secret_sites_are_read_from_code_and_from_deployment_files
+      - tests/test_case_candidates.py::test_secret_management_does_not_apply_to_a_component_without_secrets
+      - tests/test_case_fixtures.py::test_the_vulnerable_fixture_gives_the_test_case_candidates
+      - tests/test_case_outcomes.py::test_the_appendix_names_what_the_source_cannot_answer_in_one_line
+      - tests/test_depth_settings.py::test_the_shipped_file_reproduces_each_depth_before_it_existed
   REQ-058:
     applies_to:
       - appsec_analyzer/compromise_check.py
