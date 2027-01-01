@@ -1029,10 +1029,7 @@ def test_ci_coverage_make_preserves_test_and_engine_failures(tmp_path, test_stat
 
 def test_only_main_pushes_and_manual_runs_measure_coverage(ci_coverage_workflow):
     jobs = ci_coverage_workflow["jobs"]
-    measured = (
-        "(github.event_name == 'workflow_dispatch' && inputs.coverage) || "
-        "(github.event_name == 'push' && github.ref == 'refs/heads/main')"
-    )
+    measured = "inputs.suite == 'coverage' || (github.event_name == 'push' && github.ref == 'refs/heads/main')"
     assert " ".join(jobs["coverage"]["if"].split()) == f"${{{{ {measured} }}}}"
     assert " ".join(jobs["parts"]["if"].split()) == f"${{{{ !({measured}) }}}}"
     assert any(step.get("run", "").startswith("make coverage-ci") for step in jobs["coverage"]["steps"])
@@ -1042,12 +1039,13 @@ def test_only_main_pushes_and_manual_runs_measure_coverage(ci_coverage_workflow)
     assert "(github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch')" in upload
 
 
-def test_ci_runs_every_part_of_the_suite(ci_coverage_workflow):
+def test_ci_leaves_slow_tests_out_of_pull_requests_to_dev_only(ci_coverage_workflow):
     job = ci_coverage_workflow["jobs"]["parts"]
-    parts = job["strategy"]["matrix"]["part"]
-    assert parts == [str(number + 1) for number in range(len(parts))]
+    fast = "(github.event_name == 'pull_request' && github.base_ref != 'main') || inputs.suite == 'fast'"
+    assert job["strategy"]["matrix"]["part"] == f"${{{{ fromJSON(({fast}) && '[1, 2]' || '[1, 2, 3, 4]') }}}}"
+    assert job["env"]["FAST"] == f"${{{{ ({fast}) && '--fast' || '' }}}}"
     assert job["steps"][-1]["run"] == (
-        f'make test-ci PYTHON=python PYTEST_ARGS="-n 4 --part ${{{{ matrix.part }}}}/{len(parts)}"'
+        'make test-ci PYTHON=python PYTEST_ARGS="-n 4 --part ${{ matrix.part }}/${{ strategy.job-total }} $FAST"'
     )
 
 
@@ -1074,23 +1072,34 @@ def test_the_check_for_branch_rules_passes_only_when_the_needed_job_did(ci_cover
     assert (result.returncode == 0) == passes
 
 
-def test_the_parts_of_a_selection_run_each_test_exactly_once():
-    def collected(*options):
-        result = subprocess.run(
-            [sys.executable, "-m", "pytest", "tests/test_finding_state.py", "--collect-only", "-q", *options],
-            cwd=runner.ROOT,
-            env={**os.environ, "PYTHONPATH": f"{runner.ROOT}:{runner.ROOT / 'scripts'}"},
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return result.returncode, [line for line in result.stdout.splitlines() if "::" in line]
+def _collected(*arguments):
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", *arguments],
+        cwd=runner.ROOT,
+        env={**os.environ, "PYTHONPATH": f"{runner.ROOT}:{runner.ROOT / 'scripts'}"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.returncode, [line for line in result.stdout.splitlines() if "::" in line]
 
-    parts = [collected("--part", f"{number}/3")[1] for number in (1, 2, 3)]
+
+def test_the_parts_of_a_selection_run_each_test_exactly_once():
+    path = "tests/test_finding_state.py"
+    parts = [_collected(path, "--part", f"{number}/3")[1] for number in (1, 2, 3)]
     assert all(parts)
-    assert sorted(sum(parts, [])) == sorted(collected()[1])
+    assert sorted(sum(parts, [])) == sorted(_collected(path)[1])
     for invalid in ("0/3", "4/3", "1", "a/b"):
-        assert collected("--part", invalid)[0] != 0
+        assert _collected(path, "--part", invalid)[0] != 0
+
+
+def test_the_fast_selection_leaves_out_only_listed_tests_and_keeps_whole_runs():
+    listed = set((runner.ROOT / "tests/slow-tests.txt").read_text(encoding="utf-8").splitlines()[1:])
+    path = "tests/test_controller_e2e.py"
+    everything, fast = set(_collected(path)[1]), set(_collected(path, "--fast")[1])
+    assert fast < everything
+    assert all(test.partition("[")[0] in listed for test in everything - fast)
+    assert any("test_headless_runner_publishes_through_the_cli_transport" in test for test in fast)
 
 
 @pytest.mark.parametrize("status", [0, 1, 5])

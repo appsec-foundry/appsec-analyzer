@@ -6,33 +6,37 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      coverage:
-        description: "Measure coverage (up to 90 minutes). Without it, the tests run in parallel parts"
-        type: boolean
-        default: true
+      suite:
+        description: "coverage: all tests with coverage, up to 90 minutes. full: all tests. fast: as in a pull request"
+        type: choice
+        options: [coverage, full, fast]
+        default: coverage
 
 permissions:
   contents: read
 
 concurrency:
   group: coverage-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # A push to dev is where the slow tests run, so the next merge does not stop them.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Pull requests and pushes to dev skip coverage: it makes the suite about three times slower.
-  # Every test runs in exactly one part (--part in tests/conftest.py).
+  # A pull request to dev runs the fast tests (--fast in tests/conftest.py), a push to dev and a pull
+  # request to main all of them. Coverage is left out: it makes the suite about three times slower.
+  # Every test runs in exactly one part (--part).
   parts:
-    name: Offline tests (${{ matrix.part }}/4)
+    name: Offline tests (${{ matrix.part }}/${{ strategy.job-total }})
     if: >-
-      ${{ !((github.event_name == 'workflow_dispatch' && inputs.coverage) ||
+      ${{ !(inputs.suite == 'coverage' ||
           (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: ${{ fromJSON(((github.event_name == 'pull_request' && github.base_ref != 'main') || inputs.suite == 'fast') && '[1, 2]' || '[1, 2, 3, 4]') }}
     env:
+      FAST: ${{ ((github.event_name == 'pull_request' && github.base_ref != 'main') || inputs.suite == 'fast') && '--fast' || '' }}
       APPSEC_LIVE_HOST: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,12 +49,12 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install -e '.[requirements,dev]'
       - name: Run this part of the offline suite
-        run: make test-ci PYTHON=python PYTEST_ARGS="-n 4 --part ${{ matrix.part }}/4"
+        run: make test-ci PYTHON=python PYTEST_ARGS="-n 4 --part ${{ matrix.part }}/${{ strategy.job-total }} $FAST"
 
   coverage:
     name: Measure coverage
     if: >-
-      ${{ (github.event_name == 'workflow_dispatch' && inputs.coverage) ||
+      ${{ inputs.suite == 'coverage' ||
           (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
