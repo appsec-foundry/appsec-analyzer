@@ -3812,6 +3812,8 @@ def test_a_completed_assessment_states_its_result_files_and_next_steps(tmp_path,
         # The generic advice to triage is left out; the review starts the user's own assistant.
         f"  Next steps  appsec-analyzer review {tmp_path}",
         "              starts your coding assistant; its own account and usage limits apply",
+        f"              appsec-analyzer verify {tmp_path / 'appsec-assessment.yaml'}",
+        "              tests the findings in the running application; only where you are authorized to test",
     ]
     # Jobs reused from an earlier run count at their original cost, and the rows say how much of it that is.
     monkeypatch.setattr(

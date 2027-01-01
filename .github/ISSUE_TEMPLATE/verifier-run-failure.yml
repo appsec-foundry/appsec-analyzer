@@ -1,4 +1,4 @@
-name: Run failed
+name: Verifier run failed
 description: A run stopped or the test of a finding failed, and you suspect a defect in AppSec Verifier.
 labels: [bug]
 body:
@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         This issue is public. Do not include credentials, internal host names, findings, reports, recorded requests or `failed-findings.json`. Findings can describe an unpatched vulnerability, even when the tested application is open source.
-        To report a vulnerability in AppSec Verifier itself, follow the [security policy](https://github.com/appsec-foundry/appsec-verifier/security/policy) instead.
+        To report a vulnerability in AppSec Verifier itself, follow the [security policy](https://github.com/appsec-foundry/appsec-analyzer/security/policy) instead.
   - type: input
     id: version
     attributes:

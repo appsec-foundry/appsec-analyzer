@@ -70,7 +70,8 @@ def read_git(root: Path) -> dict:
     return {
         "commit": commit,
         "date": date,
-        "dirty": bool(_git(root, "status", "--porcelain", "--untracked-files=no")),
+        # Only the Verifier's own files: the repository also holds AppSec Analyzer.
+        "dirty": bool(_git(root, "status", "--porcelain", "--untracked-files=no", "--", ".")),
     }
 
 
@@ -84,6 +85,14 @@ def _clean(info: object) -> dict | None:
     return {"commit": commit, "date": date, "dirty": info.get("dirty") is True}
 
 
+def _in_checkout(source: Path) -> bool:
+    """Whether source is a checkout, alone or as `verifier/` in the AppSec Analyzer repository.
+
+    An installed package can lie inside an unrelated repository, whose commit says nothing about it.
+    """
+    return (source / ".git").exists() or ((source / "setup.py").is_file() and (source.parent / ".git").exists())
+
+
 def build_info() -> dict | None:
     """The stamp of an installed package, else the checkout the package runs from."""
     try:
@@ -91,7 +100,7 @@ def build_info() -> dict | None:
     except (OSError, ValueError):
         stamped = None
     info = _clean(stamped)
-    if info is None and (PACKAGE.parent / ".git").exists():
+    if info is None and _in_checkout(PACKAGE.parent):
         info = _clean(read_git(PACKAGE.parent))
     return info
 

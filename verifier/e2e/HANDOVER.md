@@ -37,7 +37,7 @@ Eine Runde läuft so:
 
   Accounts `alice` und `bob` (Fixture-Passwörter in `poc.sh`). Die Zeilennummern im Assessment zeigen auf
   `app/app.py`, bei Änderungen an der App mitziehen.
-- **`.github/workflows/e2e.yml`:**
+- **`.github/workflows/verifier-e2e.yml`:**
   - dry: läuft bei Push auf `claude/**`, wenn sich `appsec_verifier/`, `e2e/` usw. ändern.
   - live: per Hand (`workflow_dispatch`, `live: true`) oder mit `[e2e-live]` in der Commit-Message des
     Head-Commits. Es nutzt das Environment `e2e-live` mit dem Secret `ANTHROPIC_API_KEY`, `max-parallel: 1`,

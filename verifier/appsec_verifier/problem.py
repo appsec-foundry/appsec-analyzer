@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .version_info import version_string
 
-REPORT_URL = "https://github.com/appsec-foundry/appsec-verifier#report-a-problem"
+REPORT_URL = "https://github.com/appsec-foundry/appsec-analyzer/blob/main/verifier/README.md#report-a-problem"
 TRACEBACK_VARIABLE = "APPSEC_VERIFIER_TRACEBACK"
 MAX_LOCATIONS = 3
 _PACKAGE = Path(__file__).resolve().parent

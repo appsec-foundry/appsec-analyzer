@@ -4,7 +4,7 @@ AppSec Verifier is an early alpha version. Fixes go into `dev` and reach `main` 
 
 ## Report a vulnerability
 
-Report a vulnerability in the Verifier privately with **Report a vulnerability** on the repository's [Security tab](https://github.com/appsec-foundry/appsec-verifier/security). If the button is missing, open an issue that asks for a private contact and says nothing about the vulnerability.
+Report a vulnerability in the Verifier privately with **Report a vulnerability** on the repository's [Security tab](https://github.com/appsec-foundry/appsec-analyzer/security). If the button is missing, open an issue that asks for a private contact and says nothing about the vulnerability.
 
 Name the version (`appsec-verifier --version`), the impact and the steps to reproduce it. Leave out real credentials and data of tested applications. There is no guaranteed response time.
 

@@ -1,6 +1,6 @@
-# Weekly update pull requests for the container image's base image and Python packages.
+# Weekly update pull requests for the container images' base images and the Analyzer image's Python packages.
 # Debian packages and Claude CLI have no Dependabot source; the "Check pinned versions"
-# job in .github/workflows/container.yml reports them.
+# job in .github/workflows/container.yml and verifier-container.yml reports them.
 version: 2
 updates:
   - package-ecosystem: docker
@@ -9,6 +9,16 @@ updates:
       interval: weekly
     ignore:
       # container/requirements.txt pins CPython 3.12 wheels.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  # The Verifier's image: only the base image. Its Python packages keep the versions of
+  # verifier/requirements.lock, which are raised by hand (verifier/AGENTS.md).
+  - package-ecosystem: docker
+    directory: /verifier
+    schedule:
+      interval: weekly
+    ignore:
+      # verifier/container/requirements.txt pins CPython 3.12 wheels.
       - dependency-name: python
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: pip

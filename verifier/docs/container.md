@@ -15,10 +15,10 @@ Not in the image:
 
 ## Build the image
 
-In the Verifier checkout, run:
+In a checkout of the [AppSec Analyzer repository](https://github.com/appsec-foundry/appsec-analyzer), which contains the Verifier in `verifier/`, run from its top directory:
 
 ```sh
-docker build -t appsec-verifier .
+docker build -t appsec-verifier -f verifier/Dockerfile .
 ```
 
 With Podman, replace `docker` with `podman`; the examples below use Docker. The build needs network access to Docker Hub, Debian, PyPI and the npm registry, and it checks every download against the versions and hashes pinned in the [Dockerfile](../Dockerfile) and in [container/requirements.txt](../container/requirements.txt). The image runs on `amd64` and `arm64`.

@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- `appsec-analyzer verify` [tests the findings](docs/security-assessment.md#test-the-findings-in-the-running-application) of an assessment in the running application with AppSec Verifier, which is now part of this repository and installed separately. `assess` shows the command for it at the end.
+- A directory or Git URL is enough to start an assessment: `appsec-analyzer /path/to/project` is short for `assess --repo`.
 - Assessments [check](docs/security-assessment.md#what-each-depth-verifies) MCP servers, more agent frameworks, and vector stores with the AI questions, not only code that calls a known model library. This can add model calls for applications with such parts.
 - Scanner rules report tools of AI agents and MCP servers that pass an argument unchecked to code, a command, SQL, a request, or a file path, in Python, JavaScript, and TypeScript. Finding counts and scores of such applications can change.
 - Assessments and scanners read GraphQL queries, mutations, and subscriptions from [JavaScript, TypeScript, and Python code](docs/security-assessment.md#which-routes-are-read), not only from schema files, and name the endpoint and arguments. Findings, scores, and the cost of a run can change for applications with a GraphQL API.

@@ -147,10 +147,10 @@ def test_image_marks_itself_so_a_missing_proof_browser_points_outside_it():
 
 
 def test_build_context_keeps_git_and_leaves_out_run_results():
-    ignored = (ROOT / ".dockerignore").read_text(encoding="utf-8").split()
+    ignored = (ROOT / "Dockerfile.dockerignore").read_text(encoding="utf-8").split()
     assert ".git" not in ignored and ".git/" not in ignored
     # Run results hold evidence of the tested application.
-    assert "verification*" in ignored
+    assert "verifier/verification*" in ignored
 
 
 def _wheel_from_tracked_files(text: str) -> bool:

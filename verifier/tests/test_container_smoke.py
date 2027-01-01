@@ -1,8 +1,8 @@
 """Smoke test of a built container image under OpenShift-like restrictions.
 
 Set APPSEC_CONTAINER_IMAGE to the image to test, for example after
-`docker build -t appsec-verifier .`. Needs Docker; makes no model calls and runs
-the container without network access.
+`docker build -t appsec-verifier -f verifier/Dockerfile .` in the repository root.
+Needs Docker; makes no model calls and runs the container without network access.
 """
 
 from __future__ import annotations

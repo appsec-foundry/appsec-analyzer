@@ -1,25 +1,28 @@
-name: Tests
+name: Verifier tests
+
+# The tests of the Verifier in verifier/. The Coverage workflow calls it when a change touches them, and its
+# check "Offline tests and coverage" covers the result. The release workflow calls it for a tag.
 
 on:
-  push:
-    branches: [dev]
-  pull_request:
-  # AppSec Analyzer changes without a change here: check its dev branch every night.
-  schedule:
-    - cron: "23 3 * * *"
+  workflow_call:
+    inputs:
+      only_interplay:
+        description: "Run only the tests of both programs together"
+        type: boolean
+        default: false
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: tests-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+defaults:
+  run:
+    working-directory: verifier
 
 jobs:
   tests:
     name: Lint and offline tests
-    if: github.event_name != 'schedule'
+    if: ${{ !inputs.only_interplay }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -34,27 +37,20 @@ jobs:
       - name: Install test dependencies
         run: |
           python -m pip install --require-hashes -r requirements-dev.lock
-          python -m pip install --require-hashes --only-binary :all: -r .github/requirements-lint.txt
+          python -m pip install --require-hashes --only-binary :all: -r ../.github/verifier-requirements-lint.txt
           python -m pip install --no-deps --no-build-isolation -e .
       - name: Lint
         run: ruff check .
       - name: Offline tests
         run: python -m pytest -q
 
-  analyzer:
-    name: Tests with AppSec Analyzer
+  interplay:
+    name: Verifier with this Analyzer
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
-      - name: Check out the Analyzer's dev branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: appsec-foundry/appsec-analyzer
-          ref: dev
-          path: .analyzer
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -62,21 +58,23 @@ jobs:
       - name: Install test dependencies
         run: |
           python -m pip install --require-hashes -r requirements-dev.lock
-          python -m pip install --require-hashes --only-binary :all: -r .github/requirements-analyzer.txt
+          python -m pip install --require-hashes --only-binary :all: -r ../.github/verifier-requirements-analyzer.txt
           python -m pip install --no-deps --no-build-isolation -e .
       - name: Annotate the Analyzer's current assessment and reports
         env:
-          APPSEC_VERIFIER_ANALYZER_SCHEMA: ${{ github.workspace }}/.analyzer/schemas/threat-model.output.schema.yaml
-          APPSEC_VERIFIER_ANALYZER_SOURCE: ${{ github.workspace }}/.analyzer
+          APPSEC_VERIFIER_ANALYZER_SCHEMA: ${{ github.workspace }}/schemas/threat-model.output.schema.yaml
+          APPSEC_VERIFIER_ANALYZER_SOURCE: ${{ github.workspace }}
         run: |
-          git -C .analyzer log -1 --format='AppSec Analyzer %h (%cs)'
           python -m pytest -q \
             tests/test_report.py::test_annotation_adds_no_error_under_the_analyzers_schema \
             tests/test_annotation_context.py::test_analyzer_context_and_rendered_register_compatibility
+      - name: The two programs import nothing from each other
+        working-directory: .
+        run: python -m pytest -q tests/test_verifier_separation.py
 
   browser:
     name: Proof browser with Google Chrome
-    if: github.event_name != 'schedule'
+    if: ${{ !inputs.only_interplay }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

@@ -870,7 +870,7 @@ def test_the_report_address_leads_to_an_existing_readme_section_and_issue_form()
     readme = (root / "README.md").read_text(encoding="utf-8")
     headings = {line.lstrip("# ").lower().replace(" ", "-") for line in readme.splitlines() if line.startswith("## ")}
     assert problem.REPORT_URL.partition("#")[2] in headings
-    form = yaml.safe_load((root / ".github/ISSUE_TEMPLATE/run-failure.yml").read_text(encoding="utf-8"))
-    assert "issues/new?template=run-failure.yml" in readme
+    form = yaml.safe_load((root.parent / ".github/ISSUE_TEMPLATE/verifier-run-failure.yml").read_text(encoding="utf-8"))
+    assert "issues/new?template=verifier-run-failure.yml" in readme
     required = {field["id"] for field in form["body"] if field.get("validations", {}).get("required")}
     assert required == {"version", "command", "message", "application"}

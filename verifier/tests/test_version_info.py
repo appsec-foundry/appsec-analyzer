@@ -100,6 +100,18 @@ def test_a_checkout_without_stamp_is_read_from_git(tmp_path, monkeypatch):
     assert version_info.version_string().endswith(", 2026-03-04)")
 
 
+def test_a_checkout_in_a_directory_of_a_larger_repository_counts_only_its_own_changes(tmp_path, monkeypatch):
+    package = tmp_path / "repo" / "verifier" / "appsec_verifier"
+    package.mkdir(parents=True)
+    (package.parent / "setup.py").write_text("one")
+    _repository(tmp_path / "repo")
+    monkeypatch.setattr(version_info, "PACKAGE", package)
+    (tmp_path / "repo" / "file.txt").write_text("two")
+    assert version_info.version_string().endswith(", 2026-03-04)")
+    (package.parent / "setup.py").write_text("two")
+    assert version_info.version_string().endswith(", 2026-03-04, local changes)")
+
+
 def test_an_installed_package_does_not_read_an_enclosing_repository(tmp_path, monkeypatch):
     _repository(tmp_path)
     _stamp(tmp_path, monkeypatch, None)

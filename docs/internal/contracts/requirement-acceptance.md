@@ -508,6 +508,26 @@ A route resolves only when the inventory ties it to a concrete handler; a route 
 
 Intended and negative cases cover a testable finding with a resolved route and no variant that gains an inventory-derived request, a finding whose route is only inferred that gains none, a finding that already has a variant that is unchanged, a non-testable or review-contradicted finding that is skipped, and the derived request's provenance marking it as planning data.
 
+## REQ-068: Start an assessment by naming the repository
+
+`appsec-analyzer REPOSITORY [options]` is the same call as `assess --repo REPOSITORY [options]`: same options, depth question, provider profile, limits and results. REPOSITORY is the first argument and either an existing directory or a Git URL (HTTPS, SSH or `host:path`). A command name wins over a directory of the same name; `./NAME` selects the directory. Further repositories are added with `--repo`.
+
+A mistyped command, a file, or a missing path ends with exit 2, the command overview and the message `unknown command`, before any source, network or model access. A URL that the Git URL policy refuses gets the explanation `assess` gives for it. Without arguments, the overview is shown and the call ends with exit 2, as before. The same holds for the command of an organization distribution.
+
+Intended and negative cases cover a directory, an HTTPS and an SSH URL compared with the named command, a directory named like a command, a typo, a file, and a missing path.
+
+## REQ-069: Test findings in the running application
+
+`appsec-analyzer verify` starts the installed `appsec-verifier` as its own process and returns its exit code. Analyzer imports no Verifier code, reads no Verifier option and adds none; environment variables reach the Verifier unchanged, because they can hold the credentials of test accounts. Only an absolute `PATH` entry can supply the command.
+
+An assessment or Verifier command in first place is passed on as given; a results directory stands for the `appsec-assessment.yaml` in it. With `--assessment`, the arguments go to the Verifier's `verify` command, otherwise an assessment starts its guided run. `--help` and `--version` are the Verifier's own.
+
+If no assessment is named, Analyzer shows the name, time and path of the newest one in the default results directory and uses it only after Enter or `y`. Results written with `--output` are not found there. Without a terminal, with `--non-interactive`, or under `CI`, it asks nothing and ends with exit 2 and the way to name the assessment.
+
+Without an installed Verifier, the call ends with exit 2 and the installation command, before any question. `assess` never starts the Verifier. Its closing summary names the `verify` command when the run published findings.
+
+Intended and negative cases cover unchanged arguments and exit code, a results directory, yes and no to the proposal, each situation without a question, a missing Verifier, a command in a relative `PATH` entry, and the closing summary with and without findings.
+
 ## REQ-060: Examine AI features and agents
 
 At the depths that verify AI use (REQ-040), a component with an AI part gets the AI test cases that fit it. The part shows by its library or protocol: a model SDK or agent framework in Python, JavaScript, TypeScript, Java, C#, or Go; the Model Context Protocol, also in a server without an SDK; or a vector store. An MCP server gets the questions about untrusted content, tools, and the attacker's goal even when it calls no model itself. It counts neither as a model integration nor as an agent. A dependency entry and a developer's own MCP configuration are no part of the application.

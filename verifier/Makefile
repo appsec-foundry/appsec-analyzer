@@ -15,11 +15,11 @@
 
 .PHONY: install
 install:  ## Install the latest release (main) from GitHub with pipx; appsec-verifier update then follows main
-	@pipx install --force --python python3.12 git+https://github.com/appsec-foundry/appsec-verifier.git@main
+	@pipx install --force --python python3.12 "git+https://github.com/appsec-foundry/appsec-analyzer.git@main#subdirectory=verifier"
 
 .PHONY: install-dev
 install-dev:  ## Install the latest dev branch from GitHub with pipx; appsec-verifier update then follows dev
-	@pipx install --force --python python3.12 git+https://github.com/appsec-foundry/appsec-verifier.git@dev
+	@pipx install --force --python python3.12 "git+https://github.com/appsec-foundry/appsec-analyzer.git@dev#subdirectory=verifier"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Model probe

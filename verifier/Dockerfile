@@ -1,4 +1,5 @@
 # Container image for the appsec-verifier command. Usage: docs/container.md
+# Build it from the repository root: docker build -f verifier/Dockerfile .
 #
 # The base image, Python packages, and Claude CLI are pinned by digest or hash,
 # the named Debian packages by version; apt resolves their dependencies from
@@ -52,7 +53,7 @@ RUN set -eu; \
     install -m 0755 /tmp/package/claude /usr/local/bin/claude; \
     rm -rf /tmp/claude.tgz /tmp/package
 
-COPY container/build-requirements.txt /tmp/build-requirements.txt
+COPY verifier/container/build-requirements.txt /tmp/build-requirements.txt
 RUN pip install --require-hashes --only-binary=:all: -r /tmp/build-requirements.txt
 
 # The build reads .git to stamp the version, as an installation from a checkout does.
@@ -63,12 +64,12 @@ COPY . /src
 RUN git -C /src rev-parse --git-dir >/dev/null \
  || { echo "Build from a Git checkout or clone, not from a git worktree" >&2; exit 1; }; \
     git -C /src clean -ffdxq
-RUN pip wheel --no-deps --no-build-isolation --wheel-dir /wheels /src
+RUN pip wheel --no-deps --no-build-isolation --wheel-dir /wheels /src/verifier
 
 
 FROM base
 
-COPY container/requirements.txt /tmp/requirements.txt
+COPY verifier/container/requirements.txt /tmp/requirements.txt
 COPY --from=build /wheels/ /tmp/wheels/
 RUN pip install --require-hashes --only-binary=:all: -r /tmp/requirements.txt \
  && pip install --no-deps --no-index /tmp/wheels/*.whl \

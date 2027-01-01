@@ -33,8 +33,8 @@ verdict is missing; by default that is a warning, because the test agent is a mo
 
 ## In GitHub Actions
 
-`.github/workflows/e2e.yml` runs every PoC dry on each push to a `claude/**` branch that touches the Verifier
-or `e2e/`. A live run starts by hand (Actions → End-to-end PoCs → Run workflow, `live: true`) or with
+`.github/workflows/verifier-e2e.yml` runs every PoC dry on each push to a `claude/**` branch that touches the
+Verifier. A live run starts by hand (Actions → Verifier end-to-end PoCs → Run workflow, `live: true`) or with
 `[e2e-live]` in the head commit's message. It reads one secret from the environment `e2e-live`: `CLAUDE_CODE_OAUTH_TOKEN` for a Claude subscription (create it with `claude setup-token`; the run uses the Claude CLI, profile `claude`) or `ANTHROPIC_API_KEY` for API billing (profile `anthropic-api`). With both, the subscription wins. The environment's protection rules apply to every
 live run, and each variant's output is kept as an artifact for 14 days.
 

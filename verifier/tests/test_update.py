@@ -148,6 +148,8 @@ def _metadata(monkeypatch, tmp_path, main_package):
     [
         ("git+https://user:not-a-token@github.com/org/appsec-verifier.git?token=abc#egg=x",
          "https://github.com/org/appsec-verifier.git"),
+        ("git+https://user:not-a-token@github.com/org/repo.git@main#egg=x&subdirectory=verifier",
+         "https://github.com/org/repo.git@main#subdirectory=verifier"),
         ("/home/user/appsec-verifier", "/home/user/appsec-verifier"),
     ],
 )

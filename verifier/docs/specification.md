@@ -554,9 +554,9 @@ appsec-verifier update
 - Needs an interactive terminal outside CI (`CI` set); no option skips the question. Otherwise it exits 2 and names the pipx command to run yourself.
 - An installation without pipx (a venv from `requirements.lock`, an editable checkout) is not changed; update it the way you installed it.
 
-To switch the source, run `pipx install --force` with the new source. A checkout installed with `pipx install --force .` stays the source: change it, for example with `git pull`, and run `update`.
+To switch the source, run `pipx install --force` with the new source. A checkout installed with `pipx install --force ./verifier` stays the source: change it, for example with `git pull`, and run `update`.
 
-`--version` names the build: commit, date and local changes, stamped at install time. A checkout without a stamp is read from Git, and a build without either shows `(commit unknown)`.
+`--version` names the build: commit, date and local changes, stamped at install time. Only changes in `verifier/` count as local changes. A checkout without a stamp is read from Git, and a build without either shows `(commit unknown)`.
 
 ## Configuration files
 

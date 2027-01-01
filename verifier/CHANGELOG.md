@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; move them under a dated heading at release. -->
 
+- **The Verifier has moved into the AppSec Analyzer repository.** `appsec-verifier update` keeps reading the old repository until you reinstall once: `pipx install --force "git+https://github.com/appsec-foundry/appsec-analyzer.git@main#subdirectory=verifier"`, then repeat the `pipx inject` commands you used. Commands, options and saved runs stay the same.
+- `appsec-analyzer verify` of an installed AppSec Analyzer starts the Verifier and proposes your latest assessment.
 - The annotated copies of the Analyzer's report show the runtime results after the Management Summary instead of before it, name each finding's result once and leave out the course of the internal reviews, which stays in `verification.html`. Open review questions are still shown.
 - The overview of findings in the annotated copies shows each finding's runtime status again, below its code check. It was missing for reports of AppSec Analyzer since December 23, 2026.
 - Findings on GraphQL endpoints can be tested through a single argument of an operation, for injection and for access to another account's record, also one a test account creates for the test. A GraphQL query sent as POST needs `--allow-intrusive`.

@@ -5,10 +5,10 @@
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](setup.py)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-AppSec Verifier tests whether the weaknesses [AppSec Analyzer](https://github.com/appsec-foundry/appsec-analyzer) found in your source code can be reproduced in the running application. For each finding, a language model plans the requests and the Verifier sends them. A finding counts as confirmed only when the Verifier's own code finds the proof in the responses.
+AppSec Verifier tests whether the weaknesses [AppSec Analyzer](../README.md) found in your source code can be reproduced in the running application. For each finding, a language model plans the requests and the Verifier sends them. A finding counts as confirmed only when the Verifier's own code finds the proof in the responses.
 
 > [!IMPORTANT]
-> **You need an assessment from [AppSec Analyzer](https://github.com/appsec-foundry/appsec-analyzer) first.** The Verifier reads its `appsec-assessment.yaml` and does not look for further weaknesses. Test only applications you are authorised to test.
+> **You need an assessment from [AppSec Analyzer](../README.md) first.** The Verifier reads its `appsec-assessment.yaml` and does not look for further weaknesses. Test only applications you are authorised to test.
 
 [Quick start](#quick-start) · [What it verifies](#what-it-verifies) · [Safety](#safety) · [Commands](#commands) · [Example report](examples/juice-shop/result/verification.md)
 
@@ -35,12 +35,12 @@ AppSec Verifier tests whether the weaknesses [AppSec Analyzer](https://github.co
 
 This example tests [OWASP Juice Shop](https://github.com/juice-shop/juice-shop), an intentionally vulnerable application, on your machine. You need Python 3.12 or later, [pipx](https://pipx.pypa.io/stable/), Docker, and the Claude CLI (`claude`), signed in.
 
-1. **Create the assessment** with the [AppSec Analyzer quick start](https://github.com/appsec-foundry/appsec-analyzer#quick-start). It writes `~/assessments/juice-shop/appsec-assessment.yaml`.
+1. **Create the assessment** with the [AppSec Analyzer quick start](../README.md#quick-start). It writes `~/assessments/juice-shop/appsec-assessment.yaml`.
 
 2. **Install the Verifier.** XSS findings also need the [proof browser](#install).
 
    ```sh
-   pipx install git+https://github.com/appsec-foundry/appsec-verifier.git@main
+   pipx install "git+https://github.com/appsec-foundry/appsec-analyzer.git@main#subdirectory=verifier"
    ```
 
 3. **Start Juice Shop**, reachable only from your machine:
@@ -58,6 +58,8 @@ This example tests [OWASP Juice Shop](https://github.com/juice-shop/juice-shop),
      --account bender@juice-sh.op \
      --annotate
    ```
+
+   `appsec-analyzer verify` with the same arguments does the same. Without an assessment, it proposes your latest one.
 
    The run shows its plan and starts after you confirm. It sends only reading requests and asks before any write.
 
@@ -169,7 +171,7 @@ Choose the model provider with `--profile`:
 
 | Command | Does |
 | --- | --- |
-| `appsec-verifier ASSESSMENT` | Guided run: asks for missing settings, then runs `verify`. |
+| `appsec-verifier ASSESSMENT` | Guided run: asks for missing settings, then runs `verify`. Also as `appsec-analyzer verify ASSESSMENT`. |
 | `verify` | Tests the selected findings. |
 | `preflight` | Checks files, target, logins and model, and shows which findings can be tested. Tests none. |
 | `scope` | Checks a scope file. |
@@ -209,7 +211,7 @@ Ctrl-C stops a run and still writes the report. `--resume` continues it.
 ## Install
 
 ```sh
-pipx install git+https://github.com/appsec-foundry/appsec-verifier.git@main
+pipx install "git+https://github.com/appsec-foundry/appsec-analyzer.git@main#subdirectory=verifier"
 # proof browser, needed for XSS
 pipx inject appsec-verifier playwright==1.64.1
 # only for --profile anthropic-api
@@ -220,7 +222,7 @@ If pipx picks an older Python, add `--python python3.12`. Update later with `app
 
 The proof browser needs Google Chrome on Linux, with `unshare` (util-linux) and unprivileged user namespaces. On other systems XSS findings cannot be confirmed.
 
-`main` carries the releases ([changelog](CHANGELOG.md)), `dev` the development version. You can also [install with pinned dependencies](docs/cli.md#install-with-pinned-dependencies) or [run the Verifier in a container](docs/container.md), which has no proof browser.
+The Verifier is a program of its own in the AppSec Analyzer repository, and both are released together. `main` carries the releases ([changelog](CHANGELOG.md)), `dev` the development version. You can also [install with pinned dependencies](docs/cli.md#install-with-pinned-dependencies) or [run the Verifier in a container](docs/container.md), which has no proof browser.
 
 ## Limitations
 
@@ -232,14 +234,14 @@ The proof browser needs Google Chrome on Linux, with `unshare` (util-linux) and 
 
 ## Report a problem
 
-When a run stops because of a possible defect, the message links here. Fill in the [Run failed form](https://github.com/appsec-foundry/appsec-verifier/issues/new?template=run-failure.yml) with:
+When a run stops because of a possible defect, the message links here. Fill in the [Run failed form](https://github.com/appsec-foundry/appsec-analyzer/issues/new?template=verifier-run-failure.yml) with:
 
 - the Verifier version, the command and the complete error message
 - for an open-source application, its version and how you started it
 
 Issues are public. Replace private paths, host names and account names, and leave out credentials, findings, reports, recorded requests and `failed-findings.json`. Findings can describe an unpatched vulnerability, even in an open-source application. Keep the output directory in case a maintainer asks for details. The Verifier sends no report by itself.
 
-For ideas and questions, open a [blank issue](https://github.com/appsec-foundry/appsec-verifier/issues/new). Report vulnerabilities in the Verifier itself [privately](SECURITY.md).
+For ideas and questions, open a [blank issue](https://github.com/appsec-foundry/appsec-analyzer/issues/new). Report vulnerabilities in the Verifier itself [privately](SECURITY.md).
 
 ## Contributing
 

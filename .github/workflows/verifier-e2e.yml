@@ -1,12 +1,12 @@
-name: End-to-end PoCs
+name: Verifier end-to-end PoCs
 
-# Runs the PoCs under e2e/pocs/: each builds a small target app in two variants (with and without the flaw),
-# starts it on the runner's loopback and runs the Verifier against it (e2e/README.md).
+# Runs the PoCs under verifier/e2e/pocs/: each builds a small target app in two variants (with and without the flaw),
+# starts it on the runner's loopback and runs the Verifier against it (verifier/e2e/README.md).
 #
-# dry:  every push to a claude/** branch that touches the Verifier or e2e/. Checks that each target really
+# dry:  every push to a claude/** branch that touches the Verifier. Checks that each target really
 #       behaves as its variant claims and that the Verifier reads the PoC's files and plans its tests.
 #       No model, no key, no cost.
-# live: the real run with the model. Only when started by hand (Actions → End-to-end PoCs → Run workflow,
+# live: the real run with the model. Only when started by hand (Actions → Verifier end-to-end PoCs → Run workflow,
 #       live: true) or when the head commit's message contains [e2e-live]. Needs one secret in the
 #       environment e2e-live: CLAUDE_CODE_OAUTH_TOKEN (a Claude subscription, from `claude setup-token`;
 #       profile claude) or ANTHROPIC_API_KEY (API billing; profile anthropic-api). With both, the
@@ -17,14 +17,14 @@ on:
   push:
     branches: ["claude/**"]
     paths:
-      - appsec_verifier/**
-      - data/**
-      - schemas/**
-      - e2e/**
-      - requirements.lock
-      - setup.py
-      - pyproject.toml
-      - .github/workflows/e2e.yml
+      - verifier/appsec_verifier/**
+      - verifier/data/**
+      - verifier/schemas/**
+      - verifier/e2e/**
+      - verifier/requirements.lock
+      - verifier/setup.py
+      - verifier/pyproject.toml
+      - .github/workflows/verifier-e2e.yml
   workflow_dispatch:
     inputs:
       poc:
@@ -41,8 +41,12 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: verifier
+
 concurrency:
-  group: e2e-${{ github.ref }}
+  group: verifier-e2e-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

@@ -1,29 +1,27 @@
-name: Container image
+name: Verifier container image
 
 on:
   push:
     branches: [main, dev]
     paths:
-      - Dockerfile
-      - .dockerignore
-      - container/**
-      - setup.py
-      - pyproject.toml
-      - requirements.lock
-      - docs/container.md
-      - tests/test_container_*.py
-      - .github/workflows/container.yml
+      - verifier/Dockerfile*
+      - verifier/container/**
+      - verifier/setup.py
+      - verifier/pyproject.toml
+      - verifier/requirements.lock
+      - verifier/docs/container.md
+      - verifier/tests/test_container_*.py
+      - .github/workflows/verifier-container.yml
   pull_request:
     paths:
-      - Dockerfile
-      - .dockerignore
-      - container/**
-      - setup.py
-      - pyproject.toml
-      - requirements.lock
-      - docs/container.md
-      - tests/test_container_*.py
-      - .github/workflows/container.yml
+      - verifier/Dockerfile*
+      - verifier/container/**
+      - verifier/setup.py
+      - verifier/pyproject.toml
+      - verifier/requirements.lock
+      - verifier/docs/container.md
+      - verifier/tests/test_container_*.py
+      - .github/workflows/verifier-container.yml
   # Weekly: a Debian package version can disappear or receive a security update.
   schedule:
     - cron: "41 4 * * 1"
@@ -32,8 +30,12 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: verifier
+
 concurrency:
-  group: container-${{ github.event.pull_request.number || github.ref }}
+  group: verifier-container-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -51,7 +53,8 @@ jobs:
           # requirements-dev.lock is generated for Python 3.12.
           python-version: "3.12"
       - name: Build image
-        run: docker build --tag appsec-verifier:ci .
+        # The build context is the repository root, because the image reads .git for its version.
+        run: docker build --tag appsec-verifier:ci --file Dockerfile ..
       - name: Install test dependencies
         run: |
           python -m pip install --require-hashes -r requirements-dev.lock

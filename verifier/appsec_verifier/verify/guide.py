@@ -21,7 +21,7 @@ from ..version_info import ENGINE_VERSION, resource_root
 
 GUIDE_NAME = "README.md"
 GENERATOR_NAME = "AppSec Verifier"
-SOURCE_REPOSITORY = "https://github.com/appsec-foundry/appsec-verifier"
+SOURCE_REPOSITORY = "https://github.com/appsec-foundry/appsec-analyzer"
 _GUIDE_START = b"---\nguide_version: "
 
 _INTRO = ("AppSec Verifier wrote this guide when the run ended, without a model call. It lists the files in this "

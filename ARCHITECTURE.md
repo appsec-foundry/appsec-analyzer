@@ -2,6 +2,10 @@
 
 AppSec Analyzer is a Python command-line application. Its analysis engine was extracted from AppSec Advisor. This guide explains which modules own each workflow and how they may depend on one another. For usage, see the [README](README.md) and [user guides](docs/README.md). Detailed execution and data rules live in the [technical contracts](docs/internal/contracts/).
 
+## Analyzer and Verifier
+
+The repository holds two programs. [AppSec Verifier](verifier/README.md) in `verifier/` is a package of its own, with its own dependencies, tests, and [instructions](verifier/AGENTS.md); this guide covers Analyzer. They meet in two places: the Verifier reads the published `appsec-assessment.yaml`, and [verify.py](appsec_analyzer/verify.py) starts the installed `appsec-verifier` command as its own process. Neither imports the other, which [test_verifier_separation.py](tests/test_verifier_separation.py) checks. The Analyzer's package contains no Verifier files.
+
 ## Application and engine
 
 The public command is `appsec-analyzer`. [cli.py](appsec_analyzer/cli.py) parses its arguments; [__main__.py](appsec_analyzer/__main__.py) starts the same command through `python -m appsec_analyzer`.
@@ -18,6 +22,7 @@ flowchart TD
     CLI --> Scanners[scan-sources: run fixed checks]
     CLI --> Export[export: convert saved results]
     CLI --> Review[review: open assessment in an assistant]
+    CLI --> Verify[verify: start the installed AppSec Verifier]
     Score --> Collection[Scanner collection and score calculation]
     Analyst --> AnalystController[Analyst controller]
     Request --> AssessmentController[Assessment controller]

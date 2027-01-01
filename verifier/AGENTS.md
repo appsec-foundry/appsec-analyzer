@@ -1,5 +1,7 @@
 # AGENTS.md
 
+These instructions apply to `verifier/`. Paths and commands here are relative to this directory unless they start with `../`. The rest of the repository is AppSec Analyzer with its own [AGENTS.md](../AGENTS.md).
+
 AppSec Verifier is a Python CLI that tests the findings of an AppSec Analyzer `appsec-assessment.yaml` against a running application and reports per finding whether the weakness reproduces. It is an active security test tool, so its safety controls are part of the product, not optional hardening.
 
 User-facing overview: `README.md`. For contributors: `CONTRIBUTING.md`, and `SECURITY.md` for vulnerabilities. User guide to commands and files: `docs/cli.md`. Detailed behaviour for maintainers and agents: `docs/specification.md`. Requirements and their VER-IDs: `requirements.md`. Internal analyses and handoffs: `docs/internal/analysis/<topic>-<YYYY-MM-DD>.md` (not packaged). Running record of findings, open problems, ideas and decisions about improving the Verifier: [docs/internal/improvement-log.md](docs/internal/improvement-log.md).
@@ -58,7 +60,7 @@ For offline analysis of real output, such as an Analyzer assessment, Verifier ve
 
 ## Versions and releases
 
-Only the maintainer releases a version. Coding agents do not change `ENGINE_VERSION` or `INTERFACE_VERSION`, whatever the change (feature, fix or breaking change), and do not create tags or push, unless the maintainer asks for exactly that. If a change seems to need a new version, say so in the summary instead. A release follows the [release runbook](docs/releasing.md).
+Only the maintainer releases a version. Coding agents do not change `ENGINE_VERSION` or `INTERFACE_VERSION`, whatever the change (feature, fix or breaking change), and do not create tags or push, unless the maintainer asks for exactly that. If a change seems to need a new version, say so in the summary instead. A release follows the [release runbook](../docs/releasing.md).
 
 Add a [changelog](CHANGELOG.md) entry under `Unreleased` only for changes users notice in what they can do, results, compatibility, cost or reliability; update an existing bullet for the same outcome instead of adding a second one.
 
@@ -89,7 +91,7 @@ Add a [changelog](CHANGELOG.md) entry under `Unreleased` only for changes users 
 
 ## Relation to AppSec Analyzer
 
-The Verifier reads the Analyzer's `appsec-assessment.yaml` and mirrors parts of its code and data. The Analyzer is the reference: where the two differ, the Verifier follows, and the Analyzer repository is not changed for the Verifier unless the maintainer asks for it. The Analyzer does not mention the Verifier, so a change there raises no flag here. When you work on a row below, compare it with the Analyzer's current file. For the `annotate_assessment` row, `APPSEC_VERIFIER_ANALYZER_SCHEMA=<analyzer>/schemas/threat-model.output.schema.yaml python -m pytest -q tests/test_report.py -k analyzers_schema` does that check. The job `Tests with AppSec Analyzer` in `.github/workflows/tests.yml` runs it, and with `APPSEC_VERIFIER_ANALYZER_SOURCE=<analyzer>` the test of the annotated reports, against the Analyzer's `dev` for every pull request and every night. Deliberate differences are noted in the Verifier file's docstring or comment.
+The Verifier reads the Analyzer's `appsec-assessment.yaml` and mirrors parts of its code and data. The two programs stay separate: neither imports the other, which `../tests/test_verifier_separation.py` checks, and the Analyzer starts the Verifier only as the installed command (`../appsec_analyzer/verify.py`, REQ-069). Code both need is mirrored, not shared. The Analyzer is the reference: where the two differ, the Verifier follows, and the Analyzer is not changed for the Verifier unless the maintainer asks for it. When you work on a row below, compare it with the Analyzer's current file in the repository root. For the `annotate_assessment` row, `APPSEC_VERIFIER_ANALYZER_SCHEMA=../schemas/threat-model.output.schema.yaml python -m pytest -q tests/test_report.py -k analyzers_schema` does that check. The job `Verifier with this Analyzer` in `../.github/workflows/verifier.yml` runs it, and with `APPSEC_VERIFIER_ANALYZER_SOURCE` set to the absolute path of the repository root the test of the annotated reports, for every pull request. Deliberate differences are noted in the Verifier file's docstring or comment.
 
 | Verifier | AppSec Analyzer (reference) |
 | --- | --- |
@@ -101,7 +103,7 @@ The Verifier reads the Analyzer's `appsec-assessment.yaml` and mirrors parts of 
 | `--profile` selection, cost limit and cost display in `cli.py` | `appsec_analyzer/cli.py` |
 | `term_style.py`, `progress.py` | `scripts/renderers/term_style.py`, `appsec_analyzer/assessment/console.py` |
 | `budget_prompt.py` | `scripts/runtime/interactive_budget.py` |
-| `docs/releasing.md`, `scripts/check_release_meta.py`, `.github/workflows/release.yml` | the files of the same name: same branches, version formats and tag |
+| `scripts/check_release_meta.py` | the file of the same name; both programs are released with one version and one tag ([release runbook](../docs/releasing.md)) |
 | `run_dirs.py` | `data_base` and `_slug` in `scripts/shared/assessment_location.py`: same platform data directories and name rule |
 | `Dockerfile`, `container/`, `docs/container.md` | `Dockerfile`, `container/`, `docs/container.md`: same base image, Claude CLI pin and hardening |
 | `export`, `schemas/analyzer-annotations.schema.yaml` (VER-021) | no reader yet |

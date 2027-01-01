@@ -7449,7 +7449,10 @@ def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> N
     import shlex
 
     rows += _completion_step_rows(
-        output, outcome["deliverables"], shlex.join(["appsec-analyzer", "review", str(output)])
+        output,
+        outcome["deliverables"],
+        shlex.join(["appsec-analyzer", "review", str(output)]),
+        shlex.join(["appsec-analyzer", "verify", str(output / MODEL)]),
     )
     if outcome.get("coverage_incomplete"):
         rows.append(
@@ -7612,8 +7615,8 @@ def _completion_cost_rows(outcome: dict) -> list[tuple[str, str, str | None]]:
     return rows
 
 
-def _completion_step_rows(output: Path, deliverables, review: str) -> list[tuple[str, str, str | None]]:
-    """The Next steps rows: the review command, then what the single-repository summary's rules add.
+def _completion_step_rows(output: Path, deliverables, review: str, verify: str) -> list[tuple[str, str, str | None]]:
+    """The Next steps rows: the review and verify commands, then what the single-repository summary's rules add.
 
     Their inputs come from this run, never from the files that summary reads
     from the output directory, which may still hold an earlier scan's. The
@@ -7634,6 +7637,11 @@ def _completion_step_rows(output: Path, deliverables, review: str) -> list[tuple
         ("Next steps", review, "accent"),
         ("", "starts your coding assistant; its own account and usage limits apply", "muted"),
     ]
+    if MODEL in deliverables and sum(metrics["threats_by_sev"].values()):
+        rows += [
+            ("", verify, "accent"),
+            ("", "tests the findings in the running application; only where you are authorized to test", "muted"),
+        ]
     for key, steps in (("", architect), ("Also", build_follow_ups(output, metrics, cfg))):
         for index, step in enumerate(steps):
             head, *rest = step.split("\n")

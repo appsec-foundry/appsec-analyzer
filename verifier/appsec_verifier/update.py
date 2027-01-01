@@ -32,9 +32,10 @@ def _pipx_source() -> str | None:
         return None
     if main.get("package") != PIPX_PACKAGE or not isinstance(source, str) or not source:
         return None
-    # A recorded URL may carry credentials; show only where it points.
+    # A recorded URL may carry credentials; show only where it points, with the directory in the repository.
     parts = urlsplit(source.removeprefix("git+"))
-    shown = urlunsplit((parts.scheme, parts.netloc.rpartition("@")[2], parts.path, "", ""))
+    shown = urlunsplit((parts.scheme, parts.netloc.rpartition("@")[2], parts.path, "", "&".join(
+        part for part in parts.fragment.split("&") if part.startswith("subdirectory="))))
     return shown if parts.scheme else source
 
 

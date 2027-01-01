@@ -948,7 +948,10 @@ def test_ci_coverage_keeps_credentials_out_of_test_execution(ci_coverage_workflo
     assert "github.ref == 'refs/heads/main'" in upload["if"]
     for job in workflow["jobs"].values():
         assert "env" not in job or "secrets." not in json.dumps(job["env"])
-        for step in job["steps"]:
+        if "uses" in job:
+            # The Verifier's tests are a workflow of this repository and receive no secrets.
+            assert job["uses"] == "./.github/workflows/verifier.yml" and "secrets" not in job
+        for step in job.get("steps", ()):
             if "uses" in step:
                 assert re.fullmatch(r"[\w-]+/[\w-]+@[0-9a-f]{40}", step["uses"])
                 if step["uses"].startswith("actions/checkout@"):
@@ -1031,7 +1034,9 @@ def test_only_main_pushes_and_manual_runs_measure_coverage(ci_coverage_workflow)
     jobs = ci_coverage_workflow["jobs"]
     measured = "inputs.suite == 'coverage' || (github.event_name == 'push' && github.ref == 'refs/heads/main')"
     assert " ".join(jobs["coverage"]["if"].split()) == f"${{{{ {measured} }}}}"
-    assert " ".join(jobs["parts"]["if"].split()) == f"${{{{ !({measured}) }}}}"
+    assert (
+        " ".join(jobs["parts"]["if"].split()) == f"${{{{ needs.changes.outputs.analyzer == 'true' && !({measured}) }}}}"
+    )
     assert any(step.get("run", "").startswith("make coverage-ci") for step in jobs["coverage"]["steps"])
     assert "coverage-ci" not in json.dumps(jobs["parts"]) and "upload-artifact" not in json.dumps(jobs["parts"])
     upload = " ".join(jobs["codecov"]["if"].split())
@@ -1050,26 +1055,78 @@ def test_ci_leaves_slow_tests_out_of_pull_requests_to_dev_only(ci_coverage_workf
 
 
 @pytest.mark.parametrize(
-    ("parts", "coverage", "passes"),
+    ("analyzer", "verifier", "parts", "coverage", "passes"),
     [
-        ("success", "skipped", True),
-        ("skipped", "success", True),
-        ("failure", "skipped", False),
-        ("skipped", "failure", False),
-        ("cancelled", "skipped", False),
-        ("skipped", "skipped", False),
+        ("true", "success", "success", "skipped", True),
+        ("true", "success", "skipped", "success", True),
+        ("true", "success", "failure", "skipped", False),
+        ("true", "success", "skipped", "failure", False),
+        ("true", "success", "cancelled", "skipped", False),
+        ("true", "success", "skipped", "skipped", False),
+        # Only the Verifier changed: its tests decide.
+        ("false", "success", "skipped", "skipped", True),
+        ("false", "failure", "skipped", "skipped", False),
+        ("true", "failure", "success", "skipped", False),
+        ("true", "skipped", "success", "skipped", False),
+        # The job that finds the changed program failed.
+        ("", "skipped", "skipped", "skipped", False),
     ],
 )
-def test_the_check_for_branch_rules_passes_only_when_the_needed_job_did(ci_coverage_workflow, parts, coverage, passes):
+def test_the_check_for_branch_rules_passes_only_when_the_needed_job_did(
+    ci_coverage_workflow, analyzer, verifier, parts, coverage, passes
+):
     job = ci_coverage_workflow["jobs"]["tests"]
-    assert job["needs"] == ["parts", "coverage"] and "always()" in job["if"]
+    assert job["needs"] == ["changes", "verifier", "parts", "coverage"] and "always()" in job["if"]
     result = subprocess.run(
         ["bash", "-e", "-c", job["steps"][0]["run"]],
-        env={"PATH": os.defpath, "PARTS": parts, "COVERAGE": coverage},
+        env={
+            "PATH": os.defpath,
+            "ANALYZER": analyzer,
+            "VERIFIER": verifier,
+            "PARTS": parts,
+            "COVERAGE": coverage,
+        },
         capture_output=True,
         check=False,
     )
     assert (result.returncode == 0) == passes
+
+
+@pytest.mark.parametrize(
+    ("changed", "select", "expected"),
+    [
+        (["verifier/a.py"], "true", ("false", "true")),
+        (["scripts/a.py"], "true", ("true", "false")),
+        (["verifier/a.py", "README.md"], "true", ("true", "true")),
+        ([".github/dependabot.yml"], "true", ("true", "true")),
+        # A push, a manual run, or a pull request to main runs the tests of both programs.
+        (["verifier/a.py"], "false", ("true", "true")),
+    ],
+)
+def test_a_pull_request_runs_the_tests_of_the_programs_it_changes(
+    ci_coverage_workflow, tmp_path, changed, select, expected
+):
+    def git(*arguments):
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", *identity, *arguments], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "base")
+    for name in changed:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("x")
+    git("add", "-A")
+    git("commit", "-q", "-m", "change")
+    output = tmp_path / ".git" / "output"
+    step = next(step for step in ci_coverage_workflow["jobs"]["changes"]["steps"] if step.get("id") == "find")
+    subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        cwd=tmp_path,
+        env={"PATH": os.environ["PATH"], "SELECT": select, "GITHUB_OUTPUT": str(output)},
+        check=True,
+        capture_output=True,
+    )
+    assert output.read_text() == f"analyzer={expected[0]}\nverifier={expected[1]}\n"
 
 
 def _collected(*arguments):

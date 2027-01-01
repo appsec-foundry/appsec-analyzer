@@ -1963,7 +1963,7 @@ _ACCESS_ROUTE = ("; for access control a test_resources entry",
                  "(--scope; docs/cli.md, Scope file)")
 
 
-_EXAMPLE_IDENTITIES = "https://github.com/appsec-foundry/appsec-verifier/blob/main/examples/juice-shop/identities.yaml"
+_EXAMPLE_IDENTITIES = "https://github.com/appsec-foundry/appsec-analyzer/blob/main/verifier/examples/juice-shop/identities.yaml"
 
 
 def _run_hints(doc: dict, target: str, browser_missing: str | None) -> dict[str, list[str]]:

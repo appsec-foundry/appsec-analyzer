@@ -14,6 +14,8 @@ This guide explains how to run the Verifier: the commands, the options you are l
 | `runs` | Lists earlier runs and removes the ones you choose. | nothing |
 | `update` | Updates a pipx installation of the Verifier. | the install source |
 
+If you also have AppSec Analyzer, `appsec-analyzer verify` starts the Verifier with the arguments you add: `appsec-analyzer verify ASSESSMENT` is the guided run, `appsec-analyzer verify preflight …` runs `preflight`, and options with `--assessment` go to `verify`. Without an assessment, it proposes the latest one in the Analyzer's default results directory.
+
 `appsec-verifier --help` lists the commands, and `appsec-verifier <command> --help` lists the options of one command with examples. Write options in full: an abbreviation such as `--show-cost` is an error that suggests the right option.
 
 ## Guided run
@@ -372,7 +374,7 @@ Reinstalls the Verifier with pipx from the source you installed it from, after y
 
 ## Install with pinned dependencies
 
-`pipx install` and `appsec-verifier update` take the newest dependency versions allowed. To install from a checkout with every package pinned and hash-checked in [`requirements.lock`](../requirements.lock), including the proof browser and the `anthropic` SDK:
+`pipx install` and `appsec-verifier update` take the newest dependency versions allowed. To install from the directory `verifier/` of a checkout with every package pinned and hash-checked in [`requirements.lock`](../requirements.lock), including the proof browser and the `anthropic` SDK:
 
 ```sh
 python3 -m venv .venv
@@ -380,4 +382,4 @@ python3 -m venv .venv
 .venv/bin/pip install --no-deps --no-build-isolation .
 ```
 
-In a checkout, `make install` replaces your pipx installation with the latest `main` from GitHub and `make install-dev` with the latest `dev`. Neither installs the checkout itself.
+In the same directory, `make install` replaces your pipx installation with the latest `main` from GitHub and `make install-dev` with the latest `dev`. Neither installs the checkout itself.
