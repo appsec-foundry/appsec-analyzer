@@ -1372,57 +1372,6 @@ def test_architectural_prose_clean(tmp_path):
 
 
 # ===========================================================================
-# check_attack_tree_node_id_leak
-# ===========================================================================
-
-
-def test_attack_tree_no_section_ok(tmp_path):
-    md = _md(tmp_path, "# doc no tree\n")
-    rep = qa.check_attack_tree_node_id_leak(md)
-    assert rep.ok == 1
-
-
-def test_attack_tree_leak_flags(tmp_path):
-    md = _md(
-        tmp_path,
-        """\
-        ## Critical Attack Tree
-
-        The subtree AND_JWT captures the forgery paths.
-
-        ```mermaid
-        graph TD
-          G_ROOT --> AND_JWT
-        ```
-
-        # Next
-        """,
-    )
-    rep = qa.check_attack_tree_node_id_leak(md)
-    assert any("AND_JWT" in w for w in rep.warnings)
-
-
-def test_attack_tree_clean(tmp_path):
-    md = _md(
-        tmp_path,
-        """\
-        ## Critical Attack Tree
-
-        The offline token-forgery paths are the main risk.
-
-        ```mermaid
-        graph TD
-          G_ROOT --> AND_JWT
-        ```
-
-        # Next
-        """,
-    )
-    rep = qa.check_attack_tree_node_id_leak(md)
-    assert rep.ok == 1 and not rep.warnings
-
-
-# ===========================================================================
 # check_finding_range_homogeneous
 # ===========================================================================
 
