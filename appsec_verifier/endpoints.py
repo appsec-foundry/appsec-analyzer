@@ -1,4 +1,4 @@
-"""The requests a finding names, read from the assessment (VER-005, VER-008, VER-043).
+"""The requests a finding names, read from the assessment (VER-005, VER-008, VER-043, VER-086).
 
 An AppSec Analyzer assessment describes a finding in prose: its scenario and
 attack steps often name the request (`GET /rest/basket/:id`). Its attack surface
@@ -9,6 +9,8 @@ two: a request named in the text, matched to an entry point where one fits, an
 entry point whose `route_ids` hold one the finding names, an entry point whose
 handler or registration sits at one of the finding's locations, and a browser
 route (`/#/search`) for client-side findings.
+
+A GraphQL operation the finding refers to counts as the POST to the endpoint its notes name.
 
 Handler and registration locations are used only when explicit requests and route
 references resolve no request. Shared generator locations cannot widen a resolved finding.
@@ -43,6 +45,9 @@ _PAGE = re.compile(r"/#/[A-Za-z0-9_\-/]+")
 _LINK = re.compile(r"(?<![\w/.:%~#-])(/(?:[A-Za-z0-9_\-.~%]+/)*[A-Za-z0-9_\-.~%]*)\?[A-Za-z_][\w\-\[\]]*=")
 _HANDLER = re.compile(r"handler:\s*([^\s;,]+:\d+)")
 _REGISTERED = re.compile(r"registered:\s*([^\s;,]+:\d+)")
+# A GraphQL operation is listed by its name (`GRAPHQL Query pastes`), its HTTP path in the notes (`endpoint: /graphql`).
+_GRAPHQL_ENDPOINT = re.compile(r"(?:^|;)\s*endpoint:\s*(/[^\s;]*)")
+_ANY_METHOD = ("ALL", "ANY")    # a route for every method: the Analyzer writes the word of the target's framework
 _ROUTE_ID = re.compile(r"R-[0-9]{3,5}")
 _MAX_REFS = 40            # route IDs read per finding, instance or entry point; the input stays bounded
 WRITE_METHODS = frozenset(("POST", "PUT", "PATCH", "DELETE"))
@@ -73,18 +78,26 @@ def _route_ids(holder) -> list[str]:
     return [i for i in _list(ids)[:_MAX_REFS] if isinstance(i, str) and _ROUTE_ID.fullmatch(i)]
 
 
-def _entries(surface) -> list[_Entry]:
+def _entries(surface, *, operations: bool = False) -> list[_Entry]:
+    """The HTTP entry points; with `operations` the GraphQL operations whose endpoint the notes name, each as the POST
+    to that endpoint (VER-086). They are kept apart: what an operation requires says nothing about its endpoint."""
     entries = []
     for item in surface if isinstance(surface, list) else []:
         if not isinstance(item, dict) or not isinstance(item.get("entry_point"), str):
             continue
         method, _, template = item["entry_point"].strip().partition(" ")
+        method, notes = method.upper(), str(item.get("notes") or "")[:_TEXT_CAP]
+        if operations != (method == "GRAPHQL"):
+            continue
+        if operations:
+            endpoint = _GRAPHQL_ENDPOINT.search(notes)
+            method, template = "POST", endpoint.group(1) if endpoint else ""
         if not template.startswith("/"):
             continue
-        notes = str(item.get("notes") or "")[:_TEXT_CAP]
         handler, registered = _HANDLER.search(notes), _REGISTERED.search(notes)
         template = re.sub(r"\(.*?\)", "", template.strip())       # Express regex groups: /ftp(?!/quarantine)/:file
-        entries.append(_Entry(method.upper(), template, True if item.get("auth_required") is True else None,
+        entries.append(_Entry("ALL" if method in _ANY_METHOD else method, template,
+                              True if item.get("auth_required") is True else None,
                               handler.group(1) if handler else None, registered.group(1) if registered else None,
                               frozenset(_route_ids(item))))
     return entries
@@ -120,6 +133,7 @@ def _locations(threat: dict) -> set[str]:
 def finding_endpoints(threat: dict, surface) -> tuple[Endpoint, ...]:
     """Up to MAX_ENDPOINTS requests the finding names, the ones in its text first."""
     entries, texts, found = _entries(surface), _texts(threat), []
+    referred = [*entries, *_entries(surface, operations=True)]
 
     def add(endpoint: Endpoint) -> None:      # once, also when the text names an instance of a found template
         if all(e.method != endpoint.method or not (_fits(e.path, endpoint.path) or _fits(endpoint.path, e.path))
@@ -140,14 +154,14 @@ def finding_endpoints(threat: dict, surface) -> tuple[Endpoint, ...]:
     # The routes the finding and its instances refer to by ID; an ID the attack surface does not list names nothing.
     holders = (threat, *_list(threat.get("instances")))
     for ref in dict.fromkeys(ref for holder in holders for ref in _route_ids(holder)):
-        for entry in entries:
+        for entry in referred:
             if ref in entry.route_ids:
                 add(Endpoint(entry.method, entry.template, entry.login))
     # VER-008: one generator line may register unrelated resources. Source locations
     # are a fallback, never grounds for widening an already resolved request set.
     if not found:
         locations = _locations(threat)
-        for entry in entries:
+        for entry in referred:
             if entry.handler in locations or entry.registered in locations:
                 add(Endpoint(entry.method, entry.template, entry.login))
     # A URL with a query the text names without a method is the GET a browser sends for it; like the source
