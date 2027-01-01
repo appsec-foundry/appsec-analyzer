@@ -76,6 +76,34 @@ def test_body_inputs_is_offered_only_to_an_intrusive_injection_finding(tmp_path)
     assert "body_inputs" not in _offered_schema(http, safe)["properties"]
 
 
+def test_an_upload_finding_is_offered_files_not_a_raw_body(tmp_path):
+    """VER-089: a file-upload finding sends a multipart part (`files`), so the raw-body input (`body_inputs`) is
+    not offered; a raw-body injection finding is offered `body_inputs` and not the upload part."""
+    from dataclasses import replace
+
+    from appsec_verifier.agent.prompts import _tool_defs
+    from appsec_verifier.agent.steps import _offered_schema
+
+    http = next(t for t in _tool_defs("injection") if t["name"] == "http_request")
+    body = _body_tools(tmp_path, lambda *a, **k: Resp()).ctx           # injection, CWE-89, no multipart variant
+    props = _offered_schema(http, body)["properties"]
+    assert "body_inputs" in props and "files" not in props
+
+    # An unrestricted-upload weakness (CWE-434), keyed on the weakness, not a route or field name.
+    by_cwe = _body_tools(tmp_path, lambda *a, **k: Resp()).ctx
+    by_cwe.plan = replace(by_cwe.plan, cwe="CWE-434")
+    props = _offered_schema(http, by_cwe)["properties"]
+    assert "files" in props and "body_inputs" not in props
+
+    # A finding whose declared request sends a multipart body, without CWE-434.
+    by_content = _body_tools(tmp_path, lambda *a, **k: Resp()).ctx
+    variant = {"id": "v1", "request": {"method": "POST", "path": "/u", "content_type": "multipart/form-data",
+                                       "inputs": [{"location": "form", "name": "avatar"}]}}
+    by_content.plan = replace(by_content.plan, verification_context={"variants": [variant]})
+    props = _offered_schema(http, by_content)["properties"]
+    assert "files" in props and "body_inputs" not in props
+
+
 def test_a_body_injection_confirms_from_the_response(tmp_path):
     """A target that evaluates the SQL predicate inside the XML body: a true predicate returns the record, a false
     one does not, so the complementary controls partition the answers and the proof holds."""
