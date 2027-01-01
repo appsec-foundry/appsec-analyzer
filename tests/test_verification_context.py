@@ -197,6 +197,45 @@ def test_context_schema_rejects_malformed_data(mutation):
     assert not validator.is_valid(value)
 
 
+def _vc_validator():
+    return Draft202012Validator(json.loads((ROOT / "schemas/verification-context.schema.json").read_text()))
+
+
+def test_a_raw_body_input_validates_with_a_template_and_content_type():
+    """REQ-066: a `body` input records the raw body as a template with its content type."""
+    value = context({"file": "routes.py", "line": 1})
+    value["variants"][0]["request"] = {
+        "method": "POST",
+        "path": "/xmlrpc",
+        "content_type": "text/xml",
+        "inputs": [{"location": "body", "name": "methodCall"}],
+        "body": {
+            "template": "<methodCall><methodName>{{input}}</methodName><params>{{marker}}</params></methodCall>",
+            "content_type": "text/xml",
+        },
+    }
+    assert _vc_validator().is_valid(value), list(_vc_validator().iter_errors(value))
+
+
+def test_a_raw_body_object_needs_both_template_and_content_type():
+    """REQ-066: the body object is rejected without both fields."""
+    value = context({"file": "routes.py", "line": 1})
+    value["variants"][0]["request"]["body"] = {"template": "<x>{{input}}</x>"}
+    assert not _vc_validator().is_valid(value)
+
+
+def test_a_derived_request_carries_route_inventory_provenance():
+    """REQ-067: a derived request names method, path and inventory origin, and only that origin."""
+    value = {
+        "version": 1,
+        "variants": [],
+        "derived_requests": [{"method": "POST", "path": "/api/upload", "route_id": "R-038", "origin": "route-inventory"}],
+    }
+    assert _vc_validator().is_valid(value), list(_vc_validator().iter_errors(value))
+    value["derived_requests"][0]["origin"] = "observed"
+    assert not _vc_validator().is_valid(value)
+
+
 def test_combined_findings_keep_distinct_variants():
     first = _stride_threat(verification_context=context({"file": "routes.py", "line": 1}))
     second = copy.deepcopy(first)
