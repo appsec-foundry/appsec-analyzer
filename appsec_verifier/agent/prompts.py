@@ -525,7 +525,9 @@ def _graphql_hint(ctx) -> str:
     if ctx.plan.cls == "injection":
         return hint + ("Results are under /data. A mutation needs POST and the finding marker, for example in the "
                        "operation's name.")
-    return hint + ("With existing, give records as each account's value of that argument. For signed_in give fixed "
+    return hint + ("With owner, the operation in fixed is the read: send it after the create with the created id, the "
+                   "same for each identity. With existing, give records as each account's value of that argument. For "
+                   "signed_in give fixed "
                    "without input_name. Only operations that read are compared; as POST they need intrusive mode and "
                    "normal accounts. An answer with only errors counts as refused.")
 

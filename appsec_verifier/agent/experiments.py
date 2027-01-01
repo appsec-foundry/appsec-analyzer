@@ -1645,9 +1645,10 @@ def _sent(args) -> str:
 
 
 def _access_steps(ctx, history, cited, plan):
-    """The cited steps of a self-made access proof, split into writes and reads. Every read is an answered GET
-    to one path that matches the plan's, with the same inputs: (step, role, response, result). The steps may
-    precede the latest plan (VER-043); a negative verdict is held to its plan in proof._negative."""
+    """The cited steps of a self-made access proof, split into writes and reads. Every read is an answered GET, or a
+    GraphQL query sent as POST under a plan that reads so (VER-086), to one path that matches the plan's, with
+    the same inputs: (step, role, response, result). The steps may precede the latest plan (VER-043); a negative
+    verdict is held to its plan in proof._negative."""
     writes, reads, shapes = [], [], set()
     for n in cited:
         h = history[n - 1]
@@ -1655,7 +1656,7 @@ def _access_steps(ctx, history, cited, plan):
         method = (args.get("method") or "GET").upper()
         if h.get("tool") != "http_request" or type(res.get("status")) is not int:
             return [], [], f"proof needs answered target requests; step {n} is none"
-        if method in ("POST", "PUT", "PATCH"):
+        if method in ("POST", "PUT", "PATCH") and not graphql.reads_by_post(plan, args):
             writes.append((n, args.get("role") or None, res))
             continue
         if args.get("comparison") is True and args.get("path") == plan.get("control_path"):
@@ -1700,7 +1701,9 @@ def owned_check(ctx, history, cited, *, negative=False, blocked=False):
         present = marker in response.get("body", "")
         if not present and not response.get("complete"):
             return "a response is incomplete, so the marker's absence is not established"
-        seen.append((role, response.get("identity"), answer_status(res), present and 200 <= answer_status(res) < 300))
+        # Every read sends the same inputs and the owner's shows the record, so errors alone refuse it (VER-086).
+        status = answer_status(res, 403)
+        seen.append((role, response.get("identity"), status, present and 200 <= status < 300))
     owners = {i for role, i, _, present in seen if role == owner and present}
     if not owners:
         return "the owner's read does not show the marker"

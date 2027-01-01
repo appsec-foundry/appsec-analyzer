@@ -361,3 +361,111 @@ def test_a_recorded_request_names_each_argument_unless_the_operator_declared_it(
     declared = {"method": "POST", "path": "/graphql", "role": "account-1", "json": copy.deepcopy(body)}
     Controller(ctx).before("http_request", declared)
     assert declared["json"] == body
+
+
+# ── a record the owner creates and an operation reads ────────────────────────
+
+ADD = "mutation($t: String!) {add(text: $t) {id}}"
+
+
+def notebook(kind):
+    """add(text) stores a note of the caller, note(id) returns it; `kind` decides what a stranger gets."""
+    stored = {}
+
+    def transport(method, url, headers, **kw):
+        request = kw["json"] if method == "POST" else {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+        request = request or kw.get("params") or {}
+        variables = request.get("variables") or {}
+        variables = json.loads(variables) if isinstance(variables, str) else variables
+        me = requester(headers)
+        if "mutation" in graphql.operations(request["query"]):
+            stored[str(len(stored) + 7)] = (me, variables["t"])
+            return Resp(200, json.dumps({"data": {"add": {"id": str(len(stored) + 6)}}}))
+        owner, text = stored.get(variables.get("id"), (None, None))
+        allowed = text and (kind == "public" or me and (kind == "open" or me == owner))
+        return Resp(200, json.dumps({"data": {"note": {"text": text}}} if allowed else
+                                    {"errors": [{"message": "not allowed"}], "data": {"note": None}}))
+    return transport
+
+
+def own_record_steps(method, *, creates=ADD):
+    """What an agent sends: the plan, the owner's create, and the same read as each identity."""
+    location = "json" if method == "POST" else "params"
+    read = {"method": method, "path": "/graphql", location: {"query": NOTE, "variables.id": "7"}}
+    return [
+        ("plan_test", access_plan(method, owner="account-1", input_location=location, input_name="variables.id")),
+        ("http_request", {"method": "POST", "path": "/graphql", "role": "account-1",
+                          "json": {"query": creates, "variables.t": "note " + "".join(MARKER)}}),
+        ("http_request", {**read, "role": "account-1"}), ("http_request", read),
+        ("http_request", {**read, "role": "account-2"})]
+
+
+def run_steps(tmp_path, kind, method, steps, verdict, cited):
+    sent = []
+    server = notebook(kind)
+
+    def recording(m, url, headers, **kw):
+        sent.append((m, requester(headers)))
+        return server(m, url, headers, **kw)
+
+    ctx, _ = access_context(tmp_path, kind, method, safe=False)
+    ctx = _ctx(tmp_path, recording, env=ENV, idents=copy.deepcopy(NAMED), safe=False, read_only=False)
+    ctx.marker, ctx.assume_restrictions = MARKER, True
+    ctx.scope = {**ctx.scope, "allow_state_change": True}
+    ctx.plan = replace(ctx.plan, cls="access-control", cwe="CWE-639",
+                       endpoints=(Endpoint("POST", "/graphql", None), Endpoint("GET", "/graphql", None)))
+
+    class Planner:
+        def next_step(self, ctx, history):
+            self.history = history
+            if len(history) < len(steps):
+                name, args = steps[len(history)]
+                return {"tool": name, "args": copy.deepcopy(args)}
+            return {"verdict": {"verdict": verdict, "rationale": "as compared", "proof_steps": cited}}
+
+    planner = Planner()
+    result = AgentProbe("access-control", lambda: planner).run(ctx)
+    return result, sent, planner.history
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+@pytest.mark.parametrize("kind, verdict, expected", [
+    ("open", "confirmed", "confirmed"),
+    ("protected", "blocked-by-control", "blocked-by-control"),
+    ("protected", "confirmed", "inconclusive"),
+    ("public", "confirmed", "inconclusive"),
+])
+def test_a_record_its_owner_created_is_read_by_an_operation_as_each_identity(tmp_path, method, kind, verdict, expected):
+    result, sent, history = run_steps(tmp_path, kind, method, own_record_steps(method), verdict, [2, 3, 4, 5])
+    assert [h["result"].get("error") for h in history[:5]] == [None] * 5
+    assert sent == [("POST", "1"), (method, "1"), (method, None), (method, "2")]
+    assert result.verdict == expected, result.rationale
+
+
+def test_only_the_owner_sends_a_mutation_under_its_plan(tmp_path):
+    steps = own_record_steps("POST")[:2]
+    steps += [("http_request", {**steps[1][1], "role": role}) for role in ("account-2", None)]
+    _, sent, history = run_steps(tmp_path, "open", "POST", steps, "inconclusive", [])
+    assert [("account-1's" in (h["result"].get("error") or "")) for h in history[:4]] == [False, False, True, True]
+    assert sent == [("POST", "1")]
+
+
+@pytest.mark.parametrize("changes, why", [
+    ({"fixed": None}, "give the operation in fixed.json.query"),
+    ({"fixed": {"json": {"query": ADD.replace("$t", "$id")}}}, "read with GET, or a GraphQL"),
+    ({"change": {"method": "PUT", "path": "/graphql"}}, "without change"),
+    ({"owner": None, "existing": "account-1"}, "declare existing together with records"),
+])
+def test_a_refused_plan_for_an_operation_names_one_form_that_is_accepted(tmp_path, changes, why):
+    ctx, sent = access_context(tmp_path, "open", "POST")
+    plan = {**own_record_steps("POST")[0][1], **changes}
+    with pytest.raises(ToolError, match=re.escape(why)):
+        AgentTools(ctx).plan_test(**{k: v for k, v in plan.items() if v is not None})
+    assert sent == []
+
+
+def test_an_owner_plan_reads_by_post_only_in_intrusive_mode(tmp_path):
+    ctx, sent = access_context(tmp_path, "open", "POST", safe=True)
+    with pytest.raises(ToolError, match="counts as a write and needs --allow-intrusive"):
+        AgentTools(ctx).plan_test(**own_record_steps("POST")[0][1])
+    assert sent == []

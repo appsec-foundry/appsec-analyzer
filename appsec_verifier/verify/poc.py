@@ -87,6 +87,7 @@ import httpx
 
 from ..auth.model_data import credential_text
 from ..auth.sessions import secret_cookie
+from ..graphql import reads_by_post
 from ..local_time import local_time
 from ..planning import evidence_id, evidence_name
 
@@ -651,6 +652,8 @@ def step_roles(ctx, history: list[dict], shown: list[tuple[int, dict]]) -> dict[
         elif plan.get("owner") or plan.get("reference"):
             owner = plan.get("owner") or plan.get("reference")
             normal = set(normal_roles(getattr(ctx, "identities", None))) - {owner}
+            # VER-086: a GraphQL query sent as POST under such a plan reads, like a GET.
+            method.update({n: "GET" for n, a in args.items() if reads_by_post(plan, a)})
             owner_paths = {args[n].get("path") for n, _ in shown if role[n] == owner and method[n] == "GET"}
             changers = normal | {None} if plan.get("change") else normal
             changes = [n for n, _ in shown if role[n] in changers and method[n] in ("POST", "PUT", "PATCH", "DELETE")]
