@@ -21,7 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
-- More findings name the [entry point](docs/security-assessment.md#data-for-further-tests) that reaches them, in the report and in `route_ids`, so that they can be tested in the running application. Counts and ratings stay the same.
+- More findings name the [entry point](docs/security-assessment.md#data-for-further-tests) that reaches them, in the report and in `route_ids`, so that they can be tested in the running application. In Express applications this includes controllers that export an object or a class, and routes registered with `router.route(...)`; the analysis then also reads that code with the route, which can change findings and cost.
 - Findings that the evidence review [contradicts](docs/security-assessment.md#follow-up-on-open-findings) no longer appear among the open findings of the report, whichever method found them. They stand with location and reason under "Dismissed by the code check" at the end of the findings register and count nowhere. Finding totals of a report can fall; YAML and SARIF are unchanged.
 - The report is easier to read: one count of findings instead of findings and risks, one line for code check and reliability on each finding, and notes about the analysis itself at the end of the findings register. The section "Critical Findings by Root Cause" is gone, because Remediation Priorities shows the same root causes. In a wide window the HTML report shows its contents only beside the text.
 

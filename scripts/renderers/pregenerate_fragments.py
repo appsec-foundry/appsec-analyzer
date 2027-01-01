@@ -2290,7 +2290,7 @@ def gen_assets(yaml_data: dict) -> str:
 # Generator: attack-surface.md
 # ---------------------------------------------------------------------------
 
-_HTTP_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD", "WS", "ALL", "GRAPHQL"}
+_HTTP_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD", "WS", "ALL", "ANY", "GRAPHQL"}
 
 
 def _attack_surface_route(entry: dict) -> str:

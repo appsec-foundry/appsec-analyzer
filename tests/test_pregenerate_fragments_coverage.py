@@ -479,6 +479,8 @@ class TestHelperBranches:
     def test_attack_surface_method(self):
         assert pf._attack_surface_method({"method": "post"}) == "post"
         assert pf._attack_surface_method({"entry_point": "DELETE /x"}) == "DELETE"
+        assert pf._attack_surface_method({"entry_point": "ANY /x"}) == "ANY"
+        assert pf._attack_surface_route({"entry_point": "ANY /x"}) == "/x"
         assert pf._attack_surface_method({"entry_point": "weird thing"}) == "?"
         assert pf._attack_surface_method({}) == "?"
 

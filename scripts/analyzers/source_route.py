@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 UNKNOWN = "{unknown}"
 #: Frameworks whose routes `php_routes` and `ruby_routes` return with the handler resolved.
 FRAMEWORKS = frozenset({"laravel", "symfony", "slim", "php", "rails", "sinatra"})
+#: What the route readers write for a route that answers every method: the word each framework uses.
+ANY_METHOD = frozenset({"ANY", "ALL"})
 #: Include, group and scope levels followed before a chain is cut.
 MAX_DEPTH = 8
 #: Places one route file is loaded from that are kept.

@@ -398,6 +398,75 @@ def _split_args(text: str) -> list[str]:
     return [a for a in [*args, text[start:].strip()] if a]
 
 
+#: A member at the start of an object literal or class body entry: `show(`, `show:`, `show =`, quoted or with modifiers.
+_JS_MEMBER_RE = re.compile(
+    r"(?:(?:static|async|public|private|protected|readonly|override)\s+(?=[\w$'\"*]))*\*?\s*"
+    r"(?P<quote>['\"]?)(?P<name>[A-Za-z_$][\w$]*)(?P=quote)\s*(?:<[^<>()]*>\s*)?(?P<kind>\(|:|=(?![=>]))"
+)
+_JS_FIELD_TYPE_RE = re.compile(r"\s*[\w$.<>\[\], |]+=(?![=>])")
+
+
+def _js_members(text: str, opening: int, *, in_class: bool):
+    """The members written directly in the object literal or class body whose bracket is at `opening`.
+
+    Each is a match of ``_JS_MEMBER_RE``, or for a class field with a type the match that ends at its value.
+    """
+    end, i, fresh = _matching(text, opening) - 1, opening + 1, True
+    while i < end:
+        if text[i].isspace() or text[i] in ",;":
+            # An object separates its members by commas; in a class a line or a body ends one.
+            fresh = fresh or text[i] in ",;" or (in_class and text[i] == "\n")
+            i += 1
+            continue
+        m = _JS_MEMBER_RE.match(text, i, end) if fresh else None
+        if m:
+            fresh = False
+            i = m.end()
+            if m.group("kind") == "(":
+                yield m
+                i = _matching(text, m.end() - 1)
+            elif not in_class or m.group("kind") == "=":
+                yield m
+            elif typed := _JS_FIELD_TYPE_RE.match(text, m.end(), end):
+                yield _TypedField(m, typed.end())
+                i = typed.end()
+            continue
+        fresh = False
+        if text[i] in "'\"`":
+            i = _skip_string(text, i)
+        elif text[i] in "([{":
+            closed = text[i] == "{"
+            i = _matching(text, i)
+            fresh = in_class and closed
+        else:
+            i += 1
+
+
+class _TypedField:
+    """A class field with a type (`show: Handler = async …`) in the shape of a member match."""
+
+    def __init__(self, match: re.Match, value: int) -> None:
+        self._match, self._value = match, value
+
+    def group(self, name: str):
+        return "=" if name == "kind" else self._match.group(name)
+
+    def start(self) -> int:
+        return self._match.start()
+
+    def end(self) -> int:
+        return self._value
+
+
+def _js_chain_calls(text: str):
+    """The method calls of each `router.route(path)` chain."""
+    for call in re.finditer(r"\b[\w$]+\s*\.\s*route\s*\(", text):
+        at = _matching(text, call.end() - 1)
+        while step := _JS_CHAIN_CALL_RE.match(text, at):
+            yield step
+            at = _matching(text, step.end() - 1)
+
+
 #: Calls that receive the application object without adding middleware to it.
 _JS_SERVER_CALL_RE = re.compile(r"(?:createServer|createSecureServer|listen|serverless)$")
 
@@ -634,7 +703,11 @@ class HandlerResolver:
         if m.group("params") is not None:
             brace = text.find("{", _matching(text, m.start("params")))
             return (line, text[m.start() : _matching(text, brace)], None) if brace >= 0 else None
-        start = m.end()
+        return self._js_value(rel, text, m.start(), m.end())
+
+    def _js_value(self, rel: str, text: str, head: int, start: int) -> tuple[int, str, str | None]:
+        """(line, code, initializer callee) of the value at `start` that the declaration at `head` names."""
+        line = _line_of(text, head)
         while start < len(text) and text[start] in " \t\n":
             start += 1
         rest = text[start:]
@@ -648,13 +721,13 @@ class HandlerResolver:
                 while body_start < len(text) and text[body_start] in " \t\n":
                     body_start += 1
                 if text.startswith("{", body_start):
-                    return line, text[m.start() : _matching(text, body_start)], None
+                    return line, text[head : _matching(text, body_start)], None
                 if not _is_arrow(text, body_start):
                     break
                 start = body_start
             if re.match(r"(?:async\s+)?function\b", text[body_start:]):
                 brace = text.find("{", _matching(text, text.find("(", body_start)))
-                return line, text[m.start() : _matching(text, brace)], None
+                return line, text[head : _matching(text, brace)], None
             end = text.find("\n", body_start)
             # A factory that returns a named function (`() => loadMembers`) leads to it.
             # Only a name defined or imported here is followed; _resolve_js bounds the depth.
@@ -667,18 +740,105 @@ class HandlerResolver:
                     re.MULTILINE,
                 )
             )
-            return line, text[m.start() : len(text) if end < 0 else end], returned.group(1) if follow else None
+            return line, text[head : len(text) if end < 0 else end], returned.group(1) if follow else None
         if re.match(r"(?:async\s+)?function\b", rest):
             params = text.find("(", start)
             brace = text.find("{", _matching(text, params))
-            return line, text[m.start() : _matching(text, brace)], None
+            return line, text[head : _matching(text, brace)], None
         callee = _JS_CALLEE_RE.match(rest)
         end = _matching(text, start + callee.end() - 1) if callee else text.find("\n", start)
         return (
             line,
-            text[m.start() : len(text) if end < 0 else end],
+            text[head : len(text) if end < 0 else end],
             re.sub(r"\s+", "", callee.group(1)) if callee else None,
         )
+
+    def _js_member(self, rel: str, owner: str, member: str, depth: int = 0) -> tuple[str, int, str, str | None] | None:
+        """(file, line, code, initializer callee) of `member` of the object or class instance `owner` names.
+
+        "default" stands for what the module exports: `module.exports = {…}`, `export default {…}`, or an
+        instance of a class. None for a member the object does not define in place, such as a shorthand.
+        """
+        text = self._text(rel)
+        if text is None or depth > 3:
+            return None
+        n = re.escape(owner)
+        head = re.search(
+            r"^[ \t]*(?:exports\s*=\s*)?module\.exports\s*=(?!=)\s*(?:exports\s*=(?!=)\s*)?|^[ \t]*export\s+default\s+"
+            if owner == "default"
+            else rf"^[ \t]*(?:export\s+)?(?:const|let|var)\s+{n}\s*(?::[^=\n]+)?=(?!=)\s*"
+            rf"|^[ \t]*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(?=class\s+{n}\b)",
+            text,
+            re.MULTILINE,
+        )
+        if not head:
+            return None
+        in_class = False
+        if text.startswith("{", head.end()):
+            opening = head.end()
+        elif re.compile(r"class\b").match(text, head.end()):
+            opening, in_class = text.find("{", head.end()), True
+        else:
+            named = re.compile(r"(?P<new>new\s+)?(?P<name>[A-Za-z_$][\w$]*)\s*(?P<call>\()?").match(text, head.end())
+            if not named or named.group("name") == owner or (named.group("call") and not named.group("new")):
+                return None
+            source, target = rel, named.group("name")
+            if imported := self._js_imports(rel).get(target):
+                source, target = self._module(rel, imported[0]) if imported[0].startswith(".") else None, imported[1]
+                target = "default" if target == "*" else target
+            return self._js_member(source, target, member, depth + 1) if source else None
+        for key in _js_members(text, opening, in_class=in_class):
+            if key.group("name") != member:
+                continue
+            if key.group("kind") == "(":
+                brace = text.find("{", _matching(text, key.end() - 1))
+                if brace < 0:
+                    return None
+                return rel, _line_of(text, key.start()), text[key.start() : _matching(text, brace)], None
+            alias = re.compile(r"\s*([A-Za-z_$][\w$]*)\s*(?=[,;}])").match(text, key.end())
+            if alias:
+                found = self._js_definition(rel, alias.group(1))
+                return (rel, *found) if found else None
+            value = re.compile(r"\s*").match(text, key.end()).end()
+            called = _JS_CALLEE_RE.match(text, value)
+            if (
+                not called
+                and not _is_arrow(text, value)
+                and not re.compile(r"(?:async\s+)?function\b").match(text, value)
+            ):
+                return None
+            return rel, *self._js_value(rel, text, key.start(), value)
+        return None
+
+    def _js_exported_member(
+        self, module: str, exported: str, parts: list[str]
+    ) -> tuple[str, int, str, str | None] | None:
+        """``_js_member`` of `controller.show`, where `controller` is the module or one of its exports."""
+        if len(parts) < 2 or (exported != "*" and len(parts) != 2):
+            return None
+        return self._js_member(module, "default" if exported == "*" else exported, parts[1])
+
+    def _js_wrapped_site(self, rel: str, dotted: str, depth: int = 0) -> tuple[str, int] | None:
+        """(file, line) of a definition that hands a function written in place to a wrapper outside the repository.
+
+        `show: asyncHandler(async (req, res) => {…})` runs that function whatever the wrapper does. The
+        wrapper stays unresolved for the question who may call it.
+        """
+        parts = [p.strip() for p in dotted.split(".")]
+        imported = self._js_imports(rel).get(parts[0])
+        if imported:
+            module = self._module(rel, imported[0]) if imported[0].startswith(".") and depth < 4 else None
+            if module is None:
+                return None
+            found = self._js_exported_member(module, imported[1], parts)
+            if found is None:
+                name = imported[1] if imported[1] != "*" else (parts[1] if len(parts) > 1 else "default")
+                return self._js_wrapped_site(module, name, depth + 1)
+        elif len(parts) == 2:
+            found = self._js_member(rel, parts[0], parts[1])
+        else:
+            found = (rel, *definition) if (definition := self._js_definition(rel, parts[0])) else None
+        return found[:2] if found and found[3] and _JS_INLINE_RE.search(_JS_STRING_RE.sub("''", found[2])) else None
 
     def _resolve_js(self, rel: str, dotted: str, depth: int = 0) -> list[Body] | str | _PackageGuard | None:
         """Code behind a callee path; 'external' for a non-credential package; a guard for an
@@ -698,11 +858,19 @@ class HandlerResolver:
             module = self._module(rel, src)
             if module is None:
                 return None
-            return self._resolve_js(module, member, depth + 1)
-        definition = self._js_definition(rel, parts[0])
-        if definition is None:
-            return None
-        line, code, initializer = definition
+            found = self._js_exported_member(module, exported, parts)
+            if found is None:
+                return self._resolve_js(module, member, depth + 1)
+        else:
+            found = self._js_member(rel, parts[0], parts[1]) if len(parts) == 2 else None
+        if found:
+            rel, line, code, initializer = found
+            parts = parts[-1:]
+        else:
+            definition = self._js_definition(rel, parts[0])
+            if definition is None:
+                return None
+            line, code, initializer = definition
         if len(parts) > 1 and (created := _JS_NEW_RE.search(code.split("\n", 1)[0])):
             # A method of an object an authentication package's class creates (`keycloak.protect()`).
             ctor = self._js_imports(rel).get(re.sub(r"\s+", "", created.group(1)).split(".")[0])
@@ -892,6 +1060,37 @@ class HandlerResolver:
         args = _split_args(text[call.end() : _matching(text, call.end() - 1) - 1])
         return (rel, line, text, call, args) if len(args) >= 2 else None
 
+    def _js_handler_argument(self, route: dict) -> tuple[str, str, int] | None:
+        """(file, last registration argument, its offset): the handler of a call-registered route.
+
+        Reads `app.get(path, guard, handler)` and a method of a `router.route(path).get(guard, handler)` chain.
+        """
+        if found := self._js_registration(route):
+            rel, _line, text, call, args = found
+            opening = call.end() - 1
+        else:
+            rel, line = route.get("handler_file") or "", route.get("handler_line")
+            text = self._text(rel)
+            if text is None or not isinstance(line, int):
+                return None
+            method = (route.get("method") or "").lower()
+            opening = next(
+                (
+                    step.end() - 1
+                    for step in _js_chain_calls(text)
+                    if step["verb"].lower() == method and _line_of(text, step.start("verb")) == line
+                ),
+                None,
+            )
+            if opening is None:
+                return None
+            args = _split_args(text[opening + 1 : _matching(text, opening) - 1])
+            if not args:
+                return None
+        start = text.rfind(args[-1], opening, _matching(text, opening))
+        # A method passed on with its object (`controller.show.bind(controller)`) is that method.
+        return rel, re.sub(r"\s*\.\s*bind\s*\([^()]*\)$", "", args[-1]), start
+
     def _js_handler_site(self, rel: str, expr: str) -> tuple[str, int] | None:
         """(file, line) defining the handler expression, looking through repository wrappers such as `wrap(handler())`."""
         for _ in range(3):
@@ -901,7 +1100,7 @@ class HandlerResolver:
                 return None
             resolved = self._resolve_js(rel, callee)
             if not isinstance(resolved, list) or not resolved:
-                return None
+                return self._js_wrapped_site(rel, callee) if resolved is None and not outer else None
             open_paren = outer.end() - 1 if outer else -1
             inner = (
                 [
@@ -1565,8 +1764,8 @@ class HandlerResolver:
             module, line = route.get("handler_module"), route.get("handler_module_line")
             return (module, line) if module and line else None
         if route.get("framework") in _CALL_FRAMEWORKS:
-            found = self._js_registration(route)
-            return self._js_handler_site(found[0], found[4][-1].strip()) if found else None
+            found = self._js_handler_argument(route)
+            return self._js_handler_site(found[0], found[1]) if found else None
         if route.get("framework") == "connexion":
             return (route["handler_file"], route["handler_line"]) if self._function_chain(route) else None
         found = self._chain(route)
@@ -1584,14 +1783,14 @@ class HandlerResolver:
 
         framework = route.get("framework")
         if framework in _CALL_FRAMEWORKS:
-            found = self._js_registration(route)
+            found = self._js_handler_argument(route)
             if found is None:
                 return None
-            rel, _line, text, call, args = found
-            if _JS_INLINE_RE.search(args[-1]):
-                start = text.rfind(args[-1], call.end(), _matching(text, call.end() - 1))
-                return (rel, _line_of(text, start), _line_of(text, start + len(args[-1]))) if start >= 0 else None
-            site = self._js_handler_site(rel, args[-1].strip())
+            rel, handler, start = found
+            if _JS_INLINE_RE.search(handler):
+                text = self._text(rel) or ""
+                return (rel, _line_of(text, start), _line_of(text, start + len(handler))) if start >= 0 else None
+            site = self._js_handler_site(rel, handler)
             text = self._text(site[0]) if site else None
             last = handler_end(site[0], text, site[1]) if site and text is not None else None
             return (*site, last) if site and last else None
