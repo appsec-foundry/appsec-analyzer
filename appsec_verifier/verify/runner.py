@@ -267,6 +267,7 @@ def run_verification(
             progress = ParallelProgress(progress, parallel, writes=not (safe or read_only))
     contexts = {}
     preparations = Preparations()       # VER-085: for this run only
+    lists_read = {}                     # VER-087: for this run only
     technical_review_budgets = {}
 
     def ctx_factory(plan: FindingPlan) -> ProbeContext:
@@ -331,6 +332,7 @@ def run_verification(
             prepared=preparations.for_finding(
                 plan, writes=writes or not (safe or read_only) or ask_writes is not None),
             preparations=preparations,
+            lists_read=lists_read,
             prior_results=[
                 {
                     "finding": r["finding_ref"]["id"],

@@ -224,7 +224,8 @@ def test_with_the_records_named_the_verifier_sends_every_read_and_one_citation_i
     result, history = run_records(card_context(tmp_path, "vulnerable"), "confirmed", {**CARD_PLAN, "records": RECORDS})
     assert (result.verdict, result.proof["form"]) == ("confirmed", "listed-record"), result.rationale
     sent = [(h["args"]["path"], h["args"].get("role")) for h in history if h["tool"] == "http_request"]
-    assert sent == [("/api/cards", "account-1"), ("/api/cards", "account-2"),
+    # VER-087: the list without a login tells a record the application keeps to its owner from a public one.
+    assert sent == [("/api/cards", "account-1"), ("/api/cards", "account-2"), ("/api/cards", None),
                     ("/api/cards/5", "account-1"), ("/api/cards/5", None), ("/api/cards/5", "account-2"),
                     ("/api/cards/6", "account-2"), ("/api/cards/6", None), ("/api/cards/6", "account-1")]
     assert feedback_of(history)["proof"] == "holds" and feedback_of(history)["resolved"] == {"existing": "account-1"}

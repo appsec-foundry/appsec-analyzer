@@ -582,6 +582,7 @@ def test_every_proof_form_the_check_records_is_described_and_every_description_i
     forms |= {proof_form(cls, {}) for cls in DEFAULT_FORMS}
     forms |= {"archive-marker", "selected-access", "declared-exposure", "auth-artifact",   # checked or legacy forms
               "listed-record",                       # an existing record shown by the lists (VER-067)
+              "open-record",                         # an account's record read without a login (VER-087)
               "record-change-without-login"}         # a change sent without credentials (VER-010)
     assert forms == set(PROOF_FORMS)
     assert proof_form("access-control", {"change": {"method": "PUT"}, "owner": "a"}) == "record-change"

@@ -189,6 +189,8 @@ class Controller:
         if accepted.get("kind") == "access-control" and collection:
             # VER-067: each account's list of the record's collection shows whose record it is; a GET only.
             routes.append({"method": "GET", "path": collection})
+        if accepted.get("kind") == "access-control" and accepted.get("list_path"):
+            routes.append({"method": "GET", "path": urlsplit(accepted["list_path"]).path})     # VER-087
         if change and self._names_change(routes, change):
             routes = [*routes, {"method": "GET", "path": change["path"], "derived": True}]
         return routes
@@ -468,8 +470,10 @@ class Controller:
         owner_write = (name == "http_request" and self.plan and self.plan.get("owner") and method not in SAFE_METHODS
                        and args.get("role") == self.plan["owner"])
         # VER-067: under an existing-record plan, the GET of the record's collection, whose lists show the owner.
+        # VER-087: and the list the plan names.
         listing = (name == "http_request" and method == "GET" and bool(self.plan) and bool(self.plan.get("existing"))
-                   and urlsplit(route_path).path.rstrip("/") == existing_collection(self.plan.get("path", "")))
+                   and (urlsplit(route_path).path.rstrip("/") == existing_collection(self.plan.get("path", ""))
+                        or path == self.plan.get("list_path")))
         if (name == "http_request" and plan.get("owner") and not owner_write and not change_write
                 and graphql.post_read(plan) and method == "POST" and not graphql.reads_by_post(plan, args)):
             # VER-086, VER-010: the plan's POST only reads; no one but the owner sends a mutation to its endpoint.

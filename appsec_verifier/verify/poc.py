@@ -634,15 +634,19 @@ def step_roles(ctx, history: list[dict], shown: list[tuple[int, dict]]) -> dict[
             owner = plan["existing"]
             collection = existing_collection(plan.get("path", ""))
             listing = {n for n, _ in shown
-                       if collection and urlsplit(args[n].get("path") or "").path.rstrip("/") == collection}
+                       if collection and urlsplit(args[n].get("path") or "").path.rstrip("/") == collection
+                       or plan.get("list_path") and args[n].get("path") == plan["list_path"]}
             owner_records = {record_key(args[n]) for n, _ in shown if role[n] == owner and n not in listing}
             for n, _ in shown:
                 # The other account's own list and record are allowed reads, the contrast, not a refused control.
                 if n in listing:
                     roles[n] = (("normal", "owner lists its records") if role[n] == owner
+                                else ("control", "list without login") if role[n] is None
                                 else ("normal", "another account lists its records"))
                 elif role[n] == owner:
                     roles[n] = ("normal", "owner reads its record")
+                elif role[n] is None and plan.get("open_record") and record_key(args[n]) in owner_records:
+                    roles[n] = ("attack", "the owner's record without login")       # VER-087
                 elif role[n] is None:
                     roles[n] = ("control", "without login")
                 elif record_key(args[n]) in owner_records:

@@ -97,7 +97,7 @@ def _access_rule(rule: dict) -> bool:
     """The conditions on access-control plans in PLAN_SCHEMA (proof choice, change and records)."""
     condition = rule["if"]
     return (condition.get("properties", {}).get("kind", {}).get("const") == "access-control"
-            or condition.get("required") in (["change"], ["records"]))
+            or condition.get("required") in (["change"], ["records"], ["list_path"]))
 
 
 def _identity_plan_schema(schema: dict, cls: str, records: bool = False, graphql: bool = False) -> dict:
@@ -110,7 +110,7 @@ def _identity_plan_schema(schema: dict, cls: str, records: bool = False, graphql
         if graphql and records:
             fields.update(("input_location", "input_name"))
         if records:
-            fields.add("records")
+            fields.update(("records", "list_path"))
     properties = {k: v for k, v in schema["properties"].items() if k in fields}
     properties["kind"] = {"enum": [cls]}
     if "fixed" in properties:  # The comparison without credentials accepts query inputs only (VER-057).
@@ -121,7 +121,7 @@ def _identity_plan_schema(schema: dict, cls: str, records: bool = False, graphql
     rules = shown.pop("allOf", [])
     if cls == "access-control" and rules:
         shown["allOf"] = [rule for rule in rules if _access_rule(rule)
-                          and (records or rule["if"].get("required") != ["records"])]
+                          and (records or rule["if"].get("required") not in (["records"], ["list_path"]))]
     return shown
 
 
@@ -137,7 +137,7 @@ def _offered_schema(tool: dict, ctx=None) -> dict:
         if cls in ("access-control", "session"):
             return _identity_plan_schema(schema, cls, len(normal_roles(getattr(ctx, "identities", None))) > 1,
                                          concerns(ctx.plan))
-        hidden = {"strategy", "signed_in", "existing", "records"}
+        hidden = {"strategy", "signed_in", "existing", "records", "list_path"}
         cwe = getattr(getattr(ctx, "plan", None), "cwe", None)
         if cwe != "CWE-943":
             hidden.add("js_predicate_template")
