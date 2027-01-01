@@ -34,7 +34,9 @@ surfaces:
     path: data/stride-analysis-policy.md
     # This policy is what the survey job receives. It ships with every survey
     # job of every component, so this is not a licence to grow.
-    max_bytes: 11200
+    # 11200 -> 11600 (REQ-066): one sentence (~230 bytes) telling the model to
+    # record a raw request body (XML/SOAP/XML-RPC) as input location `body`.
+    max_bytes: 11600
   stride_lens_llm:
     path: agents/shared/owasp-llm-top10.md
     max_bytes: 7000

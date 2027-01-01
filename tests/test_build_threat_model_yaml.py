@@ -3718,3 +3718,65 @@ def test_a_meta_finding_whose_gap_a_finding_reports_is_dropped():
     assert titles == ["Automated SCA scanning: missing"]
     titles = [m["title"] for m in b.build_meta_findings(None, [sidecar], [])]
     assert titles == ["Lockfile hygiene: missing", "Automated SCA scanning: missing"]
+
+
+# REQ-067: a testable finding whose route the inventory resolves to a handler but
+# that records no request gains a minimal request derived from the inventory.
+
+def _routes_with_handler():
+    return {
+        "routes": [
+            {"route_id": "R-038", "method": "POST", "path": "/api/upload", "handler_file": "src/routes/files.js", "handler_line": 8},
+            {"route_id": "R-099", "method": "GET", "path": "/api/guessed", "handler_file": None, "handler_line": None},
+        ]
+    }
+
+
+def _testable_finding(**over):
+    t = {
+        "id": "T-016",
+        "source": "stride",
+        "cwe": "CWE-22",
+        "route_ids": ["R-038"],
+        "verification_context": {"version": 1, "variants": []},
+        "evidence": {"file": "src/routes/files.js", "line": 9},
+    }
+    t.update(over)
+    return t
+
+
+def test_a_resolved_route_without_a_request_gains_an_inventory_derived_one():
+    finding = _testable_finding()
+    added = b.derive_inventory_requests([finding], _routes_with_handler())
+    assert added == 1
+    derived = finding["verification_context"]["derived_requests"]
+    assert derived == [{"method": "POST", "path": "/api/upload", "route_id": "R-038", "origin": "route-inventory"}]
+    # Never recorded as an evidenced variant.
+    assert finding["verification_context"]["variants"] == []
+
+
+def test_a_route_without_a_resolved_handler_gains_no_request():
+    finding = _testable_finding(route_ids=["R-099"])
+    assert b.derive_inventory_requests([finding], _routes_with_handler()) == 0
+    assert "derived_requests" not in finding["verification_context"]
+
+
+def test_a_finding_with_a_variant_is_left_unchanged():
+    finding = _testable_finding()
+    finding["verification_context"]["variants"] = [{"id": "v1", "request": {"method": "POST", "path": "/api/upload"}}]
+    assert b.derive_inventory_requests([finding], _routes_with_handler()) == 0
+    assert "derived_requests" not in finding["verification_context"]
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"cwe": "CWE-330"},  # not on the pentest positive list
+        {"source": "survey"},  # not an eligible source
+        {"evidence_review_contradicted": True},  # review contradicted the finding
+    ],
+)
+def test_a_non_testable_or_contradicted_finding_is_skipped(over):
+    finding = _testable_finding(**over)
+    assert b.derive_inventory_requests([finding], _routes_with_handler()) == 0
+    assert "derived_requests" not in finding["verification_context"]

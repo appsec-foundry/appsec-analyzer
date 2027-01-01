@@ -53,7 +53,8 @@
                         "json",
                         "form",
                         "header",
-                        "path"
+                        "path",
+                        "body"
                       ]
                     },
                     "name": {
@@ -72,6 +73,29 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 128
+              },
+              "body": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Raw request body for a `body` input, such as XML, SOAP, or XML-RPC. Used only with an input at location `body`.",
+                "properties": {
+                  "template": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8000,
+                    "description": "The body as written, with one `{{input}}` placeholder where a tested value is spliced and, for a state-changing request, one `{{marker}}` placeholder where a marker is spliced. The rest stays literal."
+                  },
+                  "content_type": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "Media type of the body, taken from the source."
+                  }
+                },
+                "required": [
+                  "template",
+                  "content_type"
+                ]
               }
             },
             "required": [
@@ -357,6 +381,46 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 1000
+      }
+    },
+    "derived_requests": {
+      "type": "array",
+      "maxItems": 12,
+      "description": "Requests derived deterministically from routes resolved to a concrete handler in the entry-point inventory, added when `variants` is empty (REQ-067). Planning data only, never observed or confirmed exploitation; each carries no evidence, no inputs, and no hypothesis. Method and path come only from the inventory.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "enum": [
+              "GET",
+              "HEAD",
+              "OPTIONS",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "route_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "origin": {
+            "const": "route-inventory"
+          }
+        },
+        "required": [
+          "method",
+          "path",
+          "origin"
+        ]
       }
     }
   },

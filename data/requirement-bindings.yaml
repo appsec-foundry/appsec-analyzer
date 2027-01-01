@@ -4063,3 +4063,31 @@ requirements:
       - tests/test_dependency_check_controller.py::test_many_packages_become_one_finding_each_for_updates_and_malware
       - tests/test_dependency_check_controller.py::test_updates_alone_leave_the_verdict_to_the_other_findings
       - tests/test_dependency_check_controller.py::test_a_failed_check_warns_and_publishes
+  REQ-066:
+    applies_to:
+      - schemas/verification-context.schema.json
+      - data/stride-analysis-policy.md
+    decisions: []
+    documents:
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/raw-body-input/proposal.md
+    coverage: direct
+    guards:
+      - tests/test_verification_context.py::test_a_raw_body_input_validates_with_a_template_and_content_type
+      - tests/test_verification_context.py::test_a_raw_body_object_needs_both_template_and_content_type
+  REQ-067:
+    applies_to:
+      - scripts/model/build_threat_model_yaml.py
+      - schemas/verification-context.schema.json
+      - data/pentest-eligible-cwes.yaml
+    decisions: []
+    documents:
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/inventory-derived-request/proposal.md
+    coverage: direct
+    guards:
+      - tests/test_verification_context.py::test_a_derived_request_carries_route_inventory_provenance
+      - tests/test_build_threat_model_yaml.py::test_a_resolved_route_without_a_request_gains_an_inventory_derived_one
+      - tests/test_build_threat_model_yaml.py::test_a_route_without_a_resolved_handler_gains_no_request
+      - tests/test_build_threat_model_yaml.py::test_a_finding_with_a_variant_is_left_unchanged
+      - tests/test_build_threat_model_yaml.py::test_a_non_testable_or_contradicted_finding_is_skipped
