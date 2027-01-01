@@ -486,9 +486,11 @@ Each route names its registration and, where the source shows it, the lines of t
 
 Sign-in and permission checks count from the method, the class, or a central place such as a global guard, a fallback policy, a security filter chain, a default permission class, or a middleware whose matcher covers the path. An explicit exception for one route resets them. Names decide only for guards whose name says what they check. A guard or expression with another name keeps the authorization check for its route unresolved, so no finding claims that a check is missing. The same holds if the handler calls another method of its own class. All of this is a signal, never proof.
 
+A finding without a route gets the routes whose handler contains one of its evidence lines. Only if there is none, the lines of its data flow decide, without those of constant or configured values. The innermost handler around a line counts. Only lines of the handler itself count, not its registration elsewhere, and not code it calls unless the data flow passes through the handler. Code that more than eight routes share names none. This happens without a model, after duplicates are merged, so it changes no finding, rating, or count. It covers every framework whose handler the source shows, and routes that the finding already names stay as they are.
+
 A path, prefix, or matcher the source does not state is unknown, never guessed. Its file is listed as not read completely, as are controllers whose interface is generated at build time, generated CRUD controllers, and routes that a package adds. Files in another framework that only look like Next.js routes are none.
 
-Work on hostile input stays bounded. Intended and negative cases cover each form above, an exception from a central check, a guard with an unclear name, a computed path, and a gap.
+Work on hostile input stays bounded. Intended and negative cases cover each form above, an exception from a central check, a guard with an unclear name, a computed path, a gap, and a finding inside and outside a handler.
 
 ## REQ-060: Examine AI features and agents
 

@@ -84,6 +84,7 @@ from shared._paths import strip_dot_slash  # noqa: E402
 from shared._severity_policy import normalize_risks  # noqa: E402
 
 import model.triage_compute_ranking as triage_compute_ranking  # noqa: E402
+from model.finding_routes import add_handler_routes  # noqa: E402
 from model.merge_threats import normalize_cvss_v4 as _normalize_cvss_v4  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -3420,6 +3421,7 @@ def main() -> int:
     attack_surface, as_warnings = build_attack_surface(routes, sidecar_as)
     if dropped_refs := keep_published_route_refs(threats, attack_surface):
         as_warnings.append(f"route references: dropped {dropped_refs} that name no published entry point")
+    add_handler_routes(threats, (routes or {}).get("routes") or [], attack_surface, repo_root)
     for w in as_warnings:
         sys.stderr.write(f"  {w}\n")
     threat_hypotheses = build_threat_hypotheses(arch_cov)

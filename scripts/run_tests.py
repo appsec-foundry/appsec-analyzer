@@ -388,6 +388,7 @@ GROUPS = {
         enrich_asset_links
         enrichment_pass
         finding_intake
+        finding_routes
         hydrate_mitigation_details
         merge_threats
         ms_input_digest
@@ -703,6 +704,7 @@ SOURCE_TESTS = {
     "scripts/model/assessment_scanner_findings.py": _tests(
         "assessment_scanner_findings assessment_posture multi_repo_controller check_target_specificity"
     ),
+    "scripts/model/finding_routes.py": _tests("finding_routes build_threat_model_yaml threat_fixture"),
     "scripts/model/fix_proposals.py": _tests("evidence_follow_up fix_proposals multi_repo_assessment"),
     "scripts/model/assessment_posture.py": _tests(
         "assessment_posture assessment_declarations check_target_specificity"
@@ -5820,6 +5822,7 @@ SOURCE_TESTS = {
     """),
     "scripts/analyzers/source_handlers.py": _tests("""
         declared_routes
+        finding_routes
         graphql_operations
         php_routes
         ruby_routes
