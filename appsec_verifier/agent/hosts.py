@@ -52,8 +52,9 @@ def _passing(error: str) -> bool:
 # that may pass, so the call is not repeated (VER-015).
 STOP_FAILURES = {"refusal": "model_refused", "max_tokens": "output_truncated"}
 # The model called one of the Verifier's actions as a tool instead of answering with the step. The session has none, so
-# nothing ran, but the model takes the CLI's "No such tool available" for an outage and gives the finding up. Such an
-# answer is never used; the step is asked for once more with the note below (VER-015).
+# nothing ran, but the model takes the CLI's "No such tool available" for an outage and gives the finding up. What it
+# answers after that is never used. The call itself, made before the error, is taken as the step if it is a valid one
+# (steps.called_step); otherwise the step is asked for once more with the note below (VER-015).
 ACTION_CALLED = "action_called_as_tool"
 ACTION_CALLED_NOTE = ("\n\nYour last reply called an action as a tool and was discarded; nothing ran. "
                       "This session has no tools. The actions work: name the action in your answer.")
@@ -86,6 +87,7 @@ class HostReply:
     usage: dict | None = None    # token counts the host reports, numbers only (usage_counts)
     # The host's fallback model answered after the chosen model refused: {"fallback_model", "refusal_category"}.
     fallback: dict | None = None
+    called_as_tool: bool = False    # the step is an action the model called as a tool (VER-015)
 
 
 USAGE_FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
@@ -269,7 +271,8 @@ class _PassingFailure(HostCallError):
 
 
 class _ActionCalled(HostCallError):
-    """The model called an action as a tool (ACTION_CALLED); the planner asks once more and says so (VER-015)."""
+    """The model called an action as a tool and the call is no valid step (ACTION_CALLED); the planner asks once more
+    and says so (VER-015)."""
 
 
 class HostPlanner:
@@ -316,9 +319,9 @@ class HostPlanner:
                              images=tuple(images) if self.supports_images else ())
 
     def _request(self, ctx, system: str, payload: str, *, phase, schema=None, review=False, images=()):
-        """One call, tried once more after a failure that may pass or an action called as a tool (VER-015). The
-        second call passes every check of the first and counts against the same call, cost and time limits; a
-        failed call with images is not repeated, since later reviews then send text only (VER-042)."""
+        """One call, tried once more after a failure that may pass or an unusable call of an action as a tool
+        (VER-015). The second call passes every check of the first and counts against the same call, cost and time
+        limits; a failed call with images is not repeated, since later reviews then send text only (VER-042)."""
         try:
             return self._call(ctx, system, payload, phase=phase, schema=schema, review=review, images=images)
         except _ActionCalled:
@@ -379,8 +382,9 @@ class HostPlanner:
             exchange["answer"] = json.dumps(reply.step, default=str)
         if reply.breach or reply.error:
             exchange["failure"] = reply.breach or reply.error
+        called = {"called_as_tool": True} if reply.called_as_tool else {}
         exchange.update({**({"usd": reply.usd} if reply.usd is not None else {}), **(reply.usage or {}),
-                         **(reply.fallback or {})})
+                         **(reply.fallback or {}), **called})
         if reply.breach:
             host.broken = reply.breach
         if reply.fallback and hasattr(ctx.budget, "note_fallback"):
@@ -390,7 +394,7 @@ class HostPlanner:
         # What this call cost and, where the host reports them, its token counts; the next action-log record of
         # the finding carries them (agent/loop.py), so cost per call can be told apart from cost per finding.
         record = {**({"usd": round(reply.usd, 6)} if reply.usd is not None else {}), **(reply.usage or {}),
-                  **(reply.fallback or {})}
+                  **(reply.fallback or {}), **called}
         if record:
             pending = getattr(ctx, "model_calls", None)
             if not isinstance(pending, list):
