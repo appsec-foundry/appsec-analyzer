@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -85,7 +86,7 @@ def test_toc_contract_mirrors_final_em_dash_normalization(tmp_path: Path) -> Non
     assert qa.check_toc_contract(md, contract).issues == []
 
 
-def test_missing_toc_entry_fails_even_when_remaining_links_resolve(
+def test_missing_toc_entry_is_found_but_does_not_stop_the_report(
     tmp_path: Path,
 ) -> None:
     md = _report(tmp_path)
@@ -97,7 +98,7 @@ def test_missing_toc_entry_fails_even_when_remaining_links_resolve(
 
     assert qa.check_toc_closure(md).issues == []
     assert qa.check_toc_contract(md, contract).issues
-    assert qa.cmd_final_structure(md, contract) == 1
+    assert qa.cmd_final_structure(md, contract) == 0
 
 
 def test_wrong_but_existing_toc_target_fails_contract(tmp_path: Path) -> None:
@@ -156,18 +157,79 @@ def test_duplicate_anchor_does_not_abort_the_release_gate(tmp_path: Path) -> Non
     assert qa.cmd_final_structure(md, contract) == 0
 
 
-def test_structural_toc_break_still_aborts_the_release_gate(tmp_path: Path) -> None:
-    """Grading that advisory must not disarm the gate: a TOC that no longer
-    matches the chapter set stays a hard failure.
-    """
+def _notes(md: Path, contract: Path, capsys) -> list[str]:
+    capsys.readouterr()
+    assert qa.cmd_repair_layout(md, contract) == 0
+    return json.loads(capsys.readouterr().out)["notes"]
+
+
+def test_navigation_and_order_flaws_are_named_and_do_not_stop_the_report(tmp_path: Path, capsys) -> None:
+    """REQ-021: every statement is still there, so a finished assessment is not lost over them."""
+    contract = _contract(tmp_path)
+    md = _report(tmp_path)
+    original = md.read_text(encoding="utf-8")
+
+    md.write_text(original.replace("## Table of Contents", "## Inhalt", 1), encoding="utf-8")
+    qa._PrePass.reset()
+    assert qa.cmd_final_structure(md, contract) == 0
+    assert _notes(md, contract, capsys) == [
+        "The report has a table of contents that does not match its sections; its content is complete."
+    ]
+
+    first, second = "## 1. One\n\nFirst section body.\n", "## 2. Two\n\nSecond section body.\n"
+    md.write_text(original.replace(f"{first}\n{second}", f"{second}\n{first}"), encoding="utf-8")
+    qa._PrePass.reset()
+    assert qa.cmd_final_structure(md, contract) == 0
+    assert _notes(md, contract, capsys) == ["The report has sections out of order; its content is complete."]
+
+
+def test_missing_content_still_stops_a_report_with_layout_flaws(tmp_path: Path, capsys) -> None:
+    md = _report(tmp_path)
+    contract = _contract(tmp_path)
+    text = md.read_text(encoding="utf-8")
+    md.write_text(text[: text.index("## 2. Two")] + "See [details](#gone).\n", encoding="utf-8")
+
+    assert qa.cmd_final_structure(md, contract) == 1
+    reports = json.loads(capsys.readouterr().out)
+    # The stop names the missing section, not the dead links beside it.
+    assert reports["contract"]["issues"] == ["expected section missing: '## 2. Two'"]
+    assert reports["toc_closure"]["issue_count"] == 0
+    assert len(reports["toc_closure"]["layout_issues"]) == 2
+
+
+def test_dead_links_are_corrected_or_kept_as_text(tmp_path: Path, capsys) -> None:
     md = _report(tmp_path)
     contract = _contract(tmp_path)
     md.write_text(
-        md.read_text(encoding="utf-8").replace("## Table of Contents", "## Inhalt", 1),
+        md.read_text(encoding="utf-8").replace(
+            "First section body.",
+            "See [second](#2--two), [the `[x]` rule](#gone) and [One](#1-one).\n\n```\n[sample](#gone)\n```",
+        ),
         encoding="utf-8",
     )
 
-    assert qa.cmd_final_structure(md, contract) == 1
+    assert _notes(md, contract, capsys) == [
+        "Links without a target in the report: 1 corrected.",
+        "Links without a target in the report: 1 shown as plain text.",
+    ]
+    text = md.read_text(encoding="utf-8")
+    assert "See [second](#2-two), the `[x]` rule and [One](#1-one)." in text
+    assert "```\n[sample](#gone)\n```" in text
+    assert qa.check_toc_closure(md).issues == []
+    assert _notes(md, contract, capsys) == []
+
+
+def test_a_dead_link_with_several_possible_targets_is_not_guessed(tmp_path: Path, capsys) -> None:
+    md = _report(tmp_path)
+    md.write_text(
+        md.read_text(encoding="utf-8").replace(
+            "First section body.", '<a id="f-11"></a><a id="f1-1"></a>\n\nSee [it](#f11).'
+        ),
+        encoding="utf-8",
+    )
+
+    assert _notes(md, _contract(tmp_path), capsys) == ["Links without a target in the report: 1 shown as plain text."]
+    assert "See it." in md.read_text(encoding="utf-8")
 
 
 def test_duplicate_top_level_heading_fails_contract(tmp_path: Path) -> None:
@@ -273,7 +335,7 @@ def test_final_structure_cli_blocks_structural_mutation(tmp_path: Path) -> None:
     md = _report(tmp_path)
     contract = _contract(tmp_path)
     md.write_text(
-        md.read_text(encoding="utf-8").replace("2. [Two](#2-two)\n", ""),
+        md.read_text(encoding="utf-8").replace("Second section body.\n", ""),
         encoding="utf-8",
     )
 
@@ -290,4 +352,4 @@ def test_final_structure_cli_blocks_structural_mutation(tmp_path: Path) -> None:
     )
 
     assert result.returncode == 1
-    assert '"toc_contract"' in result.stdout
+    assert "section has no substantive body" in result.stdout

@@ -2524,6 +2524,8 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_final_render_guards.py::test_navigation_and_order_flaws_are_named_and_do_not_stop_the_report
+      - tests/test_final_render_guards.py::test_missing_content_still_stops_a_report_with_layout_flaws
       - tests/test_backfill_scanner_remediation.py::test_credential_checks_supply_their_catalog_remediation
       - tests/test_multi_repo_assessment.py::test_publication_keeps_the_rendered_figure_1a_detail_and_its_stamped_link
       - tests/test_architect_review_runtime.py::test_tampered_transaction_and_foreign_run_are_rejected
