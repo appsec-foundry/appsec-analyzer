@@ -479,6 +479,12 @@ class Controller:
             # VER-086, VER-010: the plan's POST only reads; no one but the owner sends a mutation to its endpoint.
             raise ToolError("under this plan another identity sends only the GraphQL query it reads with; the "
                             f"mutation that creates the record is {plan['owner']}'s (VER-010, VER-086)")
+        owner_query = (args.get("json") or {}).get("query") if owner_write and not change_write else None
+        if owner_query is not None and not graphql.reads_only(owner_query):
+            # VER-086: the owner's creating mutation shares the read's endpoint but carries its own arguments, not
+            # the read operation's declared input. _write_allowed above checked its marker and that it names no
+            # existing record, so the read-variant gate below does not apply to it.
+            return
         if (name != "plan_test" and self.plan
                 and (self.plan.get("kind") in ("boolean", "timing", "access-control") or self.plan.get("resource"))
                 and not owner_write and not change_write and not listing and not own_write and (

@@ -333,6 +333,33 @@ def test_only_a_graphql_finding_is_told_how_to_name_an_argument(tmp_path):
     assert "GraphQL" not in _system(ctx) and "input_name" not in _offered_schema(schema, ctx)["properties"]
 
 
+def test_the_owner_creates_its_own_record_with_a_mutation(tmp_path):
+    """VER-086: under an ownership plan the owner's creating mutation shares the read's endpoint but carries
+    its own arguments, not the read operation's declared input (variables.id). The read-variant gate still
+    holds for another account, and only the owner may send a mutation to the endpoint."""
+    from appsec_verifier.agent.controller import Controller
+
+    ctx, _ = access_context(tmp_path, "open", "POST", safe=False)
+    variant = {"id": "read", "request": {"method": "POST", "path": "/graphql",
+                                          "inputs": [{"location": "json", "name": "variables.id"}]}}
+    ctx.plan = replace(ctx.plan, verification_context={"version": 1, "variants": [variant]}, variant_id="read")
+    controller = Controller(ctx)
+    controller.plan = {"kind": "access-control", "path": "/graphql", "method": "POST", "owner": "account-2",
+                       "fixed": {"json": {"query": NOTE}}}
+    mutation = "mutation($name: String, $body: String) {createNote(name: $name, body: $body) {id}}"
+    create = {"role": "account-2", "method": "POST", "path": "/graphql",
+              "json": {"query": mutation, "variables": {"name": "note", "body": MARKER[0]}}}
+    # The owner's create passes, though it does not carry the read's variables.id.
+    controller.before("http_request", copy.deepcopy(create))
+    # Another account may send that mutation to no one's endpoint: the create is the owner's.
+    with pytest.raises(ToolError, match="the mutation that creates the record is account-2's"):
+        controller.before("http_request", {**copy.deepcopy(create), "role": "account-1"})
+    # Another account's read still must carry the declared variables.id.
+    read = {"role": "account-1", "method": "POST", "path": "/graphql", "json": {"query": NOTE}}
+    with pytest.raises(ToolError, match="declared variant inputs: json:variables.id"):
+        controller.before("http_request", copy.deepcopy(read))
+
+
 def test_the_test_plan_takes_a_graphql_post_as_a_read_only_in_intrusive_mode():
     from test_endpoints import _blocker
     from test_existing_record import document
