@@ -136,8 +136,10 @@ def _offered_schema(tool: dict, ctx=None) -> dict:
         drop = set()
         if cls != "injection":
             drop.add("path_inputs")            # an injection experiment's declared path sink only
+            drop.add("body_inputs")            # a raw-body injection experiment's declared input only (VER-088)
         if not intrusive:
             drop.add("files")                  # an upload is a write (VER-089); not offered in safe/read-only mode
+            drop.add("body_inputs")            # a raw-body experiment is a write (VER-088); not in safe/read-only mode
         variants = getattr(getattr(ctx, "plan", None), "verification_context", {}).get("variants", [])
         if not any(i["location"] == "header" and sendable_header_input(i.get("name", ""))
                    for v in variants for i in v["request"].get("inputs", [])):
