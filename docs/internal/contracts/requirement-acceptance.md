@@ -604,7 +604,7 @@ Expose LiteLLM Responses and Bedrock Converse as available but unqualified adapt
 
 ## REQ-021: Check results before publishing them
 
-Validate required inputs, model responses, evidence, and deliverables before use or publication. Missing or invalid required work must block a complete result. Publish only the selected report artifacts. Verify published result integrity when listing deliverables.
+Validate required inputs, model responses, evidence, and deliverables before use or publication. Missing or invalid required work must block a complete result. Flaws of the rendered report that affect only navigation or layout do not block: a link without a target, a missing or differing table of contents, a duplicate anchor, and sections out of order. Point a dead link to the one anchor with the same letters and digits, otherwise keep its text without the link, and never guess among several. Name repaired and remaining flaws among the run's closing warnings, except duplicate anchors, whose links still resolve. Missing, empty or duplicate sections, wrong table columns, an unreadable report contract and exposed secrets still block, and their message does not list layout flaws. Publish only the selected report artifacts. Verify published result integrity when listing deliverables.
 
 ## REQ-022: Run unattended
 

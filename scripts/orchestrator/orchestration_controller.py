@@ -5908,6 +5908,10 @@ def _assessment_render(
         raise ControllerError("combined report composition failed " + _compose_blocker(workspace))
     progress("Running the quality gates")
     _run_script("validators/redact_known_secrets.py", ["--repo-root", str(root), "--output-dir", str(workspace)])
+    # REQ-021: after the last change to the text, and before the gates, which check the repaired report.
+    layout = json.loads(
+        _run_script("validators/qa_checks.py", ["repair_layout", str(workspace / "threat-model.md")]).stdout
+    )
     _run_script("validators/qa_checks.py", ["unmasked_secrets", str(workspace / "threat-model.md"), str(workspace)])
     _run_script("validators/qa_checks.py", ["final_structure", str(workspace / "threat-model.md")])
     _run_script(
@@ -5917,9 +5921,12 @@ def _assessment_render(
     if cfg.get("architect_review"):
         _run_script("analyzers/architect_review_runtime.py", ["--output-dir", str(workspace)])
     return [
-        f"{receipt.split(':', 1)[0]} failed; the report lacks its deterministic checks"
-        for receipt in receipts
-        if receipt.endswith(BEST_EFFORT_FAILURE)
+        *layout["notes"],
+        *(
+            f"{receipt.split(':', 1)[0]} failed; the report lacks its deterministic checks"
+            for receipt in receipts
+            if receipt.endswith(BEST_EFFORT_FAILURE)
+        ),
     ]
 
 

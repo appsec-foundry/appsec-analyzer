@@ -18,6 +18,7 @@ Usage:
     validators/qa_checks.py fragments     <output-dir>
     validators/qa_checks.py contract      <threat-model.md> [<sections-contract.yaml>]
     validators/qa_checks.py final_structure <threat-model.md> [<sections-contract.yaml>]
+    validators/qa_checks.py repair_layout <threat-model.md> [<sections-contract.yaml>]
     validators/qa_checks.py repair_plan   <threat-model.md> <output-dir> [<sections-contract.yaml>]
     validators/qa_checks.py gate          <threat-model.md> <output-dir> <repo-root> [<sections-contract.yaml>]
     validators/qa_checks.py evidence_integrity <output-dir> <repo-root>
@@ -5128,12 +5129,31 @@ def cmd_all(md_path: Path, repo_root: Path) -> int:
 # gate, and the run could only continue by overriding a release gate by hand
 # (2026-08-21 insecure-large-spring-app). Grade the advisory here too; every
 # structural issue still aborts.
-_TOC_ADVISORY_ISSUE_RE = re.compile(r"^duplicate explicit anchor id:")
+#
+# REQ-021: the same holds for every flaw that only affects navigation or layout.
+# A link without a target, a contents list that differs from the chapters, or
+# chapters out of order leave every statement of the report in place, and a run
+# that reached this gate has paid for its whole analysis. These do not block;
+# `cmd_repair_layout` repairs the links and names the rest. Missing, empty or
+# duplicated chapters and wrong table columns can hide content and still block.
+# Patterns match the messages of check_contract, check_toc_contract and check_toc_closure.
+_LAYOUT_ISSUES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"^(?:unresolved TOC/link anchor:|…and \d+ more unresolved anchors)"), "links without a target"),
+    (
+        re.compile(
+            r"^(?:TOC contract mismatch|TOC contract: `## Table of Contents` heading missing"
+            r"|expected section missing: '## Table of Contents')"
+        ),
+        "a table of contents that does not match its sections",
+    ),
+    (re.compile(r"^(?:section order violation|required subsection order violation)"), "sections out of order"),
+    (re.compile(r"^duplicate explicit anchor id:"), ""),  # links still reach the first one; not worth a note
+)
 
 
-def _toc_contract_blocking_issues(report: dict) -> list[str]:
-    """`toc_contract` issues that must still abort the release gate."""
-    return [i for i in report.get("issues", []) if not _TOC_ADVISORY_ISSUE_RE.match(i)]
+def _layout_flaw(issue: str) -> str | None:
+    """What a navigation or layout issue is called to the user ("" for not named), None when the issue blocks."""
+    return next((name for pattern, name in _LAYOUT_ISSUES if pattern.match(issue)), None)
 
 
 def final_structure_reports(
@@ -5151,11 +5171,15 @@ def final_structure_reports(
         "toc_contract": check_toc_contract(md_path, contract_path).as_dict(),
         "toc_closure": check_toc_closure(md_path).as_dict(),
     }
-    blocking = (
-        reports["contract"]["issue_count"]
-        + len(_toc_contract_blocking_issues(reports["toc_contract"]))
-        + reports["toc_closure"]["issue_count"]
-    )
+    blocking = 0
+    for report in reports.values():
+        # A stop names the issues; layout flaws beside them would read as its cause.
+        layout = [issue for issue in report["issues"] if _layout_flaw(issue) is not None]
+        report["issues"] = [issue for issue in report["issues"] if _layout_flaw(issue) is None]
+        report["issue_count"] = len(report["issues"])
+        if layout:
+            report["layout_issues"] = layout
+        blocking += report["issue_count"]
     return reports, blocking
 
 
@@ -5167,6 +5191,62 @@ def cmd_final_structure(
     reports, blocking = final_structure_reports(md_path, contract_path)
     print(json.dumps(reports, indent=2))
     return 0 if blocking == 0 else 1
+
+
+_ANCHOR_LINK_RE = re.compile(r"(?<!!)\[(?P<label>(?:\\.|[^\[\]\\]|\[[^\[\]]*\])*)\]\(#(?P<slug>[^)]+)\)")
+
+
+def _repair_dead_links(text: str) -> tuple[str, int, int]:
+    """Point links without a target to the one anchor of the same letters and digits, else keep only their text.
+
+    Returns the text and how many links were redirected and turned into text. A guess
+    among several anchors would lead the reader to the wrong finding, so none is made.
+    """
+    visible = _strip_code_and_comments(text)
+    anchors = _document_anchors(visible)
+    known = {anchor.lower() for anchor in anchors}
+    by_letters: dict[str, set[str]] = {}
+    for anchor in anchors:
+        by_letters.setdefault(re.sub(r"[\W_]", "", anchor.lower()), set()).add(anchor)
+    redirected = unlinked = 0
+
+    def fix(match: re.Match[str]) -> str:
+        nonlocal redirected, unlinked
+        slug = match["slug"].strip()
+        if not slug or slug.lower() in known:
+            return match[0]
+        same = by_letters.get(re.sub(r"[\W_]", "", slug.lower()), set())
+        if len(same) == 1:
+            redirected += 1
+            return f"[{match['label']}](#{next(iter(same))})"
+        unlinked += 1
+        return match["label"]
+
+    lines = text.splitlines(keepends=True)
+    shown = visible.splitlines()
+    for index, line in enumerate(lines):
+        # A line with code or a comment in it differs from its visible form and is left alone.
+        if index < len(shown) and line.rstrip("\r\n") == shown[index]:
+            lines[index] = _ANCHOR_LINK_RE.sub(fix, line)
+    return "".join(lines), redirected, unlinked
+
+
+def cmd_repair_layout(md_path: Path, contract_path: Path = DEFAULT_CONTRACT_PATH) -> int:
+    """Repair dead links in the finished report and print every navigation or layout flaw as a note (REQ-021)."""
+    text, redirected, unlinked = _repair_dead_links(md_path.read_text(encoding="utf-8"))
+    notes = []
+    if redirected or unlinked:
+        atomic_write_text(md_path, text)
+        _PrePass.reset()
+    if redirected:
+        notes.append(f"Links without a target in the report: {redirected} corrected.")
+    if unlinked:
+        notes.append(f"Links without a target in the report: {unlinked} shown as plain text.")
+    reports, _ = final_structure_reports(md_path, contract_path)
+    flaws = [_layout_flaw(issue) for report in reports.values() for issue in report.get("layout_issues", [])]
+    notes += [f"The report has {flaw}; its content is complete." for flaw in dict.fromkeys(flaws) if flaw]
+    print(json.dumps({"notes": notes}, indent=2))
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -11359,6 +11439,12 @@ def main(argv: list[str]) -> int:
             return 2
         contract = Path(argv[3]) if len(argv) == 4 else DEFAULT_CONTRACT_PATH
         return cmd_final_structure(Path(argv[2]), contract)
+    if sub == "repair_layout":
+        if len(argv) not in (3, 4):
+            print("usage: validators/qa_checks.py repair_layout <md> [<contract.yaml>]", file=sys.stderr)
+            return 2
+        contract = Path(argv[3]) if len(argv) == 4 else DEFAULT_CONTRACT_PATH
+        return cmd_repair_layout(Path(argv[2]), contract)
     if sub == "repair_plan":
         if len(argv) not in (4, 5):
             print(

@@ -27,6 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- A finished assessment no longer stops because of a flaw in the report's navigation or layout, such as a dead link or sections out of order. Analyzer corrects dead links or shows them as plain text, and names such flaws at the end of the run. Missing or empty sections and exposed secrets still stop it.
 - An assessment no longer stops at the final report check when a heading ends in code in braces, such as `{@html}` or `/users/{id}`. The report kept a link to the heading but removed the braces from it.
 - Continuing an interrupted assessment after an Analyzer update or with a higher limit no longer repeats and charges most finished steps when the repository was given as a GitHub or GitLab URL, or a business context file was supplied.
 - Express and Koa routes have their full path, such as `/api/users`, when the application passes its router to a function that adds the routes, or loads the router inside `use` with `require`. Before, the prefix was missing in findings and in requests for further tests.

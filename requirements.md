@@ -104,7 +104,7 @@ Each requirement keeps its `REQ-NNN` ID when it moves or is reworded. Retired ID
 
 - **REQ-041:** **Use GitHub Copilot CLI for assessments.** Users can select GitHub Copilot CLI as an experimental provider for full security assessments.
 
-- **REQ-021:** **Check results before publishing them.** Required inputs, analysis, and output must pass validation before an assessment is marked complete. Analyzer publishes only the selected report files and detects later changes to them.
+- **REQ-021:** **Check results before publishing them.** Required inputs, analysis, and output must pass validation before an assessment is marked complete. A flaw that affects only the navigation or layout of the report does not stop a finished assessment. Analyzer repairs it where it can and names it when the run ends. Analyzer publishes only the selected report files and detects later changes to them.
 
 - **REQ-022:** **Run unattended.** Assessments can run without waiting for answers from a person. Automation can tell a completed run from an interruption, an operational error, or a failed policy gate. Advisory results do not become blocking failures unless a gate was explicitly selected.
 
