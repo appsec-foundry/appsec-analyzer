@@ -1440,3 +1440,95 @@ def test_actuator_routes_take_spring_security_rules(tmp_path: Path) -> None:
     env = _actuator(inv)[("GET", "/actuator/env")]
     assert env["authn_signal"] == "middleware_present" and env["authz_signal"] == "middleware_present"
     assert env["missing_auth_suspect"] is False
+
+
+_USERS_REGISTRAR = (
+    "const users = require('../controllers/users');\nmodule.exports = (router) => {\n"
+    "  router.route('/v2/users').get(users.list);\n};\n"
+)
+_USERS_CONTROLLER = "module.exports = { list: (req, res) => res.json([]) };\n"
+_EXPRESS = "const express = require('express');\nconst app = express();\nconst api = express.Router();\n"
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {
+            # Two levels: the mounted function returns the router it was given.
+            "server.js": _EXPRESS + "const routes = require('./routes');\napp.use('/api', routes(api));\n",
+            "routes/index.js": "const users = require('./users');\nmodule.exports = (router) => {\n  users(router);\n"
+            "  return router;\n};\n",
+            "routes/users.js": _USERS_REGISTRAR,
+        },
+        {
+            "server.js": _EXPRESS + "require('./routes/users')(api);\napp.use('/api', api);\n",
+            "routes/users.js": _USERS_REGISTRAR,
+        },
+        {
+            "server.ts": "import express, { Router } from 'express';\nimport * as setup from './routes/users';\n"
+            "const app = express();\nconst api = Router();\nsetup.register(db, api);\napp.use('/api', api);\n",
+            "routes/users.ts": "import { list } from '../controllers/users';\n"
+            "export function register(db: Db, r: Router): void {\n  r.get('/v2/users', list);\n}\n",
+        },
+        {
+            "server.js": _EXPRESS + "function addUsers(router) {\n"
+            "  router.get('/v2/users', require('./controllers/users').list);\n}\naddUsers(api);\napp.use('/api', api);\n",
+        },
+        {
+            "server.js": _EXPRESS + "app.use('/api', require('./routes/users'));\n",
+            "routes/users.js": "const r = require('express').Router();\n"
+            "r.get('/v2/users', require('../controllers/users').list);\nmodule.exports = r;\n",
+        },
+    ],
+    ids=["returned-router", "inline-require", "typescript-named", "same-file", "inline-router"],
+)
+def test_a_router_filled_by_a_function_takes_its_mount_prefix(tmp_path: Path, files: dict[str, str]) -> None:
+    _write(tmp_path, {**files, "controllers/users.js": _USERS_CONTROLLER})
+    assert [(r["method"], r["path"]) for r in _run(tmp_path)["routes"]] == [("GET", "/api/v2/users")]
+
+
+def test_functions_of_one_file_keep_the_prefix_of_the_router_each_was_given(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "server.js": _EXPRESS + "const admin = express.Router();\nconst routes = require('./routes');\n"
+            "const { requireAuth } = require('./auth');\nroutes.open(api);\nroutes.closed(admin);\n"
+            "app.use('/api', api);\napp.use('/admin', requireAuth(), admin);\n",
+            "auth.js": _REQUIRE_AUTH.replace("export function", "function") + "module.exports = { requireAuth };\n",
+            "routes.js": "exports.open = (router) => {\n  router.get('/status', (req, res) => res.send('ok'));\n};\n"
+            "exports.closed = function (router) {\n  router.get('/users', (req, res) => res.json([]));\n};\n",
+        },
+    )
+    inventory = _run(tmp_path)
+    assert {r["path"] for r in inventory["routes"]} == {"/api/status", "/admin/users"}
+    assert _route(inventory, "GET", "/api/status")["authn_signal"] == "absent"
+    guarded = _route(inventory, "GET", "/admin/users")
+    assert (guarded["authn_signal"], guarded["authn_handler_signal"]) == ("middleware_present", "verified")
+
+
+def test_a_router_shared_with_a_function_that_may_guard_it_stays_unknown(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "server.js": _EXPRESS
+            + "require('./security')(api);\nrequire('./routes/users')(api);\napp.use('/api', api);\n",
+            "security.js": "module.exports = (router) => {\n  router.use(check);\n};\n",
+            "routes/users.js": _USERS_REGISTRAR,
+            "controllers/users.js": _USERS_CONTROLLER,
+        },
+    )
+    assert _route(_run(tmp_path), "GET", "/api/v2/users")["authn_signal"] == "unknown"
+
+
+def test_a_value_handed_to_a_router_factory_is_not_the_mounted_router(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "server.js": _EXPRESS
+            + "const ordersRouter = require('./orders');\napp.use('/orders', ordersRouter(app));\n",
+            "orders.js": "const { Router } = require('express');\nmodule.exports = function (app) {\n  const r = Router();\n"
+            "  app.get('/health', (req, res) => res.send('ok'));\n"
+            "  r.get('/:id', (req, res) => res.json({}));\n  return r;\n};\n",
+        },
+    )
+    assert {r["path"] for r in _run(tmp_path)["routes"]} == {"/orders/:id", "/health"}

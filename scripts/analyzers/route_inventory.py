@@ -2237,7 +2237,8 @@ def _compose_js_routers(
 ) -> list[RouteCandidate]:
     """Give routes of mounted Express/Koa routers their full path and their mounts' guards.
 
-    `resolver.js_router_mounts` lists every `use` call that mounts a router.
+    `resolver.js_router_mounts` lists every `use` call that mounts a router and every
+    call that hands one to a function registering routes on it (`users(router)`).
     A route's router is reached through mounts of its own object in the same
     file, else through mounts of its module from importing files; each path
     from the application object to the route yields one route with the joined
@@ -2257,15 +2258,21 @@ def _compose_js_routers(
             target = (mount["target_file"], mount["target_obj"])
             incoming.setdefault(target, []).append(((rel, mount["obj"]), mount))
 
-    def contexts(node: tuple[str, str], seen: frozenset) -> list[list[tuple[str, dict]]]:
-        edges = incoming.get(node) or incoming.get((node[0], None)) or []
+    def contexts(node: tuple[str, str], line: int, seen: frozenset) -> list[list[tuple[str, dict]]]:
+        # A router handed to a function is known there by the parameter's name, only inside that function.
+        own = [
+            (parent, mount)
+            for parent, mount in incoming.get(node) or []
+            if not (lines := mount.get("target_lines")) or lines[0] <= line <= lines[1]
+        ]
+        edges = own or incoming.get((node[0], None)) or []
         if not edges or len(seen) >= MAX_MOUNT_DEPTH:
             return [[]]
         found = []
         for parent, mount in edges:
             if parent in seen:
                 continue
-            found.extend([*chain, (parent[0], mount)] for chain in contexts(parent, seen | {node}))
+            found.extend([*chain, (parent[0], mount)] for chain in contexts(parent, mount["line"], seen | {node}))
         return found or [[]]
 
     out: list[RouteCandidate] = []
@@ -2273,7 +2280,8 @@ def _compose_js_routers(
         if route.framework not in _COMPOSED_FRAMEWORKS or not route.router_obj:
             out.append(route)
             continue
-        chains = [c for c in contexts((route.handler_file, route.router_obj), frozenset()) if c][:MAX_MOUNT_CONTEXTS]
+        found = contexts((route.handler_file, route.router_obj), route.handler_line, frozenset())
+        chains = [c for c in found if c][:MAX_MOUNT_CONTEXTS]
         if not chains:
             out.append(route)
             continue
@@ -2284,7 +2292,7 @@ def _compose_js_routers(
             hops = []
             # Innermost first: each hop's path is its own prefix joined to everything below it.
             for rel, mount in reversed(chain):
-                below = _join_paths(mount["prefix"] or "", below)
+                below = _join_paths(mount["prefix"], below) if mount["prefix"] else below
                 hops.append(
                     {"file": rel, "line": mount["line"], "offset": mount["offset"], "obj": mount["obj"], "path": below}
                 )
