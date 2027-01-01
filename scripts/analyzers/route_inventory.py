@@ -8,10 +8,16 @@ schemas/route-inventory.schema.json. Consumed by Phase 6
 scripts/analyzers/authz_confirm.py.
 
 Route extractors:
-  * Express / Koa / Fastify / Hapi / NestJS pattern: app.METHOD(...) and decorators
-  * Python FastAPI / Flask / Django: @app.METHOD / @router.METHOD / path() / url()
-  * Spring / JAX-RS: @GetMapping / @RequestMapping / @Path
-  * ASP.NET minimal APIs: app.MapGet / MapPost / MapPut / MapDelete
+  * Express / Koa / Hapi: app.METHOD(...)
+  * Fastify with plugins, prefixes and hooks (`analyzers/fastify_routes.py`),
+    NestJS (`analyzers/nest_routes.py`), Next.js (`analyzers/next_routes.py`)
+  * Python FastAPI / Flask: @app.METHOD / @router.METHOD
+  * Django and Django REST Framework (`analyzers/django_routes.py`)
+  * Spring / JAX-RS: @GetMapping / @RequestMapping / @Path; mappings of
+    interfaces, functional routes and Spring Data REST
+    (`analyzers/spring_declared.py`)
+  * ASP.NET Core controllers, minimal APIs, Razor Pages and hubs
+    (`analyzers/aspnet_routes.py`)
   * GraphQL operations of schema files and of JavaScript, TypeScript and Python
     code with their resolvers (`analyzers/graphql_operations.py`)
   * Connexion: the operations of an OpenAPI file the code loads with `add_api`
@@ -22,7 +28,7 @@ Route extractors:
   * Rails and Sinatra (`analyzers/ruby_routes.py`)
 Go files have no route extractor. A Go file that registers routes in a common
 way is listed under `coverage.unsupported_route_files`, so the gap stays
-visible. So is a PHP, Ruby or GraphQL file whose routes could not be read completely,
+visible. So is a PHP, Ruby, GraphQL or other file whose routes could not be read completely,
 and an OpenAPI file that a Connexion call loads but that cannot be read. Test,
 mock and example code is not listed. When no route and no such file is found,
 `coverage.frameworks_without_routes` names the web frameworks the dependency
@@ -77,15 +83,26 @@ from typing import Iterable
 from shared._path_guard import is_safe_to_read
 
 from analyzers import tech_stack
+from analyzers.aspnet_routes import aspnet_routes
 from analyzers.connexion_routes import connexion_routes
+from analyzers.django_routes import django_routes
+from analyzers.fastify_routes import fastify_routes
 from analyzers.graphql_operations import SCHEMA_EXTS as GRAPHQL_SCHEMA_EXTS
 from analyzers.graphql_operations import GraphqlInventory, graphql_operations
 from analyzers.handler_resolver import HandlerResolver
+from analyzers.handler_span import FRAMEWORKS as HANDLER_FRAMEWORKS
+from analyzers.handler_span import handler_end
+from analyzers.js_source import EXTS as JS_EXTS
+from analyzers.js_source import JsRepository
+from analyzers.nest_routes import nest_routes
+from analyzers.next_routes import next_routes
 from analyzers.php_routes import php_routes
 from analyzers.rest_generators import _call_routes, generator_app, resource_calls
 from analyzers.ruby_routes import ruby_routes
 from analyzers.source_route import UNKNOWN as UNKNOWN_PATH_PART
+from analyzers.source_route import UNKNOWN_GUARD, SourceInventory
 from analyzers.source_usage import METADATA_EXTS, NOT_EXECUTED, classify_paths
+from analyzers.spring_declared import declared_routes
 
 try:
     import yaml  # noqa: F401  (kept for parity with sibling scripts; not used here yet)
@@ -125,6 +142,9 @@ _SOURCE_EXTS = {
     ".gql",
     ".graphqls",
 }
+
+# Languages whose frameworks declare routes on classes or by file name.
+_DECLARED_EXTS = _JS_EXTS | {".java", ".kt", ".cs", ".py"}
 
 _MANAGEMENT_PATH_PATTERN = re.compile(
     r"(?i)("
@@ -328,16 +348,6 @@ def _chained_registrations(text: str) -> list[_ChainedRegistration]:
             position = _closing_paren(text, link.start("open"))
     return out
 
-
-_JS_DECORATOR_RE = re.compile(
-    r"""(?ix)
-    @(?P<method>Get|Post|Put|Patch|Delete|Head|Options|All)
-    \s*\(\s*
-    (?P<quote>['"`])?
-    (?P<path>[^'"`)]+)?
-    (?P=quote)?
-    """
-)
 
 _PY_DECORATOR_RE = re.compile(
     r"""(?ix)
@@ -707,6 +717,11 @@ _AUTHZ_PATTERNS = re.compile(
     r"|\[Authorize\s*\(\s*(?:Roles|Policy)\b"
 )
 
+# The same check in Python and as an exception.
+_PERMISSION_CALL_RE = re.compile(
+    r"\b(?:has_perms?|has_(?:object_)?permissions?|check_object_permissions|PermissionDenied)\b"
+)
+
 # Path-prefix middleware mounting that carries an authoriZation guard (role /
 # permission / policy), e.g.
 #   app.use('/api/admin', requireRole('admin'))
@@ -1015,14 +1030,11 @@ def _extract_javascript(path: Path, lines: list[str]) -> list[RouteCandidate]:
     syntax = _javascript_syntax(text)
     lines = text.splitlines(keepends=True)
 
-    nestjs = bool(re.search(r"@(Controller|Module|Injectable)\s*\(", text)) and bool(_JS_DECORATOR_RE.search(text))
     fastify = "fastify" in text.lower()
     koa = "@koa" in text.lower() or "koa-router" in text.lower()
     hapi = "@hapi" in text.lower()
 
-    if nestjs:
-        framework = "nestjs"
-    elif fastify:
+    if fastify:
         framework = "fastify"
     elif koa:
         framework = "koa"
@@ -1082,25 +1094,6 @@ def _extract_javascript(path: Path, lines: list[str]) -> list[RouteCandidate]:
             out[-1].notes.append("path-from-configuration")
 
     out.extend(_generated_routes(path, text, syntax, pathless_guards, {(r.method, r.path) for r in out}))
-
-    if nestjs:
-        for n, line in enumerate(lines, start=1):
-            for m in _JS_DECORATOR_RE.finditer(line):
-                route = (m.group("path") or "/").strip()
-                method = m.group("method").upper()
-                authn, authz = _scan_auth_signals(lines, n + 1)  # decorator above handler
-                out.append(
-                    RouteCandidate(
-                        method=method,
-                        path=route,
-                        framework="nestjs",
-                        handler_file=str(path).replace("\\", "/"),
-                        handler_line=n,
-                        authn_signal=authn,
-                        authz_signal=authz,
-                        management_surface=_detect_management_surface(route),
-                    )
-                )
 
     return out
 
@@ -1204,6 +1197,8 @@ def _extract_java(path: Path, lines: list[str]) -> list[RouteCandidate]:
                 management_surface=_detect_management_surface(row["path"]),
                 notes=list(row["notes"]),
                 spring_details=row,
+                handler_module=str(path).replace("\\", "/"),
+                handler_module_line=row["module_line"],
             )
             for row in extract(text, str(path).replace("\\", "/"))
         ]
@@ -1267,6 +1262,7 @@ def _extract_java(path: Path, lines: list[str]) -> list[RouteCandidate]:
 # configuration. Only endpoints every servlet application with Actuator has are
 # assumed for `*`; others count only when the configuration names them.
 _ACTUATOR_DEPENDENCY_RE = re.compile(r"spring-boot-(?:starter-)?actuator\b")
+_DATA_REST_RE = re.compile(r"spring-(?:boot-starter-data-rest|data-rest-\w+)\b")
 _ACTUATOR_BUILD_FILES = {"pom.xml", "build.gradle", "build.gradle.kts"}
 _ACTUATOR_CONFIG_RE = re.compile(r"^application(?:-(?P<profile>[\w.-]+))?\.(?:properties|ya?ml)$")
 _ACTUATOR_CORE = (
@@ -1490,7 +1486,7 @@ def _resolve_spring_security(repo_root: Path, routes: list[RouteCandidate]) -> N
     if not spring:
         return
     sources, used, incomplete = {}, 0, False
-    for index, path in enumerate(islice((p for p in _walk_sources(repo_root) if p.suffix == ".java"), 5001)):
+    for index, path in enumerate(islice((p for p in _walk_sources(repo_root) if p.suffix in (".java", ".kt")), 5001)):
         if index == 5000:
             incomplete = True
             break
@@ -1517,6 +1513,16 @@ def _resolve_spring_security(repo_root: Path, routes: list[RouteCandidate]) -> N
         details = route.spring_details
         effect, methods, evidence, scope = policy(details, configured)
         method_effect, method_evidence = method_policy(details, enabled)
+        custom_checks = sorted(
+            {
+                a.name
+                for a in details["method_annotations"]
+                if a.name in {"PostAuthorize", "PostFilter", "PreFilter"}
+                or (a.name == "PreAuthorize" and method_effect == "unresolved")
+            }
+        )
+        if custom_checks:
+            route.notes.append(UNKNOWN_GUARD + ", ".join(custom_checks))
         if method_effect == "role":
             route.authn_signal = "middleware_present"
             route.authz_signal = "decorator_present"
@@ -1727,7 +1733,7 @@ def _extract_file(repo_root: Path, path: Path) -> list[RouteCandidate]:
         routes = _extract_python(rel, lines)
     elif suffix in {".java", ".kt", ".scala"}:
         routes = _extract_java(rel, lines)
-    elif suffix in {".cs", ".vb"}:
+    elif suffix == ".vb":
         routes = _extract_aspnet(rel, lines)
     else:
         routes = []
@@ -1865,26 +1871,178 @@ def _collect_php_and_ruby_routes(
         return
     configs, views = _route_configuration(repo_root)
     for found in (php_routes(texts[".php"], configs), ruby_routes(texts[".rb"], configs, views)):
-        unsupported.extend(found.unread)
-        for route in found.routes:
-            frameworks_seen.add(route.framework)
-            uncertain = UNKNOWN_PATH_PART in route.path or any("not confirmed" in note for note in route.notes)
-            all_routes.append(
-                RouteCandidate(
-                    method=route.method,
-                    path=route.path,
-                    framework=route.framework,
-                    handler_file=route.file,
-                    handler_line=route.line,
-                    authn_signal=route.authn,
-                    authz_signal=route.authz,
-                    management_surface=_detect_management_surface(route.path),
-                    notes=list(route.notes),
-                    confidence="low" if uncertain else "medium",
-                    handler_module=route.module,
-                    handler_module_line=route.module_line,
-                )
+        _add_source_routes(found, all_routes, frameworks_seen, unsupported)
+
+
+def _add_source_routes(
+    found: SourceInventory, all_routes: list[RouteCandidate], frameworks_seen: set[str], unsupported: list[str]
+) -> None:
+    unsupported.extend(found.unread)
+    for route in found.routes:
+        frameworks_seen.add(route.framework)
+        uncertain = UNKNOWN_PATH_PART in route.path or any("not confirmed" in note for note in route.notes)
+        all_routes.append(
+            RouteCandidate(
+                method=route.method,
+                path=route.path,
+                framework=route.framework,
+                handler_file=route.file,
+                handler_line=route.line,
+                authn_signal=route.authn,
+                authz_signal=route.authz,
+                management_surface=_detect_management_surface(route.path),
+                notes=list(route.notes),
+                confidence="low" if uncertain else "medium",
+                handler_module=route.module,
+                handler_module_line=route.module_line,
+                guard_lines=route.guard_lines[:MAX_GUARD_LINES],
             )
+        )
+
+
+def _collect_fastify_routes(
+    js: JsRepository,
+    resolver: HandlerResolver,
+    all_routes: list[RouteCandidate],
+    frameworks_seen: set[str],
+    unsupported: list[str],
+) -> None:
+    """Replace the routes read line by line with those that know their plugin's prefix and hooks."""
+    found, written = fastify_routes(js, resolver)
+    found.unread = {rel for rel in found.unread if _is_served(rel)}
+    known = {(r.handler_file, r.handler_line, r.method): r for r in all_routes if r.handler_file.endswith(JS_EXTS)}
+    first = len(all_routes)
+    _add_source_routes(found, all_routes, frameworks_seen, unsupported)
+    replaced = set()
+    for route, added in zip(found.routes, all_routes[first:], strict=True):
+        added.local_path = written[id(route)]
+        single = known.get((route.file, route.line, route.method))
+        if single is None:
+            continue
+        replaced.add(id(single))
+        if added.authn_signal == "unknown":
+            added.authn_signal = single.authn_signal
+        if added.authz_signal == "unknown":
+            added.authz_signal = single.authz_signal
+        added.guard_lines = sorted({*added.guard_lines, *single.guard_lines})[:MAX_GUARD_LINES]
+        added.router_obj = single.router_obj
+    all_routes[:] = [r for r in all_routes if id(r) not in replaced]
+
+
+def _aspnet(repo_root: Path, texts: dict[str, str]) -> SourceInventory:
+    """The ASP.NET Core routes, with the project files and Razor pages that decide their paths."""
+    sources = {rel: text for rel, text in texts.items() if rel.endswith(".cs") and _is_served(rel)}
+    if not sources:
+        return SourceInventory()
+    projects, pages = set(), {}
+    for directory in {parent for rel in sources for parent in Path(rel).parents}:
+        if any((repo_root / directory).glob("*.csproj")):
+            projects.add("" if directory == Path(".") else directory.as_posix())
+    for rel in sources:
+        page = repo_root / rel.removesuffix(".cs")
+        if rel.endswith(".cshtml.cs") and page.is_file() and is_safe_to_read(page, repo_root):
+            pages[rel.removesuffix(".cs")] = "".join(_read_lines(page)[:50])
+    return aspnet_routes(sources, projects, pages)
+
+
+def _data_rest(repo_root: Path) -> tuple[bool, str | None]:
+    """Whether a build file adds Spring Data REST, and its base path; None when the setting cannot be read."""
+    active, base = False, ""
+    for dirpath, dirnames, filenames in os.walk(repo_root):
+        rel_dir = str(Path(dirpath).relative_to(repo_root)).replace("\\", "/")
+        dirnames[:] = [d for d in dirnames if not _is_excluded(f"{rel_dir}/{d}" if rel_dir != "." else d)]
+        for name in filenames:
+            path = Path(dirpath) / name
+            build, config = name in _ACTUATOR_BUILD_FILES, _ACTUATOR_CONFIG_RE.match(name)
+            if not (build or config) or not is_safe_to_read(path, repo_root):
+                continue
+            if path.stat().st_size > _ACTUATOR_MAX_CONFIG_BYTES:
+                continue
+            lines = _read_lines(path)
+            if build:
+                active |= bool(_DATA_REST_RE.search("".join(lines)))
+                continue
+            for _profile, settings, _first, _lines in _spring_documents(lines, not name.endswith(".properties")):
+                value = settings.get("spring.data.rest.base-path", settings.get("spring.data.rest.basePath"))
+                if value is not None:
+                    base = None if "${" in str(value) else str(value)
+    return active, base
+
+
+def _collect_spring_declared(
+    repo_root: Path, texts: dict[str, str], all_routes: list[RouteCandidate], unsupported: list[str]
+) -> None:
+    """Add Spring routes from interfaces, router functions and Spring Data REST."""
+    sources = {rel: text for rel, text in texts.items() if rel.endswith((".java", ".kt")) and _is_served(rel)}
+    if not any("springframework" in text for text in sources.values()):
+        return
+    rows, unread = declared_routes(sources, *_data_rest(repo_root))
+    unsupported.extend(unread)
+    replaced = {(row["handler_file"], row["handler_line"]) for row in rows if row.get("replaces")}
+    all_routes[:] = [
+        r for r in all_routes if r.framework != "spring" or (r.handler_file, r.handler_line) not in replaced
+    ]
+    for row in rows:
+        all_routes.append(
+            RouteCandidate(
+                method=row["method"],
+                path=row["path"].replace("<unresolved>", UNKNOWN_PATH_PART),
+                framework="spring",
+                handler_file=row["handler_file"],
+                handler_line=row["handler_line"],
+                management_surface=_detect_management_surface(row["path"]),
+                notes=[*row["notes"], *row.get("shown_notes", [])],
+                confidence="low" if row["notes"] or len(row.get("shown_notes", [])) > 1 else "medium",
+                handler_module=row["module"],
+                handler_module_line=row["module_line"],
+                spring_details=row,
+            )
+        )
+
+
+def _collect_declared_routes(
+    repo_root: Path,
+    all_routes: list[RouteCandidate],
+    frameworks_seen: set[str],
+    usage: dict,
+    unsupported: list[str],
+    resolver: HandlerResolver,
+) -> None:
+    """Add the routes that a class, a file name or the framework declares (REQ-064)."""
+    texts = {
+        rel: "".join(_read_lines(path))
+        for path in _walk_sources(repo_root)
+        if path.suffix.lower() in _DECLARED_EXTS
+        and usage.get(rel := path.relative_to(repo_root).as_posix(), {}).get("kind") not in NOT_EXECUTED
+    }
+    roots = {rel.rpartition("/")[0] for rel in usage if rel.rpartition("/")[2] == "package.json"}
+    js = JsRepository(texts)
+    django, read = django_routes(repo_root, {rel: text for rel, text in texts.items() if rel.endswith(".py")})
+    # The pattern list is read as a whole; a file that does not parse keeps its single patterns.
+    all_routes[:] = [r for r in all_routes if r.framework != "django" or r.handler_file not in read]
+    for found in (django, nest_routes(js), next_routes(js, resolver, roots), _aspnet(repo_root, texts)):
+        found.unread = {rel for rel in found.unread if _is_served(rel)}
+        _add_source_routes(found, all_routes, frameworks_seen, unsupported)
+    _collect_fastify_routes(js, resolver, all_routes, frameworks_seen, unsupported)
+    _collect_spring_declared(repo_root, texts, all_routes, unsupported)
+    _note_permission_checks(texts, all_routes)
+
+
+def _note_permission_checks(texts: dict[str, str], routes: list[RouteCandidate]) -> None:
+    """Record a permission check in the handler's own code, for handlers a reader named."""
+    checked: dict[tuple[str, int], bool] = {}
+    for route in routes:
+        site = (route.handler_module or "", route.handler_module_line or 0)
+        if route.authz_signal != "unknown" or route.framework not in HANDLER_FRAMEWORKS or site[0] not in texts:
+            continue
+        if site not in checked:
+            text = texts[site[0]]
+            last = handler_end(site[0], text, site[1])
+            body = "\n".join(text.split("\n")[site[1] - 1 : last]) if last else ""
+            body = _strip_literals(_mask_comments(body, "#" if site[0].endswith(".py") else "//"))
+            checked[site] = bool(_AUTHZ_PATTERNS.search(body) or _PERMISSION_CALL_RE.search(body))
+        if checked[site]:
+            route.authz_signal = "present"
 
 
 def _frameworks_without_routes(repo_root: Path) -> list[str]:
@@ -2432,6 +2590,7 @@ def build_inventory(repo_root: Path) -> dict:
     _collect_connexion_routes(repo_root, all_routes, frameworks_seen, usage, unsupported)
     _collect_php_and_ruby_routes(repo_root, all_routes, frameworks_seen, unsupported)
     resolver = HandlerResolver(repo_root)
+    _collect_declared_routes(repo_root, all_routes, frameworks_seen, usage, unsupported, resolver)
     _collect_graphql_operations(repo_root, all_routes, frameworks_seen, usage, unsupported, resolver)
     actuator = _actuator_routes(repo_root)
     if actuator:

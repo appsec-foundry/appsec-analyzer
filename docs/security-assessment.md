@@ -390,12 +390,16 @@ Verification can check only the routes that Analyzer finds in the source:
 
 | Language | Routes |
 | --- | --- |
-| JavaScript, TypeScript, Java, Kotlin, Scala, C# | Read from the source, including those that `finale-rest` and `epilogue` create |
-| Python | Including FastAPI with its prefixes, and Connexion if `add_api()` loads the OpenAPI file |
+| JavaScript, TypeScript | Express, Koa, hapi, Fastify with its plugins, NestJS, Next.js with its server actions, and the routes that `finale-rest` and `epilogue` create |
+| Java, Kotlin, Scala | JAX-RS and Spring, with mappings on interfaces, functional routes, and Spring Data REST, but not interfaces generated at build time |
+| C# | ASP.NET Core with controllers, minimal APIs, Razor Pages, and SignalR hubs |
+| Python | Flask, FastAPI with its prefixes, Django, Django REST Framework, and Connexion if `add_api()` loads the OpenAPI file |
 | PHP | Laravel, Symfony, Slim, and pages that a web server runs directly |
 | Ruby | Rails and Sinatra, but not routes that a package adds, such as `devise_for` |
 | GraphQL | Queries, mutations, and subscriptions from schema files and from JavaScript, TypeScript, and Python code, but not from Nexus, Pothos, `graphql-compose`, or `graphql-core` objects |
 | Go | Not read |
+
+Analyzer also reads the access checks that the source declares on a method, on a class, or centrally, for example `@UseGuards`, `[Authorize]`, `permission_classes`, or a Spring filter chain. They are a hint for the checks, not proof that access is protected.
 
 Some parts can stay unknown, such as a prefix from an environment variable or an access check with an unusual name.
 

@@ -471,6 +471,25 @@ Schemas built with Nexus, Pothos, graphql-compose or graphql-core objects, and p
 
 Intended and negative cases cover each form, a resolver in another module, a wrapped resolver, a renamed root type, the same operation in two services, each open endpoint, each kind of gap, and client code.
 
+## REQ-064: Recognize entry points and access checks in more web frameworks
+
+Read the entry points from source, without a model and without running the code:
+
+- **Fastify:** plugins with their prefixes, `route({…})`, hooks, and folders loaded with `@fastify/autoload`.
+- **NestJS:** controller paths, global prefix, URI versions, `RouterModule`, inherited methods, and composed decorators.
+- **Next.js:** route handlers, API routes, and server actions, with `basePath`.
+- **Spring:** Java and Kotlin controllers, mappings of an implemented interface or base class, functional routes, and repositories that Spring Data REST exposes. A repository counts only if the application depends on that module.
+- **ASP.NET Core:** controllers with attribute and conventional routes, groups of minimal APIs also across extension methods, Razor Pages, and SignalR hubs.
+- **Django and Django REST Framework:** `include`, routers, view sets with their extra actions, generic views, and function views.
+
+Each route names its registration and, where the source shows it, the lines of the code that handles it. A method of an interface leads to the method that implements it.
+
+Sign-in and permission checks count from the method, the class, or a central place such as a global guard, a fallback policy, a security filter chain, a default permission class, or a middleware whose matcher covers the path. An explicit exception for one route resets them. Names decide only for guards whose name says what they check. A guard or expression with another name keeps the authorization check for its route unresolved, so no finding claims that a check is missing. The same holds if the handler calls another method of its own class. All of this is a signal, never proof.
+
+A path, prefix, or matcher the source does not state is unknown, never guessed. Its file is listed as not read completely, as are controllers whose interface is generated at build time, generated CRUD controllers, and routes that a package adds. Files in another framework that only look like Next.js routes are none.
+
+Work on hostile input stays bounded. Intended and negative cases cover each form above, an exception from a central check, a guard with an unclear name, a computed path, and a gap.
+
 ## REQ-060: Examine AI features and agents
 
 At the depths that verify AI use (REQ-040), a component with an AI part gets the AI test cases that fit it. The part shows by its library or protocol: a model SDK or agent framework in Python, JavaScript, TypeScript, Java, C#, or Go; the Model Context Protocol, also in a server without an SDK; or a vector store. An MCP server gets the questions about untrusted content, tools, and the attacker's goal even when it calls no model itself. It counts neither as a model integration nor as an agent. A dependency entry and a developer's own MCP configuration are no part of the application.

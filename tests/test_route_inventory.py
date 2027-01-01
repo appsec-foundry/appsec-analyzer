@@ -156,7 +156,7 @@ type Mutation {
     assert inv["coverage"]["frameworks_detected"] == ["graphql"]
 
 
-def test_javascript_framework_detection_and_nestjs_decorators() -> None:
+def test_javascript_framework_detection_and_nestjs_decorators(tmp_path: Path) -> None:
     fastify = ri._extract_javascript(
         Path("api.ts"), ["const fastify = require('fastify')();\n", "fastify.get('/fast', h);\n"]
     )
@@ -164,25 +164,16 @@ def test_javascript_framework_detection_and_nestjs_decorators() -> None:
     hapi = ri._extract_javascript(
         Path("api.ts"), ["const hapi = require('@hapi/hapi');\n", "server.get('/hapi', h);\n"]
     )
-    nest = ri._extract_javascript(
-        Path("controller.ts"),
-        [
-            "@Controller('/base')\n",
-            "export class C {\n",
-            "  @Get()\n",
-            "  list() {}\n",
-            "  @Post('/items')\n",
-            "  create() {}\n",
-            "}\n",
-        ],
-    )
+    source = "@Controller('/base')\nexport class C {\n  @Get()\n  list() {}\n  @Post('/items')\n  create() {}\n}\n"
+    (tmp_path / "controller.ts").write_text(source, encoding="utf-8")
+    nest = ri.build_inventory(tmp_path)["routes"]
 
     assert fastify[0].framework == "fastify"
     assert koa[0].framework == "koa"
     assert hapi[0].framework == "hapi"
-    assert {(r.method, r.path, r.framework) for r in nest} == {
-        ("GET", "/", "nestjs"),
-        ("POST", "/items", "nestjs"),
+    assert {(r["method"], r["path"], r["framework"]) for r in nest} == {
+        ("GET", "/base", "nestjs"),
+        ("POST", "/base/items", "nestjs"),
     }
 
 
@@ -320,7 +311,7 @@ def test_prefix_mounted_guard_marks_routes_protected(tmp_path: Path) -> None:
             "urls.py",
             "from django.urls import path\nurlpatterns = [\n"
             "    path('account/', login_required(account)),\n    path('about/', about),  # login_required(x)\n]\n",
-            {("ANY", "account/"): True, ("ANY", "about/"): False},
+            {("ANY", "/account/"): True, ("ANY", "/about/"): False},
         ),
     ],
 )

@@ -11,7 +11,7 @@ import yaml
 from appsec_analyzer import cli, resource_root
 
 cli._engine_imports()
-from analyzers import source_route, tech_stack
+from analyzers import handler_span, source_route, tech_stack
 
 
 def _write(root, files):
@@ -127,7 +127,10 @@ def test_server_side_rendering_framework_is_frontend_and_backend(tmp_path):
     stack = tech_stack.detect(root, [])
     assert _names(_component(stack, "frontend")) == ["React", "Next.js"]
     backend = _component(stack, "backend")["technologies"]
-    assert [(t["name"], t["coverage"], t["limit"]) for t in backend] == [("Next.js", "partial", "routes are not read")]
+    assert [(t["name"], t["coverage"], t["limit"]) for t in backend] == [("Next.js", "partial", "no routes were found")]
+    routes = [{"framework": "nextjs", "handler_file": "app/api/a/route.ts"}]
+    row = _component(tech_stack.detect(root, routes), "backend")["technologies"][0]
+    assert (row["coverage"], row["routes"]) == ("covered", 1)
 
 
 def test_test_and_development_dependencies_do_not_name_a_backend_or_database(tmp_path):
@@ -156,6 +159,15 @@ def test_framework_without_found_routes_is_not_shown_as_covered(tmp_path):
     other = [{"framework": "express", "handler_file": "tool.js"}]
     row = _component(tech_stack.detect(root, other), "backend")["technologies"][0]
     assert (row["coverage"], row["limit"], row["routes"]) == ("partial", "no routes were found", 0)
+
+
+def test_controllers_and_minimal_routes_count_for_the_same_technology(tmp_path):
+    project = '<Project Sdk="Microsoft.NET.Sdk.Web"><TargetFramework>net8.0</TargetFramework></Project>'
+    routes = [{"framework": name, "handler_file": "A.cs"} for name in ("aspnet-mvc", "aspnet-minimal", "aspnet-mvc")]
+    root = _write(tmp_path, {"Api.csproj": project})
+    for found, expected in ((routes, ("covered", 3)), (routes[1:2], ("covered", 1)), ([], ("partial", 0))):
+        row = _component(tech_stack.detect(root, found), "backend")["technologies"][0]
+        assert (row["coverage"], row["routes"]) == expected
 
 
 def test_routes_belong_to_the_nearest_component(tmp_path):
@@ -210,6 +222,7 @@ def test_vocabulary_claims_match_the_scanners():
     checks = yaml.safe_load((data / "source-auth-checks.yaml").read_text())
     text = json.dumps(checks)
     extensions = {"JavaScript": "js", "TypeScript": "ts", "Python": "py", "Java": "java", "Kotlin": "kt"}
+    extensions["C#"] = "cs"
     languages = tech_stack.vocabulary()["languages"]
     assert {name for name, row in languages.items() if row["coverage"] == "covered"} == set(extensions)
     assert all(f"**/*.{extension}" in text for extension in extensions.values())
@@ -221,6 +234,7 @@ def test_vocabulary_claims_match_the_scanners():
         assert technology["side"] in {"frontend", "backend", "fullstack", "data"}
         assert set(technology["packages"]) <= set(tech_stack._ECOSYSTEM_LANGUAGES)
         if "routes" in technology:
-            name = technology["routes"]
-            named = f'framework="{name}"' in source or f'framework = "{name}"' in source
-            assert named or name in source_route.FRAMEWORKS
+            names = technology["routes"]
+            for name in [names] if isinstance(names, str) else names:
+                named = f'framework="{name}"' in source or f'framework = "{name}"' in source
+                assert named or name in source_route.FRAMEWORKS | handler_span.FRAMEWORKS

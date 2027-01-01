@@ -95,7 +95,7 @@ runtimes:
 #   missing) or `not_covered`. Languages not listed here are markup, styling or tooling and are not shown.
 # technologies: side is frontend, backend, fullstack (shown on both sides) or data. packages lists the declared
 #   dependency names per ecosystem of scripts/shared/_lib_manifest.py; `*` is a wildcard. routes is the framework
-#   name scripts/analyzers/route_inventory.py reports. A backend framework without it is `partial`, because its
+#   name, or a list of the names, scripts/analyzers/route_inventory.py reports. A backend framework without it is `partial`, because its
 #   routes are not read, unless coverage says otherwise.
 # security_roles: the roles above whose packages the overview names; security_packages adds further ones.
 stack:
@@ -105,7 +105,7 @@ stack:
     Python: {coverage: covered}
     Java: {coverage: covered}
     Kotlin: {coverage: covered}
-    C#: {coverage: partial, limit: only minimal API routes are read}
+    C#: {coverage: covered}
     Go: {coverage: partial, limit: routes are not read}
     PHP: {coverage: partial, limit: 'routes only of Laravel, Symfony, Slim and plain pages'}
     Ruby: {coverage: partial, limit: routes only of Rails and Sinatra}
@@ -135,7 +135,7 @@ stack:
     - {name: jQuery, side: frontend, packages: {npm: [jquery], gem: [jquery-rails], maven: ["org.webjars:jquery"], nuget: [jQuery]}}
     - {name: Blazor WebAssembly, side: frontend, packages: {nuget: [Microsoft.AspNetCore.Components.WebAssembly]}}
     - {name: Thymeleaf, side: frontend, packages: {maven: ["org.springframework.boot:spring-boot-starter-thymeleaf", "org.thymeleaf:*"]}}
-    - {name: Next.js, side: fullstack, packages: {npm: [next]}}
+    - {name: Next.js, side: fullstack, routes: nextjs, packages: {npm: [next]}}
     - {name: Nuxt, side: fullstack, packages: {npm: [nuxt, nuxt3]}}
     - {name: SvelteKit, side: fullstack, packages: {npm: ["@sveltejs/kit"]}}
     - {name: Remix, side: fullstack, packages: {npm: ["@remix-run/node", "@remix-run/react"]}}
@@ -160,7 +160,7 @@ stack:
     - {name: Pyramid, side: backend, packages: {pip: [pyramid]}}
     - {name: Sanic, side: backend, packages: {pip: [sanic]}}
     - {name: Tornado, side: backend, packages: {pip: [tornado]}}
-    - {name: ASP.NET Core, side: backend, routes: aspnet-minimal, coverage: partial, limit: only minimal API routes are read, packages: {nuget: [Microsoft.AspNetCore.App]}}
+    - {name: ASP.NET Core, side: backend, routes: [aspnet-mvc, aspnet-minimal], packages: {nuget: [Microsoft.AspNetCore.App]}}
     - {name: ASP.NET MVC, side: backend, packages: {nuget: [Microsoft.AspNet.Mvc]}}
     - {name: Laravel, side: backend, routes: laravel, packages: {composer: [laravel/framework]}}
     - {name: Symfony, side: backend, routes: symfony, packages: {composer: [symfony/framework-bundle]}}

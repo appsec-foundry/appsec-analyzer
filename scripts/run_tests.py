@@ -165,6 +165,7 @@ GROUPS = {
         recon_patterns
         repo_profile
         repo_scan
+        declared_routes
         connexion_routes
         graphql_operations
         php_routes
@@ -3981,6 +3982,7 @@ SOURCE_TESTS = {
         stride_outputs
     """),
     "scripts/analyzers/authz_confirm.py": _tests("""
+        declared_routes
         assessment_scanner_findings
         authnz_report
         authz_confirm
@@ -5561,6 +5563,7 @@ SOURCE_TESTS = {
         stride_outputs
     """),
     "scripts/analyzers/spring_security.py": _tests("""
+        declared_routes
         spring_security
         spring_flows
         route_inventory
@@ -5715,6 +5718,7 @@ SOURCE_TESTS = {
         figure1_security
     """),
     "scripts/analyzers/route_inventory.py": _tests("""
+        declared_routes
         graphql_operations
         connexion_routes
         php_routes
@@ -5744,6 +5748,43 @@ SOURCE_TESTS = {
         assessment_posture
         source_usage
         source_usage_delegated
+    """),
+    "scripts/analyzers/js_source.py": _tests("""
+        declared_routes
+        route_inventory
+    """),
+    "scripts/analyzers/nest_routes.py": _tests("""
+        declared_routes
+        route_inventory
+    """),
+    "scripts/analyzers/next_routes.py": _tests("""
+        declared_routes
+        route_inventory
+    """),
+    "scripts/analyzers/fastify_routes.py": _tests("""
+        declared_routes
+        route_inventory
+    """),
+    "scripts/analyzers/aspnet_routes.py": _tests("""
+        declared_routes
+        route_inventory
+    """),
+    "scripts/analyzers/django_routes.py": _tests("""
+        declared_routes
+        route_inventory
+        connexion_routes
+    """),
+    "scripts/analyzers/spring_declared.py": _tests("""
+        declared_routes
+        route_inventory
+        spring_security
+    """),
+    "scripts/analyzers/handler_span.py": _tests("""
+        declared_routes
+        route_inventory
+        authz_confirm
+        case_candidates
+        tech_stack
     """),
     "scripts/analyzers/php_pages.py": _tests("""
         php_routes
@@ -5778,12 +5819,14 @@ SOURCE_TESTS = {
         route_inventory
     """),
     "scripts/analyzers/source_handlers.py": _tests("""
+        declared_routes
         graphql_operations
         php_routes
         ruby_routes
         case_candidates
     """),
     "scripts/analyzers/source_route.py": _tests("""
+        declared_routes
         php_routes
         ruby_routes
         route_inventory

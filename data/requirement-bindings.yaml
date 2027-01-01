@@ -3769,6 +3769,58 @@ requirements:
       - tests/test_graphql_operations.py::test_a_token_check_by_name_is_a_guard_but_a_call_on_request_data_is_not
       - tests/test_route_inventory.py::test_graphql_schema_operations_are_logical_entry_points
 
+  REQ-064:
+    applies_to:
+      - data/deployment-technology.yaml
+      - schemas/architecture-route-context.schema.json
+      - schemas/route-inventory.schema.json
+      - scripts/analyzers/aspnet_routes.py
+      - scripts/analyzers/authz_confirm.py
+      - scripts/analyzers/django_routes.py
+      - scripts/analyzers/fastify_routes.py
+      - scripts/analyzers/handler_span.py
+      - scripts/analyzers/js_source.py
+      - scripts/analyzers/nest_routes.py
+      - scripts/analyzers/next_routes.py
+      - scripts/analyzers/route_inventory.py
+      - scripts/analyzers/source_handlers.py
+      - scripts/analyzers/source_route.py
+      - scripts/analyzers/spring_declared.py
+      - scripts/analyzers/spring_security.py
+      - scripts/analyzers/tech_stack.py
+    decisions: []
+    documents:
+      - docs/security-assessment.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/declared-routes/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_declared_routes.py::test_a_guard_name_counts_only_for_what_it_says
+      - tests/test_declared_routes.py::test_a_guard_with_an_unclear_name_is_kept_as_unknown
+      - tests/test_declared_routes.py::test_nestjs_joins_prefix_version_and_class_path_and_reads_class_guards
+      - tests/test_declared_routes.py::test_nestjs_global_guard_covers_all_but_marked_routes_and_other_programs
+      - tests/test_declared_routes.py::test_nestjs_reads_composed_decorators_and_keeps_an_unknown_guard_open
+      - tests/test_declared_routes.py::test_nextjs_takes_paths_from_files_and_reads_session_checks
+      - tests/test_declared_routes.py::test_nextjs_server_actions_are_entry_points_and_their_component_is_not
+      - tests/test_declared_routes.py::test_nextjs_middleware_counts_only_where_its_matcher_is_read
+      - tests/test_declared_routes.py::test_files_named_like_nextjs_in_another_framework_are_no_routes
+      - tests/test_declared_routes.py::test_fastify_joins_plugin_prefixes_and_reads_hooks_and_the_full_form
+      - tests/test_declared_routes.py::test_fastify_autoload_uses_folders_as_prefix
+      - tests/test_declared_routes.py::test_spring_in_kotlin_reads_mappings_and_both_security_styles
+      - tests/test_declared_routes.py::test_spring_reads_mappings_of_an_implemented_interface
+      - tests/test_declared_routes.py::test_spring_functional_routes_take_the_path_of_their_blocks
+      - tests/test_declared_routes.py::test_spring_data_rest_exposes_repositories_only_when_the_application_uses_it
+      - tests/test_declared_routes.py::test_spring_custom_access_expression_stays_open
+      - tests/test_declared_routes.py::test_aspnet_controllers_with_attribute_and_conventional_routes
+      - tests/test_declared_routes.py::test_aspnet_groups_pass_path_and_rules_to_extension_methods
+      - tests/test_declared_routes.py::test_aspnet_fallback_policy_and_razor_pages
+      - tests/test_declared_routes.py::test_drf_routers_view_sets_generics_and_permissions
+      - tests/test_declared_routes.py::test_django_views_wrappers_mixins_and_included_packages
+      - tests/test_declared_routes.py::test_nested_drf_routers_that_reuse_a_name_end
+      - tests/test_declared_routes.py::test_the_end_of_a_handler
+      - tests/test_declared_routes.py::test_hostile_text_is_read_in_bounded_time
+      - tests/test_tech_stack.py::test_controllers_and_minimal_routes_count_for_the_same_technology
+
   REQ-059:
     applies_to:
       - scripts/analyzers/php_pages.py
