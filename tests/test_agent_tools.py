@@ -508,6 +508,10 @@ def test_other_classes_are_not_steered_to_a_marker(tmp_path):
     "gopher://internal:25/_HELO", "http://www.w3.org/2000/svg",
     "<svg xmlns='http://www.w3.org/2000/svg' onload=\"fetch('http://10.0.0.1/')\">",
     "xmlns=http://www.w3.org/2000/svg@10.0.0.1/", "xmlns='http://www.w3.org.evil.example/2000/svg'",
+    # VER-088: the SOAP envelope namespace is exempt, but another URL in the same body is still refused,
+    # and a look-alike host is not the exempt namespace.
+    "<soap:Envelope xmlns:soap='http://schemas.xmlsoap.org/soap/envelope/'><a href='http://10.0.0.1/'/></soap:Envelope>",
+    "xmlns='http://schemas.xmlsoap.org.evil.example/soap/envelope/'",
 ])
 def test_a_url_outside_the_scope_is_never_carried_by_a_probe(tmp_path, cls, value):
     sent = []
@@ -524,7 +528,9 @@ def test_a_url_outside_the_scope_is_never_carried_by_a_probe(tmp_path, cls, valu
                                    "javascript:alert(1)", "<script>alert(1)</script>", "plain text",
                                    "javascript://%0aalert(1)",
                                    "<svg xmlns='http://www.w3.org/2000/svg' onload=alert(1)>",
-                                   '<svg xmlns:xlink="http://www.w3.org/1999/xlink">'])
+                                   '<svg xmlns:xlink="http://www.w3.org/1999/xlink">',
+                                   # VER-088: a SOAP 1.1 envelope's fixed namespace is not a fetched URL
+                                   "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"><soap:Body/></soap:Envelope>"])
 def test_target_and_invalid_urls_and_non_urls_are_sent(tmp_path, value):
     sent = []
     tools = AgentTools(_probe_ctx(tmp_path, "xss", lambda m, u, h, **k: sent.append(u) or Resp()))

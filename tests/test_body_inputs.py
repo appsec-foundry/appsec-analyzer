@@ -65,6 +65,17 @@ def test_a_body_experiment_is_a_write_refused_in_safe_mode(tmp_path):
         tools.plan_test(**_body_plan())
 
 
+def test_body_inputs_is_offered_only_to_an_intrusive_injection_finding(tmp_path):
+    from appsec_verifier.agent.prompts import _tool_defs
+    from appsec_verifier.agent.steps import _offered_schema
+
+    http = next(t for t in _tool_defs("injection") if t["name"] == "http_request")
+    intrusive = _body_tools(tmp_path, lambda *a, **k: Resp()).ctx     # injection, not safe/read-only
+    assert "body_inputs" in _offered_schema(http, intrusive)["properties"]
+    safe = _body_tools(tmp_path, lambda *a, **k: Resp(), safe=True).ctx
+    assert "body_inputs" not in _offered_schema(http, safe)["properties"]
+
+
 def test_a_body_injection_confirms_from_the_response(tmp_path):
     """A target that evaluates the SQL predicate inside the XML body: a true predicate returns the record, a false
     one does not, so the complementary controls partition the answers and the proof holds."""

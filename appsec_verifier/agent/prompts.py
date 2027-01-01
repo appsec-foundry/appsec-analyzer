@@ -179,6 +179,13 @@ def _tool_defs(cls: str | None = None) -> list[dict]:
                         "description": "An injection experiment's declared path input only; keep the plan path "
                                        "template. Tool-encoded.",
                     },
+                    "body_inputs": {
+                        "type": "object", "minProperties": 1, "maxProperties": 1,
+                        "additionalProperties": {"type": "string", "maxLength": 4000},
+                        "description": "A raw-body injection experiment's declared input only: the value goes into "
+                                       "the plan body template's {{input}} placeholder; the Verifier fills {{marker}} "
+                                       "and keeps the rest and the content type. Omit unless input_location is body.",
+                    },
                     "headers": {
                         "type": "object", "maxProperties": 5,
                         "additionalProperties": {"type": "string", "maxLength": 4000},
