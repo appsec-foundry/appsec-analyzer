@@ -797,7 +797,7 @@ def _compose_if_ready(output_dir: Path, repo_root: str) -> bool:
         str(SCRIPT_DIR / "renderers/pregenerate_fragments.py"),
         str(output_dir),
         "--only",
-        "ms-ai-exposure.json,ms-critical-attack-tree.json,ms-verdict.json",
+        "ms-ai-exposure.json,ms-verdict.json",
     )
     if not _step("renderers/compose_threat_model.py", "--output-dir", str(output_dir), "--strict"):
         return False
@@ -5813,7 +5813,6 @@ def _assessment_prepare_render(
         [str(workspace), "--force", "--only", ",".join(FORCE_REGENERATED_FRAGMENTS)],
     )
     _require_section6_scaffold(workspace)
-    _run_script("renderers/pregenerate_fragments.py", [str(workspace), "--only", "ms-critical-attack-tree.json"])
     _run_script("renderers/ms_input_digest.py", [str(workspace)])
     return receipts
 

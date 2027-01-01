@@ -321,15 +321,15 @@ Then Analyzer merges findings that name the same line and the same kind of weakn
 
 | Result | What you see in the report |
 | --- | --- |
-| Survey and verification found it | One finding with all locations and the highest severity, marked "found by survey and verification" |
+| Survey and verification found it | One finding with all locations and the highest severity, "found by survey and verification" in its last line |
 | Survey and verification report it at different places, such as a tool and the function it calls | One finding if the review of possible duplicates confirms it, otherwise two |
-| Only verification found it | A separate finding, marked "found by verification" |
+| Only verification found it | A separate finding, "found by verification" in its last line |
 | Only the survey found it | The survey finding, unchanged |
 | The survey found it, but verification found a protection there | The finding, marked "Contradicted by verification" |
-| The review speaks against a finding | The finding without a score, marked "Contradicted by the evidence review" |
+| The review speaks against a finding | No finding card. The finding stands under **Dismissed by the code check** at the end of the findings register, with its location and the reason, and counts nowhere. |
 | The review couldn't decide or didn't run | The finding without a score, marked as unproven |
 
-Read the code before you close a contradicted finding. The model can be wrong.
+Read the code before you close a contradicted or dismissed finding. The model can be wrong. The YAML and SARIF results keep dismissed findings with all details.
 
 The same weakness can appear twice if the methods cite different lines.
 
@@ -340,10 +340,10 @@ Sometimes the review lacks the code it needs to decide. At `standard` and `thoro
 | Result | What you see in the report |
 | --- | --- |
 | Settled | The new result in the finding's **Code check** line |
-| Contradicted | The finding with the reason, but without a score or proposed code change. It doesn't count toward the overall rating. |
+| Contradicted | The finding with the reason under **Dismissed by the code check** at the end of the register. It counts nowhere. |
 | Still open | The first result and what evidence is missing |
 
-The findings overview counts these results before duplicates are merged, so the numbers can be higher than the number of findings. The follow-up uses the same model as the review and reads code only. It is not a second opinion or a runtime test.
+The end of the findings register counts these results before duplicates are merged, so the numbers can be higher than the number of findings. The follow-up uses the same model as the review and reads code only. It is not a second opinion or a runtime test.
 
 ### What each depth verifies
 
@@ -408,13 +408,13 @@ Analyzer skips route checks for source files that the application only returns a
 
 ### How reliable a finding is
 
-The **Reliability** line on each finding says how likely the weakness is real. Severity says how bad it would be. A Critical finding with low reliability is serious if it turns out to be real.
+The **Code check** line on each finding also names its reliability. It says how likely the weakness is real. Severity says how bad it would be. A Critical finding with low reliability is serious if it turns out to be real.
 
 | Level | Meaning |
 | --- | --- |
 | High | A model review confirmed the finding, and the survey and verification both found it. |
 | Medium | A model review confirmed the finding, but only one method found it, or an automatic check confirmed part of it. |
-| Low | Nothing confirmed the finding, or a review contradicts it. |
+| Low | Nothing confirmed the finding, or verification contradicts it. |
 
 High is not proof, because the model can confirm a false claim. Check low findings before you act on them, and high ones before you base a release decision on them.
 
@@ -466,7 +466,7 @@ Yes, if you need to be sure. The **Code check** line shows what reading the code
 | 🔶 Verified in code, depends on … | The same, but the attack also depends on something the finding names, such as a setting or the deployment. |
 | ⚪ Weakness only | The weakness exists, but the review found no attack that works with it alone. The finding names what an attacker needs first. |
 | ❔ Not decided | The code that was read isn't enough. The finding names what is missing. |
-| ❌ Contradicted | The code speaks against the finding. It doesn't count toward the rating. |
+| ❌ Contradicted | The code speaks against the finding. The report lists it under **Dismissed by the code check** and doesn't count it. |
 
 Start runtime tests with 🔶 findings and check the named condition. All results are a model's judgment. They don't change the severity, but only verified findings can have a CVSS score.
 

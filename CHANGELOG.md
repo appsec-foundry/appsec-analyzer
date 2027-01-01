@@ -16,6 +16,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Assessments and scanners read [more routes](docs/security-assessment.md#which-routes-are-read) and their access checks: ASP.NET Core controllers and Razor Pages, Django REST Framework, Next.js, Spring in Kotlin, on interfaces, as functional routes and with Spring Data REST, and NestJS and Fastify with their prefixes, guards, and hooks. Findings, scores, and the cost of a run can change for such applications.
 - Assessments of MCP servers check whether text that other people wrote, such as a ticket or a message, reaches the client's model through a tool and can trigger the server's privileged tools. Servers with many tools can need more model calls.
 
+### Changed
+
+- Findings that the evidence review [contradicts](docs/security-assessment.md#follow-up-on-open-findings) no longer appear among the open findings of the report, whichever method found them. They stand with location and reason under "Dismissed by the code check" at the end of the findings register and count nowhere. Finding totals of a report can fall; YAML and SARIF are unchanged.
+- The report is easier to read: one count of findings instead of findings and risks, one line for code check and reliability on each finding, and notes about the analysis itself at the end of the findings register. The section "Critical Findings by Root Cause" is gone, because Remediation Priorities shows the same root causes. In a wide window the HTML report shows its contents only beside the text.
+
 ### Fixed
 
 - Express routes behind a check named like `validateToken` or `authenticateJwt` no longer count as routes without a sign-in check.

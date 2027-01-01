@@ -27,7 +27,7 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
-from renderers._severity_rollup import register_severity, register_threats, risk_distribution_counts
+from renderers._severity_rollup import register_counts, register_severity, register_threats
 from renderers.compact_tables import fixed_table
 from renderers.compose_services import Port, Service, service_at
 from renderers.figure1_dfd import GREEN as F1_GREEN
@@ -299,7 +299,7 @@ class Model:
             c for c in yaml_data.get("security_controls") or [] if isinstance(c, dict) and c.get("control")
         ]
         self.surface = [a for a in yaml_data.get("attack_surface") or [] if isinstance(a, dict)]
-        self.threat_total = sum(risk_distribution_counts(yaml_data).values())
+        self.threat_total = sum(register_counts(yaml_data).values())
         self.affected: dict[str, Counter] = defaultdict(Counter)
         self.owned: Counter = Counter()
         self.findings: list[dict] = []

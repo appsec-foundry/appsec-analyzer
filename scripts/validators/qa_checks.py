@@ -1371,8 +1371,6 @@ _VERDICT_BLOCKQUOTE_RE = re.compile(
     r"<blockquote\s+style=\"[^\"]*border-left:\s*3px\s+solid\s+#dc2626[^\"]*\"",
     re.IGNORECASE,
 )
-# Matches the canonical unnumbered promoted block above §1.
-_CRITICAL_CHAIN_RE = re.compile(r"^##\s+Critical Findings by Root Cause\s*$", re.MULTILINE)
 
 
 def _slice_management_summary(text: str) -> tuple[int, int, str] | None:
@@ -1411,7 +1409,6 @@ def check_ms_structure(md_path: Path) -> tuple[Report, str]:
     Flagged but NOT auto-rewritten (too destructive — require a full rerun):
         * Missing required sub-sections from the canonical set.
         * Missing red HTML blockquote inside the Verdict section.
-        * Missing `## Critical Findings by Root Cause` section after MS when ≥2 Criticals.
     """
     report = Report("ms_structure")
     original = md_path.read_text(encoding="utf-8")
@@ -1457,7 +1454,6 @@ def check_ms_structure(md_path: Path) -> tuple[Report, str]:
         "Risk Distribution": None,  # forbidden — strip entire heading
         "STRIDE Coverage": None,  # forbidden — strip entire heading
         "Critical Attack Tree": None,  # must be ## (promoted), not ### inside MS
-        "Critical Findings by Root Cause": None,  # must be ## (promoted), not ### inside MS
         "Overall Security Rating": None,  # Verdict already carries the rating
         "Executive Overview": "Verdict",  # narrative-only → rename, body usually works as Verdict prose
     }
@@ -1584,30 +1580,6 @@ def check_ms_structure(md_path: Path) -> tuple[Report, str]:
                 "Verdict section is missing the red HTML <blockquote "
                 'style="border-left: 3px solid #dc2626; …"> worst-case-scenarios block'
             )
-
-    # --- Check 4: Critical Findings by Root Cause is present.
-    # The cross-finding view is the standalone `## Critical Findings by Root
-    # Cause` block between the Management Summary and §1. Skipped when .skill-config.json sets
-    # SKIP_ATTACK_WALKTHROUGHS=true — a skip-notice stub is intentional then.
-    rd = RISK_DIST_RE.search(text)
-    critical_count = _rd_count(rd, 1)
-    _skip_walkthroughs = False
-    try:
-        import json as _json_ck
-
-        _cfg_path = md_path.parent / ".skill-config.json"
-        if _cfg_path.is_file():
-            _cfg = _json_ck.loads(_cfg_path.read_text(encoding="utf-8"))
-            _skip_walkthroughs = bool(_cfg.get("SKIP_ATTACK_WALKTHROUGHS") or _cfg.get("skip_attack_walkthroughs"))
-    except Exception:
-        pass
-    has_chain = bool(_CRITICAL_CHAIN_RE.search(text))
-    if critical_count >= 2 and not has_chain and not _skip_walkthroughs:
-        report.issues.append(
-            "Critical Findings by Root Cause missing — required when Critical count ≥ 2. "
-            "Expected the `## Critical Findings by Root Cause` section between the "
-            "Management Summary and §1."
-        )
 
     # --- Check 5: MS sub-sections should not carry numeric prefixes anymore.
     # (We auto-stripped above, but flag any residue — e.g. inside H4 sub-headers.)
@@ -1987,7 +1959,6 @@ CONTRACT_SECTION_FRAGMENTS: dict[str, list[str]] = {
     "security_architecture": [".fragments/security-architecture.md"],
     "requirements_compliance": [".fragments/requirements-compliance.md"],
     "threat_register": [".fragments/compound-chains.json"],
-    "critical_attack_tree": [".fragments/ms-critical-attack-tree.json"],
     "mitigation_register": [],  # from yaml mitigations[]
     "out_of_scope": [".fragments/out-of-scope.md"],
     "appendix_run_statistics": [],  # from yaml meta
@@ -8935,47 +8906,6 @@ def check_architectural_prose(md_path: Path) -> Report:
     return report
 
 
-_TREE_NODE_ID_RE = re.compile(r"\b(?:G|AND|OR|L)_[A-Z0-9_]{2,}\b")
-
-
-def check_attack_tree_node_id_leak(md_path: Path) -> Report:
-    """Warn when the `## Critical Attack Tree` prose exposes a raw Mermaid
-    node id (`G_ROOT`, `AND_JWT`, `OR_FORGE`, `L_T001`).
-
-    The reader sees the rendered diagram, not its source. A subtree must be
-    named by what it represents ("the offline token-forgery paths"), never
-    by its node id. The defect originated from an authoring example that
-    itself referenced `AND_JWT` in prose; this guard catches regressions.
-
-    Warning-only — node ids inside the ```mermaid``` fence are legitimate
-    and are stripped before scanning.
-    """
-    report = Report("attack_tree_node_id_leak")
-    text = _read_md(md_path)
-
-    m = re.search(r"^##\s+Critical (?:Attack (?:Tree|Chain)|Findings by Root Cause)\b.*$", text, re.MULTILINE)
-    if not m:
-        report.ok = 1
-        return report
-    start = m.end()
-    nxt = re.search(r"^(?:##\s|#\s)", text[start:], re.MULTILINE)
-    body = text[start : start + nxt.start()] if nxt else text[start:]
-
-    # Strip fenced blocks — node ids belong inside the diagram source.
-    prose = re.sub(r"```.*?```", "", body, flags=re.DOTALL)
-
-    leaked = sorted(set(_TREE_NODE_ID_RE.findall(prose)))
-    if leaked:
-        report.warnings.append(
-            "Critical Attack Tree prose exposes raw Mermaid node id(s) — "
-            f"{', '.join(leaked)}. Name the subtree by what it represents "
-            "(e.g. 'the offline token-forgery paths'), not by its node id."
-        )
-    else:
-        report.ok = 1
-    return report
-
-
 def check_finding_range_homogeneous(md_path: Path, output_dir: Path | None = None) -> Report:
     """arch3.md §4 + §6 — flag `[F-NNN](...)..[F-MMM](...)` range citations
     in §6 prose when the spanned findings belong to different primary
@@ -10327,8 +10257,10 @@ def check_yaml_md_consistency(md_path: Path, yaml_path: Path) -> Report:
         report.issues.append("yaml top-level is not a mapping")
         return report
 
+    # REQ-040: a measure that only contradicted findings ask for is not in the report.
+    yaml_data = _severity_rollup.report_model(yaml_data)
     # The findings with a §8 card: insecure-practice sites included, placeholders,
-    # self-declared duplicates and refuted findings not.
+    # self-declared duplicates, refuted and contradicted findings not.
     yaml_threats_all = _severity_rollup.register_threats(yaml_data)
     yaml_threat_count = len(yaml_threats_all)
     yaml_threat_ids: set[str] = set()
@@ -11483,13 +11415,6 @@ def main(argv: list[str]) -> int:
     # Warning-only structural guards retired from the `all` pre-pass (they
     # reached no actuator — not in build_repair_plan, no agent handoff action).
     # Kept callable as standalone subcommands for CI / manual regression use.
-    if sub == "attack_tree_node_id_leak":
-        if len(argv) != 3:
-            print("usage: validators/qa_checks.py attack_tree_node_id_leak <md>", file=sys.stderr)
-            return 2
-        report = check_attack_tree_node_id_leak(Path(argv[2]))
-        print(json.dumps(report.as_dict(), indent=2))
-        return 0 if not report.issues else 1
     if sub == "section_713_no_table":
         if len(argv) != 3:
             print("usage: validators/qa_checks.py section_713_no_table <md>", file=sys.stderr)

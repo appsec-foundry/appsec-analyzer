@@ -1304,24 +1304,6 @@ class TestRenderEmbedFigures:
         assert "data:image" in rendered or rendered  # tolerate no-fig configs
 
 
-def _attack_tree_fragment(n_leaves: int) -> dict:
-    nodes = [
-        {"id": "G_ROOT", "label": "Full takeover", "class": "goal"},
-        {"id": "OR_A", "label": "Capability A", "class": "or_node"},
-        {"id": "OR_B", "label": "Capability B", "class": "or_node"},
-    ]
-    edges = [
-        {"from": "OR_A", "to": "G_ROOT", "label": "OR"},
-        {"from": "OR_B", "to": "G_ROOT", "label": "OR"},
-    ]
-    for i in range(n_leaves):
-        lid = f"L_T{i:03d}"
-        cap = "OR_A" if i % 2 == 0 else "OR_B"
-        nodes.append({"id": lid, "label": f"T-{i:03d} finding", "class": "leaf", "finding_ref": f"T-{i:03d}"})
-        edges.append({"from": lid, "to": cap, "label": "OR"})
-    return {"root_goal": "Full takeover", "mermaid": {"orientation": "TD", "nodes": nodes, "edges": edges}}
-
-
 class TestReconcileAttackPathTargets:
     def test_override_and_log(self, tmp_path):
         tax = compose._load_attack_class_taxonomy()
@@ -1485,17 +1467,6 @@ class TestRenderWithAttackPathsFragment:
         rendered, _ = compose.render(CONTRACT, out)
         # reconcile path runs; the section still renders the heatmap / posture.
         assert "Security Posture" in rendered or "Top Threats" in rendered
-
-
-class TestRenderCriticalAttackTreeViaPipeline:
-    def test_attack_tree_section_rendered(self, tmp_path):
-        out = _prepare_output_dir(tmp_path)
-        (out / ".fragments" / "ms-critical-attack-tree.json").write_text(json.dumps(_attack_tree_fragment(4)))
-        rendered, warnings = compose.render(CONTRACT, out)
-        # The graph block should be present (non-soft-skip path).
-        assert "graph LR" in rendered
-        # No soft-skip warning for the tree fragment.
-        assert not any("critical_attack_tree: fragment missing" in w for w in warnings)
 
 
 class TestRenderRequirementsEnabled:

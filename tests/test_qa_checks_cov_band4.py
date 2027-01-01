@@ -612,7 +612,6 @@ def test_cli_unknown_subcommand(tmp_path):
         "toc_closure",
         "toc_contract",
         "section7_h4_status",
-        "attack_tree_node_id_leak",
         "section_713_no_table",
         "hypothesis_validation_objective",
         "paragraph_density",
@@ -728,10 +727,6 @@ def test_cli_toc_contract(model):
 
 def test_cli_section7_h4_status(model):
     _ok(_run(["section7_h4_status", str(model)]))
-
-
-def test_cli_attack_tree_node_id_leak(model):
-    _ok(_run(["attack_tree_node_id_leak", str(model)]))
 
 
 def test_cli_section_713_no_table(model):
