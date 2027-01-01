@@ -636,6 +636,10 @@ def test_path_values_reads_only_concrete_segments_of_the_same_route(template, pa
     (False, [{"location": "path", "name": "id"}], ["header"]),
     # A header the variant itself varies is not a session's: the Verifier sends no model-chosen header.
     (True, [{"location": "header", "name": "X-User-Id"}], ["header"]),
+    # The authentication header a test identity supplies satisfies a variant that names it as its input.
+    (True, [{"location": "header", "name": "Authorization"}], []),
+    (True, [{"location": "header", "name": "Cookie: token"}], []),
+    (False, [{"location": "header", "name": "Authorization"}], ["header"]),
 ])
 def test_the_header_capability_is_a_test_accounts_session(identities, inputs, missing):
     from appsec_verifier.verification_context import missing_capabilities

@@ -121,7 +121,8 @@ def proof_limitations(plan) -> list[str]:
     """Known limits of declared paths, not blockers of evidenced alternatives (VER-008, VER-043)."""
     variants = getattr(plan, "verification_context", {}).get("variants", [])
     notes = []
-    if any(i.get("location") == "header" for v in variants for i in v["request"].get("inputs", [])):
+    if any(i.get("location") == "header" and not _is_auth_header(i.get("name", ""))
+           for v in variants for i in v["request"].get("inputs", [])):
         notes.append("The declared input needs a custom header, which the test tools cannot set; "
                      "an evidenced alternative is needed.")
     methods = {v["request"].get("method", "GET") for v in variants}
@@ -136,16 +137,32 @@ def proof_limitations(plan) -> list[str]:
 # The input locations the Verifier's requests can carry; a header, a cookie or any other location they cannot.
 SENDABLE_INPUTS = ("query", "json", "form", "path")
 
+# The request headers that carry a test identity's session (VER-016, VER-028). When a variant names one of these
+# as its input, the value comes from the identity, not the model, so the session already sends it. A name may
+# carry the cookie it sets, such as "Cookie: token"; only the header name before the colon is matched.
+_AUTH_HEADERS = ("authorization", "cookie")
+
+
+def _is_auth_header(name: str) -> bool:
+    """Whether a header-input name is a session authentication header the test identity supplies."""
+    return name.split(":", 1)[0].strip().lower() in _AUTH_HEADERS
+
 
 def unsendable_input(variant: dict) -> bool:
-    """Whether a variant declares an input the Verifier cannot send, such as a custom header (VER-026)."""
-    return any(i.get("location") not in SENDABLE_INPUTS for i in (variant.get("request") or {}).get("inputs", []))
+    """Whether a variant declares an input the Verifier cannot send, such as a custom header (VER-026).
+
+    An authentication header its test identity supplies (VER-028) is sendable; a model-chosen header is not."""
+    return any(i.get("location") not in SENDABLE_INPUTS and not (i.get("location") == "header"
+                                                                 and _is_auth_header(i.get("name", "")))
+               for i in (variant.get("request") or {}).get("inputs", []))
 
 
 def missing_capabilities(variant: dict, *, safe: bool, browser: bool, identities: bool) -> list[str]:
     """What a variant needs that this run lacks. With a test identity (`identities`), the "header" capability is
-    the authentication header its session sends, unless one of the variant's inputs is itself a header: the
-    Verifier does not send model-chosen headers."""
+    the authentication header its session sends when the variant's only header inputs are that authentication
+    header (`Authorization` or `Cookie`); its value comes from the identity, not the model. A variant that names
+    any other header as an input still cannot be sent, because the Verifier never sends a model-chosen header
+    (VER-017)."""
     request = variant["request"]
     required = set(variant.get("required_capabilities", []))
     required.update(i["location"] for i in request.get("inputs", []))
@@ -156,7 +173,8 @@ def missing_capabilities(variant: dict, *, safe: bool, browser: bool, identities
         supported.add("state-change")
     if browser:
         supported.add("browser-navigation")
-    if identities and not any(i["location"] == "header" for i in request.get("inputs", [])):
+    header_inputs = [i for i in request.get("inputs", []) if i["location"] == "header"]
+    if identities and all(_is_auth_header(i.get("name", "")) for i in header_inputs):
         supported.add("header")
     missing = required - supported
     if request["method"] == "DELETE":
