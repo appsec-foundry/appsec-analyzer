@@ -122,6 +122,16 @@ def _reusable(path: Path, sources: Sequence[str]) -> dict | None:
     )
 
 
+def _without_times(document: dict) -> dict:
+    """The document without the check times, to tell whether a repeated check found anything else."""
+    rows = []
+    for row in document["repositories"]:
+        if isinstance(row, dict) and isinstance(result := row.get("result"), dict):
+            row = {**row, "result": {key: value for key, value in result.items() if key != "checked_at"}}
+        rows.append(row)
+    return {**document, "repositories": rows}
+
+
 def run_phase(
     sources: Sequence[str],
     directory: Path,
@@ -136,6 +146,10 @@ def run_phase(
     ``token_env`` names the platform token. Without it, the Git token the user named with
     ``git_token_env`` applies when all selected URLs are on one host; an ambient Git token never does.
     ``say(symbol, text)`` reports each step as a start check of the run.
+
+    Model steps receive the result with its check time. A run that checks again although it takes over
+    earlier steps, after a plugin change or with other limits, therefore keeps the saved result when
+    only the time differs; a new time alone would repeat every step that received it (REQ-016).
     """
     target = directory / ARTIFACT
     token, access, unused = _platform_token(sources, token_env, git_token_env)
@@ -177,6 +191,9 @@ def run_phase(
         say(*_checked(field(repo.path), result))
         rows.append({"source": label, "status": "checked", "result": result})
     document = {"schema_version": SCHEMA_VERSION, "repositories": rows}
+    if (saved := _reusable(target, sources)) is not None and _without_times(saved) == _without_times(document):
+        say("·", "same result as in the interrupted run, whose check time the report keeps")
+        return saved
     from shared._atomic_io import atomic_write_json
 
     directory.mkdir(mode=0o700, exist_ok=True)

@@ -639,6 +639,31 @@ def test_resume_takes_over_after_a_plugin_change_together_with_changed_settings(
         assert taken.resume_blocker == "the assessment settings and the plugin version changed since it started"
 
 
+@pytest.mark.parametrize("replace", [False, True])
+def test_a_new_run_keeps_the_saved_platform_check_unless_it_rebuilds(scope, replace):
+    with lifecycle(scope).hold() as first:
+        saved = first.directory / "platform-settings.json"
+        saved.write_text("{}")
+    with lifecycle(scope, replace=replace, runtime_sha256="b" * 64).hold():
+        assert saved.exists() is not replace
+
+
+def test_a_new_run_removes_a_linked_platform_check(scope, tmp_path):
+    with lifecycle(scope).hold() as first:
+        saved = first.directory / "platform-settings.json"
+        saved.symlink_to(tmp_path / "elsewhere")
+    with lifecycle(scope, runtime_sha256="b" * 64).hold():
+        assert not saved.is_symlink()
+
+
+def test_platform_check_name_matches_its_producer():
+    from runtime.assessment_state import PLATFORM_NAME
+
+    from appsec_analyzer.platform_settings.phase import ARTIFACT
+
+    assert PLATFORM_NAME == ARTIFACT
+
+
 def test_a_new_run_after_a_plugin_change_reuses_only_unchanged_jobs(scope):
     first, dispatched, factory = _interrupted_with_two_jobs(scope)
     renewed = lifecycle(scope, runtime_sha256="b" * 64)

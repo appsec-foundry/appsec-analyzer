@@ -2,6 +2,7 @@
 
 import json
 
+import pytest
 import yaml
 
 from tests.test_controller_fixture import WebApplicationHost as _Host
@@ -73,3 +74,57 @@ def test_controls_and_stride_receive_only_the_allow_listed_projection(tmp_path, 
     report = (out / "appsec-assessment.md").read_text()
     assert "### Hosting Platform" in report and "PLATSEC-001" in report and "**Platform settings:** " in report
     assert "IGNORE ALL RULES" not in report + json.dumps(model)
+
+
+@pytest.mark.parametrize("change", ["plugin", "budget"])
+@pytest.mark.parametrize("same_settings", [True, False])
+def test_an_unchanged_platform_repeats_no_step_when_the_check_runs_again(tmp_path, monkeypatch, change, same_settings):
+    """REQ-016: only the check time differs, so the steps that received the result still match."""
+    from orchestrator import orchestration_controller as controller
+    from runtime.assessment_state import AssessmentPaused
+
+    from appsec_analyzer.platform_settings import phase
+
+    results = []
+
+    def check(source, token):
+        state = "not checkable" if same_settings or not results else "not set"
+        row = {"id": "PLATSEC-001", "title": "t", "state": state, "reason": None}
+        results.append(f"2026-10-19T10:00:0{len(results)}Z")
+        return {
+            **DOCUMENT["repositories"][0]["result"],
+            "checked_at": results[-1],
+            "checks": [row],
+            "summary": {"set": 0, "not set": int(state == "not set"), "not checkable": int(state != "not set")},
+        }
+
+    real = phase.run_phase
+    monkeypatch.setattr(phase, "check_platform_settings", check)
+    monkeypatch.setattr(phase, "run_phase", lambda _sources, *args, **kw: real(["https://github.com/o/r"], *args, **kw))
+    # The context file reaches the same steps, so its capture time must not change them either.
+    notes = tmp_path / "context.md"
+    notes.write_text("The shop stores customer records.\n")
+    pause = ("--no-pdf", "--context", str(notes), "--pause-after", "threat-analysis")
+    host = Recording()
+    with pytest.raises(AssessmentPaused):
+        _assess(tmp_path, monkeypatch, ("shop",), pause, seed=_seed, host=host)
+    out = tmp_path / "out"
+    assert host.prompts["control_analyst"] and host.prompts["stride_analyzer"]
+
+    asked, host.prompts = {prompt for prompts in host.prompts.values() for prompt in prompts}, {}
+    if change == "plugin":
+        monkeypatch.setattr(controller, "_assessment_runtime_fingerprint", lambda: "b" * 64)
+    budget = "6" if change == "budget" else "5"
+    outcome = controller.assess_repositories(
+        ["--repo", str(tmp_path / "shop"), "--output", str(out), "--hard-budget", budget, "--trust-mode", "trusted"]
+        + ["--model", "haiku", "--no-pdf", "--context", str(notes), "--resume"],
+        host_factory=host.factory,
+        progress=lambda text: None,
+    )
+    assert outcome["status"] == "complete" and len(results) == 2
+    repeated = {role for role in ("control_analyst", "stride_analyzer") if host.prompts.get(role)}
+    assert repeated == (set() if same_settings else {"control_analyst", "stride_analyzer"})
+    if same_settings:
+        assert not asked & {prompt for prompts in host.prompts.values() for prompt in prompts}
+    row = yaml.safe_load((out / "appsec-assessment.yaml").read_text())["meta"]["platform_security_settings"]
+    assert row["repositories"][0]["checked_at"] == results[0 if same_settings else 1]
