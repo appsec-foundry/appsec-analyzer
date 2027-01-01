@@ -62,7 +62,6 @@ import functools
 import json
 import math
 import re
-import secrets
 import threading
 import time
 from dataclasses import dataclass
@@ -71,9 +70,9 @@ from urllib.parse import quote, quote_plus, urljoin, urlsplit
 
 from ..tools.http import GuardedHttpClient, same_origin
 from .login_token import extract_token, jwt_claims, missing_token
+from .model_data import NAME_KEYS, plain_word, word_values
 
 MIXED_CREDENTIAL = "[test credential]"     # a value that is also a user name, or a secret of several kinds
-_WORD_LEN = 16                              # a letters-only secret shorter than this can be an ordinary word
 RENEW_MARGIN_S = 60                      # renew a session this long before it expires
 _FORM_REDIRECTS = 5                      # redirects an HTML form login follows within its origin
 _HTML_ACCEPT = "text/html,application/xhtml+xml,*/*;q=0.8"
@@ -335,24 +334,26 @@ class SessionManager:
             self._no_renewal.add(role)
 
     @_locked
-    def redact(self, value, *, for_model=False):
+    def redact(self, value, *, for_model=False, words_anywhere=False):
         """`value` (str, or dicts and lists of them) with every credential value replaced by its placeholder
         (VER-016), in one pass, so no replacement is made inside a placeholder. Other types pass unchanged.
 
         A secret that is a plain word (`plain_word`), such as the password `password`, is replaced only where it
         stands as a value: after `=` in a query, form or cookie, as a JSON member's string value, and as a dict
         value other than an input's name. In other text and in names it is an ordinary word, and masking it there
-        would mask that word and tell the secret."""
+        would mask that word and tell the secret.
+
+        For a model the same rule holds with more value positions (`word_values`), and the word's mask is
+        `[redacted]`, which does not say whose secret it is. `words_anywhere` masks it in all text and names, for the
+        check of a page before its screenshot is kept."""
         placeholders = self._placeholders()
         words = {form: label for form, label in placeholders.items() if plain_word(form)}
         anywhere = "|".join(map(re.escape, sorted(set(placeholders) - set(words), key=len, reverse=True)))
         alternatives = [anywhere] if anywhere else []       # longest first, so no fragment of a value is left
-        if words and not for_model:
-            names = "|".join(map(re.escape, sorted(words, key=len, reverse=True)))
-            alternatives += [rf"(?<==)(?:{names})(?=$|[&;#\s\"'])", rf"(?:(?<=:\")|(?<=: \"))(?:{names})(?=\")"]
-        if for_model and words:
-            # A target may embed a password in an identifier or concatenate it with text.
+        if words_anywhere and words:
             alternatives = ["|".join(map(re.escape, sorted(placeholders, key=len, reverse=True)))]
+        elif words:
+            alternatives.append(word_values(words, for_model=for_model))
         pattern = re.compile("|".join(alternatives)) if alternatives else None
         in_names = re.compile(anywhere) if anywhere else None   # keys: a target may key its answer by a token
 
@@ -364,11 +365,11 @@ class SessionManager:
 
         def walk(v, key=None):
             if isinstance(v, str):
-                if not for_model and v in words and key is not None and key not in _NAME_KEYS:
-                    return words[v]
+                if v in words and key is not None and key not in NAME_KEYS:
+                    return "[redacted]" if for_model else words[v]
                 return text(v, pattern)
             if isinstance(v, dict):
-                key_pattern = pattern if for_model else in_names
+                key_pattern = pattern if words_anywhere else in_names
                 return {(text(k, key_pattern) if isinstance(k, str) else k): walk(x, k) for k, x in v.items()}
             if isinstance(v, list | tuple):
                 return [walk(x) for x in v]
@@ -376,19 +377,13 @@ class SessionManager:
 
         return walk(value)
 
-    def redact_model(self, value):
-        return self.redact(value, for_model=True)
+    def redact_model(self, value, *, words_anywhere=False):
+        return self.redact(value, for_model=True, words_anywhere=words_anywhere)
 
     @_locked
-    def word_stand_ins(self) -> dict[str, str]:
-        """A stand-in for each secret that is a plain word, such as `[word-9f3a-1]`, for text a model reads and
-        whose answer is shown to the operator. `redact_model` masks such a word everywhere as `[redacted]`, which
-        would also stay in the answer; a stand-in tells the model no more and can be turned back into the word,
-        which `redact` then masks where it stands as a value (VER-016). The random part keeps text of the
-        assessment from naming one."""
-        tag = secrets.token_hex(2)
-        words = sorted(form for form in self._placeholders() if plain_word(form))
-        return {word: f"[word-{tag}-{n}]" for n, word in enumerate(words, 1)}
+    def plain_words(self) -> set[str]:
+        """The run's secrets that are plain words, which `redact` masks only where they stand as a value (VER-016)."""
+        return {form for form in self._placeholders() if plain_word(form)}
 
     @_locked
     def origin_for(self, role: str) -> str | None:
@@ -875,19 +870,9 @@ def _secret_vars(auth: dict) -> list[tuple[str, str]]:
     return names
 
 
-# Dict keys whose string value names an input, which a secret that is a plain word does not replace (VER-016).
-_NAME_KEYS = frozenset({"input_name", "name"})
-
-
 def secret_cookie(name: str, value: str) -> bool:
     """Only recognized setting names with enumerated values may remain visible."""
     return bool(value) and (name.strip().lower(), value) not in {
         ("security", "low"), ("security", "medium"), ("security", "high"), ("security", "impossible"),
         ("theme", "dark"), ("theme", "light"),
     }
-
-
-def plain_word(value: str) -> bool:
-    """Whether a secret is a plain word, letters only and shorter than 16 characters, such as the password
-    `password`, which ordinary text holds as a word (VER-016)."""
-    return value.isalpha() and len(value) < _WORD_LEN

@@ -217,6 +217,32 @@ def test_a_password_that_is_a_plain_word_is_masked_only_where_it_stands_as_a_val
     assert mgr.holds_placeholder(label)
 
 
+@pytest.mark.parametrize("word", ["user", "letmein"])
+def test_a_model_reads_a_plain_word_in_routes_and_names_but_not_as_a_value(word):
+    """VER-016: the same rule in what a model receives. The value is masked without saying whose secret it is, also
+    where a credential field that is masked on its own holds the word, and a digit or symbol ends the exception."""
+    from appsec_verifier.auth.model_data import model_data
+
+    mgr, _ = _mgr([FORM, BASIC], {**ENV, "AP": word, "BP": "P4ss" + word})
+    for text in (f"POST /{word}/role/{{{word}}}", f'<input name="{word}name">', f"The {word} signs in."):
+        assert model_data(text, mgr) == text
+    for text in (f"/login?password={word}", f"a={word}&b=1", f"(a={word}), b", f'{{"x": "{word}"}}',
+                 f'{{\\"x\\":\\"{word}\\"}}', f'<input value="{word}">', f"<input value='{word}'>", f"password: {word}",
+                 f"password = '{word}'", {"password": word}, {"x": {"y": word}}, f"P4ss{word}", f"/P4ss{word}/x"):
+        assert word not in str(model_data(text, mgr)), text
+        assert "a password" not in str(model_data(text, mgr))
+    source = model_data({"text": f"password: {word}\n$password = '{word}';", "route": f"/{word}/role"}, mgr)
+    assert source["route"] == f"/{word}/role" and word not in source["text"]
+
+
+def test_a_live_screenshot_is_still_withheld_when_its_page_holds_the_plain_word_anywhere():
+    """VER-016, VER-042: an image cannot be masked afterwards, so its check stays stricter than that of text."""
+    from appsec_verifier.verify.runner import _private_text
+
+    mgr, _ = _mgr([FORM], {**ENV, "AP": "letmein"})
+    assert _private_text(mgr, {})("Your password is letmein") is True
+
+
 def test_a_token_that_is_not_a_word_stays_masked_in_any_text():
     """VER-016: only a plain word gets the value rule; a token or a password with digits is masked anywhere."""
     mgr, _ = _mgr([FORM, BASIC], ENV)

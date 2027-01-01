@@ -28,6 +28,28 @@ _NUMBER = re.compile(rf"""(?i)(["']{_FIELD}["'][ \t]*:[ \t]*)(-?\d+(?:\.\d+)?(?:
 _FIELD_NAME = re.compile(_FIELD, re.I)
 _COOKIE_HEADER = re.compile(r"(?im)^((?:set-cookie|cookie):[^\S\n]*)([^\r\n]+)")
 
+# Dict keys whose string value names an input, which a secret that is a plain word does not replace (VER-016).
+NAME_KEYS = frozenset({"input_name", "name"})
+_WORD_LEN = 16      # a letters-only secret shorter than this can be an ordinary word
+
+
+def plain_word(value: str) -> bool:
+    """Whether a secret is a plain word, letters only and shorter than 16 characters, such as the password
+    `password`, which ordinary text holds as a word (VER-016)."""
+    return value.isalpha() and len(value) < _WORD_LEN
+
+
+def word_values(words, *, for_model=False) -> str:
+    """A pattern for `words` where one stands as a value in text: after `=` in a query, form or cookie, and as a JSON
+    member's string value; for a model also in a form field's `value` attribute and in JSON inside a JSON string."""
+    names = "(?:" + "|".join(map(re.escape, sorted(words, key=len, reverse=True))) + ")"
+    end = r"(?![\w/-]|\.\w)" if for_model else r"(?=$|[&;#\s\"'])"     # not `=user/list` or `=user.php`
+    found = [rf"(?<==){names}{end}", rf"(?:(?<=:\")|(?<=: \")){names}(?=\")"]
+    if for_model:
+        found += [rf"(?:(?<=value=\")|(?<=value=')|(?<=value=\\\")){names}(?=[\"'\\])",
+                  rf"(?:(?<=:\\\")|(?<=: \\\")){names}(?=\\\")"]
+    return "|".join(found)
+
 
 def prompt_json(value) -> str:
     """Encode already prepared prompt data, keeping key order, string contents and JSON escaping."""
@@ -58,10 +80,14 @@ def credential_text(text: str) -> str:
     return model_data(text)
 
 
-def model_data(value, sessions=None, *, marker=None):
-    """Clean every text field before JSON serialization, including credential-shaped mapping keys."""
+def model_data(value, sessions=None, *, marker=None, words_anywhere=False):
+    """Clean every text field before JSON serialization, including credential-shaped mapping keys. A secret of the
+    run that is a plain word is masked where it stands as a value, so a route or name that holds the word stays
+    readable; a credential found in the data itself is masked in all of it. `words_anywhere` masks the plain
+    word in all text too, for the check of a page before its screenshot is kept (VER-016)."""
     if sessions is not None:
-        value = getattr(sessions, "redact_model", sessions.redact)(value)
+        redact = getattr(sessions, "redact_model", None)
+        value = redact(value, words_anywhere=words_anywhere) if redact else sessions.redact(value)
 
     found = set()
     oversized = False
@@ -77,18 +103,20 @@ def model_data(value, sessions=None, *, marker=None):
                     found.add(raw)
         return _MASK
 
-    def walk(item, clean_text, *, assignments):
+    def walk(item, clean_text, *, assignments, words=frozenset(), key=None):
         if isinstance(item, str):
+            if item in words and key is not None and key not in NAME_KEYS:
+                return _MASK
             return clean_text(item)
         if isinstance(item, list | tuple):
-            return [walk(v, clean_text, assignments=assignments) for v in item]
+            return [walk(v, clean_text, assignments=assignments, words=words) for v in item]
         if isinstance(item, dict):
             out = {}
             for key, v in item.items():
                 if assignments and isinstance(key, str) and _FIELD_NAME.fullmatch(key) and v is not None:
                     v = v if isinstance(v, bool) else remember(v)
                 else:
-                    v = walk(v, clean_text, assignments=assignments)
+                    v = walk(v, clean_text, assignments=assignments, words=words, key=key)
                 out[clean_text(key) if isinstance(key, str) else key] = v
             return out
         if not assignments and type(item) is int and (oversized or str(item) in found):
@@ -105,7 +133,10 @@ def model_data(value, sessions=None, *, marker=None):
     if found:
         # A short literal such as x can be a credential in its value position.
         # Mask its standalone echoes without rewriting every identifier containing that letter.
-        echoes = re.compile("|".join(re.escape(v) if len(v) >= 4 else rf"(?<!\w){re.escape(v)}(?!\w)"
-                                     for v in sorted(found, key=len, reverse=True)))
-        return walk(cleaned, lambda s: echoes.sub(_MASK, s), assignments=False)
+        known = getattr(sessions, "plain_words", None)
+        words = found & known() if known and not words_anywhere else set()
+        parts = [re.escape(v) if len(v) >= 4 else rf"(?<!\w){re.escape(v)}(?!\w)"
+                 for v in sorted(found - words, key=len, reverse=True)]
+        echoes = re.compile("|".join(parts + ([word_values(words, for_model=True)] if words else [])))
+        return walk(cleaned, lambda s: echoes.sub(_MASK, s), assignments=False, words=words)
     return cleaned

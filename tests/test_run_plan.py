@@ -157,7 +157,7 @@ def test_the_call_counts_against_the_runs_limits_and_a_reached_one_stops_it():
     assert ask().reason == "the run's calls limit was reached" and host.calls == 1
 
 
-def test_a_password_that_is_a_plain_word_never_reaches_the_model_and_leaves_the_shown_plan_readable():
+def test_a_password_that_is_a_plain_word_leaves_routes_readable_and_is_masked_as_a_value():
     """VER-016: `user` and `admin` are passwords here, and also part of a route and of ordinary text."""
     from appsec_verifier.auth.sessions import SessionManager
 
@@ -174,13 +174,14 @@ def test_a_password_that_is_a_plain_word_never_reaches_the_model_and_leaves_the_
             approach = f"As unauthenticated user, GET {request}; look for user table data. Sign in with password=admin"
             return HostReply(step=_answer(_row("T-001", approach)), usd=0.0)
 
-    host, doc = Host(), _doc(_threat(1, scenario="GET /user/about/admin?q=x shows the users."))
+    host, doc = Host(), _doc(_threat(
+        1, scenario="GET /user/about/admin?q=x shows the users. Log in with password=user."))
     plan = run_plan.make(HostPlanner(host), plans_from(doc), doc, run={}, guard=ScopeGuard(SCOPE),
                          budget=RunBudget(Limits()), sessions=sessions)
-    assert "user" not in host.prompt and "admin" not in host.prompt and "[redacted]" not in host.prompt
+    assert "/user/about/admin" in host.prompt and "password=user" not in host.prompt
     approach = plan.findings["T-001"]["approach"]
     assert approach.startswith("As unauthenticated user, GET /user/about/admin; look for user table data.")
-    assert "password=admin" not in approach and "[word-" not in approach
+    assert "password=admin" not in approach
 
 
 # ── order and hand-over ──────────────────────────────────────────────────────

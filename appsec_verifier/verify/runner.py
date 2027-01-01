@@ -82,7 +82,7 @@ def _private_text(sessions, scope):
     marker = (scope.get("marker_file") or {}).get("content")
 
     def check(text: str) -> bool:
-        return bool(marker and marker in text) or model_data(text, sessions) != text
+        return bool(marker and marker in text) or model_data(text, sessions, words_anywhere=True) != text
 
     return check
 
@@ -246,7 +246,7 @@ def run_verification(
     guard = ScopeGuard(scope)
     if browser is not None:
         browser.private_text = _private_text(sessions, scope)
-        browser.redact = lambda value: model_data(value, sessions)
+        browser.redact = lambda value: model_data(value, sessions, words_anywhere=True)
 
     probed = [
         p.status == "dynamic" and registry.get(p.cls) is not None and evidence_id(p) not in skipped for p in plans

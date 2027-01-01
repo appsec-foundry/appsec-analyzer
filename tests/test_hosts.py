@@ -1467,7 +1467,7 @@ def test_secret_values_absent_from_host_requests_and_debug_prompts():
     ctx = _ctx()
     ctx.sessions = SessionManager([{"role": "demo", "auth": {"password_env": "PW"}}], None, env={"PW": "canaryword"})
     ctx.model_exchanges = []
-    ctx.plan.title = "Error mentioning prefixcanarywordsuffix"
+    ctx.plan.title = "Error mentioning password=canaryword"
     token = "ghp_" + "SyntheticCanary" * 2
     ctx.plan.context = {"evidence_summary": token}
     seen = []
@@ -1480,7 +1480,8 @@ def test_secret_values_absent_from_host_requests_and_debug_prompts():
             return HostReply(step=_wire("submit_verdict"), usd=0)
 
     probe = HostPlanner(Host())
-    probe.next_step(ctx, [{"tool": "read_source", "result": {"text": 'api_key = "sourceCanary"'}}])
+    probe.next_step(ctx, [{"tool": "read_source", "result": {"text": 'api_key = "sourceCanary"',
+                                                                "account": "canaryword"}}])
     assert len(seen) == 1 and "Error mentioning" in seen[0][1]
     for value in ("canaryword", token, "sourceCanary"):
         assert value not in json.dumps([seen, ctx.model_exchanges])
