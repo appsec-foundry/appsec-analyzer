@@ -1,6 +1,6 @@
 """The action schemas and prompts every model host shares (VER-010, VER-011, VER-017, VER-019, VER-035, VER-043,
 VER-046, VER-047, VER-050, VER-055, VER-056, VER-057, VER-059, VER-060, VER-062, VER-066, VER-067, VER-068,
-VER-078, VER-084, VER-085).
+VER-078, VER-084, VER-085, VER-088, VER-089).
 
 `_tool_defs()` lists the only actions a planner may propose — the confined
 tools (http_request, read_source, find_source, search_source, browser_check,

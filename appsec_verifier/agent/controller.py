@@ -1,5 +1,5 @@
 """Deterministic action authority and finite repetition allowances (VER-008, VER-010, VER-011, VER-014, VER-015,
-VER-036, VER-043, VER-047, VER-052, VER-056, VER-057, VER-067, VER-078, VER-085).
+VER-036, VER-043, VER-047, VER-052, VER-056, VER-057, VER-067, VER-078, VER-085, VER-088, VER-089).
 
 ScopeGuard remains the connection authority. Assessment routes and independently
 checked request derivations narrow that scope; model plans alone add nothing.
@@ -497,13 +497,15 @@ class Controller:
         if name == "http_request" and self.plan:
             plan = self.plan
             if plan.get("kind") in ("boolean", "timing"):
-                supplied = {k: dict(args.get(k) or {}) for k in ("params", "json", "form", "path_inputs")}
+                supplied = {k: dict(args.get(k) or {}) for k in ("params", "json", "form", "path_inputs",
+                                                                 "body_inputs")}
                 pairs = parse_qsl(parsed.query, keep_blank_values=True)
                 query_names = [k for k, _ in pairs] + list(supplied["params"])
                 if len(query_names) != len(set(query_names)):
                     raise ToolError("experiment requests cannot contain duplicate query inputs")
                 supplied["params"].update(pairs)
-                location = "path_inputs" if plan["input_location"] == "path" else plan["input_location"]
+                location = {"path": "path_inputs", "body": "body_inputs"}.get(plan["input_location"],
+                                                                              plan["input_location"])
                 rest = dict(supplied[location])
                 controls = list(control_values(plan).values())
                 # The sink, an operator object rebuilt from bracket notation in a query parameter (VER-011).
@@ -549,7 +551,7 @@ class Controller:
         for r in matching:
             if "inputs" not in r:
                 return
-            names = {"query": set(), "json": set(), "form": set(), "path": set()}
+            names = {"query": set(), "json": set(), "form": set(), "path": set(), "body": set()}
             for i in r["inputs"]:
                 if i["location"] in names:
                     names[i["location"]].add(i["name"])
@@ -564,11 +566,12 @@ class Controller:
             # as the comparison without credentials (VER-057), could not be declared on a route with a placeholder.
             filled = set(path_values(self._resolved(r["path"]), self._resolved(path)))
             supplied = {"query": query, "json": set(args.get("json") or {}), "form": set(args.get("form") or {}),
-                        "path": set(args.get("path_inputs") or {}) | (filled if name != "plan_test" else set())}
+                        "path": set(args.get("path_inputs") or {}) | (filled if name != "plan_test" else set()),
+                        "body": set(args.get("body_inputs") or {})}
             if name == "plan_test":
-                if all(graphql.within(supplied[k], names[k]) for k in ("query", "json", "form", "path")):
+                if all(graphql.within(supplied[k], names[k]) for k in ("query", "json", "form", "path", "body")):
                     return
-            elif all(graphql.supplies(names[k], supplied[k]) for k in ("query", "json", "form", "path")):
+            elif all(graphql.supplies(names[k], supplied[k]) for k in ("query", "json", "form", "path", "body")):
                 return
         seen = []
         for d in declared:
@@ -596,9 +599,11 @@ class Controller:
         if not part:
             raise ToolError("this finding has no marker, so it sends no write (VER-014)")
         sent = [path, *(v for k in ("params", "json", "form") for v in _strings(args.get(k)))]
-        # VER-089: an upload carries the marker in the file content the Verifier generates (AgentTools._upload_part),
-        # not in an argument the agent sets, so a files request is marker-bearing by construction.
-        if not args.get("files") and not any(part in v for v in sent if isinstance(v, str)):
+        # VER-089/VER-088: an upload carries the marker in the file content the Verifier generates
+        # (AgentTools._upload_part), and a raw-body write at its {{marker}} placeholder (AgentTools._bind_body), not
+        # in an argument the agent sets, so a files or body_inputs request is marker-bearing by construction.
+        if not args.get("files") and not args.get("body_inputs") and not any(
+                part in v for v in sent if isinstance(v, str)):
             raise ToolError(f"a write must carry {part} in its path or a value, so the change can be found "
                             "(VER-014)")
         segment = next(filter(None, (record_segment(r["path"], path) for r in matching)), None)

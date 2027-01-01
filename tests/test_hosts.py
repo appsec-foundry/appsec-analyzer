@@ -376,9 +376,10 @@ def test_a_finding_prompt_carries_only_its_own_class():
     # and by 300 for the candidates of js_predicate_template and sql_marker's column counts and the fallback on an
     # engine error in an answer (VER-011), and by 115 for the prerequisite read of a record id an identity owns
     # (VER-047), and by 50 for the refusal of another form before the control-character probe (VER-054), and by 200
-    # for the name test's plan field and the verdict shown-without-exploit (VER-066).
+    # for the name test's plan field and the verdict shown-without-exploit (VER-066), and by 230 for the raw-body
+    # input location and its body template field (VER-088).
     # Compact prompt JSON and class-specific arguments leave room to lower both bounds.
-    assert len(text) < 13_000 and len(injection) < 23_000 and len(access) < 15_500
+    assert len(text) < 13_000 and len(injection) < 23_300 and len(access) < 15_500
 
 
 @pytest.mark.parametrize("cls,cwe", [("access-control", "CWE-862"), ("session", "CWE-614")])

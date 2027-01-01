@@ -1,5 +1,5 @@
 """The step contract every host-backed planner shares (VER-010, VER-011, VER-017, VER-019, VER-035, VER-043,
-VER-044, VER-057, VER-059, VER-060, VER-062, VER-067, VER-078, VER-079).
+VER-044, VER-057, VER-059, VER-060, VER-062, VER-067, VER-078, VER-079, VER-088, VER-089).
 
 A host (an agent CLI or a tool-less API) gets no tools of its own. Each call
 answers with one step, {"action": ..., "args_json": ..., "note": ...}, which is
