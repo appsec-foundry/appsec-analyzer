@@ -402,13 +402,29 @@ def _split_args(text: str) -> list[str]:
 _JS_SERVER_CALL_RE = re.compile(r"(?:createServer|createSecureServer|listen|serverless)$")
 
 
-def _hands_out(text: str, obj: str) -> bool:
-    """Whether `obj` is passed to a call that could install middleware unseen (`installSecurity(app)`)."""
-    for m in re.finditer(rf"([\w$.]+)\s*\((?=[^()]*\b{re.escape(obj)}\b)([^()]*)\)", text):
+def _hands_out(text: str, obj: str, followed: frozenset[int] = frozenset()) -> bool:
+    """Whether `obj` is passed to a call that could install middleware unseen (`installSecurity(app)`).
+
+    `followed` holds the opening brackets of calls whose function was read instead.
+    """
+    for m in re.finditer(rf"([\w$.]+|\))\s*\((?=[^()]*\b{re.escape(obj)}\b)([^()]*)\)", text):
         callee, args = m.group(1), m.group(2)
+        # A parameter list (`function users(router)`) declares the name, it passes nothing on.
+        if m.start(2) - 1 in followed or re.search(r"\bfunction\s*\*?\s*(?:[\w$]+\s*)?$", text[: m.start(2) - 1][-80:]):
+            continue
         if re.search(rf"(?:^|,)\s*{re.escape(obj)}\s*(?:,|$)", args) and not _JS_SERVER_CALL_RE.search(callee):
             return True
     return False
+
+
+#: A call that may hand a router to a function of the repository: `users(router)`,
+#: `routes.register(app)` or `require('./users')(app)`.
+_JS_HANDOVER_RE = re.compile(
+    r"(?<![\w$.])(?:require\s*\(\s*['\"](?P<src>\.[^'\"]*)['\"]\s*\)|(?P<name>[A-Za-z_$][\w$]*))"
+    r"(?:\s*\.\s*(?P<member>[A-Za-z_$][\w$]*))?\s*(?P<open>\()"
+)
+_JS_IDENTIFIER_RE = re.compile(r"[A-Za-z_$][\w$]*")
+_JS_FUNCTION_HEAD_RE = re.compile(r"(?:async\s+)?(?:function\s*\*?\s*[\w$]*\s*(?=\()|(?=\()|(?P<bare>[\w$]+)\s*=>)")
 
 
 #: TypeScript resolves a `.js` specifier to the `.ts` source it compiles from (ESM/NodeNext).
@@ -925,7 +941,30 @@ class HandlerResolver:
         app = re.search(
             rf"\b(?:const|let|var)\s+{re.escape(root['obj'])}\b[^=\n]*(?:{_JS_APP_FACTORY_RE.pattern})", root_text
         )
-        return chain, handler, bool(app) and not _hands_out(root_text, root["obj"])
+        return chain, handler, bool(app) and not self._guarded_unseen(route, rel, obj, root_text, root["obj"])
+
+    def _guarded_unseen(self, route: dict, rel: str, obj: str, root_text: str, root_obj: str) -> bool:
+        """Whether a function that was not read may add a guard to the application or a router on the way.
+
+        A router handed to a function is shared by every function it is handed to, so each
+        object on such a path is checked; a router mounted with `use` has its own middleware.
+        """
+        hops = route.get("mounts") or []
+        records = [self._mount_at(hop.get("file") or "", hop) for hop in hops]
+        taken = {(hop["file"], r["open"]) for hop, r in zip(hops, records, strict=True) if r and r.get("open")}
+        owners = {(hops[0]["file"] if hops else rel, root_obj)}
+        if taken:
+            owners |= {(hop["file"], hop["obj"]) for hop in hops} | {(rel, obj)}
+        for file, owner in owners:
+            text = (self._text(file) or "") if hops else root_text
+            followed = {at for name, at in taken if name == file} | {
+                m["open"] for m in self.js_router_mounts(file) if m.get("open") and m["only_routes"]
+            }
+            if taken:
+                followed |= {m.end() - 1 for m in re.finditer(r"\.\s*use\s*\(", text)}
+            if _hands_out(text, owner, frozenset(followed)):
+                return True
+        return False
 
     def _covering_uses(self, rel: str, text: str, obj: str, path: str, end: int) -> list:
         """Elements of the `obj.use(...)` calls before `end` that run for `path`: path-less ones and covering prefixes."""
@@ -982,13 +1021,122 @@ class HandlerResolver:
             return next((m for m in rows if m["offset"] == mount["offset"]), None)
         return next((m for m in rows if m["line"] == mount.get("line")), None)
 
+    def _js_function(self, rel: str, name: str, depth: int = 0) -> tuple[list[str], int, int] | None:
+        """(parameter names, start, end) of the function a module exports or defines as `name`.
+
+        "default" also stands for `module.exports = ...`. None for anything but a function.
+        """
+        text = self._text(rel)
+        if text is None or depth > 3:
+            return None
+        if name == "default":
+            head = re.search(r"^[ \t]*(?:module\.exports\s*=(?!=)|export\s+default\b)\s*", text, re.MULTILINE)
+        else:
+            n = re.escape(name)
+            head = re.search(
+                rf"^[ \t]*(?:export\s+)?(?=(?:async\s+)?function\s*\*?\s*{n}\s*\()"
+                rf"|^[ \t]*(?:export\s+)?(?:const|let|var)\s+{n}\s*(?::[^=\n]+)?=\s*"
+                rf"|^[ \t]*(?:module\.)?exports\.{n}\s*=\s*",
+                text,
+                re.MULTILINE,
+            )
+        if not head:
+            return None
+        start = head.end()
+        named = re.compile(r"([A-Za-z_$][\w$]*)[ \t]*(?:;|$)", re.MULTILINE).match(text, start)
+        if named:
+            return self._js_function(rel, named.group(1), depth + 1) if named.group(1) != name else None
+        function = _JS_FUNCTION_HEAD_RE.match(text, start)
+        if not function:
+            return None
+        if function.group("bare"):
+            params, after = [function.group("bare")], function.end()
+        else:
+            after = _matching(text, function.end())
+            # `router: Router = make()` and `router?: Router` name the parameter `router`.
+            found = (_JS_IDENTIFIER_RE.match(p) for p in _split_args(text[function.end() + 1 : after - 1]))
+            params = [m.group(0) if m else "" for m in found]
+            if "function" not in function.group(0):
+                arrow = re.compile(r"\s*(?::[^={]+)?=>").match(text, after)
+                if not arrow:
+                    return None
+                after = arrow.end()
+        body = re.compile(r"\s*(?::[^{]+)?").match(text, after).end()
+        if text.startswith("{", body):
+            return params, start, _matching(text, body)
+        end = text.find("\n", body)
+        return params, start, len(text) if end < 0 else end
+
+    def _js_handovers(self, rel: str) -> list[dict]:
+        """Calls that hand an object of this file to a repository function, one record per object.
+
+        `given` is the object here and `target_obj` the parameter that receives it; `returns`
+        says whether the function returns it, so that mounting the call mounts that object.
+        """
+        text, imports = self._text(rel) or "", self._js_imports(rel)
+        created = set(
+            re.findall(
+                r"\b(?:const|let|var)\s+([\w$]+)\b[^=\n]*=\s*(?:new\s+)?(?:express|Koa|(?:[\w$]+\s*\.\s*)?Router)\s*\(",
+                text,
+            )
+        )
+        found = []
+        for call in _JS_HANDOVER_RE.finditer(text):
+            name, member, at = call.group("name"), call.group("member"), call.start("open")
+            local = name is not None and name not in imports
+            if local and (member or not created) or re.search(r"\bfunction\s*\*?\s*$", text[: call.start()][-20:]):
+                continue
+            source, exported = (call.group("src"), "*") if name is None else imports.get(name, ("", name))
+            if not local and not source.startswith("."):
+                continue
+            args = _split_args(text[at + 1 : _matching(text, at) - 1])
+            given = [
+                (i, a) for i, a in enumerate(args) if _JS_IDENTIFIER_RE.fullmatch(a) and (not local or a in created)
+            ]
+            module = (rel if local else self._module(rel, source)) if given else None
+            if module is None or exported != "*" and member:
+                continue
+            function = self._js_function(module, (member or "default") if exported == "*" else exported)
+            if function is None:
+                continue
+            params, start, end = function
+            code = self._text(module) or ""
+            for index, obj in given:
+                param = params[index] if index < len(params) else ""
+                if not param or (module, param) == (rel, obj):
+                    continue
+                body, p = code[start:end], re.escape(param)
+                found.append(
+                    {
+                        "line": _line_of(text, call.start()),
+                        "offset": call.start(),
+                        "open": at,
+                        "obj": obj,
+                        "prefix": None,
+                        "middleware": [],
+                        "target_file": module,
+                        "target_obj": param,
+                        "target_lines": (_line_of(code, start), _line_of(code, end)),
+                        "returns": bool(re.search(rf"(?:\breturn|=>)\s*{p}\s*(?:[;}}\n]|$)", body)),
+                        "only_routes": bool(re.search(rf"(?<![\w$.]){p}\s*\.\s*(?:route|get|post|put)\s*\(", body))
+                        and not re.search(rf"(?<![\w$.]){p}\s*\.\s*use\s*\(", body)
+                        and not _hands_out(body[body.find("{") + 1 :], param),
+                    }
+                )
+        return found
+
     def js_router_mounts(self, rel: str) -> list[dict]:
-        """`obj.use([prefix,] ...middleware, router)` calls in one file that mount a router.
+        """Calls in one file that mount a router or hand one to a function that fills it.
+
+        `obj.use([prefix,] ...middleware, router)` mounts a router.
 
         The router is the last argument: a default or `require` import of a
         repository module, an imported name or factory call naming a router
         (`ordersRouter`, `createRoutes(deps)`), or an object the file creates
-        with `Router()`. Each record carries `line`, `offset`, `obj`, `prefix`
+        with `Router()`. `users(obj)` hands a router to a repository function that
+        registers routes on it, so it counts as a mount without prefix, with
+        `target_lines` for that function (`_js_handovers`); a handed router that the
+        function returns is what `obj.use('/api', users(router))` mounts. Each record carries `line`, `offset`, `obj`, `prefix`
         (None when path-less), `middleware` (the expressions between prefix and
         router), `target_file` and `target_obj` (None for a whole module).
         Package middleware and other calls mount no router.
@@ -999,7 +1147,8 @@ class HandlerResolver:
         if not text or not rel.endswith(_JS_EXTS):
             return []
         imports = self._js_imports(rel)
-        mounts = self._mounts[rel] = []
+        handovers = self._js_handovers(rel)
+        mounts = self._mounts[rel] = list(handovers)
         for use in _JS_USE_CALL_RE.finditer(text):
             args = _split_args(text[use.end() : _matching(text, use.end() - 1) - 1])
             prefix = None
@@ -1016,10 +1165,22 @@ class HandlerResolver:
             last = nested.group(1) if nested else last
             call = re.fullmatch(r"([A-Za-z_$][\w$]*)\s*\(.*\)", last, re.DOTALL)
             name = call.group(1) if call else last if re.fullmatch(r"[A-Za-z_$][\w$]*", last) else None
-            if name is None:
+            within = (use.end(), _matching(text, use.end() - 1))
+            returned = {h["obj"] for h in handovers if h["returns"] and within[0] <= h["offset"] < within[1]}
+            # Only the call in the router's place counts, not one in a middleware.
+            returned = {o for o in returned if re.search(rf"\(\s*(?:[^()]*,)?\s*{re.escape(o)}\s*[,)]", last)}
+            if name is None and not returned:
                 continue
             target_file = target_obj = None
-            if name in imports:
+            # `use('/api', require('./users'))` mounts like an import of that module.
+            inline = re.fullmatch(r"require\s*\(\s*['\"](\.[^'\"]*)['\"]\s*\)\s*(\(.*\))?", last, re.DOTALL)
+            if len(returned) == 1 and use.group("obj") not in returned:
+                target_file, target_obj = rel, returned.pop()
+            elif inline:
+                module = self._module(rel, inline.group(1))
+                if module and (not inline.group(2) or _JS_ROUTER_NAME_RE.search(inline.group(1))):
+                    target_file = module
+            elif name in imports:
                 source, exported = imports[name]
                 module = self._module(rel, source) if source.startswith(".") else None
                 named_router = _JS_ROUTER_NAME_RE.search(name) or _JS_ROUTER_NAME_RE.search(exported)
