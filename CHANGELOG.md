@@ -21,11 +21,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- More findings name the [entry point](docs/security-assessment.md#data-for-further-tests) that reaches them, in the report and in `route_ids`, so that they can be tested in the running application. Counts and ratings stay the same.
 - Findings that the evidence review [contradicts](docs/security-assessment.md#follow-up-on-open-findings) no longer appear among the open findings of the report, whichever method found them. They stand with location and reason under "Dismissed by the code check" at the end of the findings register and count nowhere. Finding totals of a report can fall; YAML and SARIF are unchanged.
 - The report is easier to read: one count of findings instead of findings and risks, one line for code check and reliability on each finding, and notes about the analysis itself at the end of the findings register. The section "Critical Findings by Root Cause" is gone, because Remediation Priorities shows the same root causes. In a wide window the HTML report shows its contents only beside the text.
 
 ### Fixed
 
+- ASP.NET Core actions with the same name, such as a form page and the request that submits it, are all listed as entry points, not only the first. This can add model calls for such applications.
 - Hard-coded fallbacks such as `process.env.KEY || '...'` and keys passed directly to a call are masked before source reaches a model.
 - Express routes behind a check named like `validateToken` or `authenticateJwt` no longer count as routes without a sign-in check.
 - A weakness that verification reports at another line than the survey, for example at an agent's tool instead of the function it calls, or at the same line under another weakness type, appears once in the report if a review of possible duplicates confirms that both are the same. This usually adds one model call; finding totals can fall.

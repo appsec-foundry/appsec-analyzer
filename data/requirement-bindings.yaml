@@ -3778,6 +3778,7 @@ requirements:
       - scripts/analyzers/authz_confirm.py
       - scripts/analyzers/django_routes.py
       - scripts/analyzers/fastify_routes.py
+      - scripts/analyzers/handler_resolver.py
       - scripts/analyzers/handler_span.py
       - scripts/analyzers/js_source.py
       - scripts/analyzers/nest_routes.py
@@ -3788,13 +3789,21 @@ requirements:
       - scripts/analyzers/spring_declared.py
       - scripts/analyzers/spring_security.py
       - scripts/analyzers/tech_stack.py
+      - scripts/model/build_threat_model_yaml.py
+      - scripts/model/finding_routes.py
     decisions: []
     documents:
       - docs/security-assessment.md
       - docs/internal/contracts/requirement-acceptance.md
       - specs/changes/declared-routes/proposal.md
+      - specs/changes/finding-entry-points/proposal.md
     coverage: partial
     guards:
+      - tests/test_declared_routes.py::test_aspnet_actions_of_one_name_are_routes_of_their_own_unless_a_derived_class_replaces_them
+      - tests/test_finding_routes.py::test_a_line_in_a_handler_names_its_route
+      - tests/test_finding_routes.py::test_the_data_flow_counts_only_without_a_route_at_the_evidence
+      - tests/test_finding_routes.py::test_lines_that_show_no_request_name_no_route
+      - tests/test_finding_routes.py::test_a_route_the_finding_names_stays
       - tests/test_declared_routes.py::test_a_guard_name_counts_only_for_what_it_says
       - tests/test_declared_routes.py::test_a_guard_with_an_unclear_name_is_kept_as_unknown
       - tests/test_declared_routes.py::test_nestjs_joins_prefix_version_and_class_path_and_reads_class_guards

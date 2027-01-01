@@ -74,6 +74,7 @@ DECODE_ONLY_SCOPE = "token decoded without signature verification"
 _JS_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 _CALL_FRAMEWORKS = {"express", "koa", "fastify", "hapi"}
 _PY_FRAMEWORKS = {"fastapi", "flask", "connexion"}
+_JS_INLINE_RE = re.compile(r"=>|\bfunction\b")
 RESOLVED_FRAMEWORKS = frozenset(_CALL_FRAMEWORKS | _PY_FRAMEWORKS | {"nestjs"})
 _MAX_FILE_BYTES = 1_000_000
 _MAX_EVIDENCE = 8
@@ -1411,6 +1412,35 @@ class HandlerResolver:
         if not found or not found[1] or not found[1][0][0] or not found[1][0][1]:
             return None
         return found[1][0][1][0][0], found[1][0][1][0][1]
+
+    def handler_lines(self, route: dict) -> tuple[str, int, int] | None:
+        """(file, first line, last line) of the function that handles the route, or None when unresolved.
+
+        A decorator or wrapper around the function does not matter here: the
+        lines say which code runs, not who may call it.
+        """
+        from analyzers.handler_span import handler_end
+
+        framework = route.get("framework")
+        if framework in _CALL_FRAMEWORKS:
+            found = self._js_registration(route)
+            if found is None:
+                return None
+            rel, _line, text, call, args = found
+            if _JS_INLINE_RE.search(args[-1]):
+                start = text.rfind(args[-1], call.end(), _matching(text, call.end() - 1))
+                return (rel, _line_of(text, start), _line_of(text, start + len(args[-1]))) if start >= 0 else None
+            site = self._js_handler_site(rel, args[-1].strip())
+            text = self._text(site[0]) if site else None
+            last = handler_end(site[0], text, site[1]) if site and text is not None else None
+            return (*site, last) if site and last else None
+        if framework not in _PY_FRAMEWORKS:
+            return None
+        found = self._chain(route)
+        if not found or not found[1] or not found[1][0][1]:
+            return None
+        rel, line, body = found[1][0][1][0]
+        return rel, line, line + body.rstrip().count("\n")
 
     def definition_site(self, rel: str, name: str) -> tuple[str, int] | None:
         """(file, line) defining the JavaScript name ``name`` as ``rel`` uses it, or None.

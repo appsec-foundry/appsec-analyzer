@@ -522,6 +522,41 @@ public class NotAController { public void Index() { } }
     assert "FindAsync" in _code(tmp_path, _route(inventory, "GET /base/api/Orders/{id}"))
 
 
+def test_aspnet_actions_of_one_name_are_routes_of_their_own_unless_a_derived_class_replaces_them(
+    tmp_path: Path,
+) -> None:
+    inventory = _inventory(
+        tmp_path,
+        {
+            "Program.cs": PROGRAM + "app.MapDefaultControllerRoute();\n",
+            "Controllers/NotesController.cs": """public partial class NotesController : BaseController {
+  [HttpGet] public IActionResult Create() => View();
+  [HttpPost] public IActionResult Create(string text) { _db.Add(text); return View(); }
+  [HttpGet] public override IActionResult Show() => View();
+}
+public abstract class BaseController : Controller {
+  [HttpPost] public virtual IActionResult Show() => View();
+  [HttpGet] public IActionResult Filter() => View();
+  [HttpPost] public IActionResult Filter(string text) => View();
+}
+""",
+            "Controllers/NotesController.Part.cs": """public partial class NotesController {
+  [HttpPut] public IActionResult Create(int number) => View();
+}
+""",
+        },
+    )
+    assert set(_access(inventory)) == {
+        "GET /base/Notes/Create",
+        "POST /base/Notes/Create",
+        "PUT /base/Notes/Create",
+        "GET /base/Notes/Show",
+        "GET /base/Notes/Filter",
+        "POST /base/Notes/Filter",
+    }
+    assert "_db.Add" in _code(tmp_path, _route(inventory, "POST /base/Notes/Create"))
+
+
 def test_aspnet_groups_pass_path_and_rules_to_extension_methods(tmp_path: Path) -> None:
     inventory = _inventory(
         tmp_path,
