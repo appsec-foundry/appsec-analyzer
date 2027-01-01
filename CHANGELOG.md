@@ -28,7 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Hard-coded fallbacks such as `process.env.KEY || '...'` and keys passed directly to a call are masked before source reaches a model.
 - Express routes behind a check named like `validateToken` or `authenticateJwt` no longer count as routes without a sign-in check.
-- A weakness that verification reports at another line than the survey, for example at an agent's tool instead of the function it calls, appears once in the report if a review of possible duplicates confirms that both are the same. This usually adds one model call; finding totals can fall.
+- A weakness that verification reports at another line than the survey, for example at an agent's tool instead of the function it calls, or at the same line under another weakness type, appears once in the report if a review of possible duplicates confirms that both are the same. This usually adds one model call; finding totals can fall.
 - Hidden instructions in a tool are no longer reported under the title of npm install scripts.
 - An assessment no longer stops because of an unusual `package.json`, `composer.json`, `pyproject.toml` or `Cargo.toml` in the project, for example a Poetry table of dependencies or a file that is not UTF-8. Values it cannot use are left out.
 

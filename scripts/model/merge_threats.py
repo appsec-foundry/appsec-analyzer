@@ -4356,14 +4356,16 @@ def _repeat_groups(threats: list[dict]) -> list[tuple[dict, list[int]]]:
     No deterministic rule can join them: one analysis cites the tool and another the function it calls, or two
     cite neighbouring lines of one operation. A group therefore only asks the merge review. It holds the
     verification finding first and then every finding of the same component, threat category, CWE family and
-    evidence verdict that cites the place the other one reports. Findings on different named routes are
-    different, and refuted or contradicted findings take no part.
+    evidence verdict that cites the place the other one reports. Two findings reported at exactly the same line
+    need no common CWE family: one may name what leaks and the other the missing check. Findings on different
+    named routes are different, and refuted or contradicted findings take no part.
     """
     cited = [
         _cited_places([t.get(f) for f in ("evidence", "instances", "mechanism_trace", "exploit_path", "input_source")])
         for t in threats
     ]
     own = [_cited_places([_primary_evidence(t), *_instances_of(t)]) for t in threats]
+    line = {id(t): _cited_places([_primary_evidence(t)]) for t in threats}
     uses = Counter(place for places in cited for place in places)
     order = {id(t): n for n, t in enumerate(threats)}
 
@@ -4387,6 +4389,7 @@ def _repeat_groups(threats: list[dict]) -> list[tuple[dict, list[int]]]:
             and (
                 first.get("cwe") == second.get("cwe")
                 or (family != "other" and family == _cwe_family(second.get("cwe")))
+                or bool(line[id(first)] & line[id(second)])
             )
             and bool(components(first) & components(second))
             and not (all(routes) and routes[0].isdisjoint(routes[1]))
