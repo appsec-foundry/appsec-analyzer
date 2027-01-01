@@ -784,6 +784,20 @@ def test_phase_reuses_the_stored_result_on_resume_without_a_new_request(tmp_path
     assert any("reusing" in line for line in said)
 
 
+def test_phase_keeps_the_saved_result_when_a_repeated_check_differs_only_in_its_time(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    first, _, _ = _phase([GH], work, monkeypatch)
+    stored = work / "platform-settings.json"
+    first["repositories"][0]["result"]["checked_at"] = "2026-10-19T10:00:00Z"
+    stored.write_text(json.dumps(first))
+    document, said, fake = _phase([GH], work, monkeypatch)
+    assert fake.requests and document == first == json.loads(stored.read_text())
+    assert said[-1].startswith("· same result as in the interrupted run")
+    # A result that differs replaces the saved one.
+    document, _, _ = _phase([GH], work, monkeypatch, routes={"/repos/o/r": Response(404)})
+    assert document != first and json.loads(stored.read_text()) == document
+
+
 def test_phase_ignores_a_stored_result_for_other_selections(tmp_path, monkeypatch):
     work = tmp_path / "work"
     _phase([GH], work, monkeypatch)

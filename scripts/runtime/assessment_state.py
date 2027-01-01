@@ -91,6 +91,8 @@ CACHE_NAME = "cache"
 # It lives under the work directory, so a resume and a restart after an
 # interruption still continue it; --rebuild drops it with the earlier run.
 HISTORY_NAME = "history.json"
+# The saved platform settings check (appsec_analyzer/platform_settings/phase.py, ARTIFACT).
+PLATFORM_NAME = "platform-settings.json"
 MAX_STATE_BYTES = 2_097_152
 
 
@@ -520,6 +522,11 @@ class AssessmentState:
                     for child in self.directory.iterdir():
                         if child.name == HISTORY_NAME and not self.replace and self.history_path:
                             continue
+                        # The platform check compares its new result with this one before the cached jobs are
+                        # rechecked, so an unchanged platform keeps their requests unchanged.
+                        if child.name == PLATFORM_NAME and not self.replace:
+                            if child.is_file() and not child.is_symlink():
+                                continue
                         if child.name in keep:
                             _real_directory(child)
                         elif child.is_dir() and not child.is_symlink():
