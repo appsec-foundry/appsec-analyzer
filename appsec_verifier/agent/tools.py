@@ -147,8 +147,14 @@ _CALLBACK_WAIT_S = 1.0
 _DRIVE = re.compile(r"^[A-Za-z]:")
 # A URL with a scheme inside a probe value, e.g. a link, an image source or a webhook address.
 _EMBEDDED_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s\"'<>)\\]*")
-# An XML namespace is a name no parser fetches; SVG and MathML payloads need it (VER-012).
-_NAMESPACE = re.compile(r"""\bxmlns(?::[\w.-]+)?\s*=\s*(["']?)http://www\.w3\.org/\d{4}/[\w/]+(?=[\s"'>]|$)\1""")
+# An XML namespace is a name no parser fetches; SVG and MathML payloads need it, and a SOAP 1.1 envelope needs
+# its fixed schemas.xmlsoap.org namespace (SOAP 1.2 is a www.w3.org name, already covered) (VER-012, VER-088).
+# Only these fixed namespace hosts, and only in an xmlns attribute, are exempt; any other URL in a value is held
+# to the target, the listener or an .invalid host as before.
+_NAMESPACE = re.compile(
+    r"""\bxmlns(?::[\w.-]+)?\s*=\s*(["']?)"""
+    r"""http://(?:www\.w3\.org/\d{4}/[\w/]+|schemas\.xmlsoap\.org/[\w/.\-]+)"""
+    r"""(?=[\s"'>]|$)\1""")
 
 
 def _variant_line(v: dict) -> str:
