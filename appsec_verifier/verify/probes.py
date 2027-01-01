@@ -90,6 +90,9 @@ PROOF_FORMS = {
     "listed-record": ("another account got the record only the owner's list shows",
                       "Another account got the owner's identical answer for a record that only the owner's list of "
                       "the collection shows"),
+    "open-record": ("a request without a login got the owner's record",
+                    "A request without a login got the owner's identical answer for a record that is reserved for its "
+                    "owner"),
     "privileged-comparison": ("normal account got the privileged answer",
                               "A normal account got the same answer as the privileged account"),
     "comparison-without-credentials": ("same answer without credentials, unlike a random path",
@@ -142,6 +145,9 @@ PROOF_RULES = {
     "listed-record": "Another account got the owner's identical answer for a record that the owner's list of the "
                      "collection shows and its own list does not, while its own record answers differently and a "
                      "request without login did not get the record.",
+    "open-record": "A request without a login got the owner's identical answer for its record, and another record "
+                   "answered differently. The record is not public: the operator's access rule reserves it, or a "
+                   "list of the application shows it to its owner only and is refused without a login.",
     "privileged-comparison": "A normal account got the identical answer of the privileged account, while a request "
                              "without login was refused.",
     "comparison-without-credentials": "A request without credentials got the identical answer of the signed-in "
@@ -172,6 +178,7 @@ BECAUSE = {
     "record-change-without-login": "a request without a login changed the record the owner created",
     "named-record": "another account read a record that names the owner",
     "listed-record": "another account read a record that only the owner's list shows",
+    "open-record": "a request without a login read a record that belongs to an account",
     "privileged-comparison": "a normal account got the privileged account's answer",
     "comparison-without-credentials": "a request without credentials got the signed-in account's answer",
 }
@@ -246,6 +253,9 @@ class ProbeContext:
     # VER-085: what earlier findings of this run learned about creating a test record, and where this one adds to it
     prepared: list[dict] = field(default_factory=list)
     preparations: object | None = None
+    # VER-087: the JSON answers with a list this run read, redacted, by identity and request; shared by its findings,
+    # in memory and compared in code only, so a record one of them saw in public is not taken for a private one
+    lists_read: dict = field(default_factory=dict)
     evidence_test_planner: object | None = None
     evidence_reviewer_factory: object | None = None
     evidence_panels: list[dict] = field(default_factory=list)

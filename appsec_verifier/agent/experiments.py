@@ -1,5 +1,5 @@
 """Declared experiments and observations over recorded answers (VER-008, VER-010, VER-011, VER-013, VER-041,
-VER-049, VER-053, VER-054, VER-055, VER-057, VER-061, VER-066, VER-067, VER-078, VER-086)."""
+VER-049, VER-053, VER-054, VER-055, VER-057, VER-061, VER-066, VER-067, VER-078, VER-086, VER-087)."""
 
 from __future__ import annotations
 
@@ -167,6 +167,8 @@ PLAN_SCHEMA = {
         # VER-086: with a GraphQL argument as the input, each account's own record is a value of that argument.
         "records": {"type": "object", "minProperties": 2, "maxProperties": 4,
                     "additionalProperties": {"type": ["string", "integer"], "minLength": 1, "maxLength": 2000}},
+        # VER-087: a GET where the application lists an account's own records, for a record a read without a login gets.
+        "list_path": {"type": "string", "minLength": 1, "maxLength": 2000},
         "strategy": STRATEGY_SCHEMA,
         # One template, or up to three candidates the Verifier tries in turn when the template does not form a valid
         # statement: a server error, or an engine error in the answer (VER-011).
@@ -247,6 +249,7 @@ PLAN_SCHEMA = {
         },
         {"if": {"required": ["change"]}, "then": {"required": ["owner"]}},
         {"if": {"required": ["records"]}, "then": {"required": ["existing"]}},
+        {"if": {"required": ["list_path"]}, "then": {"required": ["records"]}},
     ],
 }
 
@@ -460,26 +463,33 @@ def compare_requests(plan, identities) -> list[dict]:
             {**base, "path": plan["path"]}, {**base, "path": plan["control_path"]}]
 
 
-def record_requests(plan) -> list[dict]:
-    """The reads of an existing-record comparison (VER-067, VER-078): each account's GET of the collection where
-    the route has one, then every record as its account, without credentials and as each other account. The
-    planned owner's record comes first. Where a GraphQL argument names the record (VER-086), every request sends the
-    same operation and differs only in that argument."""
-    records = plan["records"]
-    roles = sorted(records, key=lambda role: role != plan.get("existing"))
+def record_lists(plan) -> list[str]:
+    """The lists that can show whose a record is: the collection of its path (VER-067) and the plan's own list
+    (VER-087)."""
+    return [p for p in dict.fromkeys((existing_collection(plan.get("path", "")), plan.get("list_path"))) if p]
+
+
+def _record_read(plan, role) -> dict:
+    """The read of `role`'s record, without an identity: its path, or the operation with its argument (VER-086)."""
+    record = plan["records"][role]
     if graphql.is_variable(plan.get("input_name")):
         location = plan["input_location"]
-        return [{"method": plan.get("method", "GET"), "path": plan["path"],
-                 location: {**plan["fixed"][location], plan["input_name"]: records[owner]},
-                 **({"role": role} if role else {})}
-                for owner in roles for role in (owner, None, *(r for r in roles if r != owner))]
-    collection = existing_collection(plan["path"])
-    requests = [{"method": "GET", "path": collection, "role": role} for role in roles] if collection else []
-    for owner in roles:
-        requests += [{"method": "GET", "path": records[owner], "role": owner},
-                     {"method": "GET", "path": records[owner]},
-                     *({"method": "GET", "path": records[owner], "role": other} for other in roles if other != owner)]
-    return requests
+        return {"method": plan.get("method", "GET"), "path": plan["path"],
+                location: {**plan["fixed"][location], plan["input_name"]: record}}
+    return {"method": "GET", "path": record}
+
+
+def record_requests(plan) -> list[dict]:
+    """The reads of an existing-record comparison (VER-067, VER-078, VER-087): each list of record_lists as each
+    account and without credentials, then every record as its account, without credentials and as each other
+    account. The planned owner's record comes first. Where a GraphQL argument names the record (VER-086), every
+    read of a record sends the same operation and differs only in that argument."""
+    records = plan["records"]
+    roles = sorted(records, key=lambda role: role != plan.get("existing"))
+    return [{**read, **({"role": role} if role else {})} for read, senders in (
+        *(({"method": "GET", "path": path}, (*roles, None)) for path in record_lists(plan)),
+        *((_record_read(plan, owner), (owner, None, *(r for r in roles if r != owner))) for owner in roles))
+        for role in senders]
 
 
 def resolve_comparison(ctx, history, steps, *, blocked=False):
@@ -487,7 +497,8 @@ def resolve_comparison(ctx, history, steps, *, blocked=False):
     (None, why none holds). A function's read: a request without credentials that gets an account's answer
     (VER-057), else a normal account that gets the privileged account's answer (VER-010); with `blocked`, a normal
     account refused what the privileged account gets. A record read: the record of the first account whose
-    comparison holds (VER-067). Pure; each form is the check a plan of that form gets."""
+    comparison holds (VER-067), or that a request without credentials gets although it is that account's own
+    (VER-087). Pure; each form is the check a plan of that form gets."""
     _, plan = latest_plan(history)
     identities = getattr(ctx, "identities", None)
     if plan.get("records"):
@@ -497,6 +508,11 @@ def resolve_comparison(ctx, history, steps, *, blocked=False):
                                     plan={**plan, "existing": owner})
             if reason is None:
                 return {"existing": owner}, None
+            if not blocked:
+                source, opened = open_record_check(ctx, history, steps, {**plan, "existing": owner})
+                if source:
+                    return {"existing": owner, "open_record": source}, None
+                reason = opened or reason
             problem = problem or reason
         return None, problem
     problems = []
@@ -852,7 +868,7 @@ def latest_plan(history: list[dict]):
                     if (later.get("tool") == "experiment" and result.get("plan_step") == n
                             and isinstance(result.get("resolved"), dict)):
                         plan = {**plan, **{k: v for k, v in result["resolved"].items()
-                                           if k in ("signed_in", "reference", "existing")}}
+                                           if k in ("signed_in", "reference", "existing", "open_record")}}
             # Append-only corrections change the observation, never the request plan or its position. A view
             # selecting an earlier experiment still sees only corrections bound to that experiment (VER-055).
             for revision in history[n:]:
@@ -1711,7 +1727,8 @@ def owned_check(ctx, history, cited, *, negative=False, blocked=False):
     if not anonymous:
         return "cite a read without a role"
     if any(anonymous):
-        return "the marker is visible without a login, so the resource is public"
+        return ("the marker is visible without a login, so the resource is public unless the application itself keeps "
+                "it to its owner: plan existing with records and list_path to show that (VER-087)")
     normal = normal_roles(getattr(ctx, "identities", None))
     others = [(i, status, present) for role, i, status, present in seen
               if role in normal and role != owner and i is not None and i not in owners]
@@ -1747,8 +1764,14 @@ def _record_id(template: str, path: str) -> str | None:
     return urlsplit(path).path.split("/")[marks[0]]
 
 
+def _own_ids(item: dict) -> set[str]:
+    """The identifier an object states for itself, as `id` or, as document databases name it, `_id`."""
+    return {str(v) for v in (item.get("id"), item.get("_id"))
+            if isinstance(v, int | str) and not isinstance(v, bool) and str(v)}
+
+
 def _json_values(body: str) -> tuple[set[str], set[str]]:
-    """The identifiers a JSON list states for its items, the value of each object's `id`, and every scalar value it
+    """The identifiers a JSON list states for its items, each object's own, and every scalar value it
     holds; both empty for an answer that is not JSON."""
     try:
         value = json.loads(body or "")
@@ -1758,9 +1781,7 @@ def _json_values(body: str) -> tuple[set[str], set[str]]:
     while stack:
         item = stack.pop()
         if isinstance(item, dict):
-            own = item.get("id")
-            if isinstance(own, int | str) and not isinstance(own, bool) and str(own):
-                ids.add(str(own))
+            ids |= _own_ids(item)
             stack.extend(item.values())
         elif isinstance(item, list):
             stack.extend(item)
@@ -1808,6 +1829,8 @@ def existing_check(ctx, history, cited, *, negative=False, blocked=False, plan=N
         if h.get("tool") != "http_request" or type(res.get("status")) is not int:
             return f"proof needs answered target requests; step {n} is none"
         path, role = args.get("path", ""), args.get("role") or None
+        if path == plan.get("list_path"):
+            continue                          # the list of VER-087; this proof reads the collection's only
         listing = bool(collection) and urlsplit(path).path.rstrip("/") == collection
         method = plan.get("method", "GET")
         if (args.get("method") or "GET").upper() != method or not (route_matches(plan["path"], path) or listing):
@@ -1902,6 +1925,125 @@ def existing_check(ctx, history, cited, *, negative=False, blocked=False, plan=N
                    + ("name its user name and not the owner's" if how == "named" else
                       f"be one that its GET of {collection} lists and {owner}'s does not hold, with another answer"))
     return problem
+
+
+def _objects(value, listed=False):
+    """Every object of a JSON value, with whether it stands in a list."""
+    stack = [(value, listed)]
+    while stack:
+        item, inside = stack.pop()
+        if isinstance(item, dict):
+            yield item, inside
+            stack.extend((v, inside) for v in item.values())
+        elif isinstance(item, list):
+            stack.extend((v, True) for v in item)
+
+
+def _shows_record(body: str, record: str, identifier: str) -> bool:
+    """Whether a JSON answer lists the record of the answer `record`: an item with its identifier that does not
+    contradict it in every common field, or, for an item without an identifier, the same values in all common
+    fields, at least two or one longer text. In doubt it does, so that a public record is not taken for a private
+    one (VER-087)."""
+    try:
+        answer, mine = json.loads(body or ""), json.loads(record or "")
+    except (ValueError, RecursionError):
+        return False
+
+    def fields(item):
+        return {k: v for k, v in item.items() if k not in ("id", "_id") and v is not None
+                and not isinstance(v, dict | list)}
+
+    objects = [o for o, _ in _objects(mine)]
+    own = [fields(o) for o in objects if identifier in _own_ids(o)] or [
+        fields(o) for o in objects if not any(isinstance(v, dict | list) for v in o.values())]
+    for item, inside in _objects(answer):
+        ids, values = _own_ids(item), fields(item)
+        if not inside or ids and identifier not in ids:
+            continue
+        for known in own:
+            common = known.keys() & values.keys()
+            same = [known[k] for k in common if known[k] == values[k]]
+            if ids and (same or not common):
+                return True
+            if not ids and len(same) == len(common) and (
+                    len(same) >= 2 or any(isinstance(v, str) and len(v) >= 8 for v in same)):
+                return True
+    return False
+
+
+def open_record_check(ctx, history, cited, plan) -> tuple[str | None, str | None]:
+    """A record of an account that a request without credentials gets (VER-087), from the reads the Verifier sent
+    for a plan with `records`: (what reserves the record for its owner, None), (None, why that is not shown), or
+    (None, None) where the request without credentials did not get the record. It must get the owner's identical
+    answer, and another record must answer differently. The reservation is the operator's access rule for the
+    request, or a list that holds the record for its owner, not for another normal account, and is refused without
+    credentials. Any list read in the run (ctx.lists_read) that shows the record to someone else makes it public."""
+    from .access_policy import access_rule
+
+    owner, responses = plan["existing"], getattr(ctx, "responses", {}) or {}
+    steps = [n for n in cited if type(n) is int and 1 <= n <= len(history)] if isinstance(cited, list) else []
+
+    def answers(numbers):
+        """(role, request key, status, recorded response) of each answered request among `numbers`."""
+        for n in numbers:
+            h = history[n - 1]
+            args, res = h.get("args") or {}, h.get("result") or {}
+            if h.get("tool") == "http_request" and type(res.get("status")) is int and responses.get(n):
+                yield args.get("role") or None, record_key(args), answer_status(res, 403), responses[n]
+
+    def ok(status):
+        return 200 <= status < 300
+
+    keys = {role: record_key(_record_read(plan, role)) for role in plan["records"]}
+    sent = list(answers(steps))
+    mine = next((r for role, key, status, r in sent if role == owner and key == keys[owner] and ok(status)
+                 and r.get("digest") and r.get("complete")), None)
+    if mine is None or not any(role is None and key == keys[owner] and ok(status)
+                               and r.get("digest") == mine["digest"] and r.get("identity") != mine.get("identity")
+                               for role, key, status, r in sent):
+        return None, None
+    if not any(role is None and key in keys.values() and key != keys[owner]
+               and (not ok(status) or r.get("digest") and r["digest"] != mine["digest"])
+               for role, key, status, r in sent):
+        return None, ("the owner's record is visible without a login, but another account's record gives the same "
+                      "answer, so the answer does not depend on the record")
+    ctx.existing_form = "open-record"
+    if access_rule(getattr(ctx, "scope", None), plan.get("method", "GET"), plan["path"]) is not None:
+        return "operator rule", None          # whether the access breaks it is established_restriction's decision
+    public = "the owner's record is visible without a login, so it is public unless the application keeps it private"
+    identifiers = {role: str(record) if graphql.is_variable(plan.get("input_name"))
+                   else unquote(_record_id(plan["path"], record) or "") for role, record in plan["records"].items()}
+    identifier = identifiers[owner]
+    # A list that shows any of the compared records to someone else is a public one, whoever read it.
+    lists = [(role, text) for (role, key), text in list((getattr(ctx, "lists_read", None) or {}).items())
+             if key not in keys.values()]
+    for holder, key in keys.items():
+        for record in (r for role, k, status, r in sent if role == holder and k == key and ok(status)):
+            if any(role != holder and _shows_record(text, record.get("body", ""), identifiers[holder])
+                   for role, text in lists):
+                return None, public + ": a list shows such a record to another account or without a login too"
+    normal = normal_roles(getattr(ctx, "identities", None))
+    for path in record_lists(plan):
+        reads = [(role, status, r) for role, key, status, r in sent if key == path]
+        full = [(role, r, *_json_values(r.get("body", ""))) for role, status, r in reads
+                if role in normal and ok(status) and r.get("complete")]
+        if (any(role == owner and identifier in ids for role, _, ids, _ in full)
+                and any(role != owner and r.get("identity") != mine.get("identity") and _is_json(r.get("body"))
+                        and identifier not in leaves for role, r, _, leaves in full)
+                and any(role is None for role, *_ in reads)
+                # The same request answers the owner, so a redirect is the way to the login.
+                and all(status in (401, 403) or 300 <= status < 400 for role, status, _ in reads if role is None)):
+            return path, None
+    return None, (public + ": give list_path, a GET that lists an account's own records, shows this one to "
+                  f"{owner} and not to the other account, and is refused without a login")
+
+
+def _is_json(body) -> bool:
+    try:
+        json.loads(body or "")
+    except (ValueError, RecursionError):
+        return False
+    return True
 
 
 def body_id(args, field) -> str | None:
@@ -2302,7 +2444,13 @@ def access_check(ctx, history, cited, *, negative=False, blocked=False):
             return "the operator-declared test resource takes precedence"
         check = (changed_check if plan.get("change") else owned_check if plan.get("owner")
                  else existing_check if plan.get("existing") else privileged_check)
-        return check(ctx, history, cited, negative=negative, blocked=blocked)
+        if not negative and plan.get("open_record"):
+            source, problem = open_record_check(ctx, history, cited, plan)          # VER-087
+            return None if source else problem or "the request without a role did not get the owner's record"
+        problem = check(ctx, history, cited, negative=negative, blocked=blocked)
+        if problem and not negative and plan.get("records"):
+            problem = open_record_check(ctx, history, cited, plan)[1] or problem
+        return problem
     matched, resource, error = access_observations(ctx, history, cited)
     if error:
         return error
