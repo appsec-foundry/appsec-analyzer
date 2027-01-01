@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 <!-- Add entries here as work lands; move them under a dated heading at release. -->
 
 - The annotated copies of the Analyzer's report show the runtime results after the Management Summary instead of before it, name each finding's result once and leave out the course of the internal reviews, which stays in `verification.html`. Open review questions are still shown.
+- The overview of findings in the annotated copies shows each finding's runtime status again, below its code check. It was missing for reports of AppSec Analyzer since December 23, 2026.
 - Findings on GraphQL endpoints can be tested through a single argument of an operation, for injection and for access to another account's record, also one a test account creates for the test. A GraphQL query sent as POST needs `--allow-intrusive`.
 - An answer that holds only GraphQL errors counts as no access although its status is 200, so it no longer confirms missing authentication, and a GraphQL mutation sent as GET is treated as a write.
 - The test agent can read routes and names such as `/user/role` when the password of a test account is the same plain word, here `user`. The password is still masked where it stands as a value, but the model can read the word if the target prints it in running text.

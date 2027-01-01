@@ -3,7 +3,8 @@
 `verify --annotate` also writes `<assessment>.annotated.md` and `<assessment>.annotated.html`: copies of the
 Markdown and the HTML report that AppSec Analyzer saved next to the assessment, each written when its report is
 there. A summary separates findings from result records. All cards carry a runtime status. A tested
-finding has a linked, expandable evidence section. The Analyzer's original conclusions stay visible.
+finding has a linked, expandable evidence section, and the overview of findings names the runtime status
+below the code check. The Analyzer's original conclusions stay visible.
 
 The Markdown copy relies on the Analyzer's Markdown layout (scripts/renderers/compose_threat_model.py in AppSec
 Analyzer): one `<a id="t-…"></a>` anchor line per finding of the findings register, and the line of labels that
@@ -124,6 +125,9 @@ def annotate_report(markdown: str, annotated: dict, doc: dict) -> str:
     for i, line in enumerate(lines):
         if not fenced[i] and "<tr" in line:
             lines[i] = _register_rows(line, labels)
+    plain = [i for i in range(len(lines)) if not fenced[i]]
+    for i, line in zip(plain, _overview_rows([lines[i] for i in plain], labels), strict=True):
+        lines[i] = line
     inserts: list[tuple[int, list[str]]] = []
     placed, unplaced = set(), []
     for t in entries:
@@ -352,8 +356,14 @@ def _verdict(block: dict) -> str:
     return " · ".join([result, *block.get("review_flags", [])])
 
 
-# The Analyzer emits the same raw HTML table in Markdown and HTML. Match only a finding's own
-# first two cells, never arbitrary mentions of an id in a recommendation or a code example.
+# The Analyzer emits the same raw HTML table in Markdown and HTML, each row on one line. Match only a finding's
+# own row, never arbitrary mentions of an id in a recommendation or a code example. The overview of findings has
+# a column for the code check, found by its heading; older reports state the exploitation below the title.
+_OVERVIEW = re.compile(
+    r'<thead\b[^>]{0,256}>(?P<head>.{0,8192}?)</thead>|'
+    r'(?P<first><tr><td[^>]{0,256}><a href="#f-(?P<number>\d+)">F-(?P=number)</a></td>)(?P<cells>.{0,16384}?)</tr>')
+_OVERVIEW_HEADING = re.compile(r"<th\b[^>]{0,256}>(.{0,256}?)</th>")
+_OVERVIEW_COLUMN = "Code check"
 _REGISTER_ROW = re.compile(
     r'(<tr><td[^>]*><a href="#f-(\d+)">F-\2</a></td><td[^>]*>(?:[^<]|</?code>){0,2048}<br>)'
     r'(Exploitation (?:not )?confirmed[^<]*)(?=</td>)'
@@ -363,6 +373,27 @@ _REGISTER_ROW = re.compile(
 def _register_labels(entries: list[dict]) -> dict[str, str]:
     return {_display_id(t["id"]).lower(): html.escape(_label(t["dynamic_verification"], compact=True))
             for t in entries}
+
+
+def _overview_rows(lines: list[str], labels: dict[str, str]) -> list[str]:
+    """Each finding's runtime status below its code check in the overview of findings."""
+    column = None
+
+    def marked(m):
+        nonlocal column
+        if m["head"] is not None:
+            heads = _OVERVIEW_HEADING.findall(m["head"])
+            column = heads.index(_OVERVIEW_COLUMN) if _OVERVIEW_COLUMN in heads else None
+            return m.group()
+        cells = m["cells"].split("</td>")
+        # The heading counts the finding's own first cell, which `cells` leaves out; the last part is empty.
+        anchor = f"f-{m['number']}"
+        if not column or column >= len(cells) or anchor not in labels:
+            return m.group()
+        cells[column - 1] += f"<br>Runtime · {labels[anchor]}"
+        return f"{m['first']}{'</td>'.join(cells)}</tr>"
+
+    return [_OVERVIEW.sub(marked, line) if "<t" in line else line for line in lines]
 
 
 def _register_rows(text: str, labels: dict[str, str]) -> str:
@@ -703,7 +734,8 @@ def annotate_html(page: str, annotated: dict, doc: dict, out_dir: Path) -> str:
     """The HTML report with the verification results; `annotated` is the output of annotate_assessment and
     `out_dir` the run's directory, whose screenshots are embedded."""
     results, entries, tested = findings(annotated, doc)
-    page = _register_rows(page, _register_labels(entries))
+    labels = _register_labels(entries)
+    page = "\n".join(_overview_rows(_register_rows(page, labels).split("\n"), labels))
     edits: list[tuple[int, int, str]] = []
     placed, unplaced = set(), []
     for t in entries:
