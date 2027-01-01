@@ -135,6 +135,31 @@ def test_current_and_legacy_register_labels_survive_annotation(tmp_path):
         assert "Static · Exploitation confirmed<br>Runtime · not tested" in report
 
 
+def test_the_overview_of_findings_shows_the_runtime_status_below_the_code_check(tmp_path):
+    def table(heads, rows):
+        return ("<table><thead><tr>" + "".join(f"<th>{h}</th>" for h in heads) + "</tr></thead>\n<tbody>\n"
+                + "\n".join("<tr>" + "".join(f'<td style="x">{c}</td>' for c in row) + "</tr>" for row in rows)
+                + "\n</tbody></table>")
+
+    def link(n):
+        return f'<a href="#f-00{n}">F-00{n}</a>'
+
+    register = "\n\n".join([
+        table(("ID", "Finding", "Code check", "Fix"),
+              [(link(1), "One", "Verified", "P1"), (link(2), "Two", "Verified,<br>depends", "P2")]),
+        table(("ID", "Code check"), [(link(3), "Not decided"), ('<a href="#f-099">F-099</a>', "Not decided")]),
+        table(("ID", "Recommendation"), [(link(1), "Fix it")])])
+    ann = annotate_assessment(_assessment(), DOC, verification_report="v")
+    for copy in (annotate_report(REPORT.replace("Text.", register), ann, DOC),
+                 annotate_html(HTML_REPORT.replace("Text.", register), ann, DOC, tmp_path)):
+        assert '<td style="x">Verified<br>Runtime · verified</td><td style="x">P1</td>' in copy
+        assert '<td style="x">Verified,<br>depends<br>Runtime · blocked by a control</td>' in copy
+        assert '<td style="x">Not decided<br>Runtime · not tested</td>' in copy
+        assert '<td style="x">Not decided</td>' in copy and '<td style="x">Fix it</td>' in copy
+    fenced = annotate_report(REPORT.replace("Text.", f"```html\n{register}\n```"), ann, DOC)
+    assert "<br>Runtime · " not in fenced
+
+
 # Importing the Analyzer's renderer is opt-in, separate from the data-only schema check in test_report.
 ANALYZER = os.environ.get("APPSEC_VERIFIER_ANALYZER_SOURCE")
 
@@ -170,12 +195,12 @@ def test_analyzer_context_and_rendered_register_compatibility(tmp_path, monkeypa
     assert export_html(md, page, use_mermaid=False, css_path=root / "scripts/assets/print.css") == 0
     doc = {**DOC, "results": [_result(1, "inconclusive", proof=None), *DOC["results"][1:]]}
     ann = annotate_assessment(source, doc, verification_report="v")
+    assert ann["dynamic_verification"]["context_counts"] == {
+        "variants": 1, "no-variant": 1, "none": 3 if with_duplicate else 2}
     for copy in (annotate_report(md.read_text(), ann, doc), annotate_html(page.read_text(), ann, doc, tmp_path)):
-        assert "Runtime-test details" in copy
-        assert copy.count("1 with variants · 1 without a variant · 2 without details") == (1 if with_duplicate else 2)
-        n = len(source["threats"])
-        assert f"{n} assessment findings · 1 with variants · 1 without a variant · {n-2} without details" in copy
+        # The Analyzer's own counts stand unchanged in its register; the Verifier's stand in the annotation only.
+        assert copy.count("with variants · 1 without a variant · 2 without details") == 1
         assert copy.count("<br>Runtime · ") == copy.count("Static assessment") == 4
-        assert "Static · Exploitation confirmed by static analysis<br>Runtime · undecided" in copy
-        assert "Which environment?" in copy and GAP_NOTES[0] not in copy
+        assert "Verified,<br>conditions not recorded<br>Runtime · no result</td>" in copy
+        assert GAP_NOTES[0] not in copy                       # runtime-test details stay off the finding cards
         assert "findings not placed" not in copy
