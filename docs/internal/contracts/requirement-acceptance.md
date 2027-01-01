@@ -492,6 +492,22 @@ A path, prefix, or matcher the source does not state is unknown, never guessed. 
 
 Work on hostile input stays bounded. Intended and negative cases cover each form above, an exception from a central check, a guard with an unclear name, a computed path, a gap, and a finding inside and outside a handler.
 
+## REQ-066: Record a raw request body as a testable input
+
+A request whose body is not form fields or JSON but a raw document, such as XML, SOAP, or XML-RPC, is a body input, not a form input. Record it in the finding's verification context as a request with the body's content type and one input at location `body`. The input carries a template of the body with one placeholder that marks where a tested value is spliced, and, for a body whose request changes state, one placeholder that marks where a marker is spliced; the rest of the body stays as written. The location name `body` and the placeholder contract match what the runtime Verifier accepts, so the recorded input is directly testable and is not counted as an input the run cannot send.
+
+The content type comes from the source, not guessed; a body whose structure or content type the source does not show is left without a request and its gap is stated, rather than recorded as a form field or under another location. This is source reading after findings are merged, without a model call of its own and without contacting any target, so it changes no finding, rating, or count. A request already recorded for the finding stays as it is.
+
+Intended and negative cases cover an XML-RPC and a SOAP body recorded at location `body` with its content type and placeholders, a state-changing body that carries the marker placeholder, a body whose content type the source does not show left without a request, and a form or JSON request that stays at its own location.
+
+## REQ-067: Derive a request from a resolved route
+
+A finding a runtime test could check, whose weakness class the pentest export lists and that is not contradicted by the evidence review, and that references a route already resolved in the entry-point inventory to a concrete handler, but for which the analysis recorded no request variant, gets a minimal request added to its verification context: the method and path of that route, taken only from the inventory, with no inputs invented. The added request is marked as derived from the route inventory and as planning data, never as observed or confirmed exploitation, and it carries no evidence of its own.
+
+A route resolves only when the inventory ties it to a concrete handler; a route that is merely inferred, named by the model in free text, or without a handler does not, so its finding keeps no request and its unknown stays. Method and path are never taken from model free text. A finding that already has a request variant is unchanged. This runs deterministically after findings are merged, without a model call and without contacting any target, so it changes no finding, rating, or count, and the report continues to treat a verification context as planning data, never as authorization to test.
+
+Intended and negative cases cover a testable finding with a resolved route and no variant that gains an inventory-derived request, a finding whose route is only inferred that gains none, a finding that already has a variant that is unchanged, a non-testable or review-contradicted finding that is skipped, and the derived request's provenance marking it as planning data.
+
 ## REQ-060: Examine AI features and agents
 
 At the depths that verify AI use (REQ-040), a component with an AI part gets the AI test cases that fit it. The part shows by its library or protocol: a model SDK or agent framework in Python, JavaScript, TypeScript, Java, C#, or Go; the Model Context Protocol, also in a server without an SDK; or a vector store. An MCP server gets the questions about untrusted content, tools, and the attacker's goal even when it calls no model itself. It counts neither as a model integration nor as an agent. A dependency entry and a developer's own MCP configuration are no part of the application.

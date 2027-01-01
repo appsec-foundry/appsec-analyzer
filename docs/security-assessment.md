@@ -74,7 +74,7 @@ Each finding shows the affected lines and how to fix them. Where possible, the m
 
 `appsec-assessment.yaml` holds details that the report leaves out or only summarizes:
 
-- `verification_context` helps a tester check a finding in the running application. It describes the input, existing protections, and expected results. These are plans, not test results, and they don't permit you to test a system. A finding without them can still be testable.
+- `verification_context` helps a tester check a finding in the running application. It describes the input, existing protections, and expected results. A request whose body is a raw document, such as XML, SOAP, or XML-RPC, is recorded as that body with its content type and a template, not as form fields. When a finding a test could check names a route the source resolves to a handler but records no request, the route's method and path are added as a request marked as derived from the route inventory. These are plans, not test results, and they don't permit you to test a system. A finding without them can still be testable.
 - `route_ids` names the routes a finding affects. The routes are listed under `attack_surface`. They come from the analysis or from the source, when the finding's code or data flow lies in the code that handles a route.
 - `analysis_contributions` shows what each step found, changed, and cost. Several locations can belong to the same problem, so don't count them as separate weaknesses.
 
