@@ -213,10 +213,6 @@ def _lines(text: str) -> list[str]:
     return [row[:-1] if row.endswith("\r") else row for row in rows]
 
 
-def _masked_lines(text: str) -> list[str]:
-    return _lines(_masked_source(text))
-
-
 def _masked_source(text: str) -> str:
     """Mask before splitting into lines so a credential cannot be cut into unchecked fragments."""
     secrets = ModelSecrets()
@@ -231,6 +227,19 @@ def _masked_source(text: str) -> str:
 
 def _masked_bytes(data: bytes) -> bytes:
     return _masked_source(data.decode("utf-8")).encode("utf-8")
+
+
+def _hidden(path: str, text: str) -> str:
+    """Also mask the credentials only the file's context shows, such as a key passed straight into a call (REQ-062)."""
+    # Imported here: the check reads files through this module.
+    from appsec_analyzer import secret_check
+
+    return secret_check.hide(path, text)[0]
+
+
+def masked_file(path: str, data: bytes) -> bytes:
+    """What a model or a scanner may see of one captured file."""
+    return _hidden(path, _masked_bytes(data).decode("utf-8")).encode("utf-8")
 
 
 def _relative(value: str) -> tuple[str, ...]:
@@ -361,7 +370,18 @@ class RepositoryView:
         The cache holds bytes, never a scanner's mutable temporary files. A new
         admission owns a new cache even when repository IDs and paths match.
         """
-        return MappingProxyType({path: _masked_bytes(data) for path, data in self.files.items()})
+        return MappingProxyType({path: masked_file(path, data) for path, data in self.files.items()})
+
+    @cached_property
+    def _served_lines(self) -> dict[str, list[str]]:
+        return {}
+
+    def served_lines(self, path: str) -> list[str]:
+        """The masked lines of one file. A role reads a file in many slices; masking it once is enough."""
+        if path not in self._served_lines:
+            text = _masked_source(self.files[path].decode("utf-8"))
+            self._served_lines[path] = _lines(_hidden(path, text))
+        return self._served_lines[path]
 
     @cached_property
     def _file_rows(self) -> tuple[dict, ...]:
@@ -573,9 +593,13 @@ class AssessmentScope:
         names = [repo.root.name for repo in self.repositories]
         secrets.make_public(names)
         self._exchange_secrets.make_public(names)
+        from appsec_analyzer import secret_check
+
         for repo in self.repositories:
-            for content in repo.files.values():
-                secrets.learn(content.decode("utf-8"))
+            for path, content in repo.files.items():
+                text = content.decode("utf-8")
+                secrets.learn(text)
+                secrets.add(secret_check.hide(path, text)[1])
         # Parallel roles and correction turns share discoveries only inside this admission.
         self._exchange_secrets.merge(secrets)
         return self._exchange_secrets
@@ -602,7 +626,7 @@ class AssessmentScope:
         if repo is None or path not in repo.files:
             raise ScopeError("Source reference is outside admitted scope")
         data = repo.files[path]
-        lines = _masked_lines(data.decode("utf-8"))
+        lines = repo.served_lines(path)
         if start > len(lines):
             raise ScopeError("Source line range does not exist")
         selected = lines[start - 1 : end]

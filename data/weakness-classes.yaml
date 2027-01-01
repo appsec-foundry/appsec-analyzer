@@ -149,7 +149,7 @@ diagram_annotations:
       mechanisms: [route-by-route-authorization]
     Improper Privilege Management:
       tie_break_order: 190
-      cwes: [CWE-250, CWE-266, CWE-269]
+      cwes: [CWE-250, CWE-266, CWE-269, CWE-272]
     Improper Permission Assignment:
       tie_break_order: 180
       cwes: [CWE-276, CWE-732]
@@ -165,7 +165,7 @@ diagram_annotations:
       mechanisms: [browser-clients-without-bff, script-readable-sensitive-cookies]
     Insecure Secret Management:
       tie_break_order: 220
-      cwes: [CWE-256, CWE-259, CWE-260, CWE-321, CWE-522, CWE-547, CWE-798]
+      cwes: [CWE-214, CWE-256, CWE-259, CWE-260, CWE-321, CWE-324, CWE-522, CWE-547, CWE-798, CWE-1392]
       mechanisms: [secrets-committed-to-source]
     Insecure Cryptography:
       tie_break_order: 70
@@ -237,7 +237,7 @@ diagram_annotations:
       mechanisms: [build-pipeline-mutable-refs, vulnerability-management-gap]
     Improper Configuration Control:
       tie_break_order: 60
-      cwes: [CWE-15]
+      cwes: [CWE-15, CWE-1188]
   exceptions:
     CWE-16: Configuration category does not identify a deficient security mechanism; use an evidenced parent mechanism.
     CWE-200: Information disclosure alone does not identify the failed protection mechanism; use an evidenced parent mechanism.

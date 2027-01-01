@@ -85,7 +85,7 @@ Assessments from earlier versions can lack these fields.
 `assess`, `scan-sources`, `score`, and `audit-requirements` accept a local directory that lies in no Git repository. `authnz-review` and `analyze-threats` need a Git checkout. A subdirectory of a checkout is rejected, and so is a directory with a damaged `.git`. An empty `.git` directory is fine.
 
 - **Set `--output`** to a directory outside the selected one. Analyzer writes nothing into your source directory.
-- **Add a `.gitignore` first.** Without one, build output and dependencies count as source too. That raises the cost and sends more to the model. Files with secret names, such as `.env` or `*.pem`, always stay out.
+- **Add a `.gitignore` first.** Without one, build output and dependencies count as source too. That raises the cost and sends more to the model. Files with secret names, such as `.env` or `*.pem`, never reach the model. Analyzer only searches them on your machine for [stored secrets](#secrets).
 - **Leave the content unchanged** if you want to continue with `--resume`.
 
 Analyzer works on a private temporary copy and deletes it after the run. After a hard stop the copy stays, and the next run tells you. The report shows no commit.
@@ -349,11 +349,12 @@ The end of the findings register counts these results before duplicates are merg
 
 | Area | `quick` | `standard` | `thorough` |
 | --- | :---: | :---: | :---: |
-| Sign-in (`AuthN`) | – | ✓ | ✓ |
+| Sign-in, including [OAuth and OpenID Connect](#sign-in-through-an-identity-provider) (`AuthN`) | – | ✓ | ✓ |
 | Sessions, including cross-site request forgery (`SessionMgmt`) | – | ✓ | ✓ |
 | Access rights (`AuthZ`) | – | ✓ | ✓ |
 | Input handling (`InputVal`) | – | ✓ | ✓ |
 | Language models, agents, and MCP servers (`AI`) | – | ✓ | ✓ |
+| [Secret management](#secrets) (`SecretMgmt`) | – | – | ✓ |
 | Data protection (`DataProt`) | – | – | ✓ |
 
 `AI` applies only to components that use a language model, an agent framework, MCP, or a vector store. No depth selects `AuthNRoutes`, which checks every route for a login. In Juice Shop, it added almost nothing to `AuthZ`. You can [change the selection](#configure-verification).
@@ -362,13 +363,13 @@ Before verification starts, `assess` estimates its cost and says whether the bud
 
 ### Configure verification
 
-Choose the areas per depth in a [scan profile](profiles.md#verification-settings). There is no command-line option for it. This example adds `AuthNRoutes` and `DataProt` at `standard` depth and checks access rights at `quick` depth:
+Choose the areas per depth in a [scan profile](profiles.md#verification-settings). There is no command-line option for it. This example adds `AuthNRoutes`, `DataProt`, and `SecretMgmt` at `standard` depth and checks access rights at `quick` depth:
 
 ```yaml
 schema_version: 1
 depths:
   standard:
-    verify: [AuthN, AuthNRoutes, SessionMgmt, AuthZ, InputVal, DataProt, AI]
+    verify: [AuthN, AuthNRoutes, SessionMgmt, AuthZ, InputVal, DataProt, SecretMgmt, AI]
   quick:
     verify: [AuthZ]
 ```
@@ -543,6 +544,15 @@ This works for any provider, such as Keycloak, Microsoft Entra ID, Okta, or Auth
 
 A provider address that comes only from an environment variable isn't recognized this way, and token checks in Java and C# routes stay unknown. The figure shows which method is used, not whether it is implemented correctly.
 
+At `standard` and `thorough` depth, [verification](#verification) checks for insecure use. Depending on the part your application plays, it asks:
+
+- **Sign-in at a provider:** Does each response belong to its request, are redirect addresses fixed, and does a sign-in join an existing account only if both belong to the same person?
+- **APIs that accept a provider's tokens:** Are signature, issuer, audience, and expiry checked?
+- **An authorization server of your own, or provider settings in the repository:** Are only exact redirect addresses and safe flows allowed? Analyzer reads Keycloak realm exports, if `realm` or `keycloak` is part of the file or directory name, and Terraform.
+- **Tokens after the sign-in:** Are they limited to what the code needs, stored safely, renewed, and revoked?
+
+What you set only at the provider stays an open question. The report names it in one line under the verification items.
+
 ## Known threats
 
 List earlier findings and accepted risks in `docs/known-threats.yaml` of the assessed repository. Start with the [example](../examples/known-threats.yaml) or see the [schema](../schemas/known-threats.schema.yaml).
@@ -616,6 +626,25 @@ Confirm a malware report before you act on it. It can be wrong, or a private pac
 **Privacy and cost.** The comparison runs on your machine and sends no code, package names, or versions. It uses no model.
 
 If the check fails, the assessment continues with a warning. `--fail-on` ignores dependency findings.
+
+## Secrets
+
+Analyzer looks at secrets in two ways: which ones are stored in the source, and how the application handles them.
+
+**Stored secrets.** Every assessment searches code and configuration files, including `.env` files, for passwords, keys, and tokens. This needs no model, and nothing is sent or tried out. All hits form one finding with file, line, and kind, never the value. It is rated High if a private key, a provider's token, or a password in a connection address is among them, otherwise Medium. It doesn't change the overall verdict. A secret that another finding already reports is only linked.
+
+Likely test and placeholder values are left out, and the report says how many. The search can still be wrong in both directions, so read the places first. It doesn't cover the Git history and doesn't replace a full secret scan.
+
+**What to do:** Replace a secret that is or was in use. Deleting it from the file is not enough, because it stays in the Git history.
+
+**Secret management.** At `thorough` depth, [verification](#verification) asks for each component that handles secrets:
+
+- Do secrets arrive in a protected way, and does the application stop when one is missing?
+- Do purposes and environments use separate secrets, and who can read them?
+- Can secrets be replaced without a code change, and do they expire?
+- Do secrets end up in logs, build output, command lines, or images?
+
+Reading a secret from an environment variable is not a finding, and neither is a repository without a secret store. What only the running system shows, such as whether keys are actually replaced, stays an open question. The report names it in one line under the verification items.
 
 ## Signs of a compromised repository
 

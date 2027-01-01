@@ -96,6 +96,34 @@ properties:
                       title: {type: string, maxLength: 120}
                       state: {enum: [set, not set, not checkable]}
                       reason: {enum: [missing permission, feature not offered by the platform or plan, platform error, null]}
+      secret_check:
+        type: object
+        description: >-
+          Credentials that fixed rules found in the source (REQ-062), without a model. A row holds file, line and kind,
+          never the value. A row with a finding is reported by that finding; the others are the locations of the one
+          finding with the source secret-check. The list holds up to 500 rows; the totals count all. left_out counts
+          likely test and placeholder values. Files such as `.env` are no captured source, so rows carry no hash.
+        additionalProperties: false
+        required: [files, locations_total, reported_elsewhere, locations, left_out, unchecked_total, unchecked]
+        properties:
+          files: {type: integer, minimum: 0}
+          locations_total: {type: integer, minimum: 0}
+          reported_elsewhere: {type: integer, minimum: 0}
+          locations:
+            type: array
+            maxItems: 500
+            items:
+              type: object
+              additionalProperties: false
+              required: [path, line, kind]
+              properties:
+                path: {type: string}
+                line: {type: integer, minimum: 1}
+                kind: {enum: [private-key, provider-token, connection-password, password, api-key, access-token, secret]}
+                finding: {type: string, pattern: '^[TF]-\d{3,}$'}
+          left_out: {type: integer, minimum: 0}
+          unchecked_total: {type: integer, minimum: 0}
+          unchecked: {type: array, maxItems: 50, items: {type: string}}
       compromise_check:
         type: object
         description: >-
@@ -2216,6 +2244,7 @@ properties:
             - deployment-check
             - dependency-check
             - compromise-check
+            - secret-check
             # M-3: Implementation-defect — see threats-merged.schema.yaml.
             - configuration-defect
         rule_id:

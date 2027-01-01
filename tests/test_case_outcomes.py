@@ -225,6 +225,29 @@ def test_appendix_lists_every_catalog_test_case_and_never_shows_an_unexamined_on
     assert "### Controls evidenced" not in out
 
 
+def test_the_appendix_names_what_the_source_cannot_answer_in_one_line(catalog, tmp_path):
+    """REQ-063: whether secrets are really replaced is a question for people, whatever the outcome of the items."""
+    from renderers import compose_threat_model as compose
+
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    def appendix(*rows):
+        block = {**tcr.build_block(tmp_path, []), "results": list(rows)}
+        return compose._render_appendix_test_cases(_mk_ctx(tmp_path, yaml_data={"test_case_results": block}), None, {})
+
+    rows = [
+        tcr.component_outcome(_case(catalog, f"TC-SECRET-0{number}"), component, [_cand("control")])
+        for number in (1, 3)
+        for component in ("api", "web")
+    ]
+    (line,) = [line for line in appendix(*rows).splitlines() if "the source cannot show it" in line]
+    assert line.startswith("**Secret management, open") and "Are secrets replaced regularly" in line
+    # Nothing is open where no item of the aspect applied; the item on embedded secrets applies everywhere.
+    embedded = tcr.component_outcome(_case(catalog, "TC-DATA-03"), "api", [_cand("control")])
+    skipped = [{**row, "outcome": "not_applicable"} for row in rows]
+    assert "the source cannot show it" not in appendix(embedded, *skipped)
+
+
 def test_appendix_is_absent_without_results(tmp_path):
     from renderers import compose_threat_model as compose
 
@@ -516,6 +539,15 @@ def test_findings_below_the_threshold_are_counted_with_the_badge_below_it(tmp_pa
     out = _appendix(tmp_path, [row], meta={"register_severity_floor": "medium"})
     assert "🟢&nbsp;1 not reported" in out and "see [§11](#11-out-of-scope)" in out
     assert "TCF-009" not in out and "Item details" not in out
+
+
+def test_what_only_the_identity_provider_decides_is_one_open_line(tmp_path):
+    title = "OAuth and OpenID Connect, open because the source cannot show it"
+    applied = [_row("TC-AUTHN-06", "finding", "weakness"), _row("TC-AUTHN-10", "no_finding", "none")]
+    assert _appendix(tmp_path, applied).count(title) == 1
+    # Another sign-in question or an item that does not apply says nothing about a provider.
+    other = [_row("TC-AUTHN-04", "finding", "weakness"), _row("TC-AUTHN-09", "not_applicable", "no signal")]
+    assert title not in _appendix(tmp_path, other)
 
 
 def test_not_decided_groups_places_by_reason_and_leads_with_open_questions(tmp_path):

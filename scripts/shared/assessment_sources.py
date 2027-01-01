@@ -289,6 +289,8 @@ def validate_portable_model(document: dict) -> None:
             continue  # REQ-057: it cites dependency files, which belong to no single component.
         if (finding.get("source"), finding["component"]) == ("compromise-check", "repository"):
             continue  # REQ-058: it cites files of any component.
+        if (finding.get("source"), finding["component"]) == ("secret-check", "repository"):
+            continue  # REQ-062: so does this one.
         if finding["component"] not in component_ids:
             raise ValueError("Finding refers to an unknown component")
         anchor = (finding.get("evidence") or [None])[0]

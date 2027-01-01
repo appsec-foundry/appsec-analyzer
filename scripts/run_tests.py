@@ -560,6 +560,7 @@ GROUPS = {
         platform_settings_controller
         dependency_check
         compromise_check
+        secret_check
         lockfile_check
         dependency_check_controller
         https_check
@@ -665,6 +666,9 @@ SOURCE_TESTS = {
     """),
     "appsec_analyzer/compromise_check.py": _tests("""
         compromise_check lockfile_check public_scan_cli
+    """),
+    "appsec_analyzer/secret_check.py": _tests("""
+        secret_check multi_repo_scope model_secrets
     """),
     "appsec_analyzer/lockfile_check.py": _tests("""
         compromise_check lockfile_check
@@ -6603,9 +6607,17 @@ SOURCE_TESTS = {
     "scripts/model/compromise_finding.py": _tests("""
         assessment_sources
         compromise_check
+        secret_check
+    """),
+    "scripts/model/secret_finding.py": _tests("""
+        secret_check
+    """),
+    "scripts/renderers/secret_check.py": _tests("""
+        secret_check
     """),
     "scripts/renderers/compromise_check.py": _tests("""
         compromise_check
+        secret_check
     """),
     "scripts/model/dependency_finding.py": _tests("""
         assessment_sources
@@ -6613,6 +6625,7 @@ SOURCE_TESTS = {
         gate_preconditions
         dependency_check
         compromise_check
+        secret_check
         dependency_check_controller
         requirements_verification
         run_path_guard
@@ -6624,6 +6637,7 @@ SOURCE_TESTS = {
         gate_preconditions
         dependency_check
         compromise_check
+        secret_check
         dependency_check_controller
         https_check
         https_check_controller
@@ -6644,6 +6658,7 @@ SOURCE_TESTS = {
         evidence_follow_up
         gate_preconditions
         compromise_check
+        secret_check
         dependency_check_controller
         https_check_controller
         multi_repo_assessment
@@ -6675,6 +6690,7 @@ SOURCE_TESTS = {
         gate_preconditions
         dependency_check
         compromise_check
+        secret_check
         dependency_check_controller
         injection_depth
         injection_paths
@@ -6717,6 +6733,7 @@ SOURCE_TESTS = {
         gate_preconditions
         dependency_check
         compromise_check
+        secret_check
         dependency_check_controller
         https_check
         https_check_controller
@@ -6772,6 +6789,7 @@ SOURCE_TESTS = {
         gate_preconditions
         dependency_check
         compromise_check
+        secret_check
         dependency_check_controller
         https_check
         https_check_controller
@@ -6827,6 +6845,7 @@ SOURCE_TESTS = {
         gate_preconditions
         dependency_check
         compromise_check
+        secret_check
         dependency_check_controller
         https_check
         https_check_controller
@@ -6859,6 +6878,7 @@ SOURCE_TESTS = {
         evidence_follow_up
         gate_preconditions
         compromise_check
+        secret_check
         dependency_check_controller
         https_check_controller
         multi_repo_assessment

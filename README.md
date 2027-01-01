@@ -36,7 +36,7 @@ You can assess a single directory or several repositories as one application.
 
 **Example:** In [OWASP Juice Shop](docs/security-assessment.md#an-example), step 2 found that customers can change items in someone else's basket. Step 3 found that they can also read and delete them.
 
-Analyzer also looks for [signs of a compromised repository](docs/security-assessment.md#signs-of-a-compromised-repository). With `--sca`, it [checks your dependencies](docs/security-assessment.md#check-dependencies-for-known-problems) for known vulnerabilities and malware and writes an SBOM.
+Analyzer also looks for [signs of a compromised repository](docs/security-assessment.md#signs-of-a-compromised-repository) and [stored passwords, keys, and tokens](docs/security-assessment.md#secrets). With `--sca`, it [checks your dependencies](docs/security-assessment.md#check-dependencies-for-known-problems) for known vulnerabilities and malware and writes an SBOM.
 
 **Limits:** Analyzer doesn't attack the running application. It can't tell whether an attack works in production or which protections are active there. It also doesn't replace a full secret scan.
 

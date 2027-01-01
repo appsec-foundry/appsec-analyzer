@@ -1,0 +1,27 @@
+{
+  "realm": "shop",
+  "sslRequired": "external",
+  "revokeRefreshToken": true,
+  "clients": [
+    {
+      "clientId": "admin-cli",
+      "publicClient": true
+    },
+    {
+      "clientId": "shop-web",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "https://shop.example.com/auth/callback"
+      ],
+      "webOrigins": [
+        "https://shop.example.com"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ]
+}

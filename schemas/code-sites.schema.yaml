@@ -32,6 +32,8 @@ properties:
           enum: [egress_clients]
         scope:
           enum: [any, model]
+        files:
+          enum: [code, all]
         anchor:
           enum: [route, site]
         ignore_case:

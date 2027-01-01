@@ -14,6 +14,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Scanner rules report tools of AI agents and MCP servers that pass an argument unchecked to code, a command, SQL, a request, or a file path, in Python, JavaScript, and TypeScript. Finding counts and scores of such applications can change.
 - Assessments and scanners read GraphQL queries, mutations, and subscriptions from [JavaScript, TypeScript, and Python code](docs/security-assessment.md#which-routes-are-read), not only from schema files, and name the endpoint and arguments. Findings, scores, and the cost of a run can change for applications with a GraphQL API.
 - Assessments and scanners read [more routes](docs/security-assessment.md#which-routes-are-read) and their access checks: ASP.NET Core controllers and Razor Pages, Django REST Framework, Next.js, Spring in Kotlin, on interfaces, as functional routes and with Spring Data REST, and NestJS and Fastify with their prefixes, guards, and hooks. Findings, scores, and the cost of a run can change for such applications.
+- `standard` and `thorough` assessments check OAuth and OpenID Connect for [insecure use](docs/security-assessment.md#sign-in-through-an-identity-provider): in more libraries and hand-written flows, in APIs that accept a provider's tokens, in an authorization server of the application's own, and in Keycloak exports and Terraform. This adds model calls for applications that use OAuth.
+- `thorough` assessments [check how secrets are managed](docs/security-assessment.md#secrets): how they reach the application, what happens when one is missing, separation, access rights, replacement, expiry, and leaks through logs and images. This adds model calls. A profile that selects `DataProt` needs `SecretMgmt` too to keep checking for embedded secrets.
+- Assessments report [passwords, keys, and tokens stored in the source](docs/security-assessment.md#secrets), including in `.env` files, with file and line but without the value. Finding totals and SARIF results can rise by one. Validators with a saved copy of the output schema need the current one.
 - Assessments of MCP servers check whether text that other people wrote, such as a ticket or a message, reaches the client's model through a tool and can trigger the server's privileged tools. Servers with many tools can need more model calls.
 
 ### Changed
@@ -23,6 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Hard-coded fallbacks such as `process.env.KEY || '...'` and keys passed directly to a call are masked before source reaches a model.
 - Express routes behind a check named like `validateToken` or `authenticateJwt` no longer count as routes without a sign-in check.
 - A weakness that verification reports at another line than the survey, for example at an agent's tool instead of the function it calls, appears once in the report if a review of possible duplicates confirms that both are the same. This usually adds one model call; finding totals can fall.
 - Hidden instructions in a tool are no longer reported under the title of npm install scripts.

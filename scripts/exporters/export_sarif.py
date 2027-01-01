@@ -284,6 +284,25 @@ def _physical_location(ev: dict, uri: str, qualified: bool) -> dict:
     return physical
 
 
+def _secret_locations(meta: dict, combined: dict) -> list[dict]:
+    """The places of the credential finding (REQ-062); several repositories qualify a path with their label."""
+    labels = {
+        r["label"]: r["repository_id"] for r in (combined.get("source_inventory") or {}).get("repositories") or []
+    }
+    locations = []
+    for row in (meta.get("secret_check") or {}).get("locations") or []:
+        if "finding" in row:
+            continue
+        label, _, path = row["path"].partition("/")
+        artifact = (
+            {"uri": quote(path, safe="/"), "uriBaseId": labels[label]}
+            if label in labels
+            else {"uri": row["path"], "uriBaseId": "%SRCROOT%"}
+        )
+        locations.append({"physicalLocation": {"artifactLocation": artifact, "region": {"startLine": row["line"]}}})
+    return locations
+
+
 def _injection_flows(source: dict, qualified: bool) -> list[dict]:
     """Preserve path boundaries and citation order, even for two callers of one operation."""
     flows = []
@@ -322,6 +341,7 @@ def _build_result(
     qualified: bool = False,
     cases: dict[str, dict] | None = None,
     deployment: str = "deployment",
+    secrets: list[dict] | None = None,
 ) -> dict:
     tid = _threat_id(threat)
     risk = threat.get("risk") or threat.get("severity")
@@ -361,6 +381,9 @@ def _build_result(
                 "logicalLocations": [{"fullyQualifiedName": deployment, "kind": "resource"}],
             }
         ]
+    if threat.get("source") == "secret-check":
+        # REQ-062: files such as `.env` stay out of the captured source, so the check itself names the places.
+        locations = secrets or []
     if locations:
         result["locations"] = locations
 
@@ -464,6 +487,7 @@ def build_sarif(
 
     boundary_facts = _boundary_facts(data)
     meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+    secrets = _secret_locations(meta, data if qualified else {})
     deployment = str((meta.get("deployment") or {}).get("base_url") or "deployment")
 
     rules: list[dict] = []
@@ -484,7 +508,13 @@ def build_sarif(
             seen_rule_ids.add(rule_id)
         results.append(
             _build_result(
-                threat, mitigations_by_id, boundary_facts, qualified=qualified, cases=cases, deployment=deployment
+                threat,
+                mitigations_by_id,
+                boundary_facts,
+                qualified=qualified,
+                cases=cases,
+                deployment=deployment,
+                secrets=secrets,
             )
         )
 

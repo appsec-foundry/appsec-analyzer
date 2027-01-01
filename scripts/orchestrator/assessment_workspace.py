@@ -26,7 +26,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from model.finalize_component_inventory import component_inventory_fingerprint
-from runtime.multi_repo_scope import AssessmentScope, _masked_bytes, _relative
+from runtime.multi_repo_scope import AssessmentScope, _relative, masked_file
 from shared._atomic_io import atomic_write_json
 
 # A display locator `<path>:<line>` or `<path>:<start>-<end>`.
@@ -286,7 +286,7 @@ def combined_root(scope: AssessmentScope, names: Namespaces):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with target.open("xb") as handle:
                     os.chmod(target, 0o600)
-                    handle.write(_masked_bytes(data))
+                    handle.write(masked_file(relative, data))
         yield root
 
 
