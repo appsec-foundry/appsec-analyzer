@@ -78,7 +78,8 @@ class GuardedHttpClient:
         return self._guard.authorize(url, purpose)
 
     def request(self, method: str, url: str, headers: dict | None = None, *,
-                purpose: str | None = None, follow_redirects: bool = True, **kwargs):
+                purpose: str | None = None, follow_redirects: bool = True,
+                exempt_path_separators: bool = False, **kwargs):
         """Send one request through the injected transport, authorised and
         budgeted. `kwargs` (e.g. data=, json=, params=) are forwarded to the
         transport; on a redirect the request body is dropped and sensitive
@@ -92,7 +93,8 @@ class GuardedHttpClient:
         req_kwargs = dict(kwargs)
         hops = 0
         while True:
-            decision = self._guard.authorize(url, purpose)
+            # VER-044: the separator exemption is only for the first hop; a redirect target is attacker-controlled.
+            decision = self._guard.authorize(url, purpose, exempt_separators=exempt_path_separators and hops == 0)
             if not decision.allowed:
                 raise ScopeViolation(decision.reason)
             self._guard.check_window()

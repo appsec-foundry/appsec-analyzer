@@ -187,6 +187,31 @@ def test_deny_paths_match_decoded_and_case_insensitively(path):
     assert not g().authorize("https://app.example.com" + path, "target").allowed
 
 
+# ── VER-044: the separator exemption for an expression proof's path sink ───────
+
+# The control of the pinned command proof is `x; printf '%s' "$((4321*1234))"`, whose only otherwise-refused path
+# tokens after encoding are the separator ';' (%3b) and the '%' of printf (%25).
+_COMMAND_SINK = "/api/ping/x%3B%20printf%20%27%25s%27%20%22%24%28%284321%2A1234%29%29%22"
+
+
+def test_an_expression_proofs_path_separator_is_allowed_only_when_exempt():
+    assert not g().authorize("https://app.example.com" + _COMMAND_SINK, "target").allowed
+    assert g().authorize("https://app.example.com" + _COMMAND_SINK, "target", exempt_separators=True).allowed
+
+
+@pytest.mark.parametrize("path", ["/api/x/../admin", "/api/%2e%2e/admin", "/api/x%2Fadmin", "/api//admin",
+                                  "/api\\admin", "/api/x%00", "/api/x/.."])
+def test_the_exemption_never_lifts_a_path_structure_token(path):
+    # Even with the exemption, a dot segment or an encoded '.', '/', '\\', NUL or '//' stays refused.
+    assert not g().authorize("https://app.example.com" + path, "target", exempt_separators=True).allowed
+
+
+def test_the_exemption_still_enforces_prefix_host_and_port():
+    for url in ("https://app.example.com/public/x%3By", "https://evil.example/api/x%3By",
+                "https://app.example.com:8443/api/x%3By"):
+        assert not g().authorize(url, "target", exempt_separators=True).allowed
+
+
 @pytest.mark.parametrize("path", ["/api/users/1", "/api/search?q=../x;y", "/api/files/report%20final.pdf",
                                   "/api/v1.2/items", "/api/%61bc"])
 def test_ordinary_paths_and_queries_stay_allowed(path):

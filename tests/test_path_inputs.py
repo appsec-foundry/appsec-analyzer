@@ -103,6 +103,41 @@ def test_a_template_style_placeholder_is_refused_with_the_forms_that_work(tmp_pa
     assert "written :id, {id} or <id>, e.g. /items/:id" in str(refused.value)
 
 
+def test_a_command_proofs_path_separator_reaches_the_target(tmp_path):
+    """VER-044: the pinned command proof's control carries ';' (and the printf '%'), which the scope gate refuses
+    in a path; at the declared path sink of this expression proof the gate lifts that one separator, so the control
+    reaches the target, while an ordinary request with the same path is still refused."""
+    sent = []
+    ctx = _ctx(tmp_path, lambda m, u, h, **k: sent.append(u) or Resp())
+    ctx.plan.cls, ctx.plan.cwe = "injection", "CWE-78"
+    ctx.plan = replace(ctx.plan, endpoints=(Endpoint("GET", "/items/:host", None),))
+    ctx.scope = {**ctx.scope, "injection_inputs": [{"finding_id": ctx.plan.id, "path": "/items/:host",
+                 "input_location": "path", "input_name": "host", "semantics": "literal"}]}
+    tools = AgentTools(ctx)
+    baseline = "host"
+    template = baseline + "; printf '%s' \"$(({{expression}}))\""
+    args = {k: v for k, v in plan(path="/items/:host", input_location="path", input_name="host",
+                                  baseline=baseline)["args"].items()
+            if k not in ("positive", "negative", "pointer")}
+    tools.plan_test(**{**args, "expression_template": template})
+    requests = tools.experiment_requests()
+    carrying = next(r for r in requests if "printf" in r["path_inputs"]["host"])
+    value = carrying["path_inputs"]["host"]
+    assert "%25" in quote(value, safe="") and "%3B" in quote(value, safe="")   # the printf '%' and the ';'
+    tools.http_request(**carrying)
+    assert "https://app.example.com/items/" + quote(value, safe="") in sent
+
+    # The same bound path on a request that is not this expression proof's path control is refused as ambiguous.
+    plain = _ctx(tmp_path, lambda m, u, h, **k: Resp())
+    plain.plan.cls, plain.plan.cwe = "injection", "CWE-89"
+    plain.scope = {**plain.scope, "injection_inputs": [{"finding_id": plain.plan.id, "path": "/items/:host",
+                   "input_location": "path", "input_name": "host", "semantics": "literal"}]}
+    plain_tools = AgentTools(plain)
+    plain_tools.plan_test(**plan(path="/items/:host", input_location="path", input_name="host")["args"])
+    with pytest.raises(ToolError, match="ambiguous"):
+        plain_tools.http_request(path="/items/:host", path_inputs={"host": value})
+
+
 @pytest.mark.parametrize("parameterized", [False, True])
 def test_path_sql_controls_exercise_real_query_behavior(tmp_path, parameterized):
     db = sqlite3.connect(":memory:")

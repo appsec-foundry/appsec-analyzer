@@ -1707,8 +1707,14 @@ class AgentTools:
         operation = graphql.is_request(path, params, json)
         reads = graphql.reads_only((json or {}).get("query"))
         params, json = graphql.wire(path, params, json)      # VER-086: the arguments as the target expects them
+        # VER-044: an expression proof (command, code-evaluation, template or XPath) whose sink is a path segment
+        # needs the one separator its generated control carries; the scope gate lifts only that separator for this
+        # request, and only at the declared path input (path_inputs). Every other request, and a redirect, is refused
+        # a separator as before.
+        exempt_path_separators = path_inputs is not None and bool(
+            (getattr(self, "_experiment", None) or {}).get("expression_template"))
         try:
-            resp = self._send(m, url, headers, params, json, form)
+            resp = self._send(m, url, headers, params, json, form, exempt_path_separators=exempt_path_separators)
             from .session_proof import cookie_observations
 
             session_cookies = cookie_observations(resp, self.ctx.sessions)
@@ -1731,7 +1737,7 @@ class AgentTools:
             if not write and sessions is not None and getattr(resp, "status_code", None) == 401 \
                     and sessions.renew(role):
                 headers = self._session_headers(role)
-                resp = self._send(m, url, headers, params, json, form)
+                resp = self._send(m, url, headers, params, json, form, exempt_path_separators=exempt_path_separators)
                 session_cookies = cookie_observations(resp, self.ctx.sessions)
                 self._record(self._sent(resp, m, url, headers, params, json, form), role, headers, omit=omit)
                 sessions.answered(role, getattr(resp, "status_code", None))
@@ -1907,7 +1913,7 @@ class AgentTools:
             body=urlencode(form) if form is not None else None if body is None else jsonlib.dumps(body),
         )
 
-    def _send(self, method, url, headers, params, json, form=None):
+    def _send(self, method, url, headers, params, json, form=None, *, exempt_path_separators=False):
         kwargs = {}
         if params:
             kwargs["params"] = params
@@ -1917,7 +1923,8 @@ class AgentTools:
             kwargs["data"] = form
         self.ctx.request_attempted = True       # it may reach the target even without an answer (Controller.observe)
         # Not followed: the agent sees the redirect itself (VER-012) and sends any next hop as its own request.
-        return self.ctx.http.request(method, url, headers, purpose="target", follow_redirects=False, **kwargs)
+        return self.ctx.http.request(method, url, headers, purpose="target", follow_redirects=False,
+                                     exempt_path_separators=exempt_path_separators, **kwargs)
 
     def read_source(self, *, path: str, around_line: int | None = None) -> dict:
         if self.ctx.source is None:
