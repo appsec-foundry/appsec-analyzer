@@ -180,7 +180,7 @@ def test_no_proxy_entries_must_be_exact_hosts(entry, valid):
     from appsec_verifier.cli import _validate_scope
 
     scope = {"schema_version": 1, "base_url": "https://app.example.com", "owner": {"name": "x"},
-             "window": {"from": "2026-01-01T00:00:00Z", "until": "2026-12-31T23:59:59Z"},
+             "window": {"from": "2026-01-01T00:00:00Z", "until": "2099-12-31T23:59:59Z"},
              "proxy": {"url": "http://proxy.corp.example:8080", "no_proxy": [entry]}}
     assert (_validate_scope(scope) == []) is valid
 
