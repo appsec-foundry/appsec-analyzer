@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Findings on GraphQL endpoints can be tested through a single argument of an operation, for injection and for access to another account's record, also one a test account creates for the test. A GraphQL query sent as POST needs `--allow-intrusive`.
 - An answer that holds only GraphQL errors counts as no access although its status is 200, so it no longer confirms missing authentication, and a GraphQL mutation sent as GET is treated as a write.
 - The test agent can read routes and names such as `/user/role` when the password of a test account is the same plain word, here `user`. The password is still masked where it stands as a value, but the model can read the word if the target prints it in running text.
+- With the `claude` profile, a finding no longer ends without a result because the model took its actions for unavailable ("No such tool available"). The step is asked for once more, which costs one further model call.
 
 ## 0.1.1 (2026-12-30)
 

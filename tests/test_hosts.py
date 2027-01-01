@@ -772,6 +772,68 @@ def test_claude_confinement_breach(init, result):
     assert host.call("s", "p", 10, _ctx().budget).breach
 
 
+def _tool_call(*names):
+    """The events Claude CLI 2.1.358 sends when the model calls a tool the session does not have."""
+    return [e for n in names for e in (
+        {"type": "assistant", "message": {"stop_reason": None, "content": [
+            {"type": "tool_use", "id": "t1", "name": n, "input": {"path": "/x"}}]}},
+        {"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "is_error": True, "tool_use_id": "t1",
+             "content": f"<tool_use_error>Error: No such tool available: {n}</tool_use_error>"}]}})]
+
+
+_GAVE_UP = _wire("submit_verdict", verdict="inconclusive", rationale="all tools returned 'No such tool available'")
+
+
+@pytest.mark.parametrize("action", ["http_request", "read_source"])
+def test_an_action_called_as_a_tool_is_asked_for_once_more(action):
+    """VER-015: in eight results of seven recorded runs, on two targets, the model called an action as a tool, took
+    the CLI's error for an outage and gave the finding up. That answer is discarded and the step asked for again."""
+    host, run = _claude([_lines(CLAUDE_INIT, *_tool_call(action), _claude_result(_GAVE_UP, cost=0.02)),
+                         _lines(CLAUDE_INIT, _claude_result(_wire("http_request", path="/x"), cost=0.01))])
+    ctx = _ctx()
+    assert HostPlanner(host).next_step(ctx, [])["tool"] == "http_request"
+    first, second = (call["input"] for call in run.calls)
+    assert "called an action as a tool" in second and "called an action as a tool" not in first
+    assert host.broken is None and host.failed_calls == 0
+    assert [c["usd"] for c in ctx.model_calls] == [0.02, 0.01]        # both calls are charged
+
+
+def test_an_action_called_as_a_tool_twice_ends_the_finding_and_names_the_cause():
+    """Refused: no third call, and the model's claim that the tools are down is not the reason given. The provider
+    answered, so the run's other findings go on however often it happens."""
+    slip = _lines(CLAUDE_INIT, *_tool_call("http_request", "read_source"), _claude_result(_GAVE_UP))
+    host, run = _claude([slip] * 4)
+    for n in (2, 4):
+        ctx = _ctx()
+        assert HostPlanner(host).next_step(ctx, [])["verdict"]["verdict"] == "inconclusive"
+        assert ctx.model_call_failed == "Claude CLI call failed: action_called_as_tool"
+        assert len(run.calls) == n and host.broken is None
+
+
+def test_the_second_try_after_an_action_called_as_a_tool_needs_a_call_left():
+    slip = _lines(CLAUDE_INIT, *_tool_call("http_request"), _claude_result(_GAVE_UP))
+    host, run = _claude([slip] * 2)
+    with pytest.raises(LimitExceeded) as stopped:
+        HostPlanner(host).next_step(_ctx(Limits(max_calls=1)), [])
+    assert stopped.value.kind == "calls" and len(run.calls) == 1
+
+
+@pytest.mark.parametrize("names", [("Bash",), ("http_request", "Bash"), ("mcp__x__http_request",)])
+def test_a_call_of_any_other_tool_stays_a_breach(names):
+    """Refused: only the Verifier's own action names are asked for again; anything else stops the model for the run."""
+    host, run = _claude([_lines(CLAUDE_INIT, *_tool_call(*names), _claude_result(_wire("http_request", path="/x")))])
+    for _ in range(2):
+        assert HostPlanner(host).next_step(_ctx(), [])["verdict"]["verdict"] == "inconclusive"
+    assert len(run.calls) == 1 and host.broken == "the session attempted a tool call"
+
+
+def test_the_structured_answer_itself_is_no_tool_call():
+    host, run = _claude([_lines(CLAUDE_INIT, *_tool_call("StructuredOutput")[:1],
+                                _claude_result(_wire("http_request", path="/x")))])
+    assert HostPlanner(host).next_step(_ctx(), [])["tool"] == "http_request" and len(run.calls) == 1
+
+
 @pytest.mark.parametrize("output", [
     (1, "", "boom"),
     _lines(CLAUDE_INIT, _claude_result(None, is_error=True, subtype="error", result="usage limit reached")),

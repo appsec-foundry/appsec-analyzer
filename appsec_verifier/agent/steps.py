@@ -51,6 +51,7 @@ def _strict(schema: dict) -> dict:
 
 
 _ARG_VALIDATORS = {t["name"]: Draft202012Validator(_strict(t["input_schema"])) for t in _tool_defs()}
+ACTION_NAMES = frozenset(_ARG_VALIDATORS)
 _VERDICT_REQUIRED = frozenset(_ARG_VALIDATORS["submit_verdict"].schema["required"])
 
 
