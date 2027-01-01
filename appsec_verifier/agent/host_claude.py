@@ -6,7 +6,9 @@ the Analyzer's `scripts/runtime/analyst_host.py`; this profile is stricter
 Each step is one `claude -p` call without built-in tools, MCP servers, settings,
 customizations, skills or session persistence, in an empty working directory.
 Every call checks the session's init event: any tool besides StructuredOutput,
-an MCP server, or a permission denial counts as a confinement breach. The cost
+an MCP server, a permission denial, or a call of any other tool counts as a
+confinement breach. Only a call named like one of the Verifier's own actions is
+a failed call instead, which the planner asks for once more (VER-015). The cost
 the CLI reports is charged in USD; with a subscription login it is the
 API-equivalent value, not a charge, and the console shows it only with
 --show-costs. A stop the model reports instead of an answer, such as a
@@ -35,6 +37,7 @@ import subprocess
 import tempfile
 
 from .hosts import (
+    ACTION_CALLED,
     STOP_FAILURES,
     HostReply,
     HostUnavailable,
@@ -48,7 +51,7 @@ from .hosts import (
     run_process,
     usage_counts,
 )
-from .steps import STEP_SCHEMA, prompt_blocks
+from .steps import ACTION_NAMES, STEP_SCHEMA, prompt_blocks
 
 # claude-sonnet-5 at effort low: claude-sonnet-5-5 refuses many security calls (`cyber`) and the CLI falls back with
 # a cold cache; at low effort claude-sonnet-5 was the cheapest and fastest setting the effort PoC of 2026-12-13
@@ -158,13 +161,13 @@ class ClaudeHost:
             return result
         code, out, err = result
         try:
-            init, final, refused, fallback = _events(out)
+            init, final, refused, fallback, called = _events(out)
         except ValueError:
             return HostReply(error="output is not JSON lines")
         cost = (final or {}).get("total_cost_usd")
         usd = float(cost) if isinstance(cost, int | float) and not isinstance(cost, bool) else None
         usage = usage_counts((final or {}).get("usage"))
-        breach = _breach(init, final)
+        breach = _breach(init, final, called)
         if breach:
             return HostReply(usd=usd, breach=breach, usage=usage)
         if code != 0 or final is None or final.get("is_error"):
@@ -184,6 +187,8 @@ class ClaudeHost:
             return HostReply(usd=usd, error=f"{classify(detail)} ({kind}exit {code})", usage=usage)
         if init is None:
             return HostReply(usd=usd, error="session did not report its tool set", usage=usage)
+        if called:      # what the model answered after the failed tool call rests on an outage that was none
+            return HostReply(usd=usd, error=ACTION_CALLED, usage=usage)
         return HostReply(step=final.get("structured_output"), usd=usd, usage=usage, fallback=fallback)
 
 
@@ -198,10 +203,12 @@ def _marked(blocks: list[str]) -> list[dict]:
     return content
 
 
-def _events(stdout: str) -> tuple[dict | None, dict | None, str | None, dict | None]:
+def _events(stdout: str) -> tuple[dict | None, dict | None, str | None, dict | None, set[str]]:
     """The init and result events, the category of a refusal no later turn or fallback model overcame ("" when
-    the CLI names none, None without a refusal), and the fallback model that answered after a refusal."""
+    the CLI names none, None without a refusal), the fallback model that answered after a refusal, and the names of
+    the tools the model called, other than StructuredOutput."""
     init = final = refused = fallback = None
+    called: set[str] = set()
     for line in stdout.splitlines():
         if not line.strip():
             continue
@@ -221,16 +228,19 @@ def _events(stdout: str) -> tuple[dict | None, dict | None, str | None, dict | N
             fallback = {"fallback_model": model_id(event.get("fallback_model")) or "unknown",
                         **({"refusal_category": category} if category else {})}
         elif kind == "assistant" and isinstance(event.get("message"), dict):
+            content = event["message"].get("content")
+            called |= {str(block.get("name")) for block in (content if isinstance(content, list) else [])
+                       if isinstance(block, dict) and str(block.get("type")).endswith("tool_use")}
             stop = event["message"].get("stop_reason")
             details = event["message"].get("stop_details")
             if stop == "refusal":
                 refused = refusal_category(details.get("category") if isinstance(details, dict) else None) or ""
             elif stop is not None:
                 refused = None       # a later complete turn overcame the refusal
-    return init, final, refused, fallback
+    return init, final, refused, fallback, called - _ALLOWED_SESSION_TOOLS
 
 
-def _breach(init: dict | None, final: dict | None) -> str | None:
+def _breach(init: dict | None, final: dict | None, called: set[str]) -> str | None:
     if init is not None:
         tools = init.get("tools")
         if not isinstance(tools, list):
@@ -241,5 +251,7 @@ def _breach(init: dict | None, final: dict | None) -> str | None:
         if init.get("mcp_servers"):
             return "the session loaded MCP servers"
     if final is not None and final.get("permission_denials"):
+        return "the session attempted a tool call"
+    if called - ACTION_NAMES:    # a fixed reason: the name is the model's own text
         return "the session attempted a tool call"
     return None
