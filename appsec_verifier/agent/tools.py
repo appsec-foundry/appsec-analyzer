@@ -1717,12 +1717,11 @@ class AgentTools:
         operation = graphql.is_request(path, params, json)
         reads = graphql.reads_only((json or {}).get("query"))
         params, json = graphql.wire(path, params, json)      # VER-086: the arguments as the target expects them
-        # VER-044: an expression proof (command, code-evaluation, template or XPath) whose sink is a path segment
-        # needs the one separator its generated control carries; the scope gate lifts only that separator for this
-        # request, and only at the declared path input (path_inputs). Every other request, and a redirect, is refused
-        # a separator as before.
-        exempt_path_separators = path_inputs is not None and bool(
-            (getattr(self, "_experiment", None) or {}).get("expression_template"))
+        # VER-044: a command-injection proof whose sink is a path segment needs the one separator its generated
+        # control carries; the scope gate lifts only that separator for this request, and only at the declared path
+        # input (path_inputs) of a command-injection (CWE-78) finding. Every other request, and a redirect, is
+        # refused a separator as before.
+        exempt_path_separators = path_inputs is not None and getattr(self.ctx.plan, "cwe", "") == "CWE-78"
         try:
             resp = self._send(m, url, headers, params, json, form, files=upload,
                               exempt_path_separators=exempt_path_separators)

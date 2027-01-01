@@ -132,12 +132,11 @@ def _safe_dissect(url) -> tuple[str, str, int | None, str] | None:
         return None
 
 
-# VER-044: for an accepted command, code-evaluation, template or XPath proof whose sink is a path segment, the
-# generated control may carry the one separator its payload needs, which the path check otherwise refuses. Only a
-# command separator (';') and, from the harmless printf arithmetic, the percent sign are lifted; every path-structure
-# token ('//', '\\', a dot segment and the encoded '.', '/', '\\', NUL) stays refused, so the control cannot escape
-# the path prefix, and host and port stay enforced above.
-_PATH_SEPARATOR_EXEMPTION = frozenset({";", "%3b", "%25"})
+# VER-044: for an accepted command-injection proof whose sink is a path segment, the generated control may carry
+# the one command separator its payload needs (';', encoded '%3b'), which the path check otherwise refuses. Every
+# path-structure token ('//', '\\', a dot segment and the encoded '.', '/', '\\', NUL) and the percent sign ('%25')
+# stay refused, so the control cannot escape the path prefix, and host and port stay enforced above.
+_PATH_SEPARATOR_EXEMPTION = frozenset({";", "%3b"})
 
 
 def _ambiguous_path(path: str, allow: frozenset[str] = frozenset()) -> bool:
