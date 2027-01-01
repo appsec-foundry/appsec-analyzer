@@ -57,9 +57,9 @@ Do not exclude remaining failing modules or reduce coverage thresholds to make t
 
 ## Coverage and Codecov
 
-The [coverage workflow](.github/workflows/coverage.yml) runs on pull requests, pushes to `main` and `dev`, and manual dispatch. It uses Python 3.12 and runs the full offline pytest suite, including the slower controller tests, on four parallel workers. Live host tests stay disabled, and no provider credentials are supplied. Existing test failures and collection errors fail the test job; adding Codecov does not establish that the suite passes.
+The [coverage workflow](.github/workflows/coverage.yml) runs on pull requests, pushes to `main` and `dev`, and manual dispatch. It uses Python 3.12 and runs the full offline pytest suite, including the slower controller tests, on four parallel workers per job. Live host tests stay disabled, and no provider credentials are supplied. Existing test failures and collection errors fail the test job; adding Codecov does not establish that the suite passes.
 
-Pull requests and pushes to `dev` run the suite without coverage, because measuring makes it about three times slower. Pushes to `main` and manual dispatch measure coverage. Pull requests and pushes to `dev` therefore get no Codecov report.
+Pull requests and pushes to `dev` run the suite without coverage, because measuring makes it about three times slower. They split it into four jobs that run at the same time; the option `--part N/4` selects every fourth test, so each test runs in exactly one job. Pushes to `main` and manual dispatch measure coverage in one job; clear the **coverage** input to run the four jobs instead. In both cases the check **Offline tests and coverage** is green only if all tests passed. Pull requests and pushes to `dev` therefore get no Codecov report.
 
 To run the check without coverage locally, with four workers if `pytest-xdist` is installed:
 

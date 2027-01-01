@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import subprocess
 import sys
@@ -12,6 +13,26 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
+
+
+def _part(value: str) -> tuple[int, int]:
+    number, _, total = value.partition("/")
+    if number.isdecimal() and total.isdecimal() and 1 <= int(number) <= int(total):
+        return int(number), int(total)
+    raise argparse.ArgumentTypeError(f"{value!r} is not N/M with N from 1 to M")
+
+
+def pytest_addoption(parser):
+    parser.addoption("--part", type=_part, metavar="N/M", help="run only part N of M of the selected tests")
+
+
+def pytest_collection_modifyitems(config, items):
+    """Deal the tests out in turn, so that neighbouring slow tests end up in different parts."""
+    if part := config.getoption("--part"):
+        number, total = part
+        chosen = set(sorted(item.nodeid for item in items)[number - 1 :: total])
+        config.hook.pytest_deselected(items=[item for item in items if item.nodeid not in chosen])
+        items[:] = [item for item in items if item.nodeid in chosen]
 
 
 @pytest.fixture(autouse=True)

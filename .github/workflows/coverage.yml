@@ -5,6 +5,11 @@ on:
     branches: [main, dev]
   pull_request:
   workflow_dispatch:
+    inputs:
+      coverage:
+        description: "Measure coverage (up to 90 minutes). Without it, the tests run in parallel parts"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -14,16 +19,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  tests:
-    name: Offline tests and coverage
+  # Pull requests and pushes to dev skip coverage: it makes the suite about three times slower.
+  # Every test runs in exactly one part (--part in tests/conftest.py).
+  parts:
+    name: Offline tests (${{ matrix.part }}/4)
+    if: >-
+      ${{ !((github.event_name == 'workflow_dispatch' && inputs.coverage) ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     env:
       APPSEC_LIVE_HOST: "0"
-      # Pull requests and pushes to dev skip coverage: it makes the suite about three times slower.
-      MEASURE_COVERAGE: >-
-        ${{ github.event_name == 'workflow_dispatch' ||
-            (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,14 +44,32 @@ jobs:
           python-version: "3.12"
       - name: Install test dependencies
         run: python -m pip install -e '.[requirements,dev]'
-      - name: Run offline suite
-        if: ${{ env.MEASURE_COVERAGE != 'true' }}
-        run: make test-ci PYTHON=python PYTEST_ARGS="-n 4"
+      - name: Run this part of the offline suite
+        run: make test-ci PYTHON=python PYTEST_ARGS="-n 4 --part ${{ matrix.part }}/4"
+
+  coverage:
+    name: Measure coverage
+    if: >-
+      ${{ (github.event_name == 'workflow_dispatch' && inputs.coverage) ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      APPSEC_LIVE_HOST: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -e '.[requirements,dev]'
       - name: Run offline suite with coverage
-        if: ${{ env.MEASURE_COVERAGE == 'true' }}
         run: make coverage-ci PYTHON=python PYTEST_ARGS="-n 4"
       - name: Save coverage report even when tests fail
-        if: ${{ !cancelled() && env.MEASURE_COVERAGE == 'true' }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report
@@ -49,14 +77,33 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The one check for a branch rule: green only if the job this event needs succeeded.
+  tests:
+    name: Offline tests and coverage
+    needs: [parts, coverage]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check the results
+        env:
+          PARTS: ${{ needs.parts.result }}
+          COVERAGE: ${{ needs.coverage.result }}
+        run: |
+          echo "parts: $PARTS, coverage: $COVERAGE"
+          case "$PARTS $COVERAGE" in
+            "success skipped" | "skipped success") ;;
+            *) exit 1 ;;
+          esac
+
   codecov:
     name: Upload coverage
-    needs: tests
+    needs: coverage
     # Only runs where a report exists on main or dev: pull requests and pushes to dev
     # produce none, and forks and Dependabot have no access to the repository secret.
     # Keep the token on a fresh runner that never installs or runs project code.
     if: >-
-      ${{ !cancelled() && github.actor != 'dependabot[bot]' &&
+      ${{ !cancelled() && needs.coverage.result != 'skipped' && github.actor != 'dependabot[bot]' &&
           github.event_name != 'pull_request' &&
           (github.ref == 'refs/heads/main' ||
            (github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch')) }}
