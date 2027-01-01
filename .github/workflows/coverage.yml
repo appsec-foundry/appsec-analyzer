@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: coverage-${{ github.event.pull_request.number || github.ref }}
+  group: coverage-${{ github.event.pull_request.number || github.ref }}-${{ inputs.suite }}
   # A push to dev is where the slow tests run, so the next merge does not stop them.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
