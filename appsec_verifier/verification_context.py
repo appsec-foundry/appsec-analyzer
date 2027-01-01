@@ -1,4 +1,4 @@
-"""Bounded, source-grounded planning context, never authority (VER-005, VER-008, VER-019, VER-026)."""
+"""Bounded, source-grounded planning context, never authority (VER-005, VER-008, VER-019, VER-026, VER-089, VER-090)."""
 
 from __future__ import annotations
 
@@ -171,6 +171,17 @@ def _header_input_available(name: str, identities: bool) -> bool:
     """Whether this header input can be exercised: an ordinary header the model fills, or a session
     authentication header a test identity supplies when the run has one."""
     return sendable_header_input(name) or (_is_auth_header(name) and identities)
+
+
+def is_upload_finding(plan) -> bool:
+    """Whether a finding is tested by uploading a file (VER-089): its weakness is unrestricted file upload
+    (CWE-434), or a declared request sends a multipart body. Such a finding is offered the `files` upload part
+    and not the raw-body input (VER-088), so the model sends a multipart upload rather than a raw request body.
+    Keyed on the weakness and the declared content type, never on a target's field names or routes."""
+    if getattr(plan, "cwe", None) == "CWE-434":
+        return True
+    variants = getattr(plan, "verification_context", {}).get("variants", [])
+    return any((v["request"].get("content_type") or "").lower().startswith("multipart/") for v in variants)
 
 
 def unsendable_input(variant: dict) -> bool:

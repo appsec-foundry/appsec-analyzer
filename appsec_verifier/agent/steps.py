@@ -24,7 +24,7 @@ from jsonschema import Draft202012Validator
 from ..auth.accounts import FIELDS_ACTION
 from ..auth.model_data import model_data, prompt_json
 from ..graphql import concerns
-from ..verification_context import bounded, sendable_header_input
+from ..verification_context import bounded, is_upload_finding, sendable_header_input
 from ..verify.presentation import PRESENTATION_HELP, PRESENTATION_SCHEMA
 from .experiments import normal_roles, observation_problem
 from .prompts import _seed, _system, _tool_defs
@@ -133,6 +133,7 @@ def _offered_schema(tool: dict, ctx=None) -> dict:
     cls = getattr(getattr(ctx, "plan", None), "cls", None)
     if tool["name"] == "http_request":
         intrusive = not (getattr(ctx, "safe", True) or getattr(ctx, "read_only", True))
+        variants = getattr(getattr(ctx, "plan", None), "verification_context", {}).get("variants", [])
         drop = set()
         if cls != "injection":
             drop.add("path_inputs")            # an injection experiment's declared path sink only
@@ -140,7 +141,10 @@ def _offered_schema(tool: dict, ctx=None) -> dict:
         if not intrusive:
             drop.add("files")                  # an upload is a write (VER-089); not offered in safe/read-only mode
             drop.add("body_inputs")            # a raw-body experiment is a write (VER-088); not in safe/read-only mode
-        variants = getattr(getattr(ctx, "plan", None), "verification_context", {}).get("variants", [])
+        if is_upload_finding(getattr(ctx, "plan", None)):
+            drop.add("body_inputs")            # an upload finding sends a multipart file, not a raw body (VER-089)
+        else:
+            drop.add("files")                  # files is the upload mechanism, offered to an upload finding (VER-089)
         if not any(i["location"] == "header" and sendable_header_input(i.get("name", ""))
                    for v in variants for i in v["request"].get("inputs", [])):
             drop.add("headers")
