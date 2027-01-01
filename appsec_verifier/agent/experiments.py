@@ -1,5 +1,5 @@
 """Declared experiments and observations over recorded answers (VER-008, VER-010, VER-011, VER-013, VER-041,
-VER-049, VER-053, VER-054, VER-055, VER-057, VER-061, VER-066, VER-067, VER-078, VER-086, VER-087)."""
+VER-049, VER-053, VER-054, VER-055, VER-057, VER-061, VER-066, VER-067, VER-078, VER-086, VER-087, VER-088)."""
 
 from __future__ import annotations
 
@@ -133,8 +133,15 @@ PLAN_SCHEMA = {
         "note": {"type": "string", "maxLength": 2000},
         "path": {"type": "string", "minLength": 1, "maxLength": 2000},
         "method": {"enum": ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"]},
-        "input_location": {"enum": ["params", "query", "json", "form", "path", "header"]},
+        "input_location": {"enum": ["params", "query", "json", "form", "path", "header", "body"]},
         "input_name": {"type": "string", "minLength": 1, "maxLength": 128},
+        # VER-088: a raw request body (XML, SOAP, XML-RPC). The control is spliced at one {{input}} placeholder in
+        # the template, and on a write the finding marker at one {{marker}} placeholder; the rest stays unchanged.
+        "body": {
+            "type": "object", "additionalProperties": False, "required": ["template", "content_type"],
+            "properties": {"template": {"type": "string", "minLength": 1, "maxLength": 8000},
+                           "content_type": {"type": "string", "minLength": 1, "maxLength": 100}},
+        },
         # The identity the Verifier sends the generated read-only controls as; omit or null for unauthenticated.
         "role": {"type": ["string", "null"], "maxLength": 80},
         "baseline": SCALAR,
@@ -1082,12 +1089,14 @@ def experiment_groups(history, cited, accepted=None):
                                f"{shown.get('method', 'GET')} {shown['path']}")
         # A query in the path counts as params, as the controller sends it; the rest of the path stays fixed.
         path, _, query = (args.get("path") or "").partition("?")
-        sent = {k: dict(args.get(k) or {}) for k in ("params", "json", "form", "headers", "path_inputs")}
+        sent = {k: dict(args.get(k) or {})
+                for k in ("params", "json", "form", "headers", "path_inputs", "body_inputs")}
         sent["params"].update(parse_qsl(query, keep_blank_values=True))
-        if plan.get("input_location") == "path":
-            if path != plan["path"]:
+        if plan.get("input_location") in ("path", "body"):
+            if plan.get("input_location") == "path" and path != plan["path"]:
                 return shown, {}, "path input requests must retain the exact declared template (VER-044)"
-            value = sent["path_inputs"].pop(plan.get("input_name"), None)
+            holder = "path_inputs" if plan.get("input_location") == "path" else "body_inputs"
+            value = sent[holder].pop(plan.get("input_name"), None)
             signatures.add(token([args.get("role"), path, sent]))
         else:
             values = sent[{"query": "params", "header": "headers"}.get(plan.get("input_location"),

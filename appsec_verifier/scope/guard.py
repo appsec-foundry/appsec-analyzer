@@ -1,4 +1,4 @@
-"""Connection-time authorisation against the scope (VER-001, VER-018, VER-029).
+"""Connection-time authorisation against the scope (VER-001, VER-018, VER-029, VER-044).
 
 The guard is the single decision point for "may the Verifier contact this URL?".
 It checks the destination at the moment of use — scheme, host, port, path — and
@@ -132,9 +132,17 @@ def _safe_dissect(url) -> tuple[str, str, int | None, str] | None:
         return None
 
 
-def _ambiguous_path(path: str) -> bool:
+# VER-044: for an accepted command-injection proof whose sink is a path segment, the generated control may carry
+# the one command separator its payload needs (';', encoded '%3b'), which the path check otherwise refuses. Every
+# path-structure token ('//', '\\', a dot segment and the encoded '.', '/', '\\', NUL) and the percent sign ('%25')
+# stay refused, so the control cannot escape the path prefix, and host and port stay enforced above.
+_PATH_SEPARATOR_EXEMPTION = frozenset({";", "%3b"})
+
+
+def _ambiguous_path(path: str, allow: frozenset[str] = frozenset()) -> bool:
     low = path.lower()
-    return any(a in low for a in _AMBIGUOUS_PATH) or any(seg in (".", "..") for seg in path.split("/"))
+    return any(a in low for a in _AMBIGUOUS_PATH if a not in allow) or any(
+        seg in (".", "..") for seg in path.split("/"))
 
 
 class ScopeGuard:
@@ -213,7 +221,7 @@ class ScopeGuard:
         parts = _safe_dissect(url)
         return bool(parts and parts[1]) and parts[0] in self.schemes and self._on_target_host(parts[1], parts[2])
 
-    def authorize(self, url: str, purpose: str = "target") -> Decision:
+    def authorize(self, url: str, purpose: str = "target", *, exempt_separators: bool = False) -> Decision:
         if purpose not in _PURPOSES:
             return Decision(False, f"unknown purpose {purpose!r}", purpose)
         parts = _safe_dissect(url)
@@ -230,7 +238,8 @@ class ScopeGuard:
                 return Decision(False, f"port {port} out of scope", purpose)
             if self._is_callback(host, port):     # only the target may reach it, or a hit proves nothing
                 return Decision(False, "the callback listener is never a target (VER-012)", purpose)
-            if _ambiguous_path(path):
+            allow = _PATH_SEPARATOR_EXEMPTION if exempt_separators else frozenset()
+            if _ambiguous_path(path, allow):
                 return Decision(False, f"path {path!r} is ambiguous (dot segment, '//', '\\', ';' or an "
                                        "encoded separator) and is refused", purpose)
             decoded = unquote(path)

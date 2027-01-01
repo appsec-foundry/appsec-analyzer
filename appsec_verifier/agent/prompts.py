@@ -1,6 +1,6 @@
 """The action schemas and prompts every model host shares (VER-010, VER-011, VER-017, VER-019, VER-035, VER-043,
 VER-046, VER-047, VER-050, VER-055, VER-056, VER-057, VER-059, VER-060, VER-062, VER-066, VER-067, VER-068,
-VER-078, VER-084, VER-085).
+VER-078, VER-084, VER-085, VER-088, VER-089).
 
 `_tool_defs()` lists the only actions a planner may propose — the confined
 tools (http_request, read_source, find_source, search_source, browser_check,
@@ -195,6 +195,18 @@ def _tool_defs(cls: str | None = None) -> list[dict]:
                         "type": "object",
                         "maxProperties": 30,
                         "additionalProperties": {"type": "string", "maxLength": 4000},
+                    },
+                    "files": {
+                        "type": "object",
+                        "minProperties": 1, "maxProperties": 1,
+                        "additionalProperties": {
+                            "type": "object", "additionalProperties": False, "required": ["filename"],
+                            "properties": {"filename": {"type": "string", "minLength": 1, "maxLength": 255},
+                                           "content_type": {"type": "string", "maxLength": 100}},
+                        },
+                        "description": "Upload one multipart file part: the form field name maps to its file name "
+                                       "and optional content type. The Verifier fills the file with a small harmless "
+                                       "payload carrying the finding marker; you cannot set its bytes. A write.",
                     },
                     "prerequisite": {
                         "type": "boolean",

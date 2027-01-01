@@ -1,6 +1,6 @@
 """The progress of a `verify` run on the console, in the look of AppSec Analyzer (VER-005, VER-013, VER-015,
 VER-016, VER-017, VER-024, VER-026, VER-039, VER-042, VER-046, VER-065, VER-066, VER-072, VER-073, VER-076,
-VER-079, VER-081, VER-084).
+VER-079, VER-081, VER-084, VER-088).
 
 A grouped finding shows its result at its first confirmation and again after its other locations (VER-082).
 Compact progress heads each test with the finding's title and code location in a rule and, under it, its severity,
@@ -294,7 +294,7 @@ _EXPERIMENT_FORMS = (
 # a second pair from the first.
 _CONTROL_NAMES = {"baseline": "normal", "true, second pair": "true", "false, second pair": "false",
                   "delayed, second pair": "delayed", "anonymous": "without credentials"}
-_CONTROL_INPUTS = {"query": "params", "path": "path_inputs"}     # where a plan's input sits in the request
+_CONTROL_INPUTS = {"query": "params", "path": "path_inputs", "body": "body_inputs"}  # where a plan's input sits
 _ROUND = re.compile(r"(.*) #(\d+)")
 # What a step does in plain words, when it has no note of the agent's: the Verifier's own steps and a step whose
 # note a host dropped. The step's technical detail stands on the row under it.

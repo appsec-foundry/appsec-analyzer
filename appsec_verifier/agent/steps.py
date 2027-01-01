@@ -1,5 +1,5 @@
 """The step contract every host-backed planner shares (VER-010, VER-011, VER-017, VER-019, VER-035, VER-043,
-VER-044, VER-057, VER-059, VER-060, VER-062, VER-067, VER-078, VER-079).
+VER-044, VER-057, VER-059, VER-060, VER-062, VER-067, VER-078, VER-079, VER-088, VER-089).
 
 A host (an agent CLI or a tool-less API) gets no tools of its own. Each call
 answers with one step, {"action": ..., "args_json": ..., "note": ...}, which is
@@ -132,15 +132,19 @@ def _offered_schema(tool: dict, ctx=None) -> dict:
     schema = tool["input_schema"]
     cls = getattr(getattr(ctx, "plan", None), "cls", None)
     if tool["name"] == "http_request":
+        intrusive = not (getattr(ctx, "safe", True) or getattr(ctx, "read_only", True))
         drop = set()
         if cls != "injection":
-            drop.add("path_inputs")
+            drop.add("path_inputs")            # an injection experiment's declared path sink only
+        if not intrusive:
+            drop.add("files")                  # an upload is a write (VER-089); not offered in safe/read-only mode
         variants = getattr(getattr(ctx, "plan", None), "verification_context", {}).get("variants", [])
         if not any(i["location"] == "header" and sendable_header_input(i.get("name", ""))
                    for v in variants for i in v["request"].get("inputs", [])):
             drop.add("headers")
         if drop:
             return {**schema, "properties": {k: v for k, v in schema["properties"].items() if k not in drop}}
+        return schema
     if tool["name"] == "plan_test":
         if cls in ("access-control", "session"):
             return _identity_plan_schema(schema, cls, len(normal_roles(getattr(ctx, "identities", None))) > 1,

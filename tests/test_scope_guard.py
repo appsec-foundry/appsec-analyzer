@@ -187,6 +187,27 @@ def test_deny_paths_match_decoded_and_case_insensitively(path):
     assert not g().authorize("https://app.example.com" + path, "target").allowed
 
 
+# ── VER-044: the separator exemption for a command-injection proof's path sink ─
+
+def test_a_command_injection_path_separator_is_allowed_only_when_exempt():
+    sink = "/api/ping/x%3Becho"       # the ';' of a command separator, encoded
+    assert not g().authorize("https://app.example.com" + sink, "target").allowed
+    assert g().authorize("https://app.example.com" + sink, "target", exempt_separators=True).allowed
+
+
+@pytest.mark.parametrize("path", ["/api/x/../admin", "/api/%2e%2e/admin", "/api/x%2Fadmin", "/api//admin",
+                                  "/api\\admin", "/api/x%00", "/api/x/..", "/api/x%25s"])
+def test_the_exemption_lifts_only_the_command_separator(path):
+    # Even with the exemption, a dot segment, an encoded '.', '/', '\\', NUL, '//' or the percent sign stays refused.
+    assert not g().authorize("https://app.example.com" + path, "target", exempt_separators=True).allowed
+
+
+def test_the_exemption_still_enforces_prefix_host_and_port():
+    for url in ("https://app.example.com/public/x%3By", "https://evil.example/api/x%3By",
+                "https://app.example.com:8443/api/x%3By"):
+        assert not g().authorize(url, "target", exempt_separators=True).allowed
+
+
 @pytest.mark.parametrize("path", ["/api/users/1", "/api/search?q=../x;y", "/api/files/report%20final.pdf",
                                   "/api/v1.2/items", "/api/%61bc"])
 def test_ordinary_paths_and_queries_stay_allowed(path):

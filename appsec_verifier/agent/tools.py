@@ -1,5 +1,6 @@
 """The exact, narrow tool surface the verification agent is confined to
-(VER-017, VER-049, VER-061, VER-062, VER-066, VER-067, VER-078, VER-086). The agent never gets a shell or raw
+(VER-017, VER-049, VER-061, VER-062, VER-066, VER-067, VER-078, VER-086, VER-088, VER-089).
+The agent never gets a shell or raw
 network: it can issue an HTTP request to the target as one of the configured identities (scope-guarded),
 read the evidenced source (repository-confined), and, for XSS findings, load a
 page in the proof browser whose requests go through the same guard (VER-009,
@@ -281,6 +282,10 @@ def unmarked_controls(plan, marker: str, test_resources=()) -> list[str]:
         return []
     if any(marker in v for v in (plan.get("path") or "", *_strings(plan.get("fixed") or {})) if isinstance(v, str)):
         return []
+    # VER-088: a raw-body write carries the marker at the body template's {{marker}} placeholder (checked in
+    # plan_test and substituted in AgentTools._bind_body), not in each control value.
+    if plan.get("input_location") == "body" and "{{marker}}" in (plan.get("body") or {}).get("template", ""):
+        return []
     return [name for name, value in control_values(plan).items()
             if not any(marker in v for v in _strings(value) if isinstance(v, str))]
 
@@ -316,7 +321,8 @@ def template_problems(plan, marker: str, test_resources=(), cwe: str = "") -> li
                 problems.append(str(exc))
             except (KeyError, TypeError, IndexError):
                 pass        # what else is missing is named by the check that needs it
-    if (marker and templates and cwe != "CWE-78" and plan.get("method", "GET") not in SAFE_METHODS
+    body_marked = plan.get("input_location") == "body" and "{{marker}}" in (plan.get("body") or {}).get("template", "")
+    if (marker and templates and cwe != "CWE-78" and plan.get("method", "GET") not in SAFE_METHODS and not body_marked
             and not any(r.get("method", "GET") == plan.get("method") for r in test_resources)
             and not any(marker in v for v in (plan.get("path") or "", *_strings(plan.get("fixed") or {}),
                                               *_strings(templates)) if isinstance(v, str))):
@@ -587,10 +593,13 @@ class AgentTools:
                 if not isinstance(baseline, str) or not re.fullmatch(r"[A-Za-z0-9_. -]{1,100}", baseline):
                     raise ToolError("command proof uses only a plain baseline: up to 100 letters, digits, spaces, '_', "
                                     "'.' or '-'")
-                expected = baseline + "; printf '%s' \"$(({{expression}}))\""
+                # echo, not printf: its output carries no percent sign, so the proof works through a path segment
+                # too, where the scope gate refuses an encoded '%' (VER-044). The arithmetic result is matched as a
+                # whole number in the answer (number_in), so the trailing newline echo adds does not matter.
+                expected = baseline + "; echo $(({{expression}}))"
                 if plan["expression_template"] != expected:
                     # VER-011: the one accepted form, spelled out with the agent's own baseline so it can be copied.
-                    raise ToolError("command proof uses only the plain baseline followed by harmless printf "
+                    raise ToolError("command proof uses only the plain baseline followed by harmless echo "
                                     f"arithmetic: set expression_template to exactly {jsonlib.dumps(expected)}")
             if (self.ctx.plan.cwe not in ("CWE-78", "CWE-94", "CWE-95", "CWE-1336", "CWE-643")
                     or plan["kind"] != "boolean"):
@@ -718,6 +727,18 @@ class AgentTools:
             from .path_inputs import validate_path_input
 
             validate_path_input(plan["path"], plan.get("input_name") or "")
+        if plan.get("input_location") == "body":
+            # VER-088: the raw body is a template with one {{input}} placeholder for the control; on a write it also
+            # carries the finding marker at one {{marker}} placeholder, so the request stays attributable (VER-014).
+            body = plan.get("body")
+            if not isinstance(body, dict) or (body.get("template") or "").count("{{input}}") != 1:
+                raise ToolError("a raw-body experiment needs body.template with exactly one {{input}} placeholder "
+                                "and a content_type (VER-088)")
+            if plan.get("method", "GET") not in SAFE_METHODS and body["template"].count("{{marker}}") != 1:
+                raise ToolError("a raw-body write must carry the finding marker: put one {{marker}} placeholder in "
+                                "body.template (VER-088, VER-014)")
+            if plan.get("fixed"):
+                raise ToolError("a raw-body experiment's request is its template, so fixed is not available (VER-088)")
         variant_note = ""
         if plan.get("variant"):
             from .derivation import covers
@@ -1095,8 +1116,8 @@ class AgentTools:
             self._controls_sent = set()
         if write and token(plan) in self._controls_sent:
             raise ToolError("this plan's controls were already sent; revise the plan for another experiment")
-        location = {"path": "path_inputs", "header": "headers"}.get(plan.get("input_location"),
-                                                                    plan["input_location"])
+        location = {"path": "path_inputs", "header": "headers", "body": "body_inputs"}.get(
+            plan.get("input_location"), plan["input_location"])
         fixed = plan.get("fixed") or {}
         role = role or plan.get("role")
         # Every control carries the same fixed values for the request's other inputs; only the declared input
@@ -1110,8 +1131,8 @@ class AgentTools:
                 **{k: dict(v) for k, v in fixed.items()},
                 location: {**fixed.get(location, {}),
                            **(bracket_params(plan["input_name"], value) if brackets(plan)
-                              else {plan["input_name"]: str(value) if location in ("path_inputs", "headers")
-                                    else value})},
+                              else {plan["input_name"]: str(value)
+                                    if location in ("path_inputs", "headers", "body_inputs") else value})},
             }
             for _ in range(1 if plan.get("auth_artifact") else 2)
             for value in control_values(plan).values()
@@ -1577,8 +1598,10 @@ class AgentTools:
         params: dict | None = None,
         json: dict | None = None,
         form: dict | None = None,
+        files: dict | None = None,
         path_inputs: dict | None = None,
         headers: dict | None = None,
+        body_inputs: dict | None = None,
         prerequisite: bool = False,
         comparison: bool = False,
         observing: str | None = None,
@@ -1625,6 +1648,13 @@ class AgentTools:
             from .path_inputs import bind_path_input
 
             path = bind_path_input(self.ctx, getattr(self, "_experiment", {}), path, path_inputs)
+        raw_body = raw_content_type = None
+        if body_inputs is not None:
+            # VER-088: the control goes into the accepted experiment's raw body template; json and form do not apply.
+            if json is not None or form is not None:
+                raise ToolError("a raw-body experiment sends its body template, not a json or form body (VER-088)")
+            self._check_steering(None, body_inputs)
+            raw_body, raw_content_type = self._bind_body(body_inputs)
         if getattr(self.ctx.plan, "cwe", "") == "CWE-78":
             experiment = getattr(self, "_experiment", {})
             supplied = {"params": params, "json": json, "form": form, "path": path_inputs,
@@ -1678,6 +1708,15 @@ class AgentTools:
             raise ToolError("choose one body format: json or form")
         if form is not None and m in SAFE_METHODS:
             raise ToolError("form bodies require POST, PUT or PATCH")
+        upload = self._upload_part(files) if files else None
+        if upload is not None:
+            # VER-089: an upload is a write, it carries no separate JSON body, and its content is the Verifier's
+            # (never the agent's): the marker-bearing harmless payload is generated in _upload_part.
+            if m in SAFE_METHODS:
+                raise ToolError("a file upload is a write; send it as POST, PUT or PATCH (VER-089)")
+            if json is not None or path_inputs is not None:
+                raise ToolError("a file upload carries no json body or path input; use form fields beside it if the "
+                                "endpoint needs them (VER-089)")
         self._url(path)  # reject malformed URLs as tool errors before parsing their query
         query = parse_qsl(urlsplit(path).query, keep_blank_values=True)
         self._check_steering(dict(query), None)
@@ -1740,8 +1779,14 @@ class AgentTools:
         operation = graphql.is_request(path, params, json)
         reads = graphql.reads_only((json or {}).get("query"))
         params, json = graphql.wire(path, params, json)      # VER-086: the arguments as the target expects them
+        # VER-044: a command-injection proof whose sink is a path segment needs the one separator its generated
+        # control carries; the scope gate lifts only that separator for this request, and only at the declared path
+        # input (path_inputs) of a command-injection (CWE-78) finding. Every other request, and a redirect, is
+        # refused a separator as before.
+        exempt_path_separators = path_inputs is not None and getattr(self.ctx.plan, "cwe", "") == "CWE-78"
         try:
-            resp = self._send(m, url, sent_headers, params, json, form)
+            resp = self._send(m, url, sent_headers, params, json, form, files=upload, raw_body=raw_body,
+                              content_type=raw_content_type, exempt_path_separators=exempt_path_separators)
             from .session_proof import cookie_observations
 
             session_cookies = cookie_observations(resp, self.ctx.sessions)
@@ -1754,7 +1799,8 @@ class AgentTools:
                     self.ctx.sessions.remember_secret(obtained, "login artifact")
             omit = ("body withheld: authentication artifact (VER-049)" if active.get("auth_artifact") else
                     "body not kept: compared in code only (VER-057)" if comparison and not exposed else None)
-            self._record(self._sent(resp, m, url, sent_headers, params, json, form), role, headers, omit=omit)
+            self._record(self._sent(resp, m, url, sent_headers, params, json, form, raw_body=raw_body,
+                                    content_type=raw_content_type), role, headers, omit=omit)
             sessions = self.ctx.sessions if role else None
             if sessions is not None:
                 sessions.answered(role, getattr(resp, "status_code", None))
@@ -1765,9 +1811,11 @@ class AgentTools:
                     and sessions.renew(role):
                 headers = self._session_headers(role)
                 sent_headers = self._merge_headers(headers, header_inputs)
-                resp = self._send(m, url, sent_headers, params, json, form)
+                resp = self._send(m, url, sent_headers, params, json, form, files=upload, raw_body=raw_body,
+                                 content_type=raw_content_type, exempt_path_separators=exempt_path_separators)
                 session_cookies = cookie_observations(resp, self.ctx.sessions)
-                self._record(self._sent(resp, m, url, sent_headers, params, json, form), role, headers, omit=omit)
+                self._record(self._sent(resp, m, url, sent_headers, params, json, form, raw_body=raw_body,
+                                        content_type=raw_content_type), role, headers, omit=omit)
                 sessions.answered(role, getattr(resp, "status_code", None))
         except ScopeViolation as exc:
             raise ToolError(f"request refused — out of scope: {exc}") from exc
@@ -1922,10 +1970,12 @@ class AgentTools:
         return out
 
     @staticmethod
-    def _sent(resp, method, url, headers, params, body, form=None) -> dict:
+    def _sent(resp, method, url, headers, params, body, form=None, *, raw_body=None, content_type=None) -> dict:
         """The exchange as sent: the transport's own record when it keeps one, else what this tool passed on."""
         sent_headers = dict(headers)
-        if body is not None:
+        if raw_body is not None:
+            sent_headers.setdefault("content-type", content_type or "application/octet-stream")
+        elif body is not None:
             sent_headers.setdefault("content-type", "application/json")
         if form is not None:
             sent_headers.setdefault("content-type", "application/x-www-form-urlencoded")
@@ -1933,15 +1983,49 @@ class AgentTools:
             full = str(httpx.URL(url, params=params)) if params else url
         except (TypeError, ValueError, httpx.InvalidURL):
             full = url
-        return poc.capture(
-            resp,
-            method=method,
-            url=full,
-            headers=sent_headers,
-            body=urlencode(form) if form is not None else None if body is None else jsonlib.dumps(body),
-        )
+        body_text = (raw_body if raw_body is not None else
+                     urlencode(form) if form is not None else None if body is None else jsonlib.dumps(body))
+        return poc.capture(resp, method=method, url=full, headers=sent_headers, body=body_text)
 
-    def _send(self, method, url, headers, params, json, form=None):
+    def _bind_body(self, body_inputs) -> tuple[str, str]:
+        """VER-088: splice the accepted raw-body experiment's control into its body template at {{input}}, and on a
+        write the finding marker at {{marker}}, leaving the rest of the body unchanged. Returns (body, content_type).
+        The control value stays recorded in body_inputs, so the proof buckets it like any other input."""
+        plan = getattr(self, "_experiment", {}) or {}
+        name = plan.get("input_name", "")
+        body = plan.get("body") or {}
+        if (self.ctx.plan.cls != "injection" or plan.get("kind") not in ("boolean", "timing")
+                or plan.get("input_location") != "body"):
+            raise ToolError("body_inputs carry only an accepted raw-body injection experiment's control (VER-088)")
+        if (not isinstance(body_inputs, dict) or set(body_inputs) != {name}
+                or not isinstance(body_inputs.get(name), str) or len(body_inputs[name]) > 8000):
+            raise ToolError(f"body input must match the accepted experiment: give only {name} (VER-088)")
+        rendered = (body.get("template") or "").replace("{{input}}", body_inputs[name], 1)
+        if plan.get("method", "GET") not in SAFE_METHODS:
+            marker = "".join(self.ctx.marker or ())
+            if not marker:
+                raise ToolError("this finding has no marker, so it sends no raw-body write (VER-014)")
+            rendered = rendered.replace("{{marker}}", marker, 1)
+        return rendered, (body.get("content_type") or "application/octet-stream")
+
+    def _upload_part(self, files) -> tuple | None:
+        """VER-089: one multipart file part for an upload. The agent names the field, file name and content type;
+        the Verifier fills the file with a small harmless payload carrying the finding marker, so the upload stays
+        attributable (VER-014) and readable back, and never uploads a real or operator-supplied file."""
+        if not isinstance(files, dict) or len(files) != 1:
+            raise ToolError("upload exactly one file part: one form field name to its file name (VER-089)")
+        field, spec = next(iter(files.items()))
+        if not isinstance(spec, dict) or not isinstance(spec.get("filename"), str) or not spec["filename"]:
+            raise ToolError("a file part needs a file name (VER-089)")
+        marker = "".join(self.ctx.marker or ())
+        if not marker:
+            raise ToolError("this finding has no marker, so it sends no upload (VER-014)")
+        content = f"verifier harmless test upload {marker}\n".encode()
+        content_type = spec.get("content_type") or "application/octet-stream"
+        return (str(field), (spec["filename"], content, content_type))
+
+    def _send(self, method, url, headers, params, json, form=None, *, files=None, raw_body=None, content_type=None,
+              exempt_path_separators=False):
         kwargs = {}
         if params:
             kwargs["params"] = params
@@ -1949,9 +2033,16 @@ class AgentTools:
             kwargs["json"] = json
         if form is not None:
             kwargs["data"] = form
+        if files is not None:
+            field, part = files
+            kwargs["files"] = {field: part}
+        if raw_body is not None:
+            kwargs["content"] = raw_body.encode("utf-8") if isinstance(raw_body, str) else raw_body
+            headers = {**headers, "content-type": content_type or "application/octet-stream"}
         self.ctx.request_attempted = True       # it may reach the target even without an answer (Controller.observe)
         # Not followed: the agent sees the redirect itself (VER-012) and sends any next hop as its own request.
-        return self.ctx.http.request(method, url, headers, purpose="target", follow_redirects=False, **kwargs)
+        return self.ctx.http.request(method, url, headers, purpose="target", follow_redirects=False,
+                                     exempt_path_separators=exempt_path_separators, **kwargs)
 
     def read_source(self, *, path: str, around_line: int | None = None) -> dict:
         if self.ctx.source is None:

@@ -1,4 +1,5 @@
-"""The proof of concept of every tested finding (VER-034, VER-035, VER-016, VER-022, VER-059, VER-066, VER-067).
+"""The proof of concept of every tested finding (VER-034, VER-035, VER-016, VER-022, VER-059, VER-066, VER-067,
+VER-088).
 
 Every request an agent step sends to the target is recorded with the answer to
 it, by the code from what was sent and received: by `http_request`, and by
@@ -539,9 +540,8 @@ _EXPERIMENT_ROLES = {"baseline": ("normal", "baseline input"), "positive": ("att
 
 def _sink(plan: dict, args: dict):
     """The value a request sent for the experiment's declared input, as the proof check reads it (VER-011)."""
-    location = {"path": "path_inputs", "query": "params", "header": "headers"}.get(plan.get("input_location"),
-                                                                                   plan.get("input_location")
-                                                                                   or "params")
+    names = {"path": "path_inputs", "query": "params", "header": "headers", "body": "body_inputs"}
+    location = names.get(plan.get("input_location"), plan.get("input_location") or "params")
     raw = args.get(location)
     values = dict(raw) if isinstance(raw, dict) else {}
     if location == "params":
