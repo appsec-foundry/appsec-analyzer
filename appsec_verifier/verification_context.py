@@ -134,8 +134,10 @@ def proof_limitations(plan) -> list[str]:
     return notes
 
 
-# The input locations the Verifier's requests can carry; a header, a cookie or any other location they cannot.
-SENDABLE_INPUTS = ("query", "json", "form", "path")
+# The input locations the Verifier's requests can carry; a cookie or any other location they cannot. A header
+# is carried subject to VER-090 (see below). `body` is a raw request body (XML, SOAP, XML-RPC) the agent fills
+# from the accepted experiment's template (VER-088), so a variant that names it as its input is sendable.
+SENDABLE_INPUTS = ("query", "json", "form", "path", "body")
 
 # The request headers that carry a test identity's session (VER-016, VER-028). When a variant names one of these
 # as its input, the value comes from the identity, not the model, so the session already sends it. A name may

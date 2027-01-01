@@ -653,6 +653,17 @@ def test_the_header_capability_covers_ordinary_and_identity_headers(identities, 
     assert missing_capabilities(variant, safe=True, browser=False, identities=identities) == missing
 
 
+def test_a_raw_body_input_is_sendable():
+    """VER-088/REQ-066: a variant whose declared input is a raw request body (XML, SOAP, XML-RPC) is sendable;
+    the agent fills the body from the accepted experiment's template."""
+    from appsec_verifier.verification_context import missing_capabilities, unsendable_input
+
+    variant = {"request": {"method": "POST", "path": "/xmlrpc", "content_type": "text/xml",
+                           "inputs": [{"location": "body", "name": "methodCall"}]}}
+    assert not unsendable_input(variant)
+    assert missing_capabilities(variant, safe=False, browser=False, identities=False) == []
+
+
 def test_a_read_variant_that_needs_the_header_is_planned_with_test_accounts(tmp_path):
     read = {"id": "read", "hypothesis": "Any account reads any basket", "required_capabilities": ["header"],
             "request": {"method": "GET", "path": "/rest/basket/:id", "inputs": [{"location": "path", "name": "id"}]}}
