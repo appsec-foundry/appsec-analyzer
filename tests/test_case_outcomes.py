@@ -1243,9 +1243,8 @@ def test_the_report_names_both_methods_a_contradiction_and_an_incomplete_aspect(
         "**Contradicted by verification:** a control was evidenced at [TC-AUTHZ-01](#tc-authz-01) at routes/a.ts:3. "
         "Check this finding before acting on it."
     )
-    # The methods join the Reliability line; the contradiction stands as its own field.
-    both = {**disputed, "found_by": ["survey", "scanners"]}
-    assert compose._reliability_card(both).endswith(" · found by survey and scanners")
+    # The contradiction stands as its own field; the methods join the Classification line.
+    assert "a review or check contradicts it" in compose._code_check_card(disputed)
     assert compose._found_by({}) == "" and compose._contradiction_cards({}) == ""
     findings = [
         {**_verified("TCF-001", "CWE-639", "a.ts", 1), "survey_finding_ids": ["T-001"], "title": "x", "risk": "High"},
@@ -1262,35 +1261,35 @@ def test_the_report_names_both_methods_a_contradiction_and_an_incomplete_aspect(
 
 
 @pytest.mark.parametrize(
-    ("threat", "start"),
+    ("threat", "words"),
     [
         (
             {"evidence_basis": "llm-verified", "found_by": ["survey", "verification"]},
-            "**Reliability:** High · a model review found the weakness in the code · found by survey and verification",
+            "reliability high, survey and verification both found it",
         ),
         (
             {"evidence_basis": "llm-verified", "found_by": ["scanners", "survey"]},
-            "**Reliability:** Medium · a model review found the weakness in the code · found by survey and scanners",
+            "reliability medium, survey and verification did not both find it",
         ),
         (
             {"evidence_basis": "llm-verified", "found_by": ["survey"]},
-            "**Reliability:** Medium · a model review found the weakness in the code; found by one method",
+            "reliability medium, survey and verification did not both find it",
         ),
         (
             {"evidence_basis": "post-check", "found_by": ["verification"]},
-            "**Reliability:** Medium · an automatic check confirmed part of the claim · found by verification",
+            "reliability medium, an automatic check confirmed part of the claim",
         ),
-        ({"evidence_basis": "ambiguous"}, "**Reliability:** Low · not confirmed"),
+        ({"evidence_basis": "ambiguous"}, "reliability low, this may be a false positive"),
         (
             {"evidence_basis": "llm-verified", "verification_contradicted": [{"file": "a.ts"}]},
-            "**Reliability:** Low · this may",
+            "reliability low, a review or check contradicts it",
         ),
     ],
 )
-def test_a_finding_card_states_its_reliability(threat, start):
+def test_a_finding_card_states_its_reliability(threat, words):
     from renderers import compose_threat_model as compose
 
-    assert compose._reliability_card(threat).startswith(start)
+    assert f" · {words}" in compose._code_check_card(threat)
 
 
 def test_the_reason_of_an_open_review_stays_text_on_the_card():
@@ -1298,10 +1297,10 @@ def test_the_reason_of_an_open_review_stays_text_on_the_card():
     from renderers import compose_threat_model as compose
 
     reason = "See [here](https://evil.example) <img src=x onerror=alert(1)>\nNew line"
-    card = compose._reliability_card({"evidence_basis": "ambiguous", "evidence_review_unproven": {"reason": reason}})
+    card = compose._code_check_card({"evidence_basis": "ambiguous", "evidence_review_unproven": {"reason": reason}})
     # An escaped bracket renders as text, so "\\](https" is no link.
     assert "<img" not in card and "&lt;img" in card and "\\[here\\](https" in card and "\n" not in card
-    assert card.startswith("**Reliability:** Low · not confirmed, this may be a false positive: See \\[here\\]")
+    assert "reliability low, this may be a false positive · missing: See \\[here\\]" in card
 
 
 def test_a_finding_card_shows_the_reviewed_exploit_path():

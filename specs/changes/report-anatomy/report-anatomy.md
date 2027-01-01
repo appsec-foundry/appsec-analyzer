@@ -10,21 +10,20 @@ A report has these chapters, in this order. Chapters in *italics* appear only un
 
 1. Front matter: info box, *quick-mode notice*, Table of Contents
 2. Management Summary
-3. *Critical Findings by Root Cause*
-4. §1 System Overview
-5. §2 Architecture Diagrams
-6. *§3 Attack Walkthroughs*
-7. §4 Assets
-8. §5 Attack Surface
-9. *§6 Security Architecture*
-10. *§7 Weakness Register*
-11. *§7b Requirements Compliance*
-12. §8 Findings Register
-13. §9 Abuse Cases
-14. §10 Mitigation Register
-15. §11 Out of Scope
-16. *Verification Findings*
-17. Appendices: *Verification Items*, Run Statistics, *Composition Notes*, Attack Vector Taxonomy
+3. §1 System Overview
+4. §2 Architecture Diagrams
+5. *§3 Attack Walkthroughs*
+6. §4 Assets
+7. §5 Attack Surface
+8. *§6 Security Architecture*
+9. *§7 Weakness Register*
+10. *§7b Requirements Compliance*
+11. §8 Findings Register
+12. §9 Abuse Cases
+13. §10 Mitigation Register
+14. §11 Out of Scope
+15. *Verification Findings*
+16. Appendices: *Verification Items*, Run Statistics, *Composition Notes*, Attack Vector Taxonomy
 
 Section numbers are fixed, so links such as `#8-findings-register` stay the same from run to run. When a numbered chapter is absent, its number is skipped.
 
@@ -48,7 +47,7 @@ Covers the identity of the assessed project and how to navigate the report.
 Covers the overall verdict, the systemic weaknesses, the most important threats, what to do first, and what already works. A reader who stops here knows how bad it is and what to fix first.
 
 - `## Management Summary` — always. Its blocks appear in this order:
-  - `### Verdict` — always. A 🟢, 🟡, or 🔴 rating with a highlighted statement citing at least two findings, then **About this assessment**, **Method and limits**, the **Findings** count (with a **Risks** count when practice sites fold under their weakness), and the security concerns behind the rating.
+  - `### Verdict` — always. A 🟢, 🟡, or 🔴 rating with a highlighted statement citing at least two findings, then **About this assessment**, **Method and limits**, the **Findings** count by severity, the number of findings **Dismissed by the code check** when there are any, and the security concerns behind the rating.
   - `### Remediation Priorities` — always. What to fix first: one row per mitigation, grouped under the top root causes. The root-cause cell spans its group's rows and names the lasting fix. Every mitigation that fixes a Critical finding is listed; one without a root cause appears under *No root cause linked*.
     - Table: `| Root cause → lasting fix | Do first | Resolves | Effort |` The HTML root-cause cell spans its group's rows.
   - `### Open Questions for the Team` — only when a decision is open that only the team can settle. At most three questions.
@@ -63,12 +62,6 @@ Covers the overall verdict, the systemic weaknesses, the most important threats,
   - `### Operational Strengths` — always, closing with a **Bottom line**.
     - Table, only when no strength has an open gap: `| Strength | What's in Place | Effectiveness |`
     - Table, only when a strength has open gaps: `| Strength | What's in Place | Effectiveness | Open gaps |`
-
-## Critical Findings by Root Cause
-
-Covers which weakness each Critical finding traces back to and which structural fix closes it.
-
-- `## Critical Findings by Root Cause` — only when there are at least two Critical findings. One diagram linking each Critical finding to its weakness records, with Critical findings that have none in a separate node, followed by the list of **Structural fixes**.
 
 ## §1 System Overview
 
@@ -175,12 +168,14 @@ Covers, per requirement of the checked catalog, whether it is met, violated, or 
 
 Covers every finding with location, attack, evidence, and its fix. Each fix stands in full on one card only, the first in this order that it applies to; other cards name it and link there.
 
-- `## 8. Findings Register` — always. An intro, **Risk Distribution**, **STRIDE Coverage**, and the **Findings overview**, then the findings grouped by severity. The overview has one row per finding card with its threat number, fix priority, and reliability; Critical and High rows stay open, lighter ones fold under their count.
+- `## 8. Findings Register` — always. An intro, **Risk Distribution**, **STRIDE Coverage**, and the **Findings overview**, then the findings grouped by severity, the dismissed findings, and notes about the register. The overview has one row per finding card with its threat number, fix priority, and reliability; Critical and High rows stay open, lighter ones fold under their count.
   - Table, only when there are findings: `| ID | Finding | Location | Code check | Threat | Fix | Reliability |` One table per severity.
   - `### 🔴 Critical (n)` — only when there are Critical findings.
   - `### 🟠 High (n)` — only when there are High findings.
   - `### 🟡 Medium (n)` — only when there are Medium findings.
   - `### 🟢 Low (n)` — only when there are Low findings.
+  - `### Dismissed by the code check (n)` — only when the evidence review contradicts a finding. One entry `##### F-NNN · <title>` each, with **Location** and **Reason**, and without severity, attack, or fix.
+  - `### About this register` — always. What the analysis recorded about its own checks (**Runtime-test details**, **Second look**) and what **Reliability** means.
 
 Each finding is a card `#### F-NNN · <title>`. The title names the weakness, not the file. Its fields appear in this order:
 
@@ -188,12 +183,10 @@ Each finding is a card `#### F-NNN · <title>`. The title names the weakness, no
 |---|---|---|
 | `**Severity:**` | Severity, component, and source location on one line. An unproven finding is marked as unproven. | always |
 | `**Development only:**` | The file serves only local development, so the finding does not raise the verdict. | only when no build or deployment definition refers to the file |
-| `**Code check:**` | What reading the code showed: verified in code, verified under a named condition, weakness only, not decided, or contradicted, and what the result rests on or lacks. | always |
-| `**Reliability:**` | High, Medium, or Low, and the reason; the analysis methods that found it when verification found it or more than one method did. | always |
+| `**Code check:**` | What reading the code showed: verified in code, verified under a named condition, weakness only, or not decided; then the reliability, high, medium, or low, with its reason; then what the result rests on or lacks. | always |
 | `**Check first:**` | A review or investigation to do before changing code, with its steps; for an undecided evidence review, the code to read and the choice to keep, downgrade, or remove the finding; for an injection whose values have an unknown source, that it is rated at most Medium and what to check. | only when the analysis recorded one for the finding or the source of an injection's values is unknown |
 | `**Risk decision:**` | A risk the team is asked to accept or fix, with its reasoning. | only when the analysis recorded one for the finding |
 | `**Contradicted by verification:**` | A control that verification evidenced at the finding's location. | only when verification evidenced one |
-| `**Contradicted by the evidence review:**` | Why the evidence review contradicts the finding. | only when the review contradicted it |
 | `**Violates:**` | The violated catalog requirements. | only when a checked requirement is violated |
 | `**Trust boundary gap:**` | The trust boundary whose assumption fails. | only when one applies |
 | `**Deployment check:**` | The open protections of the deployment HTTPS check on the finding's topic, with a link to the check; the rating stays unchanged. | only when an assessment with `--base-url` found an open protection on the topic of the finding's CWE |
@@ -208,14 +201,14 @@ Each finding is a card `#### F-NNN · <title>`. The title names the weakness, no
 | `**Existing control:**` | A control in the source that may already prevent the finding, with its line, why, and how to confirm it; no change is proposed. | only when the fix proposal found such a control |
 | `**Fix:**` | The mitigation's title with its priority, effort, and ID, or, when an earlier card shows it, `same fix as` with a link to that card. | always |
 | `**Proposed change:**` | An untested change to the vulnerable code with the catalog requirements it fulfils and why it fixes the finding, then one diff block per changed location: `-` removed, `+` added, `→` vulnerable and kept, with source line numbers. | only when a proposed change passed the check against the examined source |
-| `**Built on:**` | The project parts the change uses, each with its file and line, or a note that none was found. | only when a change is proposed |
+| `**Built on:**` | The project parts the change uses, each with its file and line. | only when a proposed change uses one |
 | `**Where to change:**` | The file and line where a change that is not local to the shown lines belongs, and why. | only when the fix proposal named such a place |
 | `**Why:**` | Why the fix is needed. | only when the analysis wrote it |
 | **steps** | Ordered steps, optionally followed by an example implementation. Beside a proposed change they fold under *Further steps without code*, together with their own check. | only when written; every P1 or P2 fix that changes code has them |
 | `**Blueprint:**` | The organization's implementation blueprint. | only when one is configured |
 | `**Check:**` | How to confirm that the fix works; with a proposed change, how to confirm the change. The card shows one check. | only when written; every P1 or P2 fix that changes code has it |
 | `**Root cause:**` | The weakness behind the finding: with a link to §7 and the number of findings it shares, or, for a weakness only this finding has, its lasting fix. Then the root cause the analysis wrote for this finding. | only when the finding belongs to a weakness or the analysis wrote one |
-| `**Classification:**` | Weakness class, STRIDE category, CWE, OWASP Top 10, the walkthrough link, and an external guide. | always |
+| `**Classification:**` | Weakness class, STRIDE category, CWE, OWASP Top 10, the walkthrough link, an external guide, and, when verification found it or more than one method did, the analysis methods that found it. | always |
 
 A second fix on the same card follows the first as `_Also fix:_` with italic field labels.
 

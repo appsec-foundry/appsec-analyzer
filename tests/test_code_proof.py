@@ -282,10 +282,13 @@ def test_an_open_condition_changes_no_verdict_rating_or_order(tmp_path, monkeypa
 
 def test_card_and_overview_word_each_result():
     settled, opened, older = _reviewed(), _reviewed(open_conditions=[SETTING]), _finding()
-    assert compose._code_check_card(settled).startswith("**Code check:** ✅ Verified in code · ")
+    assert compose._code_check_card(settled) == (
+        "**Code check:** ✅ Verified in code · reliability medium, survey and verification did not both find it"
+    )
     assert compose._code_check_card(opened).endswith("· depends on a setting: " + SETTING["reason"].rstrip("."))
     assert compose._code_check_cell(opened) == "🔶 Verified,<br>depends on a setting"
-    assert compose._code_check_card(older).endswith("🔶 Verified in code · conditions not recorded")
+    assert compose._code_check_card(older).startswith("**Code check:** 🔶 Verified in code · reliability ")
+    assert compose._code_check_card(older).endswith(" · conditions not recorded")
     practice = _finding(evidence_tier="insecure-practice", exploit_prerequisite={"reason": "Script runs in the page."})
     assert compose._code_check_card(practice).startswith("**Code check:** ⚪ Weakness only · ")
     assert compose._code_check_card(practice).endswith("An attacker first needs more: Script runs in the page")
@@ -293,7 +296,8 @@ def test_card_and_overview_word_each_result():
     undecided["evidence_review_unproven"] = {"reason": "The login handler was not read."}
     assert (
         compose._code_check_card(undecided)
-        == "**Code check:** ❔ Not decided · missing: The login handler was not read"
+        == "**Code check:** ❔ Not decided · reliability low, this may be a false positive"
+        " · missing: The login handler was not read"
     )
     contradicted = {**undecided, "evidence_review_contradicted": {"reason": "A guard runs first."}}
     assert compose._code_check_cell(contradicted) == "❌ Contradicted"

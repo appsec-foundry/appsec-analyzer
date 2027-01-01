@@ -664,7 +664,9 @@ requirements:
       - tests/test_multi_repo_builder.py::test_verification_injection_source
       - tests/test_source_auth_scanner.py::test_sql_review_coverage
       - tests/test_summarize_threat_model.py::test_closing_verification_distinguishes_component_results_from_repository_rules
-      - tests/test_severity_rollup.py::test_a_contradicted_finding_stays_listed_but_supports_no_verdict_or_total
+      - tests/test_severity_rollup.py::test_a_contradicted_finding_supports_no_register_card_verdict_or_total
+      - tests/test_severity_rollup.py::test_the_report_model_describes_no_contradicted_finding
+      - tests/test_severity_rollup.py::test_walkthroughs_describe_no_contradicted_finding
       - tests/test_merge_threats.py::TestWeaknessRegister::test_a_contradicted_finding_backs_no_weakness
       - tests/test_emit_finding_fix_mitigations.py::test_a_finding_the_evidence_review_contradicted_gets_no_fix_card
       - tests/test_test_case_catalog.py::test_catalog_matches_its_schema
@@ -1177,12 +1179,12 @@ requirements:
       - tests/test_code_proof.py::test_a_data_flow_that_shows_the_only_value_is_not_repeated
       - tests/test_compose_threat_model.py::test_check_visible_before_opening
       - tests/test_compose_threat_model.py::test_confirmed_exploitation_names_its_static_origin_on_card_and_overview
-      - tests/test_compose_threat_model.py::test_card_and_overview_agree_on_a_contradicted_finding
+      - tests/test_compose_threat_model.py::test_a_contradicted_finding_is_listed_apart_and_counts_nowhere
       - tests/test_walkthrough_renderer.py::test_walkthrough_of_an_unconfirmed_finding_claims_no_exploitation
       - tests/test_walkthrough_renderer.py::test_walkthrough_of_a_confirmed_finding_keeps_its_claim_beside_an_unconfirmed_one
       - tests/test_export_sarif.py::test_sarif_result_carries_the_evidence_tier
       - tests/test_compose_threat_model.py::test_verdict_bullet_names_a_cited_finding_the_evidence_review_left_open
-      - tests/test_compose_threat_model.py::test_verdict_names_findings_and_risks_when_folding_changes_the_tally
+      - tests/test_compose_threat_model.py::test_verdict_names_one_total_when_practice_sites_fold
       - tests/test_evidence_exploit_conditions.py::test_lighter_depths_record_the_path_without_requiring_it
       - tests/test_evidence_exploit_conditions.py::test_unknown_review_depth_fails_closed
       - tests/test_profiles.py::test_builtins_have_complete_roles_without_output_caps

@@ -862,7 +862,7 @@ def test_the_report_states_the_four_counts_and_an_earlier_result_states_nothing(
     card = {"t_id": "T-001", "id": "T-001", "title": "Missing check", "risk": "High", "evidence": {}}
     for meta, shown in (({"evidence_follow_up": counts}, True), ({}, False)):
         ctx = _mk_ctx(tmp_path, yaml_data={"meta": meta, "threats": [card]})
-        assert (line in compose._findings_overview(ctx, [card])) is shown
+        assert (line in compose._render_threat_register(ctx, None, {"heading": "## 8. Findings Register"})) is shown
 
 
 @pytest.mark.parametrize("name", ["threat-model.output.schema.yaml", "threat-model.output-v2.schema.yaml"])
@@ -912,7 +912,7 @@ def test_a_whole_run_keeps_the_contradicted_finding_and_states_the_counts(tmp_pa
     assert cards and all(row["kind"] == "review" and "contradicts this finding" in row["how"] for row in cards)
     report = (out / "appsec-assessment.md").read_text()
     assert compose._follow_up_line(counts) in report
-    assert "the evidence review contradicts this finding" in report
+    assert f"### Dismissed by the code check ({len(contradicted)})" in report and f"**Reason:** {NAMED}" in report
     # Nothing counts any more: the run still delivers its report, with a verdict that cites no finding.
     assert model["verdict"]["severity"] == "green" and model["verdict"]["bullets"] == []
     assert "Residual risks worth reviewing" not in report
