@@ -16,7 +16,7 @@ The sentences that REQ-012 already had about "the threat overview" describe the 
 ## Raised effects and the user's decisions
 
 - At first at most five types were planned. The user asked that Critical findings always appear, so the number of types with a Critical finding has no limit and the figure can grow.
-- The overview repeats part of the Top Threats table. The table stays, because it links every finding, which an embedded SVG cannot do.
+- The overview repeats part of the Top Threats table. The table stays, because it links the findings, which an embedded SVG cannot do.
 - The short texts for the figure come from the existing titles of findings and measures. Texts written by a model for the figure were left out because they would add cost.
 
 ## Choices made during implementation

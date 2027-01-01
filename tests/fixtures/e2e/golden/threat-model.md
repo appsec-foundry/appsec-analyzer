@@ -92,7 +92,7 @@ No meaningful security boundary exists between the internet-facing attack surfac
 
 ### Threat Overview
 
-Each row names one type of threat with an example finding and its fix. The numbers are those of [Top Threats](#security-posture--top-threats), which links every finding. [Architecture Diagrams](#2-architecture-diagrams) show the system in detail.
+Each row names one type of threat with an example finding and its fix. [Top Threats](#security-posture--top-threats) links the findings behind each number. [Architecture Diagrams](#2-architecture-diagrams) show the system in detail.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="figure-threats-dark.svg"><img src="figure-threats.svg" alt="Threat Overview - 3 critical and 1 high finding in 2 components, grouped by type"></picture>
 

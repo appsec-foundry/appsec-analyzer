@@ -7078,8 +7078,8 @@ def _render_threat_overview(ctx: RenderContext) -> str:
     except Exception as exc:  # noqa: BLE001 — a renderer crash falls back to the table like a failed check
         svg, problems = "", [f"{type(exc).__name__}: {exc}"]
     intro = (
-        "Each row names one type of threat with an example finding and its fix. The numbers are those of "
-        "[Top Threats](#security-posture--top-threats), which links every finding. "
+        "Each row names one type of threat with an example finding and its fix. "
+        "[Top Threats](#security-posture--top-threats) links the findings behind each number. "
         "[Architecture Diagrams](#2-architecture-diagrams) show the system in detail."
     )
     if problems:
