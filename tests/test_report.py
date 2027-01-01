@@ -16,7 +16,7 @@ from appsec_verifier.verify import report as report_module
 from appsec_verifier.verify.report import annotate_assessment, to_markdown
 
 SCOPE = {"base_url": "https://app.example.com", "hosts": ["app.example.com"], "ports": [443],
-         "schemes": ["https"], "window": {"from": "2026-01-01T00:00:00Z", "until": "2026-12-31T23:59:59Z"},
+         "schemes": ["https"], "window": {"from": "2026-01-01T00:00:00Z", "until": "2099-12-31T23:59:59Z"},
          "owner": {"name": "tester"}}
 SCHEMA = Path(__file__).resolve().parent.parent / "schemas" / "verification.schema.yaml"
 

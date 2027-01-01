@@ -24,7 +24,7 @@ deny_paths: []                # nothing carved out on a disposable local target
 
 window:
   from:  "2026-01-01T00:00:00Z"   # EDIT: set to your own test window
-  until: "2026-12-31T23:59:59Z"
+  until: "2027-12-31T23:59:59Z"
 
 owner:
   name: "EDIT — your name"

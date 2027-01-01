@@ -27,7 +27,7 @@ from appsec_verifier.verify.report import read_report, to_markdown
 
 TARGET = "https://app.example.com"
 SCOPE = {"base_url": TARGET, "hosts": ["app.example.com"], "ports": [443], "schemes": ["https"],
-         "window": {"from": "2026-01-01T00:00:00Z", "until": "2026-12-31T23:59:59Z"}, "owner": {"name": "tester"}}
+         "window": {"from": "2026-01-01T00:00:00Z", "until": "2099-12-31T23:59:59Z"}, "owner": {"name": "tester"}}
 PROOF = {"checked": True, "contract": 3, "steps": [2, 3], "kind": "boolean", "form": "engine-error",
          "tested_path": "/rest/products/search"}
 POC = {
