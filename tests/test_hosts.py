@@ -772,11 +772,12 @@ def test_claude_confinement_breach(init, result):
     assert host.call("s", "p", 10, _ctx().budget).breach
 
 
-def _tool_call(*names):
+def _tool_call(*names, args=None):
     """The events Claude CLI 2.1.358 sends when the model calls a tool the session does not have."""
     return [e for n in names for e in (
         {"type": "assistant", "message": {"stop_reason": None, "content": [
-            {"type": "tool_use", "id": "t1", "name": n, "input": {"path": "/x"}}]}},
+            {"type": "tool_use", "id": "t1", "name": n,
+             "input": {"path": "/x"} if args is None else args}]}},
         {"type": "user", "message": {"role": "user", "content": [
             {"type": "tool_result", "is_error": True, "tool_use_id": "t1",
              "content": f"<tool_use_error>Error: No such tool available: {n}</tool_use_error>"}]}})]
@@ -785,24 +786,59 @@ def _tool_call(*names):
 _GAVE_UP = _wire("submit_verdict", verdict="inconclusive", rationale="all tools returned 'No such tool available'")
 
 
-@pytest.mark.parametrize("action", ["http_request", "read_source"])
-def test_an_action_called_as_a_tool_is_asked_for_once_more(action):
-    """VER-015: in eight results of seven recorded runs, on two targets, the model called an action as a tool, took
-    the CLI's error for an outage and gave the finding up. That answer is discarded and the step asked for again."""
-    host, run = _claude([_lines(CLAUDE_INIT, *_tool_call(action), _claude_result(_GAVE_UP, cost=0.02)),
-                         _lines(CLAUDE_INIT, _claude_result(_wire("http_request", path="/x"), cost=0.01))])
+@pytest.mark.parametrize("action, args, expected", [
+    ("http_request", {"path": "/x"}, {"path": "/x"}),
+    ("http_request", {"args_json": '{"path": "/x"}', "note": "read it"}, {"path": "/x"}),      # the step's own form
+    ("http_request", {"action": "http_request", "args_json": '{"path": "/x"}'}, {"path": "/x"}),
+    ("read_response", {"steps": [1]}, {"steps": [1]}),
+])
+def test_an_action_called_as_a_tool_is_taken_as_the_step(action, args, expected):
+    """VER-015: on four targets the model called an action as a tool, took the CLI's error for an outage and gave the
+    finding up, in some tests again when asked once more. The call says what it meant; the later answer is dropped."""
+    host, run = _claude([_lines(CLAUDE_INIT, *_tool_call(action, "submit_verdict", args=args),
+                                _claude_result(_GAVE_UP, cost=0.02))])
     ctx = _ctx()
-    assert HostPlanner(host).next_step(ctx, [])["tool"] == "http_request"
+    step = HostPlanner(host).next_step(ctx, [])
+    assert (step["tool"], step["args"]) == (action, expected)
+    assert len(run.calls) == 1 and host.broken is None and host.failed_calls == 0
+    assert ctx.model_calls == [{"usd": 0.02, "called_as_tool": True}]
+
+
+@pytest.mark.parametrize("events", [
+    _tool_call("http_request", args={"url": 1}),                            # arguments of no such action
+    _tool_call("http_request", args="/x"),
+    _tool_call("http_request", args={"action": "read_source", "args_json": "{}"}),     # names two actions
+    _tool_call("login_fields", args={}),                                    # an action this call does not offer
+    _tool_call("http_request", "read_source", args={}),                     # only the first call counts
+    [*_tool_call("StructuredOutput")[:1], *_tool_call("http_request")],     # an answer before it: which one is meant?
+])
+def test_an_action_called_as_a_tool_that_is_no_valid_step_is_asked_for_once_more(events):
+    """Refused: such a call never becomes a step, and neither does what the model answered after it."""
+    host, run = _claude([_lines(CLAUDE_INIT, *events, _claude_result(_GAVE_UP, cost=0.02)),
+                         _lines(CLAUDE_INIT, _claude_result(_wire("http_request", path="/y"), cost=0.01))])
+    ctx = _ctx()
+    assert HostPlanner(host).next_step(ctx, [])["args"] == {"path": "/y"}
     first, second = (call["input"] for call in run.calls)
     assert "called an action as a tool" in second and "called an action as a tool" not in first
     assert host.broken is None and host.failed_calls == 0
-    assert [c["usd"] for c in ctx.model_calls] == [0.02, 0.01]        # both calls are charged
+    assert ctx.model_calls == [{"usd": 0.02}, {"usd": 0.01}]                # both calls are charged
+
+
+def test_an_action_called_as_a_tool_in_a_review_is_no_review_answer():
+    """Refused: a review offers no action, so a call of one is asked for again instead of taken as its answer."""
+    schema = {"type": "object", "properties": {"verdict": {"type": "string"}}, "required": ["verdict"]}
+    host, run = _claude([_lines(CLAUDE_INIT, *_tool_call("http_request"), _claude_result({"verdict": "down"})),
+                         _lines(CLAUDE_INIT, _claude_result({"verdict": "accept"}))])
+    ctx = _ctx()
+    ctx.guard = SimpleNamespace(check_window=lambda: None, remaining_time=lambda: None)
+    assert HostPlanner(host).structured(ctx, "s", "p", schema) == {"verdict": "accept"}
+    assert len(run.calls) == 2
 
 
 def test_an_action_called_as_a_tool_twice_ends_the_finding_and_names_the_cause():
     """Refused: no third call, and the model's claim that the tools are down is not the reason given. The provider
     answered, so the run's other findings go on however often it happens."""
-    slip = _lines(CLAUDE_INIT, *_tool_call("http_request", "read_source"), _claude_result(_GAVE_UP))
+    slip = _lines(CLAUDE_INIT, *_tool_call("http_request", "read_source", args={}), _claude_result(_GAVE_UP))
     host, run = _claude([slip] * 4)
     for n in (2, 4):
         ctx = _ctx()
@@ -812,7 +848,7 @@ def test_an_action_called_as_a_tool_twice_ends_the_finding_and_names_the_cause()
 
 
 def test_the_second_try_after_an_action_called_as_a_tool_needs_a_call_left():
-    slip = _lines(CLAUDE_INIT, *_tool_call("http_request"), _claude_result(_GAVE_UP))
+    slip = _lines(CLAUDE_INIT, *_tool_call("http_request", args={}), _claude_result(_GAVE_UP))
     host, run = _claude([slip] * 2)
     with pytest.raises(LimitExceeded) as stopped:
         HostPlanner(host).next_step(_ctx(Limits(max_calls=1)), [])
@@ -821,7 +857,7 @@ def test_the_second_try_after_an_action_called_as_a_tool_needs_a_call_left():
 
 @pytest.mark.parametrize("names", [("Bash",), ("http_request", "Bash"), ("mcp__x__http_request",)])
 def test_a_call_of_any_other_tool_stays_a_breach(names):
-    """Refused: only the Verifier's own action names are asked for again; anything else stops the model for the run."""
+    """Refused: only the Verifier's own action names are no breach; any other stops the model for the run."""
     host, run = _claude([_lines(CLAUDE_INIT, *_tool_call(*names), _claude_result(_wire("http_request", path="/x")))])
     for _ in range(2):
         assert HostPlanner(host).next_step(_ctx(), [])["verdict"]["verdict"] == "inconclusive"
