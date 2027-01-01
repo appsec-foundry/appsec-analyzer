@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -107,6 +109,21 @@ def claude_cli_reports_subscription(monkeypatch):
     clear_claude_auth_status()
     console._claude_cli_bills_api.cache_clear()
     console._claude_cli_provider.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def stall_watch_ends_with_its_test():
+    """A diagnostic log that a test leaves open keeps its timer and signal handler; the next test starts without."""
+    alarm = getattr(signal, "SIGALRM", None)
+    if alarm is None:
+        yield
+        return
+    previous = signal.getsignal(alarm)
+    yield
+    if signal.getsignal(alarm) is not previous:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        faulthandler.unregister(alarm)
+        signal.signal(alarm, signal.SIG_DFL if previous is None else previous)
 
 
 @pytest.fixture
