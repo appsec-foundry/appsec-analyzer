@@ -342,11 +342,17 @@ class _AspNet:
         outer, outer_unknown, outer_public = self._guards([a for c in lineage for a in c.attributes])
         outer_lines = [a.line for a in cls.attributes if self._guards([a])[0] != Guards()]
         # The Web API controllers of ASP.NET choose the action by the HTTP method.
+        # A derived class replaces the actions of its base classes by name; within one class, actions of the
+        # same name are separate routes, such as the GET that shows a form and the POST that receives it.
         seen: set[str] = set()
+        derived: set[str] = set()
+        previous = cls.name
         for owner in lineage:
+            if owner.name != previous:
+                derived, previous = set(seen), owner.name
             for member in owner.members:
                 if (
-                    member.name in seen
+                    member.name in derived
                     or member.name == owner.name
                     or "static" in member.modifiers
                     or any(a.name == "NonAction" for a in member.attributes)
