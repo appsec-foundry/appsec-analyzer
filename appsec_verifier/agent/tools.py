@@ -1561,6 +1561,7 @@ class AgentTools:
         params: dict | None = None,
         json: dict | None = None,
         form: dict | None = None,
+        files: dict | None = None,
         path_inputs: dict | None = None,
         prerequisite: bool = False,
         comparison: bool = False,
@@ -1652,6 +1653,15 @@ class AgentTools:
             raise ToolError("choose one body format: json or form")
         if form is not None and m in SAFE_METHODS:
             raise ToolError("form bodies require POST, PUT or PATCH")
+        upload = self._upload_part(files) if files else None
+        if upload is not None:
+            # VER-089: an upload is a write, it carries no separate JSON body, and its content is the Verifier's
+            # (never the agent's): the marker-bearing harmless payload is generated in _upload_part.
+            if m in SAFE_METHODS:
+                raise ToolError("a file upload is a write; send it as POST, PUT or PATCH (VER-089)")
+            if json is not None or path_inputs is not None:
+                raise ToolError("a file upload carries no json body or path input; use form fields beside it if the "
+                                "endpoint needs them (VER-089)")
         self._url(path)  # reject malformed URLs as tool errors before parsing their query
         query = parse_qsl(urlsplit(path).query, keep_blank_values=True)
         self._check_steering(dict(query), None)
@@ -1714,7 +1724,8 @@ class AgentTools:
         exempt_path_separators = path_inputs is not None and bool(
             (getattr(self, "_experiment", None) or {}).get("expression_template"))
         try:
-            resp = self._send(m, url, headers, params, json, form, exempt_path_separators=exempt_path_separators)
+            resp = self._send(m, url, headers, params, json, form, files=upload,
+                              exempt_path_separators=exempt_path_separators)
             from .session_proof import cookie_observations
 
             session_cookies = cookie_observations(resp, self.ctx.sessions)
@@ -1737,7 +1748,8 @@ class AgentTools:
             if not write and sessions is not None and getattr(resp, "status_code", None) == 401 \
                     and sessions.renew(role):
                 headers = self._session_headers(role)
-                resp = self._send(m, url, headers, params, json, form, exempt_path_separators=exempt_path_separators)
+                resp = self._send(m, url, headers, params, json, form, files=upload,
+                                 exempt_path_separators=exempt_path_separators)
                 session_cookies = cookie_observations(resp, self.ctx.sessions)
                 self._record(self._sent(resp, m, url, headers, params, json, form), role, headers, omit=omit)
                 sessions.answered(role, getattr(resp, "status_code", None))
@@ -1913,7 +1925,23 @@ class AgentTools:
             body=urlencode(form) if form is not None else None if body is None else jsonlib.dumps(body),
         )
 
-    def _send(self, method, url, headers, params, json, form=None, *, exempt_path_separators=False):
+    def _upload_part(self, files) -> tuple | None:
+        """VER-089: one multipart file part for an upload. The agent names the field, file name and content type;
+        the Verifier fills the file with a small harmless payload carrying the finding marker, so the upload stays
+        attributable (VER-014) and readable back, and never uploads a real or operator-supplied file."""
+        if not isinstance(files, dict) or len(files) != 1:
+            raise ToolError("upload exactly one file part: one form field name to its file name (VER-089)")
+        field, spec = next(iter(files.items()))
+        if not isinstance(spec, dict) or not isinstance(spec.get("filename"), str) or not spec["filename"]:
+            raise ToolError("a file part needs a file name (VER-089)")
+        marker = "".join(self.ctx.marker or ())
+        if not marker:
+            raise ToolError("this finding has no marker, so it sends no upload (VER-014)")
+        content = f"verifier harmless test upload {marker}\n".encode()
+        content_type = spec.get("content_type") or "application/octet-stream"
+        return (str(field), (spec["filename"], content, content_type))
+
+    def _send(self, method, url, headers, params, json, form=None, *, files=None, exempt_path_separators=False):
         kwargs = {}
         if params:
             kwargs["params"] = params
@@ -1921,6 +1949,9 @@ class AgentTools:
             kwargs["json"] = json
         if form is not None:
             kwargs["data"] = form
+        if files is not None:
+            field, part = files
+            kwargs["files"] = {field: part}
         self.ctx.request_attempted = True       # it may reach the target even without an answer (Controller.observe)
         # Not followed: the agent sees the redirect itself (VER-012) and sends any next hop as its own request.
         return self.ctx.http.request(method, url, headers, purpose="target", follow_redirects=False,

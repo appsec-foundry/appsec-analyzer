@@ -131,8 +131,16 @@ def _offered_schema(tool: dict, ctx=None) -> dict:
     comparison without credentials to an access-control finding only."""
     schema = tool["input_schema"]
     cls = getattr(getattr(ctx, "plan", None), "cls", None)
-    if tool["name"] == "http_request" and cls != "injection":
-        return {**schema, "properties": {k: v for k, v in schema["properties"].items() if k != "path_inputs"}}
+    if tool["name"] == "http_request":
+        intrusive = not (getattr(ctx, "safe", True) or getattr(ctx, "read_only", True))
+        hidden = set()
+        if cls != "injection":
+            hidden.add("path_inputs")          # an injection experiment's declared path sink only
+        if not intrusive:
+            hidden.add("files")                # an upload is a write (VER-089); not offered in safe/read-only mode
+        if hidden:
+            return {**schema, "properties": {k: v for k, v in schema["properties"].items() if k not in hidden}}
+        return schema
     if tool["name"] == "plan_test":
         if cls in ("access-control", "session"):
             return _identity_plan_schema(schema, cls, len(normal_roles(getattr(ctx, "identities", None))) > 1,

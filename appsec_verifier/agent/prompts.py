@@ -189,6 +189,18 @@ def _tool_defs(cls: str | None = None) -> list[dict]:
                         "maxProperties": 30,
                         "additionalProperties": {"type": "string", "maxLength": 4000},
                     },
+                    "files": {
+                        "type": "object",
+                        "minProperties": 1, "maxProperties": 1,
+                        "additionalProperties": {
+                            "type": "object", "additionalProperties": False, "required": ["filename"],
+                            "properties": {"filename": {"type": "string", "minLength": 1, "maxLength": 255},
+                                           "content_type": {"type": "string", "maxLength": 100}},
+                        },
+                        "description": "Upload one multipart file part: the form field name maps to its file name "
+                                       "and optional content type. The Verifier fills the file with a small harmless "
+                                       "payload carrying the finding marker; you cannot set its bytes. A write.",
+                    },
                     "prerequisite": {
                         "type": "boolean",
                         "description": "set by the Verifier on a GET the finding does not name; never a proof.",

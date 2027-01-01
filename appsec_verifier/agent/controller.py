@@ -596,7 +596,9 @@ class Controller:
         if not part:
             raise ToolError("this finding has no marker, so it sends no write (VER-014)")
         sent = [path, *(v for k in ("params", "json", "form") for v in _strings(args.get(k)))]
-        if not any(part in v for v in sent if isinstance(v, str)):
+        # VER-089: an upload carries the marker in the file content the Verifier generates (AgentTools._upload_part),
+        # not in an argument the agent sets, so a files request is marker-bearing by construction.
+        if not args.get("files") and not any(part in v for v in sent if isinstance(v, str)):
             raise ToolError(f"a write must carry {part} in its path or a value, so the change can be found "
                             "(VER-014)")
         segment = next(filter(None, (record_segment(r["path"], path) for r in matching)), None)
