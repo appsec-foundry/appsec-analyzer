@@ -752,3 +752,29 @@ def test_requests_match_the_accepted_plan_not_its_redacted_copy(sent, error):
     assert problem == error
     assert returned["baseline"] == "[redacted]"   # the caller and its messages keep the redacted plan
     assert error or [n for n, _ in groups["baseline"]] == [2]
+
+
+def test_an_injection_sink_in_a_header_is_read_like_any_other_input():
+    """VER-090: a boolean experiment whose declared input is an ordinary header is read from that header, so its
+    proof reaches the same outcome as the same experiment carried in the query, not a location or sink error."""
+    p = plan(input_location="header", input_name="X-Query")
+
+    def rq(q, value):
+        body = json.dumps({"result": value})
+        return {
+            "tool": "http_request",
+            "args": {"path": "/search", "role": "alice", "headers": {"X-Query": q}},
+            "result": {"status": 200, "length": len(body),
+                       "body_sha256": hashlib.sha256(body.encode()).hexdigest(), "elapsed_ms": 80},
+            "_body": body,
+        }
+
+    header_history = [p, *[rq(p["args"][k], value) for _ in range(2)
+                           for k, value in [("baseline", "fixture-record"), ("positive", "fixture-record"),
+                                            ("negative", [])]]]
+    header = check(header_history)
+    query = check(boolean_history())
+    # The header sink is read: the proof lands on the same verdict and for the same declared-control reason as the
+    # query sink, never on a missing-input or wrong-location error.
+    assert header.verdict == query.verdict == "inconclusive"
+    assert header.rationale == query.rationale

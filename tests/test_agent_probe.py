@@ -152,7 +152,7 @@ def test_planner_never_submits_is_inconclusive_not_refuted():
 @pytest.mark.parametrize(
     "action",
     [
-        {"tool": "http_request", "args": {"path": "/", "headers": {"X-Forwarded-For": "127.0.0.1"}}},  # extra arg
+        {"tool": "http_request", "args": {"path": "/", "bogus_arg": {"X-Forwarded-For": "127.0.0.1"}}},  # extra arg
         {"tool": "http_request", "args": {"path": 5}},  # wrong type
         {"tool": "http_request", "args": {"path": "/", "params": {"q": {"nested": 1}}}},  # nested param
         {"tool": "http_request", "args": "path=/"},  # not an object
@@ -221,7 +221,7 @@ def test_every_step_is_logged_with_its_outcome_and_refusals(tmp_path):
         {"tool": "read_source", "args": {"path": "routes/basket.ts", "around_line": 1}},
         {"tool": "http_request", "args": {"role": "customer-a", "path": "/rest/basket/2"}},
         {"tool": "http_request", "args": {"path": "/rest/%2e%2e/admin"}},
-        {"tool": "http_request", "args": {"path": "/", "headers": {"X-Forwarded-For": "127.0.0.1"}}},
+        {"tool": "http_request", "args": {"path": "/", "bogus_arg": {"X-Forwarded-For": "127.0.0.1"}}},
         {"verdict": {"verdict": "owned", "rationale": "x"}},
     ])
     res = AgentProbe("access-control", lambda: planner, max_steps=10).run(ctx)
@@ -230,7 +230,7 @@ def test_every_step_is_logged_with_its_outcome_and_refusals(tmp_path):
     assert read["result"] == {"path": "routes/basket.ts", "start_line": 1}
     assert ok["args"]["role"] == "customer-a" and ok["result"] == {"status": 200, "length": 20}
     assert "out of scope" in refused_by_guard["result"]["error"]
-    assert "invalid http_request" in refused_args["result"]["error"] and "X-Forwarded-For" in str(refused_args["args"])
+    assert "invalid http_request" in refused_args["result"]["error"] and "bogus_arg" in str(refused_args["args"])
     assert len(sent) == 1  # neither the guard's refusal nor the invalid arguments reached the target
     # an invalid verdict is no verdict: it goes back as an error like any refused call, and the next one counts
     assert refused_verdict["tool"] == "submit_verdict" and refused_verdict["args"]["verdict"] == "owned"

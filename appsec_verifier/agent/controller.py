@@ -44,6 +44,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 from .. import graphql
 from ..limits import LimitExceeded, execution_deadline
 from ..tools.http import SAFE_METHODS, same_origin
+from ..verification_context import _header_name as _header_key
 from ..verification_context import path_values, planned_route, record_segment, record_segments
 from .derivation import derive_for_plan, derive_for_write, own_record_request, refused_write, request_hint
 from .experiments import (
@@ -498,14 +499,14 @@ class Controller:
             plan = self.plan
             if plan.get("kind") in ("boolean", "timing"):
                 supplied = {k: dict(args.get(k) or {}) for k in ("params", "json", "form", "path_inputs",
-                                                                 "body_inputs")}
+                                                                 "headers", "body_inputs")}
                 pairs = parse_qsl(parsed.query, keep_blank_values=True)
                 query_names = [k for k, _ in pairs] + list(supplied["params"])
                 if len(query_names) != len(set(query_names)):
                     raise ToolError("experiment requests cannot contain duplicate query inputs")
                 supplied["params"].update(pairs)
-                location = {"path": "path_inputs", "body": "body_inputs"}.get(plan["input_location"],
-                                                                              plan["input_location"])
+                location = {"path": "path_inputs", "header": "headers", "body": "body_inputs"}.get(
+                    plan["input_location"], plan["input_location"])
                 rest = dict(supplied[location])
                 controls = list(control_values(plan).values())
                 # The sink, an operator object rebuilt from bracket notation in a query parameter (VER-011).
@@ -551,10 +552,10 @@ class Controller:
         for r in matching:
             if "inputs" not in r:
                 return
-            names = {"query": set(), "json": set(), "form": set(), "path": set(), "body": set()}
+            names = {"query": set(), "json": set(), "form": set(), "path": set(), "header": set(), "body": set()}
             for i in r["inputs"]:
                 if i["location"] in names:
-                    names[i["location"]].add(i["name"])
+                    names[i["location"]].add(_header_key(i["name"]) if i["location"] == "header" else i["name"])
                     declared.append(f"{i['location']}:{i['name']}")
             query = {k for k, _ in parse_qsl(urlsplit(path).query)} | set(args.get("params") or {})
             if name == "browser_check":
@@ -567,11 +568,13 @@ class Controller:
             filled = set(path_values(self._resolved(r["path"]), self._resolved(path)))
             supplied = {"query": query, "json": set(args.get("json") or {}), "form": set(args.get("form") or {}),
                         "path": set(args.get("path_inputs") or {}) | (filled if name != "plan_test" else set()),
+                        "header": {_header_key(h) for h in (args.get("headers") or {})},
                         "body": set(args.get("body_inputs") or {})}
+            keys = ("query", "json", "form", "path", "header", "body")
             if name == "plan_test":
-                if all(graphql.within(supplied[k], names[k]) for k in ("query", "json", "form", "path", "body")):
+                if all(graphql.within(supplied[k], names[k]) for k in keys):
                     return
-            elif all(graphql.supplies(names[k], supplied[k]) for k in ("query", "json", "form", "path", "body")):
+            elif all(graphql.supplies(names[k], supplied[k]) for k in keys):
                 return
         seen = []
         for d in declared:
@@ -598,7 +601,7 @@ class Controller:
         part = (getattr(self.ctx, "marker", None) or ("",))[0]
         if not part:
             raise ToolError("this finding has no marker, so it sends no write (VER-014)")
-        sent = [path, *(v for k in ("params", "json", "form") for v in _strings(args.get(k)))]
+        sent = [path, *(v for k in ("params", "json", "form", "headers") for v in _strings(args.get(k)))]
         # VER-089/VER-088: an upload carries the marker in the file content the Verifier generates
         # (AgentTools._upload_part), and a raw-body write at its {{marker}} placeholder (AgentTools._bind_body), not
         # in an argument the agent sets, so a files or body_inputs request is marker-bearing by construction.
@@ -620,7 +623,7 @@ class Controller:
         if name in ("http_request", "browser_check"):
             args["method"] = args.get("method", "GET").upper()
             args["role"] = args.get("role") or None
-            for field in ("params", "json", "form"):
+            for field in ("params", "json", "form", "headers"):
                 if not args.get(field):
                     args.pop(field, None)
             # Equivalent query ordering and spelling of URL encoding cannot buy extra attempts.

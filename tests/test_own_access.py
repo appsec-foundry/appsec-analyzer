@@ -632,16 +632,24 @@ def test_path_values_reads_only_concrete_segments_of_the_same_route(template, pa
 
 
 @pytest.mark.parametrize("identities, inputs, missing", [
-    (True, [{"location": "path", "name": "id"}], []),
-    (False, [{"location": "path", "name": "id"}], ["header"]),
-    # A header the variant itself varies is not a session's: the Verifier sends no model-chosen header.
-    (True, [{"location": "header", "name": "X-User-Id"}], ["header"]),
+    # A non-header input is unaffected by whether the run has test accounts.
+    (True, [{"location": "query", "name": "q"}], []),
+    # An ordinary header the finding names as its input: the model fills its value, with or without a test
+    # account (VER-090).
+    (True, [{"location": "header", "name": "X-Forwarded-For"}], []),
+    (False, [{"location": "header", "name": "X-Forwarded-For"}], []),
+    # An authentication header reaches the target only as a test identity's session supplies it (VER-028).
+    (True, [{"location": "header", "name": "Authorization"}], []),
+    (True, [{"location": "header", "name": "Cookie: token"}], []),
+    (False, [{"location": "header", "name": "Authorization"}], ["header"]),
+    # The Verifier never sets the host or proxy headers from a request input (VER-017), whatever accounts it has.
+    (True, [{"location": "header", "name": "Host"}], ["header"]),
+    (False, [{"location": "header", "name": "Proxy-Authorization"}], ["header"]),
 ])
-def test_the_header_capability_is_a_test_accounts_session(identities, inputs, missing):
+def test_the_header_capability_covers_ordinary_and_identity_headers(identities, inputs, missing):
     from appsec_verifier.verification_context import missing_capabilities
 
-    variant = {"required_capabilities": ["header"],
-               "request": {"method": "GET", "path": "/rest/basket/{id}", "inputs": inputs}}
+    variant = {"request": {"method": "GET", "path": "/rest/basket/{id}", "inputs": inputs}}
     assert missing_capabilities(variant, safe=True, browser=False, identities=identities) == missing
 
 
@@ -655,6 +663,30 @@ def test_a_read_variant_that_needs_the_header_is_planned_with_test_accounts(tmp_
     tools.ctx.identities = []
     with pytest.raises(ToolError, match="unavailable capabilities: header"):
         tools.plan_test(**_plan_args(reference="admin-1", variant="read"))
+
+
+def test_an_ordinary_header_input_reaches_the_target_and_is_recorded(tmp_path):
+    """VER-090: a header the finding names as its input is sent with the model's value and the declared name,
+    beside the session's own headers, which it never overrides."""
+    seen = []
+    tools = _tools(tmp_path, transport=lambda m, u, h, **k: seen.append(dict(h)) or Resp(200, "{}"))
+    tools.http_request(role="account-1", path="/rest/basket/2", headers={"X-Forwarded-For": "9.9.9.9"})
+    assert seen and seen[0].get("X-Forwarded-For") == "9.9.9.9"
+    assert any(key.lower() == "authorization" for key in seen[0])  # the identity's own header is still sent
+    recorded = {h["name"]: h["value"] for h in tools._exchanges[-1]["request"]["headers"]}
+    assert recorded.get("X-Forwarded-For") == "9.9.9.9"      # the model's header value is recorded
+    assert "account-1" in recorded.get("Authorization", "") and "token" not in recorded["Authorization"]
+
+
+@pytest.mark.parametrize("name", ["Host", "Authorization", "Cookie", "Proxy-Authorization"])
+def test_the_verifier_never_sends_an_identity_host_or_proxy_header_from_an_input(tmp_path, name):
+    """VER-017/VER-090: the identity, host and proxy headers are the Verifier's to set, never a model-chosen
+    value from a request input."""
+    seen = []
+    tools = _tools(tmp_path, transport=lambda m, u, h, **k: seen.append(h) or Resp())
+    with pytest.raises(ToolError, match="never set from a request input"):
+        tools.http_request(role="account-1", path="/rest/basket/2", headers={name: "x"})
+    assert seen == []
 
 
 def test_a_privileged_comparison_needs_no_writes(tmp_path):

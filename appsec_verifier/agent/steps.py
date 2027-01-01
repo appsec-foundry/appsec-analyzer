@@ -24,7 +24,7 @@ from jsonschema import Draft202012Validator
 from ..auth.accounts import FIELDS_ACTION
 from ..auth.model_data import model_data, prompt_json
 from ..graphql import concerns
-from ..verification_context import bounded
+from ..verification_context import bounded, sendable_header_input
 from ..verify.presentation import PRESENTATION_HELP, PRESENTATION_SCHEMA
 from .experiments import normal_roles, observation_problem
 from .prompts import _seed, _system, _tool_defs
@@ -133,13 +133,17 @@ def _offered_schema(tool: dict, ctx=None) -> dict:
     cls = getattr(getattr(ctx, "plan", None), "cls", None)
     if tool["name"] == "http_request":
         intrusive = not (getattr(ctx, "safe", True) or getattr(ctx, "read_only", True))
-        hidden = set()
+        drop = set()
         if cls != "injection":
-            hidden.add("path_inputs")          # an injection experiment's declared path sink only
+            drop.add("path_inputs")            # an injection experiment's declared path sink only
         if not intrusive:
-            hidden.add("files")                # an upload is a write (VER-089); not offered in safe/read-only mode
-        if hidden:
-            return {**schema, "properties": {k: v for k, v in schema["properties"].items() if k not in hidden}}
+            drop.add("files")                  # an upload is a write (VER-089); not offered in safe/read-only mode
+        variants = getattr(getattr(ctx, "plan", None), "verification_context", {}).get("variants", [])
+        if not any(i["location"] == "header" and sendable_header_input(i.get("name", ""))
+                   for v in variants for i in v["request"].get("inputs", [])):
+            drop.add("headers")
+        if drop:
+            return {**schema, "properties": {k: v for k, v in schema["properties"].items() if k not in drop}}
         return schema
     if tool["name"] == "plan_test":
         if cls in ("access-control", "session"):

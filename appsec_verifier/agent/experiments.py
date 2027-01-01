@@ -133,7 +133,7 @@ PLAN_SCHEMA = {
         "note": {"type": "string", "maxLength": 2000},
         "path": {"type": "string", "minLength": 1, "maxLength": 2000},
         "method": {"enum": ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"]},
-        "input_location": {"enum": ["params", "query", "json", "form", "path", "body"]},
+        "input_location": {"enum": ["params", "query", "json", "form", "path", "header", "body"]},
         "input_name": {"type": "string", "minLength": 1, "maxLength": 128},
         # VER-088: a raw request body (XML, SOAP, XML-RPC). The control is spliced at one {{input}} placeholder in
         # the template, and on a write the finding marker at one {{marker}} placeholder; the rest stays unchanged.
@@ -1099,7 +1099,8 @@ def experiment_groups(history, cited, accepted=None):
             value = sent[holder].pop(plan.get("input_name"), None)
             signatures.add(token([args.get("role"), path, sent]))
         else:
-            values = sent["params" if plan.get("input_location") == "query" else plan.get("input_location", "params")]
+            values = sent[{"query": "params", "header": "headers"}.get(plan.get("input_location"),
+                                                                       plan.get("input_location", "params"))]
             value = take_sink(values, plan.get("input_name"), brackets(plan))
             signatures.add(token([args.get("role"), path, sent]))
         bucket = next((k for k, v in control_map.items() if token(value) == token(v)), None)
