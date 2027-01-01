@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; move them under a dated heading at release. -->
 
+- The annotated copies of the Analyzer's report show the runtime results after the Management Summary instead of before it, name each finding's result once and leave out the course of the internal reviews, which stays in `verification.html`. Open review questions are still shown.
 - Findings on GraphQL endpoints can be tested through a single argument of an operation, for injection and for access to another account's record. A GraphQL query sent as POST needs `--allow-intrusive`.
 - An answer that holds only GraphQL errors counts as no access although its status is 200, so it no longer confirms missing authentication, and a GraphQL mutation sent as GET is treated as a write.
 

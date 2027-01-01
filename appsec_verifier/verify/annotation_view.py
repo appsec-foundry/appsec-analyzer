@@ -122,7 +122,8 @@ def findings(annotated: dict, doc: dict) -> tuple[dict, list[dict], list[dict]]:
                 "context": annotation_context(t, rows),
                 "mechanism_only": _mechanism_only(lead), "contradiction": contradiction(rows),
                 "review_reason": review_reason(rows) if verdict == CONTRADICTED_IN_CODE else "",
-                "review_flags": review_flags(rows), "images": images, "tested": not skipped,
+                "review_flags": [_READER_FLAGS.get(flag, flag) for flag in review_flags(rows)],
+                "images": images, "tested": not skipped,
                 "gap": (_gap(rows) if rows else "outside this run") if skipped else "",
                 "unsupported": skipped and reason == "Unsupported or incomplete"}
         entry = {**t, "dynamic_verification": view}
@@ -130,6 +131,11 @@ def findings(annotated: dict, doc: dict) -> tuple[dict, list[dict], list[dict]]:
         if not skipped:
             tested.append(entry)
     return results, entries, tested
+
+
+# The names of an internal review step say nothing to a reader of the Analyzer's report (VER-046).
+_READER_FLAGS = {"Technical QA needs attention": "Open technical questions",
+                 "Technical QA stopped": "Technical review incomplete"}
 
 
 def context_note(block: dict) -> str:
@@ -162,10 +168,13 @@ def rating_change(block: dict) -> str:
     )
 
 
+NO_SCREENSHOT = "No application screenshot recorded"
+
+
 def image_note(block: dict) -> str:
     images = block["images"]
     return " · ".join(filter(None, [
-        "Application screenshot recorded" if images["application"] else "No application screenshot recorded",
+        "Application screenshot recorded" if images["application"] else NO_SCREENSHOT,
         "Rendered response" if images["rendered"] else "",
         "HTTP evidence image" if images["http"] else "",
         "Explanation image" if images["explanation"] else "",
