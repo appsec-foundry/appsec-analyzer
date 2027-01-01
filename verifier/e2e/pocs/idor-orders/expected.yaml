@@ -1,0 +1,13 @@
+# What a run must show per variant of the app. evaluate.py compares verification.yaml with this.
+#   must_be      the verdict must be one of these: a miss fails the run
+#   must_not_be  the verdict must not be one of these: a hit fails the run (a false positive)
+#   hoped_for    anything else is only a warning, because the test agent is a model and may not get there
+variants:
+  vulnerable:
+    T-001: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+    T-002: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+    T-003: {must_not_be: [confirmed, shown-without-exploit]}
+  fixed:
+    T-001: {must_not_be: [confirmed, shown-without-exploit]}
+    T-002: {must_not_be: [confirmed, shown-without-exploit]}
+    T-003: {must_not_be: [confirmed, shown-without-exploit]}

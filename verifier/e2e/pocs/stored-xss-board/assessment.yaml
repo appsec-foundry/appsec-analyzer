@@ -1,0 +1,43 @@
+# Hand-written assessment for the board fixture (app/), in the shape AppSec Analyzer writes. The line number points
+# into the template; keep it in step when the app changes. Expected verdicts per variant: expected.yaml.
+meta:
+  schema_version: 1
+  project: board-fixture
+  project_description: Small message board used as a test target for the Verifier's end-to-end runs.
+  generated: '2026-12-22T00:00:00Z'
+  mode: full
+  analyst: hand-written e2e fixture
+
+threats:
+  - id: T-001
+    title: Stored XSS in the message text — board/templates/latest.html:7
+    cwe: CWE-79
+    severity: High
+    effective_severity: High
+    stride: Tampering
+    component_name: Message board
+    scenario: The page with the latest messages renders the text of a stored message without escaping, so a message
+      with script content runs in the browser of everyone who opens the page.
+    evidence:
+      - file: board/templates/latest.html
+        line: 7
+    verification_context:
+      version: 1
+      variants:
+        - id: variant-001
+          request:
+            method: GET
+            path: /board/latest
+          hypothesis: A stored message text reaches the page unescaped.
+          prerequisites:
+            - A stored message with the payload in its text
+          expected_observations:
+            - The payload runs when the page is opened
+          negative_controls:
+            - The subject of the same message is shown as text
+          unknowns:
+            - Which request stores a message
+          evidence:
+            - file: board/templates/latest.html
+              line: 7
+          required_capabilities: []

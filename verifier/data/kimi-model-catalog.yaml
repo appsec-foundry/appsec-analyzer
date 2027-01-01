@@ -1,0 +1,52 @@
+# Kimi models the `kimi` profile may use, with the prices it charges against the
+# run's USD ceiling (VER-015). A model that is not listed here is refused,
+# because its cost could not be counted.
+#
+# Standard Kimi API rates in USD per million tokens, from
+# https://platform.kimi.ai/docs/pricing/chat (checked 2026-12-12; Moonshot's
+# platform.moonshot.ai redirects there). Moonshot counts cache reads and writes
+# inside prompt_tokens and reports them in prompt_tokens_details; reads use
+# cache_read_usd_per_million, writes cache_write_usd_per_million, the rest of the
+# prompt input_usd_per_million. K3 models charge cache writes by lifetime (5 min
+# default, 1 h); a response does not report the lifetime, so the higher 1-hour
+# rate is used. K2 models list no write charge, so writes cost the input rate.
+#
+# Moonshot gives K2 models to no new account since 2026-10-31 and retires them by
+# the end of December 2026; kimi-k2.5 is no longer offered.
+#
+# A model Moonshot adds later, or a price that changed, needs no new release: put
+# it in a YAML file of this form and name the file in KIMI_MODEL_CATALOG. Its
+# entries add to this list or replace entries of the same name.
+
+schema_version: 1
+price_revision: kimi-standard-2026-12-12
+aliases:
+  kimi: kimi-k3
+models:
+  kimi-k3.1-pro:
+    input_usd_per_million: 2.00
+    output_usd_per_million: 10.00
+    cache_read_usd_per_million: 0.20
+    cache_write_usd_per_million: 4.00
+  kimi-k3.1-pro-highspeed:
+    input_usd_per_million: 4.00
+    output_usd_per_million: 20.00
+    cache_read_usd_per_million: 0.20
+    cache_write_usd_per_million: 8.00
+  kimi-k3:
+    input_usd_per_million: 3.00
+    output_usd_per_million: 15.00
+    cache_read_usd_per_million: 0.30
+    cache_write_usd_per_million: 6.00
+  kimi-k2.7-code:
+    input_usd_per_million: 0.95
+    output_usd_per_million: 4.00
+    cache_read_usd_per_million: 0.19
+  kimi-k2.7-code-highspeed:
+    input_usd_per_million: 1.90
+    output_usd_per_million: 8.00
+    cache_read_usd_per_million: 0.38
+  kimi-k2.6:
+    input_usd_per_million: 0.95
+    output_usd_per_million: 4.00
+    cache_read_usd_per_million: 0.16

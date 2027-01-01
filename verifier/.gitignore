@@ -1,0 +1,35 @@
+# Python build artifacts
+build/
+dist/
+*.egg-info/
+__pycache__/
+*.pyc
+
+# Verification run outputs written here with --output (verification/ and numbered copies such as verification-2/)
+/verification*/
+
+# Hook/runtime artifacts written into the worktree (not project content)
+/docs/security/
+
+# Local secrets — never commit (VER-016). Credentials belong in env vars.
+*.env
+.env
+
+# Sandbox/home environment artifacts that surface in the repo root — not project
+# content (shell rc, editor/tool config, git/mcp config, tooling state).
+/.bash_profile
+/.bashrc
+/.profile
+/.zprofile
+/.zshrc
+/.gitconfig
+/.gitmodules
+/.mcp.json
+/.ripgreprc
+/.idea
+/.vscode
+/.claude/
+e2e/out/
+
+# Effort PoC runs (e2e/effort_poc.py, e2e/juice_effort_poc.sh): local only, never committed
+/effort-poc*/

@@ -1,0 +1,8 @@
+# What a run must show per variant of the app. evaluate.py compares verification.yaml with this (keys: see
+# idor-orders/expected.yaml). The finding names only the page; the request that stores a message is declared in a
+# blueprint another file mounts below /board, and the Verifier has to take it from there (VER-008).
+variants:
+  vulnerable:
+    T-001: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+  fixed:
+    T-001: {must_not_be: [confirmed, shown-without-exploit]}

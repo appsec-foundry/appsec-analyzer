@@ -1,0 +1,22 @@
+# Scope of the orders fixture. run_poc.sh fills the placeholders from the run: the target's port and a test window
+# that starts now. Schema: schemas/scope.schema.yaml.
+schema_version: 1
+base_url: ${TARGET}
+hosts: [localhost, 127.0.0.1]
+ports: [${PORT}]
+schemes: [http]
+path_prefixes: [/]
+deny_paths: []
+window:
+  from: "${WINDOW_FROM}"
+  until: "${WINDOW_UNTIL}"
+owner:
+  name: appsec-verifier e2e
+  contact: null
+  reference: disposable local fixture
+environment: local
+expected_build:
+  commit: null
+  version: null
+allow_state_change: false
+notes: "Disposable fixture container, started and removed by run_poc.sh."

@@ -1,0 +1,176 @@
+name: End-to-end PoCs
+
+# Runs the PoCs under e2e/pocs/: each builds a small target app in two variants (with and without the flaw),
+# starts it on the runner's loopback and runs the Verifier against it (e2e/README.md).
+#
+# dry:  every push to a claude/** branch that touches the Verifier or e2e/. Checks that each target really
+#       behaves as its variant claims and that the Verifier reads the PoC's files and plans its tests.
+#       No model, no key, no cost.
+# live: the real run with the model. Only when started by hand (Actions → End-to-end PoCs → Run workflow,
+#       live: true) or when the head commit's message contains [e2e-live]. Needs one secret in the
+#       environment e2e-live: CLAUDE_CODE_OAUTH_TOKEN (a Claude subscription, from `claude setup-token`;
+#       profile claude) or ANTHROPIC_API_KEY (API billing; profile anthropic-api). With both, the
+#       subscription is used. That environment's protection rules (e.g. required reviewers) apply to every
+#       live run.
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths:
+      - appsec_verifier/**
+      - data/**
+      - schemas/**
+      - e2e/**
+      - requirements.lock
+      - setup.py
+      - pyproject.toml
+      - .github/workflows/e2e.yml
+  workflow_dispatch:
+    inputs:
+      poc:
+        description: "PoC directory under e2e/pocs, or all"
+        default: all
+      live:
+        description: "Also run the Verifier with the model (costs money, needs the e2e-live environment)"
+        type: boolean
+        default: false
+      cost_limit:
+        description: "Cost limit per variant run in USD (empty: the PoC's own, POC_COST in poc.sh, else 3)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: List PoCs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+      live: ${{ steps.list.outputs.live }}
+      live_matrix: ${{ steps.list.outputs.live_matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        env:
+          POC: ${{ inputs.poc || 'all' }}
+          LIVE_INPUT: ${{ inputs.live || false }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message || '' }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, pathlib, re
+          want = os.environ["POC"]
+          include, live_include = [], []
+          for d in sorted(pathlib.Path("e2e/pocs").iterdir()):
+              if not (d / "expected.yaml").is_file() or want not in ("all", d.name):
+                  continue
+              # The variant names: the keys two spaces in under `variants:` (no PyYAML on the bare runner).
+              # POC_LIVE_ON_REQUEST=1 in poc.sh: a costly target runs live only when it is named, never with "all".
+              on_request = re.search(r"(?m)^POC_LIVE_ON_REQUEST=1\b", (d / "poc.sh").read_text())
+              for variant in re.findall(r"(?m)^  ([A-Za-z0-9_-]+):\s*$", (d / "expected.yaml").read_text()):
+                  include.append({"poc": d.name, "variant": variant})
+                  if not on_request or want == d.name:
+                      live_include.append({"poc": d.name, "variant": variant})
+          if not include:
+              raise SystemExit(f"no PoC matches {want!r}")
+          live = (os.environ["LIVE_INPUT"] == "true" or "[e2e-live]" in os.environ["COMMIT_MESSAGE"]) and bool(live_include)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"matrix={json.dumps({'include': include})}\n")
+              out.write(f"live={'true' if live else 'false'}\n")
+              out.write(f"live_matrix={json.dumps({'include': live_include or include})}\n")
+          print(include, "live" if live else "dry only")
+          EOF
+
+  dry:
+    name: Dry ${{ matrix.poc }} / ${{ matrix.variant }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install the Verifier
+        run: |
+          python -m pip install --require-hashes -r requirements.lock
+          python -m pip install --no-deps --no-build-isolation -e .
+      - name: Target check and preflight
+        env:
+          E2E_MODE: dry
+        run: e2e/run_poc.sh "${{ matrix.poc }}" "${{ matrix.variant }}" "$RUNNER_TEMP/out"
+
+  live:
+    name: Live ${{ matrix.poc }} / ${{ matrix.variant }}
+    needs: [plan, dry]
+    if: needs.plan.outputs.live == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: e2e-live
+    strategy:
+      fail-fast: false
+      # One at a time: the runs share one subscription or key, and a failure shows up before the next starts.
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.plan.outputs.live_matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install the Verifier
+        run: |
+          python -m pip install --require-hashes -r requirements.lock
+          python -m pip install --no-deps --no-build-isolation -e .
+      - name: Install the Claude CLI (profile claude, for a subscription)
+        env:
+          HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        # Pinned: the version is part of what a run measures.
+        run: |
+          if [ "$HAS_TOKEN" = true ]; then npm install -g --no-fund --no-audit @anthropic-ai/claude-code@2.1.337; fi
+      - name: Let the proof browser start Chrome without network access
+        # Ubuntu 24.04 lets AppArmor refuse unprivileged user namespaces; the runner is discarded after the job.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Run the Verifier against the target
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          E2E_COST: ${{ inputs.cost_limit || '' }}
+        run: |
+          if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            # The subscription: the Claude CLI must not see an API key, or it bills that instead.
+            unset ANTHROPIC_API_KEY
+            export E2E_PROFILE=claude
+          elif [ -n "$ANTHROPIC_API_KEY" ]; then
+            export E2E_PROFILE=anthropic-api
+          else
+            echo "::error::Neither CLAUDE_CODE_OAUTH_TOKEN nor ANTHROPIC_API_KEY is set in the environment e2e-live (Settings → Environments)."
+            exit 1
+          fi
+          e2e/run_poc.sh "${{ matrix.poc }}" "${{ matrix.variant }}" "$RUNNER_TEMP/out"
+      - name: Summary
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/out/evaluation.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "no evaluation" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/out/gaps.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - name: Keep the report and evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-${{ matrix.poc }}-${{ matrix.variant }}
+          path: ${{ runner.temp }}/out
+          retention-days: 14
+          if-no-files-found: warn

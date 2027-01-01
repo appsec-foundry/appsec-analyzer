@@ -1,0 +1,35 @@
+# VER-080: the fixed parts of the guide (README.md) in a run's output directory, after AppSec Analyzer's
+# data/result-guide.yaml (REQ-055). tests/test_result_guide.py checks that every file a run writes has a line.
+
+guide_version: 1
+
+# One fixed line per file the run can write, in the order the guide lists them. A key with `*` matches the
+# top-level file names it fits (fnmatch); a key ending in `/` is a directory.
+files:
+  README.md: This guide.
+  verification.html: The report for reading, with the screenshots embedded. Start here.
+  verification.md: The same report as Markdown.
+  verification.yaml: The same results as data, read by `--resume` and `export`.
+  evidence/: Per finding the recorded requests and responses as an HTTP archive (`<finding>-poc.har`), the proof records and the screenshots.
+  agent-log.jsonl: Every step of the test agent, refused steps included.
+  failed-findings.json: Why the test of a finding failed, with its model calls and the error.
+  console.log: What the run printed.
+  "*.annotated.html": A copy of the Analyzer's HTML report with each tested finding's verification.
+  "*.annotated.md": A copy of the Analyzer's Markdown report with each tested finding's verification.
+  "*.annotated.yaml": A copy of the assessment with each tested finding's verdict, rating and evidence references.
+  "*.svg": A figure of the Analyzer's report, copied for the annotated Markdown copy.
+  "*.png": A figure of the Analyzer's report, copied for the annotated Markdown copy.
+  "*.jpg": A figure of the Analyzer's report, copied for the annotated Markdown copy.
+  "*.jpeg": A figure of the Analyzer's report, copied for the annotated Markdown copy.
+
+# Files that can show data of the tested application, to be checked before sharing (VER-022).
+review:
+  - verification.html
+  - verification.md
+  - verification.yaml
+  - evidence/
+  - agent-log.jsonl
+  - failed-findings.json
+  - console.log
+  - "*.annotated.html"
+  - "*.annotated.md"

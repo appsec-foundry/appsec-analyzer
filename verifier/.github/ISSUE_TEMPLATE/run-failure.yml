@@ -1,0 +1,63 @@
+name: Run failed
+description: A run stopped or the test of a finding failed, and you suspect a defect in AppSec Verifier.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Do not include credentials, internal host names, findings, reports, recorded requests or `failed-findings.json`. Findings can describe an unpatched vulnerability, even when the tested application is open source.
+        To report a vulnerability in AppSec Verifier itself, follow the [security policy](https://github.com/appsec-foundry/appsec-verifier/security/policy) instead.
+  - type: input
+    id: version
+    attributes:
+      label: Verifier version
+      description: The `Report bug` line of the message or `appsec-verifier --version` shows it.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The complete command, with private paths, URLs and account names replaced. For a guided run, add the settings it showed.
+      placeholder: appsec-verifier verify --assessment appsec-assessment.yaml --url http://localhost:3000 --profile claude
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: message
+    attributes:
+      label: Error message
+      description: The complete message. For a failed test, add the line with `probe_failed` from `agent-log.jsonl`, which holds only the error type and the place in the code, and the weakness class (CWE), but not what the finding says. Replace private names.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: application
+    attributes:
+      label: Tested application
+      options:
+        - Public open-source application
+        - Private or internal application
+        - None, the run stopped before the test
+    validations:
+      required: true
+  - type: textarea
+    id: start
+    attributes:
+      label: Application version and how you started it
+      description: Only for a public application. The repository or image with its version and the start command are usually enough to repeat the run.
+      placeholder: docker run --rm -p 3000:3000 bkimminich/juice-shop:v19.0.0
+  - type: dropdown
+    id: debug_file
+    attributes:
+      label: Do you still have the debug file?
+      description: The closing message names `failed-findings.json` in its `Debug file` row. Keep it, but do not attach it. If it is needed, we will ask here and agree on a private way to share it.
+      options:
+        - "Yes"
+        - "No"
+        - The message named none
+  - type: textarea
+    id: details
+    attributes:
+      label: Anything else
+      description: For example the operating system, the Analyzer version that wrote the assessment, and whether the failure happens again with the same command.

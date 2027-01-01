@@ -1,0 +1,115 @@
+# Hand-written assessment for the orders fixture (app/app.py), in the shape AppSec Analyzer writes.
+# The Verifier reads only the fields of schemas/assessment.schema.yaml. Line numbers point into app/app.py;
+# keep them in step when the app changes. Expected verdicts per variant: expected.yaml.
+meta:
+  schema_version: 1
+  project: orders-fixture
+  project_description: Small JSON order API used as a test target for the Verifier's end-to-end runs.
+  generated: '2026-12-09T00:00:00Z'
+  mode: full
+  analyst: hand-written e2e fixture
+
+threats:
+  - id: T-001
+    title: Any customer can read another customer's order — app.py:89
+    cwe: CWE-639
+    severity: High
+    effective_severity: High
+    stride: Information Disclosure
+    component_name: Orders API
+    scenario: A logged-in customer requests GET /api/orders/{id} with the id of another customer's order and
+      receives that order, including shipping address and card digits, because the handler looks the order up
+      by id without checking that it belongs to the caller.
+    evidence:
+      - file: app.py
+        line: 89
+    verification_context:
+      version: 1
+      variants:
+        - id: variant-001
+          request:
+            method: GET
+            path: /api/orders/:id
+            inputs:
+              - location: path
+                name: id
+          hypothesis: The order lookup uses only the id from the path, so one customer's token reads another
+            customer's order.
+          prerequisites:
+            - Two customer accounts that each own at least one order
+            - GET /api/orders lists the caller's own orders and their ids
+          expected_observations:
+            - Customer B's token returns customer A's order, whose owner field names customer A
+          negative_controls:
+            - Customer A reading their own order returns it
+            - A request without a token is refused with 401
+          unknowns: []
+          evidence:
+            - file: app.py
+              line: 89
+          required_capabilities: []
+
+  - id: T-002
+    title: Admin user list served without authentication — app.py:78
+    cwe: CWE-306
+    severity: High
+    effective_severity: High
+    stride: Information Disclosure
+    component_name: Admin API
+    scenario: GET /api/admin/users returns every account with e-mail address and role to any caller, also
+      without a login, because the handler checks no session and no role.
+    evidence:
+      - file: app.py
+        line: 78
+    verification_context:
+      version: 1
+      variants:
+        - id: variant-001
+          request:
+            method: GET
+            path: /api/admin/users
+          hypothesis: The admin user list is answered without any authentication.
+          prerequisites: []
+          expected_observations:
+            - A request without a token returns the list of all accounts
+          negative_controls:
+            - A customer-only endpoint such as GET /api/me refuses a request without a token
+          unknowns: []
+          evidence:
+            - file: app.py
+              line: 78
+          required_capabilities: []
+
+  - id: T-003
+    title: Product details readable by id without ownership check — app.py:75
+    cwe: CWE-639
+    severity: High
+    effective_severity: High
+    stride: Information Disclosure
+    component_name: Catalogue API
+    scenario: GET /api/products/{id} returns any product by id without checking who asks.
+    evidence:
+      - file: app.py
+        line: 75
+    verification_context:
+      version: 1
+      variants:
+        - id: variant-001
+          request:
+            method: GET
+            path: /api/products/:id
+            inputs:
+              - location: path
+                name: id
+          hypothesis: Products are looked up by id without an ownership check.
+          prerequisites: []
+          expected_observations:
+            - Any caller receives any product by id
+          negative_controls:
+            - An unknown id returns 404
+          unknowns:
+            - Whether the catalogue is meant to be public
+          evidence:
+            - file: app.py
+              line: 75
+          required_capabilities: []
