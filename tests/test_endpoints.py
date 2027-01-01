@@ -754,3 +754,33 @@ def test_compact_results_separate_missing_prerequisites_from_unanswered_requests
     assert "Not attempted (1)" in results and "No answered target request" in results
     assert "Missing prerequisites (2)" in results
     assert "1  Intrusive mode" in results and "1  Test identity" in results
+
+
+@pytest.mark.parametrize("word", ["ALL", "ANY"])
+def test_a_route_for_every_method_serves_the_method_the_finding_names(word):
+    surface = [{"entry_point": f"{word} /user/role/:user", "auth_required": True, "route_ids": ["R-003"]}]
+    assert finding_endpoints({"scenario": "POST /user/role/2 makes me an admin."}, surface) == (
+        Endpoint("POST", "/user/role/:user", True),)
+    assert finding_endpoints({"route_ids": ["R-003"]}, surface) == (Endpoint("ALL", "/user/role/:user", True),)
+
+
+GRAPHQL = [
+    {"entry_point": "GRAPHQL Query pastes", "protocol": "GraphQL", "auth_required": True, "route_ids": ["R-012"],
+     "notes": "graphql: Query.pastes(filter: String); endpoint: /graphql; registered: a.py:9; handler: a.py:20"},
+    {"entry_point": "GRAPHQL Mutation addPaste", "protocol": "GraphQL", "auth_required": None, "route_ids": ["R-013"],
+     "notes": "handler: a.py:40"},
+    {"entry_point": "GET /pastes", "auth_required": None, "route_ids": ["R-014"]},
+]
+
+
+def test_a_graphql_operation_names_the_post_to_its_endpoint():
+    expected = (Endpoint("POST", "/graphql", True),)
+    assert finding_endpoints({"route_ids": ["R-012"]}, GRAPHQL) == expected
+    assert finding_endpoints({"evidence": [{"file": "a.py", "line": 20}]}, GRAPHQL) == expected
+
+
+def test_a_graphql_operation_without_an_endpoint_names_no_request_and_lends_no_login_to_the_endpoint():
+    assert finding_endpoints({"route_ids": ["R-013"]}, GRAPHQL) == ()
+    # The text names the endpoint, not the operation, whose sign-in says nothing about the other operations.
+    assert finding_endpoints({"scenario": "POST /graphql with any query."}, GRAPHQL) == (
+        Endpoint("POST", "/graphql", None),)
