@@ -255,10 +255,11 @@ def test_within_one_severity_findings_a_read_can_reach_come_first():
 
 
 def test_findings_and_variants_with_an_input_the_verifier_cannot_send_come_last():
-    """VER-026, as in a DVWA run: findings whose every variant declares a custom header were tested early, took about
-    a third of the run time and never confirmed, while findings after them were not reached. Such findings come after
-    all others and such variants after the rest of their finding, also after a write; a finding with one sendable
-    variant keeps its place, and its variants stay together when severity_order sees them expanded."""
+    """VER-026: findings whose every variant declares an input the Verifier cannot send, such as a host header
+    (VER-090 sends ordinary headers but never the host or proxy headers), take run time without ever confirming,
+    so they come after all others and such variants after the rest of their finding, also after a write; a finding
+    with one sendable variant keeps its place, and its variants stay together when severity_order sees them
+    expanded."""
     from appsec_verifier.endpoints import Endpoint
 
     doc = {"threats": [
@@ -269,7 +270,7 @@ def test_findings_and_variants_with_an_input_the_verifier_cannot_send_come_last(
     by_id = {p.id: p for p in plans_from(doc)}
     read = (Endpoint("GET", "/search", None),)
     header = {"id": "h", "request": {"method": "GET", "path": "/x",
-                                     "inputs": [{"location": "header", "name": "X-Test"}]}}
+                                     "inputs": [{"location": "header", "name": "Host"}]}}
     write = {"id": "w", "request": {"method": "POST", "path": "/y", "inputs": [{"location": "form", "name": "q"}]}}
     query = {"id": "q", "request": {"method": "GET", "path": "/z", "inputs": [{"location": "query", "name": "q"}]}}
     t1 = replace(by_id["T-1"], endpoints=read)       # quick and critical, but its only variant needs a header

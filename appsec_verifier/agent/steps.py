@@ -24,7 +24,7 @@ from jsonschema import Draft202012Validator
 from ..auth.accounts import FIELDS_ACTION
 from ..auth.model_data import model_data, prompt_json
 from ..graphql import concerns
-from ..verification_context import bounded
+from ..verification_context import bounded, sendable_header_input
 from ..verify.presentation import PRESENTATION_HELP, PRESENTATION_SCHEMA
 from .experiments import normal_roles, observation_problem
 from .prompts import _seed, _system, _tool_defs
@@ -131,8 +131,16 @@ def _offered_schema(tool: dict, ctx=None) -> dict:
     comparison without credentials to an access-control finding only."""
     schema = tool["input_schema"]
     cls = getattr(getattr(ctx, "plan", None), "cls", None)
-    if tool["name"] == "http_request" and cls != "injection":
-        return {**schema, "properties": {k: v for k, v in schema["properties"].items() if k != "path_inputs"}}
+    if tool["name"] == "http_request":
+        drop = set()
+        if cls != "injection":
+            drop.add("path_inputs")
+        variants = getattr(getattr(ctx, "plan", None), "verification_context", {}).get("variants", [])
+        if not any(i["location"] == "header" and sendable_header_input(i.get("name", ""))
+                   for v in variants for i in v["request"].get("inputs", [])):
+            drop.add("headers")
+        if drop:
+            return {**schema, "properties": {k: v for k, v in schema["properties"].items() if k not in drop}}
     if tool["name"] == "plan_test":
         if cls in ("access-control", "session"):
             return _identity_plan_schema(schema, cls, len(normal_roles(getattr(ctx, "identities", None))) > 1,

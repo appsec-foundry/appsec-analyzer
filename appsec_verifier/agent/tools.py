@@ -81,7 +81,14 @@ from ..auth.sessions import AuthError
 from ..planning import evidence_name
 from ..scope.guard import ScopeGuard
 from ..tools.http import ALLOWED_METHODS, SAFE_METHODS, ScopeViolation, same_origin
-from ..verification_context import _PLACEHOLDER, missing_capabilities, path_values, planned_route, record_segments
+from ..verification_context import (
+    _PLACEHOLDER,
+    missing_capabilities,
+    path_values,
+    planned_route,
+    record_segments,
+    sendable_header_input,
+)
 from ..verify import poc
 from .derivation import refused_write
 from .experiments import (
@@ -1088,7 +1095,8 @@ class AgentTools:
             self._controls_sent = set()
         if write and token(plan) in self._controls_sent:
             raise ToolError("this plan's controls were already sent; revise the plan for another experiment")
-        location = "path_inputs" if plan.get("input_location") == "path" else plan["input_location"]
+        location = {"path": "path_inputs", "header": "headers"}.get(plan.get("input_location"),
+                                                                    plan["input_location"])
         fixed = plan.get("fixed") or {}
         role = role or plan.get("role")
         # Every control carries the same fixed values for the request's other inputs; only the declared input
@@ -1102,7 +1110,8 @@ class AgentTools:
                 **{k: dict(v) for k, v in fixed.items()},
                 location: {**fixed.get(location, {}),
                            **(bracket_params(plan["input_name"], value) if brackets(plan)
-                              else {plan["input_name"]: str(value) if location == "path_inputs" else value})},
+                              else {plan["input_name"]: str(value) if location in ("path_inputs", "headers")
+                                    else value})},
             }
             for _ in range(1 if plan.get("auth_artifact") else 2)
             for value in control_values(plan).values()
@@ -1544,6 +1553,13 @@ class AgentTools:
             raise ToolError("no identities are configured for this run")
         return self.ctx.sessions.origin_for(role) or self.ctx.target_base
 
+    @staticmethod
+    def _merge_headers(headers: dict, header_inputs: dict) -> dict:
+        """The request headers actually sent: the identity's session headers plus the finding's declared header
+        inputs (VER-090), which never override a session header the identity supplies."""
+        lower = {h.lower() for h in headers}
+        return {**headers, **{k: v for k, v in header_inputs.items() if k.lower() not in lower}}
+
     def _session_headers(self, role: str) -> dict:
         try:
             return self.ctx.sessions.headers_for(role)
@@ -1562,6 +1578,7 @@ class AgentTools:
         json: dict | None = None,
         form: dict | None = None,
         path_inputs: dict | None = None,
+        headers: dict | None = None,
         prerequisite: bool = False,
         comparison: bool = False,
         observing: str | None = None,
@@ -1571,6 +1588,14 @@ class AgentTools:
         # `comparison` (VER-057) marks a request of the comparison without credentials, which only the Verifier
         # sends (experiment_requests): the agent's tool schema has no such argument.
         m = (method or "GET").upper()
+        # VER-090: a header input the finding declares, sent with the model's value and the declared name. The
+        # controller has already checked it is a declared sink; here the name is held to an ordinary header, so
+        # an identity, proxy or host header is never set from a model-chosen value (VER-017).
+        header_inputs = {str(k): str(v) for k, v in (headers or {}).items()}
+        for name in header_inputs:
+            if not sendable_header_input(name):
+                raise ToolError(f"the {name} header is never set from a request input; the Verifier sends the "
+                                "identity, proxy and host headers itself (VER-017/VER-090)")
         if comparison:
             plan = getattr(self, "_experiment", None) or {}
             roles = compare_roles(self.ctx.identities) if plan.get("compare") else [plan.get("signed_in")]
@@ -1602,7 +1627,8 @@ class AgentTools:
             path = bind_path_input(self.ctx, getattr(self, "_experiment", {}), path, path_inputs)
         if getattr(self.ctx.plan, "cwe", "") == "CWE-78":
             experiment = getattr(self, "_experiment", {})
-            supplied = {"params": params, "json": json, "form": form, "path": path_inputs}
+            supplied = {"params": params, "json": json, "form": form, "path": path_inputs,
+                        "header": header_inputs or None}
             selected = supplied.get(experiment.get("input_location")) or {}
             if (
                 original_path != experiment.get("path")
@@ -1659,6 +1685,7 @@ class AgentTools:
         self._check_steering(None, [v for _, v in query])
         self._check_steering(params, json)
         self._check_steering(None, form)
+        self._check_steering(None, list(header_inputs.values()))
         attempt_marker = None
         callback_cls = self.ctx.plan.cls == "ssrf" or (
             self.ctx.plan.cls == "injection" and (getattr(self, "_experiment", None) or {}).get("oob_template"))
@@ -1666,7 +1693,8 @@ class AgentTools:
             from ..tools.browser import new_marker
 
             marker = "".join(self.ctx.marker)
-            values = [*_strings(params), *_strings(json), *_strings(form), *(v for _, v in query)]
+            values = [*_strings(params), *_strings(json), *_strings(form), *_strings(header_inputs),
+                      *(v for _, v in query)]
             if marker and any(marker in v for v in values):
                 attempt_marker = "".join(new_marker())
 
@@ -1680,6 +1708,7 @@ class AgentTools:
                     return value
 
                 params, json, form = (replace_marker(v) for v in (params, json, form))
+                header_inputs = replace_marker(header_inputs)
                 path = urlsplit(path)._replace(query=urlencode([(k, replace_marker(v)) for k, v in query])).geturl()
         url = self._url(path)
         headers = {}
@@ -1704,11 +1733,15 @@ class AgentTools:
                             + refused_write(self.ctx, m, urlsplit(url).path or "/"))
         if role:
             headers = self._session_headers(role)
+        # VER-090: the custom header inputs are added to what is sent and recorded, never to the identity headers
+        # that tell one test account's answer from another's (`headers`); a model-chosen header is not identity,
+        # and the session's own headers are never overridden by one.
+        sent_headers = self._merge_headers(headers, header_inputs)
         operation = graphql.is_request(path, params, json)
         reads = graphql.reads_only((json or {}).get("query"))
         params, json = graphql.wire(path, params, json)      # VER-086: the arguments as the target expects them
         try:
-            resp = self._send(m, url, headers, params, json, form)
+            resp = self._send(m, url, sent_headers, params, json, form)
             from .session_proof import cookie_observations
 
             session_cookies = cookie_observations(resp, self.ctx.sessions)
@@ -1721,7 +1754,7 @@ class AgentTools:
                     self.ctx.sessions.remember_secret(obtained, "login artifact")
             omit = ("body withheld: authentication artifact (VER-049)" if active.get("auth_artifact") else
                     "body not kept: compared in code only (VER-057)" if comparison and not exposed else None)
-            self._record(self._sent(resp, m, url, headers, params, json, form), role, headers, omit=omit)
+            self._record(self._sent(resp, m, url, sent_headers, params, json, form), role, headers, omit=omit)
             sessions = self.ctx.sessions if role else None
             if sessions is not None:
                 sessions.answered(role, getattr(resp, "status_code", None))
@@ -1731,9 +1764,10 @@ class AgentTools:
             if not write and sessions is not None and getattr(resp, "status_code", None) == 401 \
                     and sessions.renew(role):
                 headers = self._session_headers(role)
-                resp = self._send(m, url, headers, params, json, form)
+                sent_headers = self._merge_headers(headers, header_inputs)
+                resp = self._send(m, url, sent_headers, params, json, form)
                 session_cookies = cookie_observations(resp, self.ctx.sessions)
-                self._record(self._sent(resp, m, url, headers, params, json, form), role, headers, omit=omit)
+                self._record(self._sent(resp, m, url, sent_headers, params, json, form), role, headers, omit=omit)
                 sessions.answered(role, getattr(resp, "status_code", None))
         except ScopeViolation as exc:
             raise ToolError(f"request refused — out of scope: {exc}") from exc

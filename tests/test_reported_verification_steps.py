@@ -22,16 +22,19 @@ from appsec_verifier.endpoints import Endpoint
 
 
 @pytest.mark.parametrize("finding,cwe,cls", [("T-002", "CWE-89", "injection"), ("T-019", "CWE-79", "xss")])
-def test_reported_header_steps_are_refused_before_target_contact(tmp_path, finding, cwe, cls):
+def test_reported_host_header_steps_are_refused_before_target_contact(tmp_path, finding, cwe, cls):
+    """VER-017/VER-090: an ordinary header input is sent, but the host and proxy headers are the Verifier's to
+    set and are refused from a request input before anything reaches the target."""
     sent = []
     ctx = _ctx(tmp_path, lambda *a, **k: sent.append(a) or Resp(), safe=False, read_only=False)
     ctx.plan = replace(ctx.plan, id=finding, cls=cls, cwe=cwe,
                        endpoints=(Endpoint("GET", "/vulnerabilities/bac/", None),))
     script = Script([{"tool": "http_request", "args": {
-        "path": "/vulnerabilities/bac/", "headers": {"X-Forwarded-For": "fixture-marker"}}}])
+        "path": "/vulnerabilities/bac/", "headers": {"Host": "attacker.example"}}}])
     result = AgentProbe(cls, lambda: script).run(ctx)
     assert not sent and result.verdict == "inconclusive"
-    assert any("headers" in h.get("result", {}).get("error", "") for h in script.history)
+    assert any("never set from a request input" in h.get("result", {}).get("error", "")
+               for h in script.history)
 
 
 def test_reported_command_post_cannot_send_agent_chosen_controls(tmp_path):

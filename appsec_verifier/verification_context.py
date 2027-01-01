@@ -145,24 +145,50 @@ _AUTH_HEADERS = ("authorization", "cookie")
 
 def _is_auth_header(name: str) -> bool:
     """Whether a header-input name is a session authentication header the test identity supplies."""
-    return name.split(":", 1)[0].strip().lower() in _AUTH_HEADERS
+    return _header_name(name) in _AUTH_HEADERS
+
+
+# Header names whose value the model may never choose (VER-017, VER-090): the session-identity and proxy
+# headers and the Host header, which decides the target. `Authorization` and `Cookie` reach the target only
+# as a test identity's session supplies them (VER-016, VER-028); the others are never sent for a header input.
+# Any other header is an ordinary request header: the Verifier may send it with the finding's declared name and
+# the model-chosen value, routed through the same scope and steering checks as a query or body input.
+_PROTECTED_HEADERS = ("authorization", "cookie", "proxy-authorization", "host")
+
+
+def _header_name(name: str) -> str:
+    """The header name of an input, lower-cased; a name may carry its value, such as `Cookie: token`."""
+    return name.split(":", 1)[0].strip().lower()
+
+
+def sendable_header_input(name: str) -> bool:
+    """Whether the Verifier may send a header input of this name with a model-chosen value (VER-090): any
+    ordinary header, never a session-identity, proxy or host header (those reach the target only VER-028)."""
+    return _header_name(name) not in _PROTECTED_HEADERS
+
+
+def _header_input_available(name: str, identities: bool) -> bool:
+    """Whether this header input can be exercised: an ordinary header the model fills, or a session
+    authentication header a test identity supplies when the run has one."""
+    return sendable_header_input(name) or (_is_auth_header(name) and identities)
 
 
 def unsendable_input(variant: dict) -> bool:
-    """Whether a variant declares an input the Verifier cannot send, such as a custom header (VER-026).
+    """Whether a variant declares an input the Verifier cannot send, such as a host or proxy header (VER-026).
 
-    An authentication header its test identity supplies (VER-028) is sendable; a model-chosen header is not."""
+    An ordinary header the model fills (VER-090) and a session authentication header its identity supplies
+    (VER-028) are sendable; `Host`, `Proxy-Authorization` and a model-chosen identity header are not."""
     return any(i.get("location") not in SENDABLE_INPUTS and not (i.get("location") == "header"
-                                                                 and _is_auth_header(i.get("name", "")))
+                                                                 and _header_input_available(i.get("name", ""), True))
                for i in (variant.get("request") or {}).get("inputs", []))
 
 
 def missing_capabilities(variant: dict, *, safe: bool, browser: bool, identities: bool) -> list[str]:
-    """What a variant needs that this run lacks. With a test identity (`identities`), the "header" capability is
-    the authentication header its session sends when the variant's only header inputs are that authentication
-    header (`Authorization` or `Cookie`); its value comes from the identity, not the model. A variant that names
-    any other header as an input still cannot be sent, because the Verifier never sends a model-chosen header
-    (VER-017)."""
+    """What a variant needs that this run lacks. The "header" capability covers an ordinary header input the
+    model fills with the finding's declared name (VER-090) and, with a test identity (`identities`), a session
+    authentication header (`Authorization` or `Cookie`) whose value comes from the identity, not the model
+    (VER-028). A `Host` or `Proxy-Authorization` input, or a model-chosen identity header, still cannot be sent,
+    because the Verifier never chooses the value of an identity, proxy or host header (VER-017)."""
     request = variant["request"]
     required = set(variant.get("required_capabilities", []))
     required.update(i["location"] for i in request.get("inputs", []))
@@ -174,7 +200,11 @@ def missing_capabilities(variant: dict, *, safe: bool, browser: bool, identities
     if browser:
         supported.add("browser-navigation")
     header_inputs = [i for i in request.get("inputs", []) if i["location"] == "header"]
-    if identities and all(_is_auth_header(i.get("name", "")) for i in header_inputs):
+    if header_inputs:
+        if all(_header_input_available(i.get("name", ""), identities) for i in header_inputs):
+            supported.add("header")
+    elif identities:
+        # A variant that declares the header capability without naming a header input needs a session to carry it.
         supported.add("header")
     missing = required - supported
     if request["method"] == "DELETE":

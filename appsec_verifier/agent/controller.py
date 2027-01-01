@@ -44,6 +44,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 from .. import graphql
 from ..limits import LimitExceeded, execution_deadline
 from ..tools.http import SAFE_METHODS, same_origin
+from ..verification_context import _header_name as _header_key
 from ..verification_context import path_values, planned_route, record_segment, record_segments
 from .derivation import derive_for_plan, derive_for_write, own_record_request, refused_write, request_hint
 from .experiments import (
@@ -491,13 +492,14 @@ class Controller:
         if name == "http_request" and self.plan:
             plan = self.plan
             if plan.get("kind") in ("boolean", "timing"):
-                supplied = {k: dict(args.get(k) or {}) for k in ("params", "json", "form", "path_inputs")}
+                supplied = {k: dict(args.get(k) or {}) for k in ("params", "json", "form", "path_inputs", "headers")}
                 pairs = parse_qsl(parsed.query, keep_blank_values=True)
                 query_names = [k for k, _ in pairs] + list(supplied["params"])
                 if len(query_names) != len(set(query_names)):
                     raise ToolError("experiment requests cannot contain duplicate query inputs")
                 supplied["params"].update(pairs)
-                location = "path_inputs" if plan["input_location"] == "path" else plan["input_location"]
+                location = {"path": "path_inputs", "header": "headers"}.get(plan["input_location"],
+                                                                            plan["input_location"])
                 rest = dict(supplied[location])
                 controls = list(control_values(plan).values())
                 # The sink, an operator object rebuilt from bracket notation in a query parameter (VER-011).
@@ -543,10 +545,10 @@ class Controller:
         for r in matching:
             if "inputs" not in r:
                 return
-            names = {"query": set(), "json": set(), "form": set(), "path": set()}
+            names = {"query": set(), "json": set(), "form": set(), "path": set(), "header": set()}
             for i in r["inputs"]:
                 if i["location"] in names:
-                    names[i["location"]].add(i["name"])
+                    names[i["location"]].add(_header_key(i["name"]) if i["location"] == "header" else i["name"])
                     declared.append(f"{i['location']}:{i['name']}")
             query = {k for k, _ in parse_qsl(urlsplit(path).query)} | set(args.get("params") or {})
             if name == "browser_check":
@@ -558,11 +560,12 @@ class Controller:
             # as the comparison without credentials (VER-057), could not be declared on a route with a placeholder.
             filled = set(path_values(self._resolved(r["path"]), self._resolved(path)))
             supplied = {"query": query, "json": set(args.get("json") or {}), "form": set(args.get("form") or {}),
-                        "path": set(args.get("path_inputs") or {}) | (filled if name != "plan_test" else set())}
+                        "path": set(args.get("path_inputs") or {}) | (filled if name != "plan_test" else set()),
+                        "header": {_header_key(h) for h in (args.get("headers") or {})}}
             if name == "plan_test":
-                if all(graphql.within(supplied[k], names[k]) for k in ("query", "json", "form", "path")):
+                if all(graphql.within(supplied[k], names[k]) for k in ("query", "json", "form", "path", "header")):
                     return
-            elif all(graphql.supplies(names[k], supplied[k]) for k in ("query", "json", "form", "path")):
+            elif all(graphql.supplies(names[k], supplied[k]) for k in ("query", "json", "form", "path", "header")):
                 return
         seen = []
         for d in declared:
@@ -589,7 +592,7 @@ class Controller:
         part = (getattr(self.ctx, "marker", None) or ("",))[0]
         if not part:
             raise ToolError("this finding has no marker, so it sends no write (VER-014)")
-        sent = [path, *(v for k in ("params", "json", "form") for v in _strings(args.get(k)))]
+        sent = [path, *(v for k in ("params", "json", "form", "headers") for v in _strings(args.get(k)))]
         if not any(part in v for v in sent if isinstance(v, str)):
             raise ToolError(f"a write must carry {part} in its path or a value, so the change can be found "
                             "(VER-014)")
@@ -607,7 +610,7 @@ class Controller:
         if name in ("http_request", "browser_check"):
             args["method"] = args.get("method", "GET").upper()
             args["role"] = args.get("role") or None
-            for field in ("params", "json", "form"):
+            for field in ("params", "json", "form", "headers"):
                 if not args.get(field):
                     args.pop(field, None)
             # Equivalent query ordering and spelling of URL encoding cannot buy extra attempts.
