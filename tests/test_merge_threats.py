@@ -187,6 +187,27 @@ def test_two_verification_findings_of_one_operation_are_compared_once(mt):
     assert merged["verification"]["finding_ids"] == ["TCF-001", "TCF-002"]
 
 
+def test_two_names_for_the_defect_at_one_line_are_compared(mt):
+    """One analysis names what leaks, the other the access check that is missing."""
+    survey = _reviewed("S-1", "config.py", 42, cwe="CWE-200")
+    check = _reviewed("TCF-001", "config.py", 42, method="verification", cwe="CWE-862")
+    (merged,) = mt._fold_repeats([dict(survey), dict(check)], _ONE_REPOSITORY, _merging())
+    assert merged["found_by"] == ["survey", "verification"]
+    assert merged["verification"]["finding_ids"] == ["TCF-001"]
+    assert len(mt._fold_repeats([survey, check], _ONE_REPOSITORY, _merging(action="keep"))) == 2
+
+
+@pytest.mark.parametrize(
+    "other",
+    [{"threat_category_id": "TH-01"}, {"route_ids": ["delete"]}, {"component_id": "other"}, {"evidence": {}}],
+    ids=["category", "route", "component", "no-place"],
+)
+def test_one_line_alone_does_not_make_two_weaknesses_comparable(mt, other):
+    survey = _reviewed("S-1", "config.py", 42, **{"cwe": "CWE-200", "route_ids": ["read"], **other})
+    check = _reviewed("TCF-001", "config.py", 42, method="verification", cwe="CWE-862", route_ids=["read"])
+    assert mt._repeat_groups([survey, check]) == []
+
+
 @pytest.mark.parametrize(
     "review",
     [

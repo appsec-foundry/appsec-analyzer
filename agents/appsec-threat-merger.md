@@ -134,7 +134,9 @@ because they mean the same operation, or the same missing check for the same
 object. Different lines do not speak against it when one member names a tool
 or route and the other the function it calls; compare `mechanism_trace`,
 `route_ids` and `affected_parameter`. Keep when they concern different
-operations, routes, objects or checks, or when it is unclear. A merge names
+operations, routes, objects or checks, or when it is unclear. Different CWEs
+at one line can name one defect, such as the data that leaks and the missing
+access check; an injection and a missing access check need two changes. A merge names
 exactly two members, member 0 and the one it repeats; never `consolidate`.
 
 **Field rules:**
