@@ -684,7 +684,7 @@ def test_command_injection_probes_carry_no_fixed_values(tmp_path):
     args = {k: v for k, v in _search_plan(["x' AND {{predicate}} -- "])["args"].items() if k != "sql_template"}
     with pytest.raises(ToolError, match="fixed is not available"):
         AgentTools(ctx).plan_test(**{**args, "baseline": baseline, "fixed": {"params": {"sort": "name"}},
-                                     "expression_template": baseline + "; printf '%s' \"$(({{expression}}))\""})
+                                     "expression_template": baseline + "; echo $(({{expression}}))"})
 
 
 def test_a_query_key_in_fixed_means_params(tmp_path):

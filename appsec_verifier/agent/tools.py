@@ -580,10 +580,13 @@ class AgentTools:
                 if not isinstance(baseline, str) or not re.fullmatch(r"[A-Za-z0-9_. -]{1,100}", baseline):
                     raise ToolError("command proof uses only a plain baseline: up to 100 letters, digits, spaces, '_', "
                                     "'.' or '-'")
-                expected = baseline + "; printf '%s' \"$(({{expression}}))\""
+                # echo, not printf: its output carries no percent sign, so the proof works through a path segment
+                # too, where the scope gate refuses an encoded '%' (VER-044). The arithmetic result is matched as a
+                # whole number in the answer (number_in), so the trailing newline echo adds does not matter.
+                expected = baseline + "; echo $(({{expression}}))"
                 if plan["expression_template"] != expected:
                     # VER-011: the one accepted form, spelled out with the agent's own baseline so it can be copied.
-                    raise ToolError("command proof uses only the plain baseline followed by harmless printf "
+                    raise ToolError("command proof uses only the plain baseline followed by harmless echo "
                                     f"arithmetic: set expression_template to exactly {jsonlib.dumps(expected)}")
             if (self.ctx.plan.cwe not in ("CWE-78", "CWE-94", "CWE-95", "CWE-1336", "CWE-643")
                     or plan["kind"] != "boolean"):

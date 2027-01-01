@@ -103,6 +103,28 @@ def test_a_template_style_placeholder_is_refused_with_the_forms_that_work(tmp_pa
     assert "written :id, {id} or <id>, e.g. /items/:id" in str(refused.value)
 
 
+def test_a_command_injection_control_reaches_the_target_through_a_path(tmp_path):
+    """VER-044: the echo command proof's control carries ';' (%3b) in the path and no '%'; at the declared path sink
+    of a CWE-78 finding the scope gate lifts that one separator, so the control reaches the target."""
+    sent = []
+    ctx = _ctx(tmp_path, lambda m, u, h, **k: sent.append(u) or Resp())
+    ctx.plan.cls, ctx.plan.cwe = "injection", "CWE-78"
+    ctx.plan = replace(ctx.plan, endpoints=(Endpoint("GET", "/items/:host", None),))
+    ctx.scope = {**ctx.scope, "injection_inputs": [{"finding_id": ctx.plan.id, "path": "/items/:host",
+                 "input_location": "path", "input_name": "host", "semantics": "literal"}]}
+    tools = AgentTools(ctx)
+    baseline = "host"
+    args = {k: v for k, v in plan(path="/items/:host", input_location="path", input_name="host",
+                                  baseline=baseline)["args"].items()
+            if k not in ("positive", "negative", "pointer")}
+    tools.plan_test(**{**args, "expression_template": baseline + "; echo $(({{expression}}))"})
+    carrying = next(r for r in tools.experiment_requests() if "echo" in r["path_inputs"]["host"])
+    value = carrying["path_inputs"]["host"]
+    assert "%3B" in quote(value, safe="") and "%25" not in quote(value, safe="")   # the ';' but no '%'
+    tools.http_request(**carrying)
+    assert "https://app.example.com/items/" + quote(value, safe="") in sent
+
+
 @pytest.mark.parametrize("parameterized", [False, True])
 def test_path_sql_controls_exercise_real_query_behavior(tmp_path, parameterized):
     db = sqlite3.connect(":memory:")

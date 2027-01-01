@@ -69,13 +69,13 @@ def test_reported_command_post_marks_its_generated_controls(tmp_path):
     args = {"kind": "boolean", "hypothesis": "The target value reaches the connectivity shell command",
             "method": "POST", "path": "/vulnerabilities/api/v2/health/connectivity",
             "input_location": "json", "input_name": "target", "baseline": "127.0.0.1", "pointer": "/status",
-            "expression_template": "127.0.0.1; printf '%s' \"$(({{expression}}))\""}
+            "expression_template": "127.0.0.1; echo $(({{expression}}))"}
     script = Script([{"tool": "plan_test", "args": args}, {"tool": "send_controls", "args": {}}, _confirm])
     result = AgentProbe("injection", lambda: script).run(ctx)
     assert script.history[0]["result"]["accepted"]
     sent_values = [v for v in bodies if v is not None]
     assert sent_values and all("#vrfcommandfixture" in v for v in sent_values)   # every write attributable
-    assert all(v.startswith("127.0.0.1; printf ") or v == "127.0.0.1 #vrfcommandfixture" for v in sent_values)
+    assert all(v.startswith("127.0.0.1; echo ") or v == "127.0.0.1 #vrfcommandfixture" for v in sent_values)
     assert not any("a write must carry" in h.get("result", {}).get("error", "") for h in script.history)
     assert result.verdict != "confirmed"      # the status-only fixture never returns the computed product
 

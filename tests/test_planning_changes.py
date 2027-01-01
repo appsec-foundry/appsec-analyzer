@@ -451,9 +451,9 @@ def test_session_observations_before_the_plan_count_only_for_a_confirmation(tmp_
 
 
 @pytest.mark.parametrize(("baseline", "template", "message"), [
-    ("plain", "plain; printf '%d' \"$(({{expression}}))\"",
-     "set expression_template to exactly " + json.dumps("plain; printf '%s' \"$(({{expression}}))\"")),
-    ("plain:1", "plain:1; printf '%s' \"$(({{expression}}))\"", "plain baseline: up to 100 letters"),
+    ("plain", "plain; printf '%s' \"$(({{expression}}))\"",
+     "set expression_template to exactly " + json.dumps("plain; echo $(({{expression}}))")),
+    ("plain:1", "plain:1; echo $(({{expression}}))", "plain baseline: up to 100 letters"),
 ])
 def test_a_refused_command_template_names_the_one_accepted_form(tmp_path, baseline, template, message):
     """VER-011, refused case as in a DVWA run: a command plan whose template differed from the one accepted form was
@@ -500,7 +500,7 @@ def test_expression_challenges_require_computed_results(tmp_path, cwe, evaluate)
     ctx.plan = replace(ctx.plan, cwe=cwe, cls="injection")
     declaration = plan()["args"] | {"expression_template": "calc[{{expression}}]"}
     if cwe == "CWE-78":
-        declaration["expression_template"] = "plain; printf '%s' \"$(({{expression}}))\""
+        declaration["expression_template"] = "plain; echo $(({{expression}}))"
     actions = [
         {"tool": "plan_test", "args": declaration},
         {"verdict": {"verdict": "confirmed", "rationale": "arithmetic evaluation", "proof_steps": list(range(2, 12))}},
@@ -767,7 +767,7 @@ def test_command_controls_reject_side_effects(tmp_path):
             }
         ],
     }
-    with pytest.raises(ToolError, match="harmless printf arithmetic"):
+    with pytest.raises(ToolError, match="harmless echo arithmetic"):
         AgentTools(ctx).plan_test(**(plan()["args"] | {"expression_template": "rm file; {{expression}}"}))
 
 
