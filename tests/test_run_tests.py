@@ -936,11 +936,12 @@ def test_ci_coverage_keeps_credentials_out_of_test_execution(ci_coverage_workflo
     workflow = ci_coverage_workflow
     assert set(workflow["on"]) == {"push", "pull_request", "workflow_dispatch"}
     assert workflow["permissions"] == {"contents": "read"}
-    tests = workflow["jobs"]["tests"]
-    assert "secrets." not in json.dumps(tests)
-    assert tests["env"]["APPSEC_LIVE_HOST"] == "0"
+    for name in ("parts", "coverage", "tests"):
+        assert "secrets." not in json.dumps(workflow["jobs"][name])
+    for name in ("parts", "coverage"):
+        assert workflow["jobs"][name]["env"]["APPSEC_LIVE_HOST"] == "0"
     upload = workflow["jobs"]["codecov"]
-    assert upload["needs"] == "tests"
+    assert upload["needs"] == "coverage"
     assert "github.event_name != 'pull_request'" in upload["if"]
     assert "pull_request.head.repo" not in upload["if"]
     assert "github.actor != 'dependabot[bot]'" in upload["if"]
@@ -1027,19 +1028,78 @@ def test_ci_coverage_make_preserves_test_and_engine_failures(tmp_path, test_stat
 
 
 def test_only_main_pushes_and_manual_runs_measure_coverage(ci_coverage_workflow):
-    tests = ci_coverage_workflow["jobs"]["tests"]
-    assert " ".join(tests["env"]["MEASURE_COVERAGE"].split()) == (
-        "${{ github.event_name == 'workflow_dispatch' || "
-        "(github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
-    )
-    steps = tests["steps"]
-    without = [step for step in steps if "env.MEASURE_COVERAGE != 'true'" in step.get("if", "")]
-    measured = [step for step in steps if "env.MEASURE_COVERAGE == 'true'" in step.get("if", "")]
-    assert [step["run"] for step in without] == ['make test-ci PYTHON=python PYTEST_ARGS="-n 4"']
-    assert any(step.get("run", "").startswith("make coverage-ci") for step in measured)
-    assert all(step in measured for step in steps if step.get("uses", "").startswith("actions/upload-artifact@"))
-    upload = " ".join(ci_coverage_workflow["jobs"]["codecov"]["if"].split())
+    jobs = ci_coverage_workflow["jobs"]
+    measured = "inputs.suite == 'coverage' || (github.event_name == 'push' && github.ref == 'refs/heads/main')"
+    assert " ".join(jobs["coverage"]["if"].split()) == f"${{{{ {measured} }}}}"
+    assert " ".join(jobs["parts"]["if"].split()) == f"${{{{ !({measured}) }}}}"
+    assert any(step.get("run", "").startswith("make coverage-ci") for step in jobs["coverage"]["steps"])
+    assert "coverage-ci" not in json.dumps(jobs["parts"]) and "upload-artifact" not in json.dumps(jobs["parts"])
+    upload = " ".join(jobs["codecov"]["if"].split())
+    assert "needs.coverage.result != 'skipped'" in upload
     assert "(github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch')" in upload
+
+
+def test_ci_leaves_slow_tests_out_of_pull_requests_to_dev_only(ci_coverage_workflow):
+    job = ci_coverage_workflow["jobs"]["parts"]
+    fast = "(github.event_name == 'pull_request' && github.base_ref != 'main') || inputs.suite == 'fast'"
+    assert job["strategy"]["matrix"]["part"] == f"${{{{ fromJSON(({fast}) && '[1, 2]' || '[1, 2, 3, 4]') }}}}"
+    assert job["env"]["FAST"] == f"${{{{ ({fast}) && '--fast' || '' }}}}"
+    assert job["steps"][-1]["run"] == (
+        'make test-ci PYTHON=python PYTEST_ARGS="-n 4 --part ${{ matrix.part }}/${{ strategy.job-total }} $FAST"'
+    )
+
+
+@pytest.mark.parametrize(
+    ("parts", "coverage", "passes"),
+    [
+        ("success", "skipped", True),
+        ("skipped", "success", True),
+        ("failure", "skipped", False),
+        ("skipped", "failure", False),
+        ("cancelled", "skipped", False),
+        ("skipped", "skipped", False),
+    ],
+)
+def test_the_check_for_branch_rules_passes_only_when_the_needed_job_did(ci_coverage_workflow, parts, coverage, passes):
+    job = ci_coverage_workflow["jobs"]["tests"]
+    assert job["needs"] == ["parts", "coverage"] and "always()" in job["if"]
+    result = subprocess.run(
+        ["bash", "-e", "-c", job["steps"][0]["run"]],
+        env={"PATH": os.defpath, "PARTS": parts, "COVERAGE": coverage},
+        capture_output=True,
+        check=False,
+    )
+    assert (result.returncode == 0) == passes
+
+
+def _collected(*arguments):
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", *arguments],
+        cwd=runner.ROOT,
+        env={**os.environ, "PYTHONPATH": f"{runner.ROOT}:{runner.ROOT / 'scripts'}"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.returncode, [line for line in result.stdout.splitlines() if "::" in line]
+
+
+def test_the_parts_of_a_selection_run_each_test_exactly_once():
+    path = "tests/test_finding_state.py"
+    parts = [_collected(path, "--part", f"{number}/3")[1] for number in (1, 2, 3)]
+    assert all(parts)
+    assert sorted(sum(parts, [])) == sorted(_collected(path)[1])
+    for invalid in ("0/3", "4/3", "1", "a/b"):
+        assert _collected(path, "--part", invalid)[0] != 0
+
+
+def test_the_fast_selection_leaves_out_only_listed_tests_and_keeps_whole_runs():
+    listed = set((runner.ROOT / "tests/slow-tests.txt").read_text(encoding="utf-8").splitlines()[1:])
+    path = "tests/test_controller_e2e.py"
+    everything, fast = set(_collected(path)[1]), set(_collected(path, "--fast")[1])
+    assert fast < everything
+    assert all(test.partition("[")[0] in listed for test in everything - fast)
+    assert any("test_headless_runner_publishes_through_the_cli_transport" in test for test in fast)
 
 
 @pytest.mark.parametrize("status", [0, 1, 5])

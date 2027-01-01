@@ -57,9 +57,13 @@ Do not exclude remaining failing modules or reduce coverage thresholds to make t
 
 ## Coverage and Codecov
 
-The [coverage workflow](.github/workflows/coverage.yml) runs on pull requests, pushes to `main` and `dev`, and manual dispatch. It uses Python 3.12 and runs the full offline pytest suite, including the slower controller tests, on four parallel workers. Live host tests stay disabled, and no provider credentials are supplied. Existing test failures and collection errors fail the test job; adding Codecov does not establish that the suite passes.
+The [coverage workflow](.github/workflows/coverage.yml) runs on pull requests, pushes to `main` and `dev`, and manual dispatch. It uses Python 3.12 and runs the offline pytest suite on four parallel workers per job. Live host tests stay disabled, and no provider credentials are supplied. Existing test failures and collection errors fail the test job; adding Codecov does not establish that the suite passes.
 
-Pull requests and pushes to `dev` run the suite without coverage, because measuring makes it about three times slower. Pushes to `main` and manual dispatch measure coverage. Pull requests and pushes to `dev` therefore get no Codecov report.
+Pull requests and pushes to `dev` run the suite without coverage, because measuring makes it about three times slower. The full suite runs in four jobs at the same time, and each test runs in exactly one of them. Pushes to `main` and manual dispatch measure coverage in one job; the **suite** input of a manual run selects `full` or `fast` instead.
+
+Pull requests to `dev` leave out the tests in [tests/slow-tests.txt](tests/slow-tests.txt), those of a second or longer, except a few whole runs named in `tests/conftest.py`. These slow tests run after the merge, on the push to `dev`, and in pull requests to `main`. Check the run on `dev` after a merge. `make test-fast` runs the same selection locally. A new test counts as fast until `make slow-tests` measures the whole suite and writes the list again; do that when pull request runs get slower. The check **Offline tests and coverage** is green only if all tests of the run passed.
+
+Pull requests and pushes to `dev` therefore get no Codecov report.
 
 To run the check without coverage locally, with four workers if `pytest-xdist` is installed:
 

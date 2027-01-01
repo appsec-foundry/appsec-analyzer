@@ -407,6 +407,8 @@ class DiagnosticLog:
             or threading.current_thread() is not threading.main_thread()
         ):
             return False
+        # Registered again, faulthandler keeps its old state and would not see the signal after signal.signal below.
+        faulthandler.unregister(STALL_SIGNAL)
         self._previous_handler = signal.signal(STALL_SIGNAL, self._all_stacks)
         # chain: after the main thread's own stack, the signal reaches _all_stacks.
         faulthandler.register(STALL_SIGNAL, file=self._stacks, all_threads=False, chain=True)
