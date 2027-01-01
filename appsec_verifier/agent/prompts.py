@@ -620,7 +620,10 @@ def _access_hint(ctx) -> str:
             "record that names every account, or a list both accounts get alike, proves nothing. Cite the reads."
             "\nOnce you know a record of each normal account, declare the plan again with records, an object from "
             "each normal account's role to its record's concrete path. The Verifier then sends every read of this "
-            "comparison itself and reports whether it holds and the steps to cite; send none of them yourself."
+            "comparison itself and reports whether it holds and the steps to cite; send none of them yourself. If a "
+            "read without a role gets the record too, add list_path, a GET that lists an account's own records, such "
+            "as /api/my/items: it confirms when that list shows the record to its owner only and is refused without "
+            "a role (VER-087)."
         )
     if "owner" in methods and not _creates(ctx):
         # Run 144: without a creating request the agent spent its steps searching the source for one.

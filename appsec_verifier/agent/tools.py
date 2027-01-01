@@ -110,6 +110,7 @@ from .experiments import (
     pointer_value,
     privileged_roles,
     probe_first,
+    record_key,
     record_requests,
     token,
 )
@@ -858,6 +859,14 @@ class AgentTools:
                             or any(_PLACEHOLDER.fullmatch(s) for s in p.split("/")) for p in records.values()):
                         raise ToolError("each record is one concrete path of the planned route, a different one "
                                         "per account, such as /api/items/7")
+                    listed = plan.get("list_path")
+                    if listed is not None and (not listed.startswith("/") or "#" in listed
+                                               or listed in records.values()
+                                               or any(_PLACEHOLDER.fullmatch(s)
+                                                      for s in urlsplit(listed).path.split("/"))):
+                        # VER-087: the Verifier sends it as each account and without credentials.
+                        raise ToolError("list_path is one concrete GET path that lists an account's own records, "
+                                        "such as /api/my/items, not a record itself")
             elif plan.get("signed_in"):
                 # VER-057: the Verifier sends the comparison itself once the plan is accepted.
                 if "signed_in" not in methods:
@@ -1123,9 +1132,9 @@ class AgentTools:
             return [*(f"as {role}" for role in compare_roles(self.ctx.identities)),
                     "without credentials", "random path"]
         if plan.get("kind") == "access-control" and plan.get("records"):
-            named = plan.get("input_name")
+            named, location = plan.get("input_name"), plan.get("input_location")
             return [f"{r.get('role') or 'without credentials'}: "
-                    + (f"{named} {r[plan['input_location']][named]}" if graphql.is_variable(named) else r["path"])
+                    + (f"{named} {r[location][named]}" if graphql.is_variable(named) and location in r else r["path"])
                     for r in record_requests(plan)]
         if plan.get("kind") == "access-control" and plan.get("signed_in"):
             return ["as the account", "without credentials", "random path"]
@@ -1738,6 +1747,10 @@ class AgentTools:
         redacted = model_data(text, self.ctx.sessions)
         redacted = _hide(redacted, self._marker_content)  # before the cut, so no part of the marker remains
         experiment = getattr(self, "_experiment", None) or {}
+        if (200 <= (getattr(resp, "status_code", None) or 0) < 300 and len(redacted) <= 256_000
+                and redacted.lstrip()[:1] in ("[", "{") and "[" in redacted and not experiment.get("auth_artifact")):
+            sent = record_key({"path": path, "params": params, "json": json, "form": form})
+            self.ctx.lists_read[role or None, sent] = redacted          # VER-087: no answer the model gets
         # VER-053: classify the engine error from the real body before any body is withheld; the class, not the
         # text, is the signal the proof uses.
         error_probe = self.ctx.plan.cls == "injection" and experiment.get("error_probe")

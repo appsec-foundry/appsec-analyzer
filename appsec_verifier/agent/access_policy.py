@@ -1,4 +1,5 @@
-"""Separate observed access from operator-established restrictions (VER-010, VER-046, VER-057, VER-067, VER-078).
+"""Separate observed access from operator-established restrictions (VER-010, VER-046, VER-057, VER-067, VER-078,
+VER-087).
 
 Policies describe intended access only. They grant no route, identity, write permission or proof.
 Model interpretations never create policy entries. Where the operator declares nothing for a request, the
@@ -30,7 +31,8 @@ def restriction(ctx, history, cited):
                 "path": resource["path"], "method": resource.get("method", "GET")}
     operation = plan.get("change") or plan
     allowed_role = plan.get("signed_in") or plan.get("reference") or plan.get("owner") or plan.get("existing")
-    tested_denied = ({"anonymous"} if plan.get("signed_in") or change_sender(history, plan) == "" else
+    tested_denied = ({"anonymous"} if plan.get("signed_in") or plan.get("open_record")
+                     or change_sender(history, plan) == "" else
                      set(normal_roles(getattr(ctx, "identities", []))) - {allowed_role})
     for policy in scope.get("access_policies", []):
         if (policy.get("finding_id") != ctx.plan.id
@@ -72,6 +74,7 @@ FINDING_RESTRICTIONS = {
     "signed_in": "The request requires a signed-in account.",
     "reference": "Only a privileged account may use the function.",
     "owner": "Only the account that owns the record may read or change it.",
+    "open_record": "Only the account that owns the record may read it.",
     "existing": "Only the account that owns the record may read or change it.",
 }
 
@@ -81,6 +84,8 @@ def _form(history, plan) -> tuple[str | None, str | None]:
     breaks what the comparison without credentials does: that the request requires a signed-in account (VER-010)."""
     if change_sender(history, plan) == "":
         return "signed_in", plan["owner"]
+    if plan.get("open_record"):                # VER-087: read without credentials
+        return "open_record", plan.get("existing")
     form = next((f for f in FINDING_RESTRICTIONS if plan.get(f)), None)
     return form, plan.get(form)
 
@@ -89,7 +94,7 @@ def _compared(ctx, plan, form, account):
     """The request and identities of the checked comparison `form`: the identity it reads or changes as, and the
     identities whose access it observed."""
     operation = plan.get("change") or plan
-    denied = (["anonymous"] if form == "signed_in" else
+    denied = (["anonymous"] if form in ("signed_in", "open_record") else
               sorted(set(normal_roles(getattr(ctx, "identities", []))) - {account}))
     return {"path": urlsplit(operation.get("path", "")).path, "method": operation.get("method", "GET"),
             "allowed_roles": [account], "denied_roles": denied}
@@ -104,7 +109,11 @@ def finding_restriction(ctx, history):
     form, account = _form(history, plan)
     if form is None:
         return None
-    return {"source": f"assumed by the Verifier for finding {ctx.plan.id}; no rule was declared for the request",
+    source = f"assumed by the Verifier for finding {ctx.plan.id}; no rule was declared for the request"
+    if form == "open_record":
+        source += (f"; GET {plan['open_record']} lists the record for {account}, not for the other account, and is "
+                   "refused without a login")
+    return {"source": source,
             "restriction": FINDING_RESTRICTIONS[form], "assumed": True, **_compared(ctx, plan, form, account)}
 
 
@@ -117,8 +126,8 @@ ACCESS_RULES = {
     "admin": "Only an admin may use the request.",
     "anyone": "Anyone may use the request, also without signing in.",
 }
-BROKEN_BY = {"signed_in": {"owner", "signed-in", "admin"}, "owner": {"owner", "admin"}, "existing": {"owner", "admin"},
-             "reference": {"admin"}}
+BROKEN_BY = {"signed_in": {"owner", "signed-in", "admin"}, "open_record": {"owner", "signed-in", "admin"},
+             "owner": {"owner", "admin"}, "existing": {"owner", "admin"}, "reference": {"admin"}}
 
 
 def access_rule(scope, method: str, path: str):
