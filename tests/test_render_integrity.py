@@ -237,11 +237,8 @@ def test_render_writes_integrity_sidecar(tmp_path: Path):
     assert by_id["requirements_compliance"]["in_scope"] is False
     assert by_id["requirements_compliance"]["outcome"] == "skipped_conditional"
 
-    # Empty-detection works end-to-end: the fixture gates critical_attack_tree
-    # in (>=2 Criticals) but ships no fragment, so it renders empty and is flagged.
-    assert by_id["critical_attack_tree"]["outcome"] == "empty"
-    assert "critical_attack_tree" in data["broken_sections"]
-    assert data["report_integrity_ok"] is False
+    assert data["broken_sections"] == []
+    assert data["report_integrity_ok"] is True
 
     # Self-consistency: broken == in-scope degraded/empty; wired == present count.
     in_scope = [s for s in data["sections"] if s["in_scope"]]
@@ -314,19 +311,19 @@ def test_run_issue_raised_when_broken(tmp_path: Path):
         tmp_path,
         report_integrity_ok=False,
         integrity_pct=88,
-        broken_sections=["critical_attack_tree"],
+        broken_sections=["attack_walkthroughs"],
     )
     issues = ari._extract_render_integrity(tmp_path)
     assert len(issues) == 1
     iss = issues[0]
     assert iss["category"] == "report_integrity"
     assert iss["severity"] == "warning"
-    assert "critical_attack_tree" in iss["title"]
-    assert iss["evidence"]["broken_sections"] == ["critical_attack_tree"]
+    assert "attack_walkthroughs" in iss["title"]
+    assert iss["evidence"]["broken_sections"] == ["attack_walkthroughs"]
 
 
 def test_aggregate_flips_run_status_on_broken_report(tmp_path: Path):
-    _write_sidecar(tmp_path, report_integrity_ok=False, integrity_pct=88, broken_sections=["critical_attack_tree"])
+    _write_sidecar(tmp_path, report_integrity_ok=False, integrity_pct=88, broken_sections=["attack_walkthroughs"])
     result = ari.aggregate(tmp_path, depth="standard", repo_root=tmp_path)
     assert result["run_status"] == "issues"
     assert any(i["category"] == "report_integrity" for i in result["issues"])
@@ -346,13 +343,13 @@ def test_integrity_actions_helper(tmp_path: Path):
         json.dumps(
             {
                 "report_integrity_ok": False,
-                "broken_sections": ["critical_attack_tree"],
+                "broken_sections": ["attack_walkthroughs"],
                 "sections": [
                     {
-                        "id": "critical_attack_tree",
+                        "id": "attack_walkthroughs",
                         "in_scope": True,
                         "outcome": "empty",
-                        "expected_fragments": ["ms-critical-attack-tree.json"],
+                        "expected_fragments": ["attack-walkthroughs.md"],
                         "present_fragments": [],
                     }
                 ],
@@ -363,17 +360,17 @@ def test_integrity_actions_helper(tmp_path: Path):
     issues, actions = qa._render_integrity_actions(tmp_path)
     assert len(actions) == 1
     assert actions[0]["type"] == "report_integrity"
-    assert actions[0]["fragments_to_rewrite"] == [".fragments/ms-critical-attack-tree.json"]
+    assert actions[0]["fragments_to_rewrite"] == [".fragments/attack-walkthroughs.md"]
     assert qa._action_severity(actions[0]["type"]) == "blocking"
 
 
 def test_build_repair_plan_folds_in_broken_report(tmp_path: Path):
-    # The compose fixture gates critical_attack_tree in (>=2 Criticals) but ships
-    # no fragment → it renders empty → the repair plan must carry a blocking
-    # report_integrity action that points the Re-Render Loop at the fragment.
+    # A section whose fragment is missing renders degraded → the repair plan must
+    # carry a blocking report_integrity action that points the Re-Render Loop at it.
     out = tmp_path / "output"
     shutil.copytree(FIXTURE, out)
-    rendered, _ = compose.render(CONTRACT, out)
+    (out / ".fragments" / "assets.md").unlink()
+    rendered, _ = compose.render(CONTRACT, out, strict=False)
     # render() returns the markdown + writes .render-integrity.json; the CLI
     # main() is what persists threat-model.md — do the same so build_repair_plan
     # (which reads the md) sees the same on-disk state as the real pipeline.
@@ -382,7 +379,7 @@ def test_build_repair_plan_folds_in_broken_report(tmp_path: Path):
     plan, _report = qa.build_repair_plan(out / "threat-model.md", out, CONTRACT)
     integrity = [a for a in plan["actions"] if a["type"] == "report_integrity"]
     assert integrity, "broken report did not produce a report_integrity repair action"
-    assert any(".fragments/ms-critical-attack-tree.json" in a["fragments_to_rewrite"] for a in integrity)
+    assert any(".fragments/assets.md" in a["fragments_to_rewrite"] for a in integrity)
     assert all(a["severity"] == "blocking" for a in integrity)
     # A blocking action with a writable fragment → the loop is expected to run.
     assert plan["status"] == "fail"

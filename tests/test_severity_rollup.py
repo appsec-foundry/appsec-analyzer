@@ -7,6 +7,8 @@ them by `effective_severity`. These tests pin the rules that resolved it.
 
 from __future__ import annotations
 
+import copy
+import json
 import sys
 from pathlib import Path
 
@@ -307,7 +309,7 @@ def test_composer_delegates_to_this_module():
         [{"risk": "Critical"}, {"risk": "High", "evidence_tier": "insecure-practice"}],
         weaknesses=[{"kind": "design", "severity_basis": "design-risk", "severity": "Medium"}],
     )
-    assert compose._risk_distribution_counts(data) == sr.risk_distribution_counts(data)
+    assert compose._severity_rollup is sr
     assert compose._weakness_basis_breakdown(data) == sr.weakness_basis_breakdown(data)
 
 
@@ -416,20 +418,7 @@ def test_verdict_practice_concern_does_not_claim_confirmation():
     assert sr.weakness_basis_breakdown(model)[1] == 0
 
 
-@pytest.mark.parametrize(
-    ("threats", "expected"),
-    [
-        ([{"risk": "Critical"}], False),
-        ([{"risk": "Critical"}, {"risk": "High", "severity": "Critical"}], False),
-        ([{"risk": "critical"}, {"severity": "Critical"}], True),
-        ([{"risk": "Critical"}, "Critical"], False),
-    ],
-)
-def test_the_root_cause_section_needs_two_critical_findings_on_the_register_basis(threats, expected):
-    assert sr.has_root_cause_section({"threats": threats}) is expected
-
-
-def test_a_contradicted_finding_stays_listed_but_supports_no_verdict_or_total():
+def test_a_contradicted_finding_supports_no_register_card_verdict_or_total():
     contradicted = {
         "id": "T-007",
         "risk": "Critical",
@@ -438,7 +427,8 @@ def test_a_contradicted_finding_stays_listed_but_supports_no_verdict_or_total():
     }
     ambiguous = {"id": "T-008", "risk": "High", "evidence_check": "ambiguous"}
     model = {"threats": [contradicted, ambiguous], "weaknesses": []}
-    assert [t["id"] for t in sr.register_threats(model)] == ["T-007", "T-008"]
+    assert [t["id"] for t in sr.register_threats(model)] == ["T-008"]
+    assert [t["id"] for t in sr.dismissed_threats(model)] == ["T-007"]
     assert sr.verdict_basis(model) == {"F-008": "High"}
     assert sr.verdict_floor_ids(model) == []
     assert sr.verdict_severity(model) == "yellow"
@@ -453,3 +443,47 @@ def test_a_development_only_finding_is_counted_but_never_raises_the_verdict():
     assert sr.risk_distribution_counts(model)["critical"] == 1
     model["threats"][0]["development_only"] = False
     assert sr.verdict_severity(model) == "red"
+
+
+def _model_with_a_contradicted_finding() -> dict:
+    review = {"reason": "A router-wide admin guard precedes the route."}
+    return {
+        "threats": [
+            {"id": "T-001", "risk": "Critical", "component": "API", "evidence_review_contradicted": review},
+            {"id": "T-002", "risk": "High", "component": "API"},
+        ],
+        "mitigations": [
+            {"id": "M-001", "threat_ids": ["T-001"]},
+            {"id": "M-002", "threat_ids": ["T-001", "T-002"]},
+            {"id": "M-003", "threat_ids": []},
+        ],
+        "security_controls": [{"control": "Access checks", "linked_threats": ["T-001", "T-002"]}],
+        "critical_findings": [{"threat_id": "T-001", "summary": "Anyone can read the orders."}],
+    }
+
+
+def test_the_report_model_describes_no_contradicted_finding():
+    """REQ-040: neither the finding, nor a reference to it, nor a measure only it asks for."""
+    model = _model_with_a_contradicted_finding()
+    before = copy.deepcopy(model)
+    shown = sr.report_model(model)
+    assert model == before
+    assert [t["id"] for t in shown["threats"]] == ["T-002"]
+    assert [m["id"] for m in shown["mitigations"]] == ["M-002", "M-003"]
+    assert "T-001" not in json.dumps(shown)
+
+
+def test_the_report_model_is_the_model_without_contradicted_findings():
+    model = _model_with_a_contradicted_finding()
+    model["threats"][0].pop("evidence_review_contradicted")
+    assert sr.report_model(model) is model and sr.dismissed_threats(model) == []
+
+
+def test_walkthroughs_describe_no_contradicted_finding():
+    from renderers.walkthrough_renderer import gen_attack_walkthroughs
+
+    model = _model_with_a_contradicted_finding()
+    for threat in model["threats"]:
+        threat.update(title="Unsafe query", stride="Tampering", cwe="CWE-89", severity="Critical", risk="Critical")
+    out = gen_attack_walkthroughs(model) or ""
+    assert "F-002" in out and "F-001" not in out and "T-001" not in out

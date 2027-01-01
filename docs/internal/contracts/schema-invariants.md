@@ -4,7 +4,7 @@ This contract defines schema and pipeline rules for `threat-model.md` and `threa
 
 ## §4a. Cross-reference labelling invariant
 
-Reader-facing references normally render as `[ID](#anchor) — <short-title>`. The title never ends with a code locator; `file:line` appears only in the finding's own Location field (RA-4). This applies to `T-NNN`, `F-NNN`, `M-NNN`, `W-NNN`, `TH-NN`, and the `C-NN` / deprecated `AF-NNN` classes covered by the composer. Use a shorter form only where the layout or sentence already provides the meaning: declaration sites, ID columns, headings, narrow tables, inline citations, the Verdict citation form, the Resolves column of Remediation Priorities, Open Questions for the Team bullets, and the structural-fix list under Critical Findings by Root Cause. These exceptions are deliberate and must stay narrow; ordinary table and list references need a title.
+Reader-facing references normally render as `[ID](#anchor) — <short-title>`. The title never ends with a code locator; `file:line` appears only in the finding's own Location field (RA-4). This applies to `T-NNN`, `F-NNN`, `M-NNN`, `W-NNN`, `TH-NN`, and the `C-NN` / deprecated `AF-NNN` classes covered by the composer. Use a shorter form only where the layout or sentence already provides the meaning: declaration sites, ID columns, headings, narrow tables, inline citations, the Verdict citation form, the Resolves column of Remediation Priorities, and Open Questions for the Team bullets. These exceptions are deliberate and must stay narrow; ordinary table and list references need a title.
 
 Three things must stay aligned for the invariant to hold:
 

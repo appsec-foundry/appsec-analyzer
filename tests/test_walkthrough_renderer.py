@@ -1159,14 +1159,6 @@ _PRACTICE = {"evidence_tier": "insecure-practice"}
             {**_PRACTICE, "evidence_check": "verified", "evidence_basis": "llm-verified"},
             "the code shows the weakness",
         ),
-        (
-            {
-                **_PRACTICE,
-                "evidence_check": "ambiguous",
-                "evidence_review_contradicted": {"reason": "The ID is reset."},
-            },
-            "the evidence review contradicts this finding",
-        ),
     ],
 )
 def test_walkthrough_of_an_unconfirmed_finding_claims_no_exploitation(cwe, evidence, reason):
@@ -1184,6 +1176,11 @@ def test_walkthrough_of_an_unconfirmed_finding_claims_no_exploitation(cwe, evide
         assert claim not in md
     # The section contract still finds both branches of the diagram.
     assert "alt Current state — F-001" in md and "else After M-001" in md
+
+    # REQ-040: a finding the evidence review contradicted has no walkthrough, and is not counted as Critical.
+    threat["evidence_review_contradicted"] = {"reason": "The ID is reset."}
+    md = renderer.render_attack_walkthroughs_md({"threats": [threat], "mitigations": [mitigation]})
+    assert "F-001" not in md and "No Critical findings were identified" in md
 
 
 def test_walkthrough_of_a_confirmed_finding_keeps_its_claim_beside_an_unconfirmed_one():

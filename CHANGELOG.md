@@ -18,6 +18,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Assessments report [passwords, keys, and tokens stored in the source](docs/security-assessment.md#secrets), including in `.env` files, with file and line but without the value. Finding totals and SARIF results can rise by one. Validators with a saved copy of the output schema need the current one.
 - Assessments of MCP servers check whether text that other people wrote, such as a ticket or a message, reaches the client's model through a tool and can trigger the server's privileged tools. Servers with many tools can need more model calls.
 
+### Changed
+
+- Findings that the evidence review [contradicts](docs/security-assessment.md#follow-up-on-open-findings) no longer appear among the open findings of the report, whichever method found them. They stand with location and reason under "Dismissed by the code check" at the end of the findings register and count nowhere. Finding totals of a report can fall; YAML and SARIF are unchanged.
+- The report is easier to read: one count of findings instead of findings and risks, one line for code check and reliability on each finding, and notes about the analysis itself at the end of the findings register. The section "Critical Findings by Root Cause" is gone, because Remediation Priorities shows the same root causes. In a wide window the HTML report shows its contents only beside the text.
+
 ### Fixed
 
 - Hard-coded fallbacks such as `process.env.KEY || '...'` and keys passed directly to a call are masked before source reaches a model.

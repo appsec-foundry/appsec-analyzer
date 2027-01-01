@@ -10,7 +10,7 @@ architecture. It reads:
     3. ``<output>/.triage-flags.json`` — triage ranking v2+ (optional).
     4. ``<output>/.fragments/*.json`` and ``*.md`` — LLM-authored data and
        prose fragments for sections the LLM is allowed to supply content
-       for (verdict, architecture-assessment, critical-attack-tree, prose
+       for (verdict, architecture-assessment, prose
        sections like system-overview). Architecture diagrams are regenerated
        directly from the canonical YAML at this composition boundary.
 
@@ -253,16 +253,11 @@ _SECTION_FRAGMENT_MAP: dict[str, list[str]] = {
     "security_architecture": [".fragments/security-architecture.md"],
     "requirements_compliance": [".fragments/requirements-compliance.md"],
     "threat_register": [".fragments/compound-chains.json"],
-    "critical_attack_tree": [".fragments/ms-critical-attack-tree.json"],
     "out_of_scope": [".fragments/out-of-scope.md"],
 }
 
 _KNOWN_JSON_FRAGMENT_SCHEMAS: dict[str, tuple[str, str]] = {
     "ms-verdict.json": ("verdict", "verdict.schema.json"),
-    "ms-critical-attack-tree.json": (
-        "critical_attack_tree",
-        "critical-attack-tree.schema.json",
-    ),
     "compound-chains.json": ("threat_register", "compound-chains.schema.json"),
     "operational-strengths-overrides.json": (
         "operational_strengths",
@@ -301,6 +296,8 @@ class RenderContext:
     yaml_data: dict[str, Any]
     triage: dict[str, Any]
     fragments_dir: Path
+    # The findings the evidence review contradicted (REQ-040), which `yaml_data` leaves out.
+    dismissed: list[dict[str, Any]] = field(default_factory=list)
     # When True, Figure 1 is ALSO embedded inline in the Markdown as a
     # base64 data:image URI (self-contained md) in addition to writing
     # figure1.svg. Default False = a plain relative-file reference (the only
@@ -777,9 +774,7 @@ def _build_jinja_env(ctx: RenderContext) -> jinja2.Environment:
         own line instead of comma-joined.  Single-item lists skip the `<br/>`.
         """
         # Defensive: a scalar string (e.g. a singular `mitigation: "M-002"`
-        # field rendered through this list filter, as in
-        # templates/fragments/critical-attack-tree.md.j2 →
-        # `mitigation_breakpoints[].mitigation`) must be treated as ONE id, not
+        # field rendered through this list filter) must be treated as ONE id, not
         # iterated character-by-character — otherwise "M-002" renders as
         # `[M](#m)<br/>[-](#-)<br/>[0](#0)<br/>[0](#0)<br/>[2](#2)`, which also
         # spawns bogus #m / #- / #0 anchors that break toc_closure.
@@ -2421,14 +2416,6 @@ def _weakness_basis_breakdown(yaml_data: dict) -> tuple[int, int, int, int] | No
     return _severity_rollup.weakness_basis_breakdown(yaml_data)
 
 
-def _risk_distribution_counts(yaml_data: dict) -> dict[str, int]:
-    """Severity tally for the verdict's Risk-distribution line.
-
-    Thin delegate — see ``_severity_rollup.risk_distribution_counts``.
-    """
-    return _severity_rollup.risk_distribution_counts(yaml_data)
-
-
 def _build_verdict_export(ctx: RenderContext, data: dict, fmap: dict[str, list[str]]) -> dict:
     """The verdict in a form the semantic model can carry.
 
@@ -2479,6 +2466,9 @@ def _build_verdict_export(ctx: RenderContext, data: dict, fmap: dict[str, list[s
     return export
 
 
+_DISMISSED_ANCHOR = "dismissed-findings"
+
+
 def _render_verdict(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
     data = _load_fragment(ctx, "verdict", section["fragment"])
     _validate_fragment("verdict", data, section["schema"])
@@ -2486,11 +2476,7 @@ def _render_verdict(ctx: RenderContext, env: jinja2.Environment, section: dict) 
     # prose must NOT cite exact counts (they drift — a 2026-05 run claimed
     # "eleven High" when there were 17); this authoritative line is computed
     # from threats[] so the Critical/High/Medium/Low breakdown is always exact.
-    # P1.4: when the weakness register is populated, folded insecure-practice
-    # sites live under their weakness (practice_evidence) and are NOT standalone
-    # findings, so exclude them from the severity tally to keep Total honest.
     _breakdown = _weakness_basis_breakdown(ctx.yaml_data)
-    counts = _risk_distribution_counts(ctx.yaml_data)
     register = _severity_rollup.register_counts(ctx.yaml_data)
 
     def _tally(c: dict[str, int]) -> str:
@@ -2504,15 +2490,12 @@ def _render_verdict(ctx: RenderContext, env: jinja2.Environment, section: dict) 
             parts.append(f"⚪ Info: {c['info']}")
         return " · ".join(parts)
 
-    # Findings are the §8 cards, one per place in the code. Risks count a practice
-    # found in several places once under its weakness and add each design risk
-    # once (`_severity_rollup`); console, overview and Figure 1 call that tally
-    # risks too, so no reader sees one number under two names.
+    # Findings are the §8 cards. The report names no second total beside them.
     risk_distribution = f"**Findings:** {sum(register.values())} · {_tally(register)}"
-    if register != counts:
+    if ctx.dismissed:
         risk_distribution += (
-            f"<br/>**Risks:** {sum(counts.values())} · {_tally(counts)} — a practice found in several places "
-            "counts once; design risks without a finding count too"
+            f"<br/>**Dismissed by the code check:** {len(ctx.dismissed)}, "
+            f"[listed with the reason](#{_DISMISSED_ANCHOR}) and not counted"
         )
     # The reporting floor that made the Low cell `n/a` is named in the
     # Method-and-limits line (`pregenerate_fragments.method_and_limits`).
@@ -2537,16 +2520,11 @@ def _render_verdict(ctx: RenderContext, env: jinja2.Environment, section: dict) 
     # executive verdict states what kind of analysis this is and how much of the
     # system it covered without a second wording to drift.
     method_limits = _pregen_method_and_limits(ctx.yaml_data.get("meta") or {})
-    # Badge worst-case bullets whose findings anchor a code-verified
-    # (fully_viable) abuse chain. Data-level (per bullet.refs) — no fuzzy
-    # markdown parsing. Empty suffix when no viable chain / abuse skipped.
     fmap = _verified_chain_map(ctx)
-    # Each worst-case bullet gets a clickable citation (findings → weakness) plus
-    # the verified-path badge, so the executive scenarios name their evidence.
+    # Each worst-case bullet gets a clickable citation (findings → weakness), so the
+    # executive scenarios name their evidence.
     verified_suffixes = [
-        _verdict_bullet_refs_suffix(b.get("refs") or [], ctx)
-        + _verdict_bullet_badge(b.get("refs") or [], fmap)
-        + _verdict_bullet_open_review(b.get("refs") or [], ctx)
+        _verdict_bullet_refs_suffix(b.get("refs") or [], ctx) + _verdict_bullet_open_review(b.get("refs") or [], ctx)
         for b in (data.get("bullets") or [])
     ]
     # Resolve the verdict to reader-facing ids and stash it. compose is
@@ -2972,10 +2950,25 @@ def _load_attack_paths_fragment(ctx: RenderContext, taxonomy: dict, threats: lis
     consumer sees the same filtered set, in the order that numbers it.
     """
     data = _load_attack_paths_fragment_impl(ctx, taxonomy, threats)
+    _drop_dismissed_findings(ctx, data)
     _drop_victim_paths_without_client_tier(ctx, data)
     _sort_attack_paths(ctx, data, taxonomy)
     _focus_attack_paths(ctx, data)
     return data
+
+
+def _drop_dismissed_findings(ctx: RenderContext, data: dict) -> None:
+    """Take the findings the evidence review contradicted out of the paths, and a path that only they support (REQ-040)."""
+    gone = {_severity_rollup.display_id(_threat_key(t.get("t_id") or t.get("id"))) for t in ctx.dismissed}
+    if not gone:
+        return
+    kept = []
+    for path in data.get("attack_paths") or []:
+        findings = path.get("findings") or []
+        left = [fid for fid in findings if _severity_rollup.display_id(str(fid).upper()) not in gone]
+        if left or not findings:
+            kept.append({**path, "findings": left})
+    data["attack_paths"] = kept
 
 
 # REQ-012: how many of a path's heaviest findings decide between paths of equal risk. Several, so a broad
@@ -10000,28 +9993,6 @@ def _render_management_summary(ctx: RenderContext, env: jinja2.Environment, sect
     return "\n\n".join(parts) + "\n"
 
 
-# Only the four classes the tree actually uses (goal · capability AND/OR ·
-# leaf). The retired overview/subtree split used to carry a full palette of
-# unused classDefs — that boilerplate is gone with the single-diagram render.
-# Palette aligned with Figures 1 & 2 (slate/navy + red): the goal node reuses
-# the impact-node navy (#0f172a); intermediate AND/OR capability nodes use two
-# slate shades (darker = AND/all-required, lighter = OR/alternatives) instead of
-# the off-palette purple/blue; leaf (threat) nodes keep the attacker red.
-# Tight spacing keeps one row per leaf readable without stretching the graph.
-_ATTACK_TREE_INIT = (
-    '%%{init: {"flowchart": {"nodeSpacing": 14, "rankSpacing": 50, "padding": 8, "wrappingWidth": 260}}}%%'
-)
-
-_ATTACK_TREE_CLASSDEFS = (
-    "    classDef goal fill:#0f172a,stroke:#000,color:#fff,stroke-width:3px\n"
-    "    classDef and_node fill:#334155,stroke:#1e293b,color:#fff,stroke-width:2px\n"
-    "    classDef or_node fill:#64748b,stroke:#334155,color:#fff,stroke-width:2px\n"
-    "    classDef leaf fill:#f3dada,stroke:#b71c1c,color:#7f0000,stroke-width:2px\n"
-    "    classDef rootcause fill:#334155,stroke:#1e293b,color:#fff,stroke-width:2px\n"
-    "    classDef unassigned fill:#f8fafc,stroke:#94a3b8,color:#334155,stroke-dasharray:4 3"
-)
-
-
 def _normalize_tid_to_fid(ref: str) -> str:
     """Merged-stage ``T-NNN`` id → the document-wide visible ``F-NNN`` id.
 
@@ -10035,180 +10006,6 @@ def _normalize_tid_to_fid(ref: str) -> str:
     the source. Non ``T-NNN`` tokens (already ``F-NNN``, or unrelated) pass
     through unchanged."""
     return re.sub(r"^T-(\d+)$", r"F-\1", (ref or "").strip())
-
-
-def _attack_tree_node_label(node: dict[str, Any]) -> str:
-    """Display label for a tree node: a leaf shows ``F-NNN — <short title>`` and
-    its optional file line, a root cause its weakness id above its title, and
-    every other node its label.
-
-    The leaf id is normalised T-NNN → F-NNN (see `_normalize_tid_to_fid`) so
-    the box matches the F-NNN ids used everywhere else in the document."""
-    label = node.get("label", node.get("id", "")).replace('"', "'")
-    if node.get("class") == "rootcause":
-        ref, sep, title = label.partition(" · ")
-        return f"{ref}<br/>{title}" if sep else label
-    if node.get("class") == "leaf":
-        m = re.search(r"[FT]-\d{3,}", label)
-        if m:
-            tid = _normalize_tid_to_fid(m.group(0))
-            # Title = the label with the id (and any leading separators) removed.
-            title = (label[: m.start()] + label[m.end() :]).strip(" -—:·\t")
-            if not title:
-                return tid
-            # Root-cause leaves carry a file line and wrap; legacy leaves stay one short line.
-            limit = 60 if node.get("detail") else 32
-            if len(title) > limit:
-                cut = title[: limit - 1]
-                title = (cut.rsplit(" ", 1)[0] if " " in cut else cut).rstrip(" ,;:-") + "…"
-            detail = str(node.get("detail") or "").replace('"', "'")
-            return f"{tid} — {title}" + (f"<br/>{detail}" if detail else "")
-    return label
-
-
-# AND/OR is a property of the *parent* node, not the individual edge: every
-# child of an `or_node` is an OR-alternative, every child of an `and_node` is
-# AND-required, and capabilities feeding the goal are OR-alternatives. Deriving
-# the edge label from the destination node's class keeps the diagram internally
-# consistent and immune to the LLM authoring a per-edge `refinement` that
-# contradicts the parent's class (e.g. an `AND` edge into an `or_node`).
-_ATTACK_TREE_EDGE_LABEL_BY_DST_CLASS = {"or_node": "OR", "and_node": "AND", "goal": "OR"}
-
-
-def _attack_tree_edge_line(edge: dict[str, Any], nodes_by_id: dict[str, dict[str, Any]]) -> str:
-    """Render one mermaid edge line, mirroring critical-attack-tree.md.j2. The
-    AND/OR label is derived from the destination node's class (falling back to
-    the authored `label`/`refinement` only for unclassed destinations)."""
-    src, dst = edge.get("from"), edge.get("to")
-    dst_class = (nodes_by_id.get(dst) or {}).get("class")
-    if {dst_class, (nodes_by_id.get(src) or {}).get("class")} & {"rootcause", "unassigned"}:
-        # Root-cause grouping is attribution, not AND/OR logic.
-        return f"    {src} --> {dst}"
-    label = _ATTACK_TREE_EDGE_LABEL_BY_DST_CLASS.get(dst_class) or edge.get("label") or edge.get("refinement")
-    if label:
-        return f'    {src} -->|"{label}"| {dst}'
-    return f"    {src} --> {dst}"
-
-
-def _attack_tree_block(
-    orientation: str,
-    node_ids: list[str],
-    edges: list[dict[str, Any]],
-    nodes_by_id: dict[str, dict[str, Any]],
-) -> str:
-    """Build a complete mermaid `graph` source (header + nodes + edges +
-    classDefs) for the given node subset, preserving the fragment's node
-    declaration order for stability."""
-    lines = [_ATTACK_TREE_INIT, f"graph {orientation}"]
-    for nid in node_ids:
-        n = nodes_by_id.get(nid)
-        if not n:
-            continue
-        lines.append(f'    {nid}["{_attack_tree_node_label(n)}"]:::{n.get("class", "leaf")}')
-    lines.append("")
-    for e in edges:
-        lines.append(_attack_tree_edge_line(e, nodes_by_id))
-    lines.append("")
-    lines.append(_ATTACK_TREE_CLASSDEFS)
-    return "\n".join(lines)
-
-
-def _build_attack_tree_blocks(data: dict[str, Any]) -> list[dict[str, str]]:
-    """Render the critical-attack-tree fragment as a single mermaid block.
-
-    The whole tree (goal ← capabilities ← leaves) renders as one `graph LR`
-    diagram. Left-to-right is deliberate: sibling leaves stack *vertically*
-    (natural document scroll) instead of spreading horizontally, so a single
-    diagram stays readable no matter the fan-out. Combined with short leaf
-    labels (`T-NNN` only), this retires the earlier overview + per-capability
-    split — which kept each diagram narrow only by hiding the cross-branch
-    convergence the tree exists to show. Orientation is forced here regardless
-    of the fragment's authored `TD`/`TB` (the renderer owns layout).
-
-    Returns a one-element ``[{"title": None, "src": <mermaid source>}]`` list
-    so the template's existing block loop is unchanged.
-    """
-    mermaid = data.get("mermaid") or {}
-    nodes = mermaid.get("nodes") or []
-    edges = mermaid.get("edges") or []
-    nodes_by_id = {n.get("id"): n for n in nodes if n.get("id")}
-    order = [n.get("id") for n in nodes if n.get("id")]
-    return [{"title": None, "src": _attack_tree_block("LR", order, edges, nodes_by_id)}]
-
-
-def _root_cause_overview(data: dict[str, Any]) -> dict[str, Any]:
-    """Opening sentence, structural fixes and unlinked findings of the section."""
-    mermaid = data.get("mermaid") or {}
-    nodes = {n.get("id"): n for n in mermaid.get("nodes") or [] if n.get("id")}
-
-    def _fid(node: dict[str, Any]) -> str:
-        m = re.search(r"[FT]-\d{3,4}", node.get("label", "")) or re.search(r"[FT]-\d{3,4}", node.get("finding_ref", ""))
-        return _normalize_tid_to_fid(m.group(0)) if m else ""
-
-    leaves = [_fid(n) for n in nodes.values() if n.get("class") == "leaf"]
-    leaves = [f for f in leaves if f]
-    causes = [n for n in nodes.values() if n.get("class") == "rootcause"]
-    unlinked = [
-        _fid(nodes[e.get("from")])
-        for e in mermaid.get("edges") or []
-        if (nodes.get(e.get("to")) or {}).get("class") == "unassigned" and nodes.get(e.get("from"))
-    ]
-    unlinked = [f for f in unlinked if f]
-    total = max(int(data.get("critical_count") or 0), len(leaves))
-    if causes:
-        summary = (
-            f"{len(leaves) - len(unlinked)} of {pluralize(total, 'Critical finding')} trace back to "
-            f"{pluralize(len(causes), 'root cause')}; fixing a root cause addresses every finding linked to it."
-        )
-        if unlinked:
-            summary += f" {len(unlinked)} {'has' if len(unlinked) == 1 else 'have'} no root cause linked yet."
-    else:
-        summary = f"No weakness record links the {pluralize(total, 'Critical finding')} to a root cause yet."
-    if total > len(leaves):
-        summary += (
-            f" {total - len(leaves)} more {'is' if total - len(leaves) == 1 else 'are'} listed only in the "
-            "[§8 Findings Register](#8-findings-register)."
-        )
-    elif not causes:
-        summary += " See the [§8 Findings Register](#8-findings-register)."
-    fixes = [
-        {
-            "weakness": fix["weakness"],
-            "anchor": "#" + fix["weakness"].lower(),
-            "recommendation": fix["recommendation"][:1].upper() + fix["recommendation"][1:].rstrip("."),
-            "findings": [_normalize_tid_to_fid(f) for f in fix["findings"]],
-        }
-        for fix in data.get("fixes") or []
-    ]
-    return {"summary": summary, "fixes": fixes, "unlinked": unlinked}
-
-
-def _render_critical_attack_tree(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
-    # Item 3 (2026-05-28): tree section is a soft-required fragment.
-    # The renderer activation is in place, but legacy runs (and most of
-    # the test fixtures) do not ship `.fragments/ms-critical-attack-tree.json`
-    # yet. Soft-skip the section when the fragment is missing so the
-    # contract activation does not regress any prior assessment artefact.
-    # Once the Phase 11 substep-4 LLM authoring of this fragment is
-    # mandated everywhere, this guard can be lifted and the missing
-    # fragment will raise the normal FragmentError again.
-    try:
-        data = _load_fragment(ctx, "critical_attack_tree", section["fragment"])
-    except FragmentError:
-        # Soft-skip — log via the render-warning channel and return "".
-        try:
-            ctx.warnings.append(
-                "critical_attack_tree: fragment missing — section soft-skipped. "
-                "Once Phase 11 substep-4 authors `.fragments/ms-critical-attack-tree.json` "
-                "consistently, lift the guard in _render_critical_attack_tree."
-            )
-        except Exception:
-            pass
-        return ""
-    _validate_fragment("critical_attack_tree", data, section["schema"])
-    blocks = _build_attack_tree_blocks(data)
-    tpl = env.get_template(section["template"])
-    return tpl.render(blocks=blocks, **_root_cause_overview(data)).rstrip() + "\n"
 
 
 def _subsection_drift_hint(md: str, section: dict, level: int) -> str:
@@ -10525,15 +10322,9 @@ _ATTACK_WALKTHROUGHS_DEFAULT_INTRO = (
     "This section reconstructs how each Critical finding would actually play "
     "out as an attack — one short walkthrough per finding, with attack steps "
     "and a sequence diagram contrasting current behaviour with the "
-    "post-mitigation state. {root_causes}Medium- "
+    "post-mitigation state. Medium- "
     "and Low-severity findings are not walked through here — they are "
     "documented in [§8 Findings Register](#8-findings-register)."
-)
-# Only in a report that has the section (`_severity_rollup.has_root_cause_section`).
-_ATTACK_WALKTHROUGHS_ROOT_CAUSES = (
-    "The cross-finding view (which root cause each "
-    "Critical traces back to, and which structural fix closes it) is in "
-    "[Critical Findings by Root Cause](#critical-findings-by-root-cause) above §1. "
 )
 
 
@@ -10573,12 +10364,7 @@ def _inject_attack_walkthroughs_intros(ctx: RenderContext, md: str) -> str:
     # §3 chapter intro
     chap = re.search(r"^## 3\.[ \t]+Attack Walkthroughs\s*$", md, re.MULTILINE)
     if chap and not _has_prose_before(chap, md):
-        intro = _ATTACK_WALKTHROUGHS_DEFAULT_INTRO.format(
-            root_causes=_ATTACK_WALKTHROUGHS_ROOT_CAUSES
-            if _severity_rollup.has_root_cause_section(ctx.yaml_data)
-            else ""
-        )
-        md = md[: chap.end()] + "\n\n" + intro + "\n" + md[chap.end() :]
+        md = md[: chap.end()] + "\n\n" + _ATTACK_WALKTHROUGHS_DEFAULT_INTRO + "\n" + md[chap.end() :]
 
     return md
 
@@ -12753,6 +12539,8 @@ def _linkify_bare_finding_refs(ctx: RenderContext, md: str) -> str:
         for cr in t.get("consolidated_refs") or []:
             if isinstance(cr, str) and cr.strip():
                 local_to_f.setdefault(cr.strip().lower(), fid)
+    # A dismissed finding has an anchor in §8 too (REQ-040).
+    f_exists.update(_severity_rollup.display_id(_threat_key(t.get("t_id") or t.get("id"))) for t in ctx.dismissed)
     if not f_exists:
         return md
 
@@ -13000,12 +12788,6 @@ def _normalize_visible_threat_ids(md: str) -> str:
     return md
 
 
-# Structural-fix list of Critical Findings by Root Cause (critical-attack-tree.md.j2).
-_ROOT_CAUSE_FIX_LINE_RE = re.compile(
-    r"^- \*\*(?:\[W-\d{3,4}\]\(#w-\d{3,4}\)\*\* — .*_\(closes |No root cause linked\*\* — )"
-)
-
-
 def _is_inline_finding_citation(line: str, offset: int) -> bool:
     """A parenthetical citation attached to prose, rather than a standalone finding list."""
     if line.lstrip().startswith(("|", "#", "<")):
@@ -13058,14 +12840,10 @@ def _is_bare_finding_ref_line(line: str) -> bool:
         not by a separator glyph: `_normalize_emdashes` rewrites mid-line em dashes,
         so a glyph-keyed guard silently stopped matching whenever a bullet carried
         a `+N more` tail and the block shipped dotted, titled refs (2026-09-17).
-      • Structural-fix list under Critical Findings by Root Cause — the graph
-        above already carries each Critical's id + title.
       • §1 Trust Boundaries row (carries its `<a id="tb-N">` declaration anchor)
         — the renderer emits severity dots and titles itself.
     """
     if _team_questions.is_report_question_line(line):
-        return True
-    if _ROOT_CAUSE_FIX_LINE_RE.match(line):
         return True
     if '<a id="tb-' in line:
         return True
@@ -15473,7 +15251,6 @@ def _build_threat_card(
             "file is used beyond development."
         )
     fields.append(_code_check_card(t))
-    fields.append(_reliability_card(t))
     if source_card := _unknown_source_card(t):
         fields.append(source_card)
     fields.extend(check_first_fields)
@@ -15513,6 +15290,8 @@ def _build_threat_card(
     fields.extend(fix_fields)
     if root_card:
         fields.append(root_card)
+    if found := _found_by(t):
+        classification_card = (classification_card or "**Classification:**") + f" · found by {found}"
     if classification_card:
         fields.append(classification_card)
     return f"{anchors}\n{heading}\n\n" + "\n\n".join(fields)
@@ -16764,38 +16543,31 @@ def _render_appendix_test_cases(ctx: RenderContext, env: jinja2.Environment, sec
 _METHOD_NAMES = {"survey": "survey", "scanners": "scanners", "verification": "verification"}
 
 
-def _reliability_card(t: dict) -> str:
-    """REQ-047: how sure the report is that the weakness is real, and why, with the methods that found it.
+def _reliability_words(t: dict) -> str:
+    """REQ-047: how sure the report is that the weakness is real, with the reason the code check does not give.
 
     Severity is a separate question.
     """
     if _deployment_links.is_deployment_finding(t):
-        return "**Reliability:** High · observed in the recorded response"
+        return "reliability high, observed in the recorded response"
     if _dependency_check.is_malware_finding(t):
-        return "**Reliability:** Medium · a public database reports the version; such reports can be wrong"
+        return "reliability medium, because public reports of malware can be wrong"
     if _compromise_check.is_compromise_finding(t):
-        return "**Reliability:** Medium · the patterns are in the source, but they can have a legitimate reason"
+        return "reliability medium, because the patterns can have a legitimate reason"
     if _secret_check.is_secret_finding(t):
-        return "**Reliability:** Medium · the values are in the source; whether they still give access is open"
+        return "reliability medium, because it is open whether the values still give access"
     if _dependency_check.is_dependency_finding(t):
-        return "**Reliability:** High · the source names versions with published vulnerabilities"
+        return "reliability high, because the source names versions with published vulnerabilities"
     level = _finding_state.reliability(t)
-    found = _found_by(t)
     if level == "high":
-        reason = "a model review found the weakness in the code"
-    elif level == "medium":
+        return "reliability high, survey and verification both found it"
+    if level == "medium":
         if _finding_state.evidence_basis(t) == _finding_state.POST_CHECK_BASIS:
-            reason = "an automatic check confirmed part of the claim"
-        else:
-            reason = "a model review found the weakness in the code" + ("" if found else "; found by one method")
-    elif _finding_state.is_review_contradicted(t) or t.get("verification_contradicted"):
-        reason = "this may be a false positive: a review or check contradicts it"
-    elif isinstance(unproven := t.get("evidence_review_unproven"), dict) and unproven.get("reason"):
-        # The reason is model text: it stays text and cannot create links or markup.
-        reason = f"not confirmed, this may be a false positive: {_safe_boundary_text(unproven['reason']).rstrip('.')}"
-    else:
-        reason = "not confirmed, this may be a false positive"
-    return f"**Reliability:** {level.capitalize()} · {reason}" + (f" · found by {found}" if found else "")
+            return "reliability medium, an automatic check confirmed part of the claim"
+        return "reliability medium, survey and verification did not both find it"
+    if _finding_state.is_review_contradicted(t) or t.get("verification_contradicted"):
+        return "reliability low, a review or check contradicts it"
+    return "reliability low, this may be a false positive"
 
 
 _OPEN_CONDITION = {
@@ -16872,23 +16644,23 @@ def _code_check_summary(ctx: RenderContext) -> str:
 
 
 def _code_check_card(t: dict) -> str:
-    """REQ-008: the result of checking this finding in the code, and what it rests on or lacks."""
+    """REQ-008, REQ-047: the result of checking this finding in the code, its reliability, and what both rest on."""
+    sure = _reliability_words(t)
     if _deployment_links.is_deployment_finding(t):
-        return "**Code check:** not applicable · the response shows the open protections, not an attack that uses them"
+        return f"**Code check:** not applicable · {sure} · the response shows the open protections, not an attack that uses them"
     if _dependency_check.is_malware_finding(t):
-        return "**Code check:** not applicable · versions were compared with public malware reports"
+        return f"**Code check:** not applicable · {sure} · versions were compared with public malware reports"
     if _compromise_check.is_compromise_finding(t):
-        return "**Code check:** not applicable · fixed patterns were matched; what the code does is open"
+        return f"**Code check:** not applicable · {sure} · fixed patterns were matched; what the code does is open"
     if _secret_check.is_secret_finding(t):
-        return "**Code check:** not applicable · fixed rules matched the values; no credential was tried"
+        return f"**Code check:** not applicable · {sure} · fixed rules matched the values; no credential was tried"
     if _dependency_check.is_dependency_finding(t):
-        return (
-            "**Code check:** not applicable · versions were compared; whether the code uses the affected part is open"
-        )
+        return f"**Code check:** not applicable · {sure} · versions were compared; whether the code uses the affected part is open"
     result = _finding_state.code_check(t)
     mark, label = _CODE_CHECK[result]
     if result == _finding_state.CHECK_VERIFIED:
-        detail = "the code shows how an attacker reaches it, what they gain, and why no protection stops them"
+        # The overview's legend says what this result means.
+        detail = ""
     elif result == _finding_state.CHECK_CONDITIONAL:
         words, reasons = _open_conditions(t)
         more = len(reasons) - _MAX_OPEN_CONDITIONS
@@ -16903,7 +16675,7 @@ def _code_check_card(t: dict) -> str:
         needed = _plain((t.get("exploit_prerequisite") or {}).get("reason"))
         detail = "the code shows the weakness, but not an attack that works with it alone"
         detail += f". An attacker first needs more: {needed}" if needed else ""
-    return f"**Code check:** {mark} {label} · {detail}"
+    return f"**Code check:** {mark} {label} · {sure}" + (f" · {detail}" if detail else "")
 
 
 def _injection_card(t: dict) -> str:
@@ -17965,13 +17737,9 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
         "the report is that the weakness is real. *Code check* says what reading the code showed about an attack; "
         "no attack was carried out.",
         "",
-        _runtime_details_line(cards),
-        "",
     ]
     if counts := _code_check_counts(cards):
         lines += [f"**Code check:** {_code_check_words(counts)}", "", *_code_check_legend(counts), ""]
-    if follow_up := _follow_up_line((ctx.yaml_data.get("meta") or {}).get("evidence_follow_up")):
-        lines += [follow_up, ""]
     for severity, mark, label in _OVERVIEW_GROUPS:
         rows = groups.get(severity)
         if not rows:
@@ -17985,6 +17753,50 @@ def _findings_overview(ctx: RenderContext, cards: list[dict]) -> list[str]:
                 lines.append(f"**Check first:** {', '.join(pending[severity])}")
                 lines.append("")
             lines += ["<details>", f"<summary>{summary}</summary>", "", table, "", "</details>", ""]
+    return lines
+
+
+def _dismissed_findings(ctx: RenderContext) -> list[str]:
+    """REQ-040: the findings the evidence review contradicted, with location and reason and without an attack.
+
+    Each entry keeps the anchors of a finding card, because the abuse cases, the verification results, and
+    links into earlier reports lead there. Title, location and reason are model text and stay text.
+    """
+    if not ctx.dismissed:
+        return []
+    count = len(ctx.dismissed)
+    lines = [
+        f'<a id="{_DISMISSED_ANCHOR}"></a>',
+        "",
+        f"### Dismissed by the code check ({count})",
+        "",
+        f"The evidence review read the code and contradicts {'this finding' if count == 1 else 'these findings'}. "
+        f"{'It counts' if count == 1 else 'They count'} toward no total, threat, or fix. The review can be wrong, so read the reason before you rely "
+        "on it.",
+        "",
+    ]
+    for t in _register_card_order(ctx.dismissed):
+        key = _threat_key(t.get("t_id") or t.get("id"))
+        visible = re.sub(r"^T-(?=\d+$)", "F-", key)
+        number = re.sub(r"^[TF]-", "", key).lower()
+        title = _card_title(t)
+        title = re.sub(r"\s+—\s+\S.*$", "", title).strip() or title
+        spots = [f"{f}:{n}" if n else f for f, n, _severity in _distinct_instance_locations(t)]
+        if not spots:
+            file, line = _evidence_site(t)
+            spots = [f"{file}:{line}" if line else str(file)] if file else []
+        review = t.get("evidence_review_contradicted")
+        said = review.get("reason") if isinstance(review, dict) else ""
+        reason = _safe_boundary_text(said) if said else "not recorded"
+        lines += [
+            f'<a id="t-{number}"></a><a id="f-{number}"></a>',
+            f"##### {plain_text(visible)} · {plain_text(title)}",
+            "",
+            "**Location:** " + (", ".join(_code_span(spot) for spot in spots) or "not recorded"),
+            "",
+            f"**Reason:** {reason}",
+            "",
+        ]
     return lines
 
 
@@ -18126,16 +17938,6 @@ def _render_threat_register(ctx: RenderContext, env: jinja2.Environment, section
     if counts.get("info", 0) > 0:
         rd_parts.append(f"⚪ Info: {counts['info']}")
     lines.append("**Risk Distribution:** " + " · ".join(rd_parts) + f" · **Total findings: {total}**")
-    # RA-7: a tally on a different basis than the Management Summary says so.
-    summary_total = sum(_severity_rollup.risk_distribution_counts(ctx.yaml_data).values())
-    if summary_total != total:
-        contradicted = any(_finding_state.is_review_contradicted(t) for t in ctx.yaml_data.get("threats") or [])
-        lines.append(
-            f"*This register counts every finding card below. The Management Summary's risk distribution "
-            f"(Total: {summary_total}) counts folded insecure-practice sites under their weakness"
-            + (", leaves out findings the evidence review contradicted," if contradicted else "")
-            + " and adds each design risk once.*"
-        )
     lines.append(
         f"**STRIDE Coverage:** Spoofing: {stride_map['spoofing']} · "
         f"Tampering: {stride_map['tampering']} · Repudiation: {stride_map['repudiation']} · "
@@ -18264,6 +18066,16 @@ def _render_threat_register(ctx: RenderContext, env: jinja2.Environment, section
     # explanatory paragraphs are dropped. The carried-forward footnote below
     # is retained (it flags un-reverified incremental content, not a marker
     # legend).
+
+    lines += _dismissed_findings(ctx)
+
+    # What the analysis recorded about its own checks: detail no reader needs before the findings. The
+    # heading keeps these lines out of the last card.
+    lines += ["### About this register", ""]
+    if all_threats_sorted:
+        lines += [_runtime_details_line(all_threats_sorted), ""]
+    if follow_up := _follow_up_line((ctx.yaml_data.get("meta") or {}).get("evidence_follow_up")):
+        lines += [follow_up, ""]
 
     # REQ-047: a short note, because "Reliability" is easily read as severity or as a percentage.
     lines.append(
@@ -19314,8 +19126,6 @@ def _proposed_fix_fields(t: dict) -> tuple[list[str], set[tuple[str, int]]]:
         fields.append(
             "**Built on:** " + " · ".join(f"{_code_span(row.get('name', ''))} ({place(row)})" for row in built)
         )
-    else:
-        fields.append("**Built on:** no suitable framework feature or helper was found in the repository.")
     if check:
         fields.append(f"**Check the change:** {check}")
     return fields, shown
@@ -19513,7 +19323,6 @@ def _render_by_id(ctx: RenderContext, env: jinja2.Environment, section_id: str, 
         # Item 3 (2026-05-28): wired the dormant Critical Attack Tree
         # renderer into the dispatcher. Section is gated on
         # `critical_count >= 2` via sections-contract.yaml conditional.
-        "critical_attack_tree": _render_critical_attack_tree,
         "verdict": _render_verdict,
         "system_overview": _render_system_overview,
         "identified_actors": _render_identified_actors,
@@ -19625,6 +19434,9 @@ def render(
             for threat in yaml_data["threats"]
             if not (isinstance(threat, dict) and _finding_state.is_refuted(threat))
         ]
+    # REQ-040: no section reads the findings the evidence review contradicted; §8 lists them at its end.
+    dismissed = _severity_rollup.dismissed_threats(yaml_data)
+    yaml_data = _severity_rollup.report_model(yaml_data)
     # M-10c: Normalize threats[].title from em-dash form to paren form
     # ("SQL injection — routes/login.ts" → "SQL Injection (routes/login.ts)").
     # In-memory only — the on-disk yaml is left untouched so the schema
@@ -19809,8 +19621,7 @@ def render(
     # Highs, currently 0). A zero-Critical run renders an intro-only §3 stub
     # with no diagram. The contract grammar (scripts/shared/_safe_cond.py) has no
     # `and`/numeric operators, so combine both into one precomputed boolean the
-    # contract references as a bare name for `required_patterns_condition`
-    # (mirrors `has_multi_critical`).
+    # contract references as a bare name for `required_patterns_condition`.
     _skip_attack_walkthroughs = bool(_read_skill_config(output_dir).get("skip_attack_walkthroughs")) or (
         ((yaml_data.get("meta") or {}).get("assessment_depth") or "").strip().lower() == "quick"
     )
@@ -19831,6 +19642,7 @@ def render(
         output_dir=output_dir,
         contract=contract,
         yaml_data=yaml_data,
+        dismissed=dismissed,
         triage=triage,
         fragments_dir=fragments_dir,
         embed_figures=embed_figures,
@@ -19845,13 +19657,6 @@ def render(
             "high_count": severity_counts["high"],
             "medium_count": severity_counts["medium"],
             "low_count": severity_counts["low"],
-            # Item 3 (2026-05-28): precomputed bool flag for the
-            # `critical_attack_tree` section conditional. The contract
-            # grammar (`scripts/shared/_safe_cond.py`) does not support
-            # numeric comparisons (`critical_count >= 2`) — precompute
-            # the gate here so the contract can reference it as a bare
-            # boolean. Every link to the section uses the same gate.
-            "has_multi_critical": _severity_rollup.has_root_cause_section(yaml_data),
             # category-level counts (active TH categories grouped by
             # their effective-severity). Used by §8.B sub-section
             # conditionals (e.g. `low_category_count > 0`).

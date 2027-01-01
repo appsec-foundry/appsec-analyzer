@@ -711,7 +711,8 @@ def test_svg_path_boundaries():
     assert unestablished()
     source["basis"] = "review"
     finding["evidence_review_contradicted"] = {"reason": "The review contradicted this finding."}
-    assert unestablished()
+    # REQ-040: a finding the evidence review contradicted gets no diagram.
+    assert not any(name == "data-flow-F-001.svg" for name, _ in diagrams(model))
     del finding["evidence_review_contradicted"]
     source["values"] = [_reviewed_value("bad", [None, dict(a, line=True), dict(a, file="https://invalid")])]
     assert unestablished()

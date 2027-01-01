@@ -4480,34 +4480,6 @@ def test_qa_enrichment_keeps_open_question_refs_identical_to_console_refs(tmp_pa
     assert line in md.read_text(encoding="utf-8")
 
 
-def test_enrichment_skips_the_root_cause_fix_list(tmp_path: Path):
-    """The structural-fix list under Critical Findings by Root Cause lists bare
-    `[F-NNN]` ids; neither the dot retrofit nor the title-suffix pass may
-    decorate them (the graph above already carries id + title)."""
-    md = _write_tw_pair(
-        tmp_path,
-        "## Critical Findings by Root Cause\n\n"
-        "- **[W-001](#w-001)** — Use one query path _(closes [F-013](#f-013), [F-014](#f-014))_\n"
-        "- **No root cause linked** — [F-013](#f-013): see the [§8 Findings Register](#8-findings-register)\n\n"
-        "Normal prose ref to [F-013](#f-013) elsewhere.\n",
-    )
-    # Title-suffix pass.
-    _report, after_titles = qa.linkify_anchors(md)
-    md.write_text(after_titles)
-    # Dot retrofit.
-    qa._annotate_id_refs(md)
-    out = md.read_text()
-    fixes = [ln for ln in out.splitlines() if ln.startswith("- **")]
-    normal = next(ln for ln in out.splitlines() if "Normal prose" in ln)
-    assert len(fixes) == 2
-    for line in fixes:
-        assert "🔴 [F-013]" not in line
-        assert "Anonymous Attacker" not in line
-        assert line.count("[F-013](#f-013)") == 1
-    # A normal ref elsewhere still gets its dot + title.
-    assert "🔴 [F-013](#f-013) — Anonymous Attacker" in normal
-
-
 # ---------------------------------------------------------------------------
 # mermaid repair actions — resolve the owning fragment
 # ---------------------------------------------------------------------------
