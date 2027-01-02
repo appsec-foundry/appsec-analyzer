@@ -2385,12 +2385,16 @@ _MS_SLICE_RE = re.compile(
 )
 
 # `### Verdict` is the first sub-section of `## Management Summary`. Slice it up
-# to the next `### `/`## ` heading (typically `### Security Posture & Top
-# Threats`) or end-of-document.
+# to the next `### `/`## ` heading or end-of-document.
 _VERDICT_SLICE_RE = re.compile(
     r"^###\s+Verdict\s*$\n(.+?)(?=\n#{2,3}\s+\S|\Z)",
     re.DOTALL | re.MULTILINE,
 )
+
+
+# The Threat Overview inside the verdict: a picture, or the table that replaces it. A console shows neither; the
+# security concerns below it say the same in words.
+_THREAT_OVERVIEW_RE = re.compile(r'^<a id="threat-overview"></a>$.*?(?=^<br/>$|^\*\*|\Z)', re.DOTALL | re.MULTILINE)
 
 
 def _html_to_plain(body: str) -> str:
@@ -2418,7 +2422,7 @@ def _extract_verdict(md_text: str) -> str:
     m = _VERDICT_SLICE_RE.search(md_text)
     if not m:
         return ""
-    return _html_to_plain(m.group(1))
+    return _html_to_plain(_THREAT_OVERVIEW_RE.sub("", m.group(1)))
 
 
 # Trailing finding-reference clause on a worst-case bullet, e.g.

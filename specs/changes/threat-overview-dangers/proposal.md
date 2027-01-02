@@ -20,4 +20,5 @@ The user asked for a small picture with the essential points instead of the list
 
 - The names of the dangers come from the verdict, which the assessment already writes. Their selection, order, counts, causes and fixes follow fixed rules, and dangers the verdict leaves out come from the fixed list of effects.
 - A verdict concern whose findings are all below High does not appear in the figure, but stays in the explanations.
+- A review of whole reports added what the move had left open. The introduction and the contents of chapter 3 name the Top Threats, Critical and High findings outside every type are named below that table, a danger in several components always says so, and the explanation of a raised danger names the raised finding. A finding of a check over the whole application no longer counts for a component. The closing console summary leaves the figure out.
 - Reports saved before this change keep the general titles of their measures, while the figure shows the finding's own words.
