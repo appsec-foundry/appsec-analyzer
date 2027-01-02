@@ -6,7 +6,7 @@ How to measure a change to the Verifier on the few findings it concerns, instead
 
 - Read the improvement log first. If a published run already answers the question, use it and start nothing.
 - A run contacts a real target and costs model calls, so it needs the maintainer's explicit go with a cost or time limit (see `AGENTS.md`). Propose the exact command, the findings and an estimate, then wait. A request to fix or test a change is no go for a run.
-- Build the change first: tests, `ruff check .`, the whole suite, a pull request. Do not merge it to measure it.
+- Build the change first: the tests it affects, `ruff check .`, a pull request with green CI. Do not merge it to measure it.
 
 ## Choosing the findings
 
