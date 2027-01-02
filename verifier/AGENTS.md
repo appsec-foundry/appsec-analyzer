@@ -54,7 +54,7 @@ Check the model cost of a change to what reaches the model or how often: prompts
 
 ## Branches
 
-The Verifier is developed in `verifier/` of this repository, on `dev`. If a branch `dev-X.Y` exists for the next minor version, work for that version starts there and targets it, and so do all changes in `verifier/` as long as `dev` has no `verifier/`. Target pull requests at the branch the work started from, whatever base a tool offers. `main` changes only through a release merge from `dev` or a hotfix, which branches from `main`, targets `main` and is merged back into `dev` right after its tag; never commit to `main` directly.
+The Verifier is developed in `verifier/` of this repository, on `dev`. Target pull requests at the branch the work started from, whatever base a tool offers. `main` changes only through a release merge from `dev` or a hotfix, which branches from `main`, targets `main` and is merged back into `dev` right after its tag; never commit to `main` directly.
 
 Before the first edit to a tracked file for a change, ask whether to work on a feature branch or directly on the development branch, and wait for the answer. Recommend one with a short reason: a branch for a feature built over several steps, the development branch for a self-contained change of a few files. If the request names the branch, use it. The answer covers that change only and does not authorise commits, merges or pushes. Create a feature branch in a separate git worktree, because other sessions may use the shared checkout.
 
