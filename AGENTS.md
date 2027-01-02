@@ -42,7 +42,7 @@ Agree on a requirement with the user before writing code for a new or extended f
 
 ## Branches and releases
 
-Development happens on `dev`. If a branch `dev-X.Y` exists for the next minor version, work for that version starts there and targets it; changes in `verifier/` belong there as long as `dev` has no `verifier/`. `main` carries only releases, each ending in a `v*` tag.
+Development happens on `dev`, for the Verifier in `verifier/` too. `main` carries only releases, each ending in a `v*` tag.
 
 - Before the first edit to a tracked file for a change, ask the user whether to create a feature branch or to work directly on the development branch, and wait for the answer. Recommend one with a short reason: a branch for a feature built over several steps, the development branch for a self-contained change of a few files. If the request names the branch, use it. The answer applies to that change only and does not authorize commits, merges, or pushes.
 - Create a feature branch in a separate git worktree, because other sessions may use the shared checkout.
