@@ -54,6 +54,9 @@ You need Python 3.12 or later, Git, and [pipx](https://pipx.pypa.io/stable/).
 pipx install git+https://github.com/appsec-foundry/appsec-analyzer.git@main
 ```
 
+> [!NOTE]
+> This page describes the development version. Until 0.3.0 is released, `verify`, the short form without `assess`, and the Verifier's installation need `@dev` in place of `@main`.
+
 If pipx picks an older Python, add `--python python3.12`. To install local changes over the release, run `pipx install --force .` from the Analyzer checkout.
 
 ### Try it without a model

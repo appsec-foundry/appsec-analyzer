@@ -10,8 +10,12 @@ Start with the [repository README](../README.md) to choose a source scan, full a
 | Test the findings in the running application | [AppSec Verifier](../verifier/README.md), [command guide](../verifier/docs/cli.md) |
 | Run unattended and inspect results | [Command-line operation](headless-mode.md) |
 | Run in Docker or OpenShift | [Container](container.md) |
-| Select settings and organization defaults | [Configuration](configuration.md), [organization profiles](org-profiles.md) |
-| Understand provider, model, and cost limits | [Hosts and models](model-selection.md), [security policy](../SECURITY.md) |
+| Select settings and organization defaults | [Configuration](configuration.md), [scan and model profiles](profiles.md), [organization profiles](org-profiles.md) |
+| Ship your organization's own command | [Organization distributions](organization-distributions.md) |
+| Understand provider, model, and cost limits | [Models and cost](model-selection.md), [LiteLLM and Bedrock](providers.md), [security policy](../SECURITY.md) |
+| Get a quick score without a model | [Security score](security-score.md) |
+| Check GitHub or GitLab settings | [Platform security settings](platform-security-settings.md) |
+| Review sign-in and access rights | [AuthNZ review](authnz-review.md) |
 | Review a design, change, or hypothesis | [Focused Threat Analyst](threat-analyst.md) |
 | Grade a requirements catalog | [Requirements audit](security-requirements-audit-skill.md) |
 | Prepare a local catalog | [Requirements harvester](harvester.md), [examples](../examples/README.md) |

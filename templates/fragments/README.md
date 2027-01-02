@@ -19,9 +19,8 @@ Rules the orchestrator must follow when writing a fragment:
    (`## 8. Threat Register`, `## 4. Assets`, …).
 2. Do not write a trailing separator (`---`); the template owns the
    separators between sections.
-3. Do not include legacy `{{include: …}}` markers. Those belong only to
-   `scripts/renderers/render_threat_model.py`, the compatibility renderer retained for
-   old tests.
+3. Do not include legacy `{{include: …}}` markers. No renderer
+   resolves them.
 4. Cross-reference labels are produced by the deterministic linkifier in
    `scripts/validators/qa_checks.py`; fragments should provide canonical IDs and titles,
    not hand-authored alternate labels.

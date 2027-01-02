@@ -37,7 +37,7 @@ This example tests [OWASP Juice Shop](https://github.com/juice-shop/juice-shop),
 
 1. **Create the assessment** with the [AppSec Analyzer quick start](../README.md#quick-start). It writes `~/assessments/juice-shop/appsec-assessment.yaml`.
 
-2. **Install the Verifier.** XSS findings also need the [proof browser](#install).
+2. **Install the Verifier.** Until 0.3.0 is released, use `@dev` in place of `@main`. XSS findings also need the [proof browser](#install).
 
    ```sh
    pipx install "git+https://github.com/appsec-foundry/appsec-analyzer.git@main#subdirectory=verifier"
@@ -210,6 +210,9 @@ Ctrl-C stops a run and still writes the report. `--resume` continues it.
 
 ## Install
 
+> [!NOTE]
+> Until 0.3.0 is released, `main` does not contain the Verifier. Use `@dev` in place of `@main`.
+
 ```sh
 pipx install "git+https://github.com/appsec-foundry/appsec-analyzer.git@main#subdirectory=verifier"
 # proof browser, needed for XSS
@@ -226,7 +229,7 @@ The Verifier is a program of its own in the AppSec Analyzer repository, and both
 
 ## Limitations
 
-- The Verifier is in alpha. Live runs have been made only against local instances of OWASP Juice Shop and DVWA with the `claude` profile. `codex-cli` and `copilot-cli` have been tested only with simulated answers.
+- The Verifier is in alpha. Live runs have been made only against local instances of intentionally vulnerable applications, such as OWASP Juice Shop, DVWA, VAmPI, AspGoat and VulnerableSymfony, with the `claude` profile. `codex-cli` and `copilot-cli` have been tested only with simulated answers.
 - A confirmed finding shows that the tested step works, not that a complete attack chain does.
 - Findings that need browser interactions such as clicks cannot be tested.
 - On very large pages, injection findings can stay undecided.

@@ -6,7 +6,7 @@ An [organization distribution](organization-distributions.md) can provide its ow
 
 ## Assessment settings
 
-`appsec-analyzer assess` accepts local paths or explicitly selected HTTPS/SSH Git URLs through `--repo`. You can also select an output directory, profile, depth, and trust mode. Defaults are the current directory, standard depth, and your `default` scan profile if present, otherwise `claude`. With `--non-interactive`, name the repository and profile explicitly (or use the compatible `--host` option). Run `assess --help` for all options.
+`appsec-analyzer assess` accepts local paths or explicitly selected HTTPS/SSH Git URLs through `--repo`. You can also select an output directory, profile, depth, and trust mode. Name the repository; `assess` never falls back to the current directory. Without a depth, `assess` asks in an interactive terminal and otherwise uses `standard`. Without a profile, it uses your `default` scan profile if present, otherwise `claude`. With `--non-interactive`, name the profile explicitly too (or use the compatible `--host` option). Run `assess --help` for all options.
 
 Select `--profile claude`, `codex`, `codex-cli`, or `copilot-cli` for Claude CLI, OpenAI API, Codex CLI, or GitHub Copilot CLI. The last three are experimental. Profiles set models, depth, budget or call limit, exports, and report attributes. Explicit CLI options override profile defaults.
 
@@ -28,7 +28,18 @@ For custom abuse cases, repeat `--abuse-case-file PATH` or list the paths under 
 
 ## Git repository access
 
-Keep credentials out of Git URLs. HTTPS uses a token from your environment or your Git credential helper. Analyzer takes the first token it finds in this order: the variable named by `--git-token-env NAME` (or `APPSEC_GIT_TOKEN_ENV`), `APPSEC_GIT_TOKEN`, `GIT_TOKEN`, then `GITLAB_TOKEN`. `GITLAB_TOKEN` is used only for `gitlab.com` and the host in `GITLAB_HOST`, so it never reaches another Git host. `GITLAB_HOST` can also identify a known GitLab instance for the [platform settings check](platform-security-settings.md#self-hosted-gitlab); without it, that check takes the host from the repository URL and first tries the public GitLab project API. A variable you name is used for every URL in the run, and for the platform settings check when all repositories are on one host. Pass the variable's name, never the token. `APPSEC_GIT_USERNAME` sets the token's username when the provider needs one (default: `git`). When access fails, the message names the cause, and for a login problem the variables Analyzer looked for or the one whose token was rejected. An unknown failure names the selected token variable without claiming that the token was rejected. Analyzer does not follow HTTP redirects. If an HTTPS URL without `.git` fails, Analyzer tries it once with `.git` on the same host and shows the URL that worked. It skips this attempt when the cause is the connection, a rejected token, a request limit, or a server error, because `.git` cannot change those. If the host redirects to another URL, the message names it. SSH uses existing authentication and trusted host keys; `APPSEC_GIT_SSH_KEY_FILE` selects an external key file.
+Keep credentials out of Git URLs. SSH uses existing authentication and trusted host keys; `APPSEC_GIT_SSH_KEY_FILE` selects an external key file. HTTPS uses a token from your environment or your Git credential helper. Analyzer takes the first token it finds in this order:
+
+1. The variable named by `--git-token-env NAME` or `APPSEC_GIT_TOKEN_ENV`. Pass the variable's name, never the token. It is used for every URL in the run, and for the platform settings check when all repositories are on one host.
+2. `APPSEC_GIT_TOKEN`
+3. `GIT_TOKEN`
+4. `GITLAB_TOKEN`, only for `gitlab.com` and the host in `GITLAB_HOST`, so it never reaches another Git host.
+
+`APPSEC_GIT_USERNAME` sets the token's username when the provider needs one (default: `git`). `GITLAB_HOST` can also identify a known GitLab instance for the [platform settings check](platform-security-settings.md#self-hosted-gitlab); without it, that check takes the host from the repository URL and first tries the public GitLab project API.
+
+When access fails, the message names the cause, and for a login problem the variables Analyzer looked for or the one whose token was rejected. An unknown failure names the selected token variable without claiming that the token was rejected.
+
+Analyzer does not follow HTTP redirects. If the host redirects to another URL, the message names it. If an HTTPS URL without `.git` fails, Analyzer tries it once with `.git` on the same host and shows the URL that worked. It skips this attempt when the cause is the connection, a rejected token, a request limit, or a server error, because `.git` cannot change those.
 
 Set `APPSEC_URL_ALLOWLIST` to restrict destinations to exact hostnames, separated by commas. Retrieval rejects prohibited network addresses, disables redirects, and does not load repository-owned Git hooks or filters.
 
@@ -38,7 +49,7 @@ HTTPS retrieval uses the proxy from `HTTPS_PROXY` and honors `NO_PROXY`. The pro
 
 `assess` makes model calls. The `claude` and `codex` profiles default to USD 12, 20, or 40 for `quick`, `standard`, or `thorough`; `audit-requirements` and `authnz-review` default to USD 5. Set a positive, finite `--budget USD` to change the limit. Audit and AuthNZ review require at least USD 0.05. `--hard-budget` is a compatible alias.
 
-The selected limit appears on stderr before analysis. These defaults do not change with depth. Your scan profile can set a budget for a particular depth under `depths`. Codex CLI and Copilot CLI use call and time limits instead of USD budgets.
+The selected limit appears on stderr before analysis. Your scan profile can set a budget for a particular depth under `depths`. Codex CLI and Copilot CLI use call and time limits instead of USD budgets.
 
 ## Provider access
 

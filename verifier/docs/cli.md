@@ -11,6 +11,7 @@ This guide explains how to run the Verifier: the commands, the options you are l
 | `preflight` | Checks the files, the target, the logins and the model, and shows which findings a run can test. Tests no finding. | target, model provider; nothing with `--offline` |
 | `scope` | Checks a scope file and shows what lies inside it. | nothing |
 | `export` | Converts the results into a file for AppSec Analyzer. | nothing |
+| `analyze-run` | Summarizes a saved run. | nothing |
 | `runs` | Lists earlier runs and removes the ones you choose. | nothing |
 | `update` | Updates a pipx installation of the Verifier. | the install source |
 

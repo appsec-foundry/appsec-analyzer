@@ -32,6 +32,8 @@ Entries under `## Unreleased` accumulate one change at a time, so review them as
 
 Do the same for [verifier/CHANGELOG.md](../verifier/CHANGELOG.md), which has no categories. If nothing changed for its users, say so in one line under the release heading.
 
+For 0.3.0, also remove the notes about `@dev` from the [README](../README.md#install) and from the quick start and installation in the [Verifier's README](../verifier/README.md#install).
+
 Then set the release version in every place listed under [version formats](#version-formats) and move the curated notes under a dated heading such as `## 0.2.0 (2026-12-15)`. Use the same heading in both changelogs. Keep the `## Unreleased` heading and leave it empty; `scripts/check_release_meta.py` rejects both a missing heading and remaining notes. Commit all metadata changes together:
 
 ```sh
