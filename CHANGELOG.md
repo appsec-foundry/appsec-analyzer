@@ -17,6 +17,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - The console of `assess` calls its checks of the code `Code checks` instead of `Verify` and `Verification`, because `verify` now tests the running application. Scripts that read these console rows need the new name.
 
+### Fixed
+
+- The HTML and PDF export no longer stops when a report quotes code or an attack example that names an image or a script, nor when a large application has an architecture diagram with several views.
+
 ## 0.2.6 (2027-01-02)
 
 ### Added
