@@ -1480,6 +1480,7 @@ requirements:
       - scripts/model/hydrate_mitigation_details.py
       - scripts/renderers/actor_presentation.py
       - scripts/renderers/figure2_svg.py
+      - scripts/renderers/threat_overview.py
       - schemas/figure2-diagram.schema.json
       - data/business-impact-taxonomy.yaml
       - data/architecture-analysis-policy.md
@@ -1568,6 +1569,16 @@ requirements:
       - tests/test_compose_threat_model.py::test_every_consumer_numbers_the_sorted_paths
       - tests/test_compose_threat_model.py::test_the_overview_keeps_only_critical_and_high_threats_when_any_exists
       - tests/test_compose_threat_model.py::test_the_overview_shows_all_threats_without_critical_or_high_findings
+      - tests/test_threat_overview.py::test_every_type_with_a_critical_finding_is_shown_and_high_ones_fill_up_to_five
+      - tests/test_threat_overview.py::test_severe_findings_outside_every_type_are_still_counted
+      - tests/test_threat_overview.py::test_the_example_is_the_worst_finding_with_the_best_evidence
+      - tests/test_threat_overview.py::test_a_finding_without_a_known_component_keeps_its_type
+      - tests/test_threat_overview.py::test_long_or_hostile_texts_wrap_inside_their_column
+      - tests/test_threat_overview.py::test_the_picture_is_deterministic_and_does_not_grow_with_the_system
+      - tests/test_threat_overview.py::test_the_report_shows_the_overview_after_the_verdict_with_the_register_counts
+      - tests/test_threat_overview.py::test_a_figure_that_fails_its_check_renders_as_a_table
+      - tests/test_threat_overview.py::test_without_critical_or_high_findings_there_is_no_overview
+      - tests/test_threat_overview.py::test_figure_1_opens_the_architecture_chapter
       - tests/test_architect_review_runtime.py::test_final_gate_rejects_lost_corrections_and_clears_old_success
       - tests/test_validate_mitigation_quality.py::test_urgent_fix_requires_steps_and_verification
       - tests/test_render_abuse_cases.py::test_review_task_and_unconfirmed_fix_are_not_chain_blockers

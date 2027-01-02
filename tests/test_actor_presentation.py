@@ -224,8 +224,9 @@ def test_composed_figures_legend_and_inventory_share_custom_roles(tmp_path):
     ctx, env = TestSecurityPostureV2._build_ctx(tmp_path, data)
     overview = composer._render_security_posture_at_a_glance(ctx, env, {"min_high_or_critical": 0})
     inventory = composer._render_identified_actors(ctx, env, {})
-    assert "**Figure 1" in overview and "**Figure 2" in overview
-    assert "(#identified-actors)" in overview
+    architecture = composer._render_architecture_overview(ctx)
+    assert "**Figure 1" in architecture and "**Figure 2" in overview
+    assert "(#identified-actors)" in architecture
     assert "ACT-R-" not in inventory
     assert all(f"service-role-{i}" in inventory for i in range(1, 21))
     assert "20 roles" in (ctx.output_dir / "figure1.svg").read_text()

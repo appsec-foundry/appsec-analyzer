@@ -90,6 +90,12 @@ No meaningful security boundary exists between the internet-facing attack surfac
 
 **Method and limits:** Automated static analysis of code and configuration, not a pentest or a team threat-modeling session; Low and Informational findings not reported (threshold: medium) - see [§11 Out of Scope](#11-out-of-scope).
 
+### Threat Overview
+
+Each row names one type of threat with an example finding and its fix. [Top Threats](#security-posture--top-threats) links the findings behind each number. [Architecture Diagrams](#2-architecture-diagrams) show the system in detail.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="figure-threats-dark.svg"><img src="figure-threats.svg" alt="Threat Overview - 3 critical and 1 high finding in 2 components, grouped by type"></picture>
+
 ### Remediation Priorities
 
 The highest-priority recorded measures. Details in the [§10 Mitigation Register](#10-mitigation-register).

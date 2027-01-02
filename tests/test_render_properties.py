@@ -124,13 +124,13 @@ def _anchors_declared(md: str) -> set[str]:
 
     Anchors come from two sources:
       1. Explicit `<a id="foo"></a>` tags.
-      2. GitHub auto-generated slugs from headings.
+      2. The slug GitHub renders for each heading, which keeps the double hyphen of `A & B`.
     """
-    from renderers.compose_threat_model import _anchor_from_heading
+    from shared._slug import github_render_slug
 
     ids = set(re.findall(r'<a id="([^"]+)"></a>', md))
     for m in re.finditer(r"^(#{1,6})\s+(.+?)\s*$", md, re.MULTILINE):
-        ids.add(_anchor_from_heading(m.group(0)))
+        ids.add(github_render_slug(m.group(0)))
     return ids
 
 
