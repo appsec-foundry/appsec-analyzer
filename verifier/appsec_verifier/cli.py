@@ -69,7 +69,7 @@ from .verify import build_annotations, run_verification, write_reports
 from .verify.effort import short_reason
 from .verify.report import annotate_assessment, checked_verdict, read_report, review_flags, write_text_atomically
 from .verify.supporting import SUPPORTING, explanation
-from .version_info import resource_root, version_string
+from .version_info import REPOSITORY_FILES, resource_root, version_string
 
 EXIT_OK = 0
 EXIT_ERROR = 1              # an unexpected error ended the command
@@ -1973,7 +1973,7 @@ _ACCESS_ROUTE = ("; for access control a test_resources entry",
                  "(--scope; docs/cli.md, Scope file)")
 
 
-_EXAMPLE_IDENTITIES = "https://github.com/appsec-foundry/appsec-analyzer/blob/main/verifier/examples/juice-shop/identities.yaml"
+_EXAMPLE_IDENTITIES = f"{REPOSITORY_FILES}/examples/juice-shop/identities.yaml"
 
 
 def _run_hints(doc: dict, target: str, browser_missing: str | None) -> dict[str, list[str]]:
@@ -2881,7 +2881,8 @@ def _coloured_summary(st: Style, doc, paths, extra, verdicts, reviews, *, projec
     count = max((len(str(n)) for n, *_ in verdicts), default=0)
     evidence = Path(paths["evidence"])
     files = [(key, value) for key, value, *_ in extra if key in _SUMMARY_FILES]
-    annotated = [value for key, value in files if key.startswith("Annotated")]
+    # The report a person opens stands before the data.
+    annotated = [value for name in ("Annotated report", "Annotated") for key, value in files if key == name]
     effort = [(key, value, "") for key, value, *_ in extra if key != "Run" and key not in _SUMMARY_FILES]
     # A longer name stands before its value, below the others, so the values keep the Analyzer's column.
     named = [f"{key}: {value}" for key, value, _ in effort if len(key) > _SUMMARY_LABEL]
