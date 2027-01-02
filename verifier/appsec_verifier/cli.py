@@ -1,7 +1,7 @@
 """appsec-verifier — command-line entry point (VER-071, VER-072, VER-073, VER-074, VER-075, VER-076).
 
-`scope`, `export`, `analyze-run` and `runs` (VER-064) run offline (no network, no model calls). `verify`
-contacts the target through an agent only when model access is configured;
+`scope`, `check` (VER-091), `export`, `analyze-run` and `runs` (VER-064) run offline (no network, no model
+calls). `verify` contacts the target through an agent only when model access is configured;
 otherwise it reports every selected finding not-attempted. Before the first
 finding it runs the pre-flight checks of VER-032, one fixed model test included;
 `preflight` runs them alone, shows the test plan, and verifies nothing (preflight.py). Called with an
@@ -2971,6 +2971,7 @@ def _banner(st: Style) -> str:
         "Commands:\n"
         "  verify     verify selected findings against a target (safe mode by default)\n"
         "  preflight  check assessment, scope, target, logins and model; verifies nothing\n"
+        "  check      show which tests this machine is ready for\n"
         "  scope      resolve and validate an authorisation scope file\n"
         "  export     re-emit verdicts for AppSec Analyzer\n"
         "  analyze-run  summarize one saved verification directory offline\n"
@@ -3121,6 +3122,16 @@ def build_parser() -> argparse.ArgumentParser:
                     help="no prompts; contacting the target then needs --yes")
     pf.add_argument("--yes", action="store_true", help="confirm contacting the target without a prompt")
     pf.add_argument("--json", action="store_true", help="print the result as JSON on stdout; never prompts")
+
+    ck = sub.add_parser(
+        "check", help="show which tests this machine is ready for",
+        description=_wrap("Shows whether the model profile, the proof browser for cross-site scripting and the "
+                          "sign-in in a browser can be used here, what cannot be tested without them, and how to "
+                          "add them. Needs no assessment. Contacts nothing and installs nothing."),
+        epilog="Example:\n  appsec-verifier check")
+    ck.add_argument("--profile", choices=_PROFILE_CHOICES, metavar="PROFILE", default="claude",
+                    help=f"model profile: {_PROFILE_HELP}")
+    ck.add_argument("--json", action="store_true", help="print the result as JSON")
 
     ex = sub.add_parser(
         "export", help="re-emit a verification.yaml for AppSec Analyzer",
@@ -3410,7 +3421,7 @@ def _add_run_options(vf: argparse.ArgumentParser, *, guided: bool) -> None:
     )
 
 
-COMMANDS = ("scope", "verify", "preflight", "export", "runs", "analyze-run", "update")
+COMMANDS = ("scope", "verify", "preflight", "check", "export", "runs", "analyze-run", "update")
 
 
 def _stdin_is_terminal() -> bool:
@@ -3453,6 +3464,9 @@ def _main(argv: list[str] | None) -> int:
         return cmd_verify(args)
     if args.command == "preflight":
         return cmd_preflight(args)
+    if args.command == "check":
+        from .readiness import check_command
+        return check_command(args.profile, as_json=args.json)
     if args.command == "export":
         return cmd_export(args)
     if args.command == "analyze-run":

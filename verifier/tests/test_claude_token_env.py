@@ -35,7 +35,7 @@ def test_every_model_command_accepts_the_option(argv):
 
 
 @pytest.mark.parametrize("argv", [["scope", "--scope", "s.yaml"], ["export", "--verification", "v.yaml"],
-                                  ["analyze-run", "dir"], ["runs"], ["update"]])
+                                  ["analyze-run", "dir"], ["runs"], ["check"], ["update"]])
 def test_commands_without_model_calls_do_not_offer_it(argv, capsys):
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args([*argv, "--claude-token-env", "TEAM_CLAUDE_TOKEN"])

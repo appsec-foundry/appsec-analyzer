@@ -687,6 +687,8 @@ class ProofBrowser:
             if os.environ.get(CONTAINER_MARKER):     # installing it there cannot help (VER-009)
                 raise BrowserUnavailable("the container image has no proof browser; run the Verifier from an "
                                          "installation outside a container (docs/container.md)") from exc
+            if not sys.platform.startswith("linux"):     # Playwright alone does not help there
+                raise BrowserUnavailable(_isolation_problem()) from exc
             chrome = _chrome_binary() is not None
             raise BrowserUnavailable(("Playwright is" if chrome else "Playwright and Google Chrome are")
                                      + f" not installed; run `{_playwright_install_command()}`"

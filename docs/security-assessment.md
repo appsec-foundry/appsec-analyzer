@@ -745,7 +745,7 @@ appsec-analyzer verify ~/assessments/project/appsec-assessment.yaml --url http:/
 
 When `assess` ends with findings in an interactive terminal, it asks whether to set up the test now. Enter `y` to start the Verifier for this assessment. It asks for the URL and the sign-in of test accounts, shows its plan, and sends nothing before you confirm. With Enter, nothing starts and you get the command for later. Your answer doesn't change the exit code of `assess`.
 
-The checks at the start say whether the Verifier is installed. If it isn't, you can install it with the command shown while the assessment runs.
+The checks at the start say whether the Verifier is installed and what it isn't ready for, such as XSS tests without Playwright. You can add what is missing with the command shown while the assessment runs. `appsec-analyzer verify check` shows all parts.
 
 `--skip-verify` leaves out this check and the question. There is also no question in CI, without a terminal, or with `--quiet` or `--non-interactive`. The closing summary then shows the command.
 

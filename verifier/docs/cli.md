@@ -9,6 +9,7 @@ This guide explains how to run the Verifier: the commands, the options you are l
 | `appsec-verifier ASSESSMENT` | Guided run: asks for the settings it cannot work out itself, then runs `verify`. | target, model |
 | `verify` | Tests the selected findings against the running application and writes a report. | target, model |
 | `preflight` | Checks the files, the target, the logins and the model, and shows which findings a run can test. Tests no finding. | target, model provider; nothing with `--offline` |
+| `check` | Shows which tests your machine is ready for and how to add what is missing. | nothing |
 | `scope` | Checks a scope file and shows what lies inside it. | nothing |
 | `export` | Converts the results into a file for AppSec Analyzer. | nothing |
 | `analyze-run` | Summarizes a saved run. | nothing |
@@ -328,6 +329,16 @@ appsec-verifier preflight --assessment ./appsec-assessment.yaml --scope ./scope.
 ```
 
 Runs the checks `verify` runs before its first finding and tests no finding. Each check prints one line: `✓` passed, `⚠` works with a caveat, `✗` failed, `·` not checked. Then follows the test plan, with what each untestable finding needs and the lines to copy into a scope file; it is the plan of a safe-mode run, or with `--allow-intrusive` that of `verify --allow-intrusive`, and with `--source` it counts the routes of the checkout as `verify` does. `--allow-intrusive` sends no write request here. The target and the logins are contacted only after you confirm or with `--yes`. `--offline` contacts nothing. `--test-model` also sends one fixed prompt to the model and needs its own limit, `--cost-limit` or, for `codex-cli` and `copilot-cli`, `--max-calls 1`. `--json` prints the result for scripts. The exit code is 0 when no check failed and 2 otherwise.
+
+### `check`
+
+```sh
+appsec-verifier check
+```
+
+Shows whether the model profile, the proof browser for XSS and the sign-in in a browser can be used on your machine. For a missing part it says what a run cannot do without it and, where there is one, the command that adds it. It needs no assessment, contacts nothing and installs nothing, so it cannot tell whether your provider accepts the login or key. `--profile` checks another model profile than `claude`, and `--json` prints the result for scripts. The exit code is 2 when the model profile is not ready, because then no finding can be tested, and 0 otherwise.
+
+If you start an assessment with AppSec Analyzer in a terminal, it runs this check at the start.
 
 ### `scope`
 
