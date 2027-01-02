@@ -875,6 +875,11 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
         help="Never prompt for the depth, a higher budget, or how to start beside an unfinished assessment (use in CI)",
     )
     control_group.add_argument(
+        "--skip-verify",
+        action="store_true",
+        help="Do not check for AppSec Verifier at the start or offer to start it after the assessment",
+    )
+    control_group.add_argument(
         "--verbose",
         action="store_true",
         help="Show full startup details, correlated model calls and sanitized correction details",
@@ -1487,7 +1492,7 @@ def _prepare_profile(ns: argparse.Namespace, default: str = "claude") -> None:
     ns.run_profile = profile
 
 
-def _assess(ns: argparse.Namespace) -> int:
+def _assess(ns: argparse.Namespace, *, verifiable: list[Path] | None = None) -> int:
     check_catalog_files(requirements_sources(ns.requirements), urls=True)
     _prepare_profile(ns)
     host = _assessment_host(ns)
@@ -1700,6 +1705,12 @@ def _assess(ns: argparse.Namespace) -> int:
         print_result(result, as_json=ns.json)
         return 0
 
+    if verifiable is not None:
+        from appsec_analyzer.verify import start_check
+
+        # Named at the start, so that a missing Verifier can be installed while the assessment runs.
+        ns.preflight_checks = (*getattr(ns, "preflight_checks", ()), start_check())
+
     def report_clone(number, total, remote, commit):
         # Shown with the other start checks, after the repository rows.
         checks = tuple(getattr(ns, "preflight_checks", ()))
@@ -1725,9 +1736,12 @@ def _assess(ns: argparse.Namespace) -> int:
         from appsec_analyzer.assessment.request import AssessmentRequest
 
         request = AssessmentRequest.from_cli(ns, local_args)
+        options = {"run_profile": ns.run_profile}
         if api_profile is not None:
-            return assess_main(request, api_profile=api_profile, run_profile=ns.run_profile)
-        return assess_main(request, run_profile=ns.run_profile)
+            options["api_profile"] = api_profile
+        if verifiable is not None:
+            options["verifiable"] = verifiable
+        return assess_main(request, **options)
 
 
 # The most of the progress feed a `progress` call reads; the bound keeps the read finite.
@@ -2167,14 +2181,26 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
 
             return repo_profile(["--repo", ns.repo, *(["--json"] if ns.json else [])])
         if ns.command in ("assess", "preflight"):
+            if ns.command == "assess":
+                from appsec_analyzer.verify import can_offer, offer
+
+                asks = not ns.skip_verify and can_offer(non_interactive=ns.non_interactive, quiet=ns.quiet)
+                verifiable = [] if asks else None
+            else:
+                verifiable = None
             # The controller takes SIGTERM over while it runs; before and after, it unwinds like Ctrl-C.
             with _sigterm_as_interrupt():
                 if not getattr(ns, "console_log", None):
-                    return _assess(ns)
-                from appsec_analyzer.assessment.console import console_log
+                    code = _assess(ns, verifiable=verifiable)
+                else:
+                    from appsec_analyzer.assessment.console import console_log
 
-                with console_log(mode=ns.console_log):
-                    return _assess(ns)
+                    with console_log(mode=ns.console_log):
+                        code = _assess(ns, verifiable=verifiable)
+            if verifiable:
+                # After the run has released its lock, signals and console log.
+                offer(verifiable[0], command=parser.prog)
+            return code
         if ns.command in ("status", "progress", "stop", "results"):
             return _inspect(ns)
         if ns.command == "export":

@@ -166,3 +166,170 @@ def test_the_closing_summary_offers_verify_only_for_published_findings(monkeypat
     monkeypatch.setattr(summarize_threat_model, "completion_severity_counts", lambda output: {"High": findings})
     rows = controller._completion_step_rows(tmp_path, [MODEL], "review-command", "verify-command")
     assert [value for _, value, _ in rows].count("verify-command") == offered
+
+
+@pytest.fixture
+def assessed(monkeypatch, tmp_path):
+    """Run `assess` with a stand-in for the analysis that publishes one finding and misses the PR gate."""
+    from appsec_analyzer.engine import initialize
+
+    initialize()
+    from orchestrator import orchestration_controller as controller
+    from runtime import interactive_budget
+
+    for name in interactive_budget._CI_MARKERS:
+        monkeypatch.delenv(name, raising=False)
+    output = tmp_path / "my results"
+    output.mkdir()
+
+    def run(*options: str, terminal: bool = True, findings: bool = True, code: int = 20) -> int:
+        (output / MODEL).write_text(f"threats: {'[{t_id: T-001, risk: High}]' if findings else '[]'}\n")
+        outcome = {
+            "repositories": ["edge"],
+            "output": str(output),
+            "calls": 1,
+            "spent_usd": 1.0,
+            "deliverables": [MODEL],
+            "gate_violations": ["T-001"] if code == 20 else [],
+            "fail_on": "high",
+        }
+
+        def analysis(*arguments, **settings):
+            if code == 1:
+                raise ValueError("stopped")
+            return outcome
+
+        monkeypatch.setattr(controller, "assess_repositories", analysis)
+        monkeypatch.setattr(
+            cli, "_assess", lambda ns, *, verifiable=None: controller.assess_main([], verifiable=verifiable)
+        )
+        arguments = ["assess", "--repo", str(tmp_path), "--profile", "claude", "--assessment-depth", "quick", *options]
+        with (
+            mock.patch.object(sys.stdin, "isatty", lambda: terminal),
+            mock.patch.object(sys.stdout, "isatty", lambda: terminal),
+            mock.patch.object(sys.stderr, "isatty", lambda: terminal),
+        ):
+            return cli.main(arguments)
+
+    run.command = f"appsec-analyzer verify '{output / MODEL}'"
+    run.model = str(output / MODEL)
+    return run
+
+
+def _stand_in(monkeypatch, tmp_path, script: str) -> Path:
+    directory = tmp_path / "installed"
+    directory.mkdir()
+    fake = directory / "appsec-verifier"
+    fake.write_text(f"#!/bin/sh\n{script}\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
+    return directory / "calls"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the stand-in is a shell script")
+@pytest.mark.parametrize(
+    "answer, starts",
+    [
+        ("y", True),
+        ("YES", True),
+        ("", False),
+        ("n", False),
+        ("what", False),
+        (EOFError, False),
+        (KeyboardInterrupt, False),
+    ],
+)
+def test_only_a_typed_yes_starts_the_verifier_after_an_assessment(
+    assessed, monkeypatch, tmp_path, capsys, answer, starts
+):
+    calls = _stand_in(
+        monkeypatch, tmp_path, 'printf "%s|%s|%s" "$#" "$1" "$APPSEC_VERIFIER_CALLED_AS" > "${0%/*}/calls"\nexit 3'
+    )
+
+    def typed(*_):
+        if isinstance(answer, str):
+            return answer
+        raise answer
+
+    monkeypatch.setattr("builtins.input", typed)
+    # The gate verdict of the assessment stays the exit code, whatever the Verifier returns.
+    assert assessed() == 20
+    out = capsys.readouterr().out
+    assert out.index("Next steps") < out.index("Set up the test now? [y/N]")
+    assert calls.exists() == starts
+    if starts:
+        assert calls.read_text() == f"1|{assessed.model}|appsec-analyzer verify"
+    assert out.count(assessed.command) == (0 if starts else 1)
+
+
+@pytest.mark.parametrize(
+    "case", ["CI", "no terminal", "--quiet", "--non-interactive", "--skip-verify", "no findings", "stopped"]
+)
+def test_without_a_person_or_findings_nothing_is_asked_after_an_assessment(assessed, monkeypatch, capsys, case):
+    monkeypatch.setattr("builtins.input", lambda *a: pytest.fail("nothing may be asked"))
+    monkeypatch.setattr(verify, "_installed", lambda: "/opt/bin/appsec-verifier")
+    if case == "CI":
+        monkeypatch.setenv("CI", "true")
+    code = {"no findings": 0, "stopped": 1}.get(case, 20)
+    options = [case] if case.startswith("--") else []
+    assert assessed(*options, terminal=case != "no terminal", findings=case != "no findings", code=code) == code
+    out = capsys.readouterr().out
+    assert "Set up the test now?" not in out
+    # A terminal can wrap the path of the command.
+    assert out.count("appsec-analyzer verify") == (code == 20)
+
+
+def test_a_missing_verifier_is_named_after_an_assessment_without_a_question(assessed, monkeypatch, capsys):
+    monkeypatch.setattr("builtins.input", lambda *a: pytest.fail("nothing may be asked"))
+    monkeypatch.setattr(verify, "_installed", lambda: None)
+    assert assessed(code=0) == 0
+    out = capsys.readouterr().out
+    assert out.index(verify.install_command()) < out.index(assessed.command)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the stand-in is a shell script")
+def test_ctrl_c_during_the_tests_is_left_to_the_verifier(assessed, monkeypatch, tmp_path):
+    # Ctrl-C reaches both processes: the stand-in signals its parent, then itself, and still finishes its work.
+    calls = _stand_in(
+        monkeypatch,
+        tmp_path,
+        "trap 'sleep 0.5; echo saved > \"${0%/*}/calls\"; exit 130' INT\nkill -INT $PPID\nkill -INT $$\nsleep 5",
+    )
+    monkeypatch.setattr("builtins.input", lambda *a: "y")
+    assert assessed(code=0) == 0
+    assert calls.read_text() == "saved\n"
+
+
+def test_a_verifier_that_cannot_start_leaves_the_result_and_the_command(assessed, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr("builtins.input", lambda *a: "y")
+    monkeypatch.setattr(verify, "_installed", lambda: str(tmp_path / "gone"))
+    assert assessed() == 20
+    assert assessed.command in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("installed", [True, False])
+@pytest.mark.parametrize("asks", [True, False])
+def test_the_start_checks_name_the_verifier_only_where_it_is_offered(monkeypatch, tmp_path, asks, installed):
+    from appsec_analyzer.engine import initialize
+
+    initialize()
+    from orchestrator import orchestration_controller as controller
+
+    from appsec_analyzer import hosts
+
+    requests = []
+    monkeypatch.setattr(controller, "assess_main", lambda request, **kw: requests.append((request, kw)) or 0)
+    monkeypatch.setattr(hosts, "claude_preflight", lambda: None)
+    monkeypatch.setattr(verify, "can_offer", lambda **_: True)
+    monkeypatch.setattr(verify, "_installed", lambda: "/opt/bin/appsec-verifier" if installed else None)
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    arguments = ["assess", "--repo", str(repo), "--output", str(tmp_path / "out"), "--profile", "claude"]
+    arguments += ["--assessment-depth", "quick", "--skip-preflight"]
+    # A missing Verifier does not stop the assessment.
+    assert cli.main([*arguments, *([] if asks else ["--skip-verify"])]) == 0
+    ((request, settings),) = requests
+    rows = [message for _, label, message in request.namespace().preflight_checks if label == "Verifier"]
+    assert ("verifiable" in settings) == asks and len(rows) == asks
+    if asks:
+        assert ("pipx install" in rows[0]) != installed

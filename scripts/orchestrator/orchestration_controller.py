@@ -7412,11 +7412,12 @@ def _launch_main(command: str, argv: list[str]) -> int:
     return 0
 
 
-def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> None:
+def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None, *, offers_verify: bool = False) -> None:
     """The closing result block: what was assessed, what it found, where it is and what comes next.
 
     Verdict, key concern, finding and mitigation rows come from the `show-security-assessment`
-    summary, so both name the same numbers. Embedded figures are omitted.
+    summary, so both name the same numbers. Embedded figures are omitted. With ``offers_verify`` the caller
+    offers the verify command after the run, so the block leaves it out.
     """
     from renderers.summarize_threat_model import CONCERN_MARK, completion_overview, completion_rows
 
@@ -7472,7 +7473,7 @@ def _print_completion(outcome: dict, elapsed: str, out: Style, stream=None) -> N
         output,
         outcome["deliverables"],
         shlex.join(["appsec-analyzer", "review", str(output)]),
-        shlex.join(["appsec-analyzer", "verify", str(output / MODEL)]),
+        None if offers_verify else shlex.join(["appsec-analyzer", "verify", str(output / MODEL)]),
     )
     if outcome.get("coverage_incomplete"):
         rows.append(
@@ -7635,7 +7636,19 @@ def _completion_cost_rows(outcome: dict) -> list[tuple[str, str, str | None]]:
     return rows
 
 
-def _completion_step_rows(output: Path, deliverables, review: str, verify: str) -> list[tuple[str, str, str | None]]:
+def _verifiable_assessment(outcome: dict) -> Path | None:
+    """The published assessment whose findings `verify` can test; None without one or without findings."""
+    from renderers.summarize_threat_model import completion_severity_counts
+
+    output = Path(outcome["output"])
+    if MODEL not in outcome["deliverables"] or not sum(completion_severity_counts(output).values()):
+        return None
+    return output / MODEL
+
+
+def _completion_step_rows(
+    output: Path, deliverables, review: str, verify: str | None
+) -> list[tuple[str, str, str | None]]:
     """The Next steps rows: the review and verify commands, then what the single-repository summary's rules add.
 
     Their inputs come from this run, never from the files that summary reads
@@ -7657,7 +7670,7 @@ def _completion_step_rows(output: Path, deliverables, review: str, verify: str) 
         ("Next steps", review, "accent"),
         ("", "starts your coding assistant; its own account and usage limits apply", "muted"),
     ]
-    if MODEL in deliverables and sum(metrics["threats_by_sev"].values()):
+    if verify and MODEL in deliverables and sum(metrics["threats_by_sev"].values()):
         rows += [
             ("", verify, "accent"),
             ("", "tests the findings in the running application; only where you are authorized to test", "muted"),
@@ -7670,10 +7683,12 @@ def _completion_step_rows(output: Path, deliverables, review: str, verify: str) 
     return rows
 
 
-def _print_closing(outcome: dict, elapsed: str, out: Style, err: Style, stdout=None, stderr=None) -> None:
+def _print_closing(
+    outcome: dict, elapsed: str, out: Style, err: Style, stdout=None, stderr=None, *, offers_verify: bool = False
+) -> None:
     """The run's closing block: its result, then its warnings, coverage statements and gate verdict."""
     stderr = stderr or sys.stderr
-    _print_completion(outcome, elapsed, out, stdout)
+    _print_completion(outcome, elapsed, out, stdout, offers_verify=offers_verify)
     fit = _AssessmentConsole.fit
     for warning in outcome.get("warnings") or []:
         # Wrapped as plain text; only the leading mark is coloured.
@@ -7768,8 +7783,12 @@ def _resume_rows(before: str = "", *, capacity: bool = False) -> list[tuple[str,
     return [KEPT, *([used] if used else []), ("Continue", before + RESUME)]
 
 
-def assess_main(argv: list[str], *, api_profile=None, run_profile=None) -> int:
-    """Command-line entry for `assess`; prints a short summary and returns an exit code."""
+def assess_main(argv: list[str], *, api_profile=None, run_profile=None, verifiable: list[Path] | None = None) -> int:
+    """Command-line entry for `assess`; prints a short summary and returns an exit code.
+
+    A caller that offers the Verifier after the run passes ``verifiable`` (REQ-069). It receives the published
+    assessment if that has findings, and the closing block then leaves the verify command to the caller.
+    """
     code = 1
     _AssessmentProgress.last_retry = None
     _AssessmentProgress.max_parallel = None
@@ -7779,7 +7798,12 @@ def assess_main(argv: list[str], *, api_profile=None, run_profile=None) -> int:
     # REQ-035: every file the run creates is readable by the current user only.
     umask = os.umask(0o077)
     try:
-        code = _assess_main(argv, api_profile=api_profile, run_profile=run_profile)
+        code = _assess_main(
+            argv,
+            api_profile=api_profile,
+            run_profile=run_profile,
+            **({} if verifiable is None else {"verifiable": verifiable}),
+        )
         return code
     finally:
         os.umask(umask)
@@ -7787,7 +7811,7 @@ def assess_main(argv: list[str], *, api_profile=None, run_profile=None) -> int:
         _AssessmentProgress.end(code)
 
 
-def _assess_main(argv: list[str], *, api_profile=None, run_profile=None) -> int:
+def _assess_main(argv: list[str], *, api_profile=None, run_profile=None, verifiable: list[Path] | None = None) -> int:
     from jsonschema import SchemaError, ValidationError
     from runtime.analyst_host import HostCancelled, HostTimeout, TransportError
     from runtime.assessment_host import ExchangeError
@@ -7930,7 +7954,15 @@ def _assess_main(argv: list[str], *, api_profile=None, run_profile=None) -> int:
     if outcome.get("worked_before"):
         elapsed += f" ({_elapsed(seconds + outcome['worked_before'])} in total)"
     try:
-        _print_closing(outcome, elapsed, Style.for_stream(sys.stdout), Style.for_stream(sys.stderr))
+        if verifiable is not None and (assessment := _verifiable_assessment(outcome)):
+            verifiable.append(assessment)
+        _print_closing(
+            outcome,
+            elapsed,
+            Style.for_stream(sys.stdout),
+            Style.for_stream(sys.stderr),
+            offers_verify=bool(verifiable),
+        )
     except Exception as exc:
         # The report is published; a defect in its summary must not turn the run into a failure.
         print(

@@ -741,7 +741,13 @@ appsec-analyzer verify ~/assessments/project/appsec-assessment.yaml --url http:/
 - Without a terminal, for example in CI, name the assessment and give the [settings the Verifier would ask for](https://github.com/appsec-foundry/appsec-analyzer/blob/main/verifier/README.md#run-without-questions-ci).
 - The Verifier uses its own model calls and limits, outside the assessment's budget. It shows its plan and sends requests only after confirmation.
 
-`assess` never starts these tests. Its closing summary shows the command for them.
+### Start the tests after an assessment
+
+When `assess` ends with findings in an interactive terminal, it asks whether to set up the test now. Enter `y` to start the Verifier for this assessment. It asks for the URL and the sign-in of test accounts, shows its plan, and sends nothing before you confirm. With Enter, nothing starts and you get the command for later. Your answer doesn't change the exit code of `assess`.
+
+The checks at the start say whether the Verifier is installed. If it isn't, you can install it with the command shown while the assessment runs.
+
+`--skip-verify` leaves out this check and the question. There is also no question in CI, without a terminal, or with `--quiet` or `--non-interactive`. The closing summary then shows the command.
 
 ## Guide for penetration testers
 

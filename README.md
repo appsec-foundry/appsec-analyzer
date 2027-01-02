@@ -138,7 +138,7 @@ Add `--sarif` to `assess` for code scanning tools. [`export`](docs/security-asse
 
 *Three findings in OWASP Juice Shop · [Report with runtime results](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.annotated.html)*
 
-Install the Verifier, start the application, and name the assessment and the address:
+With the Verifier installed, `assess` offers to start it when it finishes. To start it yourself, name the assessment and the address of the running application:
 
 ```sh
 pipx install "git+https://github.com/appsec-foundry/appsec-analyzer.git@main#subdirectory=verifier"
