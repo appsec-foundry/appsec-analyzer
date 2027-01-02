@@ -537,6 +537,12 @@ def test_a_typo_is_still_rejected(acme_profile):
     assert any("not a skill in this build" in e for e in errors), errors
 
 
+def test_a_profile_may_still_name_a_retired_skill_but_not_an_unknown_one():
+    assert "status" not in vop.known_skills()
+    assert vop._check_skill_toggles({"skill_toggles": {"status": False}}) == []
+    assert vop._check_skill_toggles({"skill_toggles": {"statsu": False}})
+
+
 def test_known_skills_derives_from_the_given_root(tmp_path):
     (tmp_path / "skills" / "own-skill").mkdir(parents=True)
     (tmp_path / "skills" / "own-skill" / "SKILL.md").write_text("---\nname: own-skill\n---\n", encoding="utf-8")

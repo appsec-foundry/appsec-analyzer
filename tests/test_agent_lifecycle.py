@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import sys
-import time
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
@@ -10,9 +9,7 @@ from jsonschema import Draft202012Validator
 SCRIPTS = Path(__file__).parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-import orchestrator.wait_agent_calls as wait_agent_calls  # noqa: E402
 import runtime.agent_lifecycle as lifecycle  # noqa: E402
-import runtime.agent_logger as agent_logger  # noqa: E402
 import runtime.budget_watchdog as budget  # noqa: E402
 
 
@@ -230,148 +227,6 @@ def test_31_tool_use_agent_closes_before_parent_tools(tmp_path: Path) -> None:
     assert _budget_state(tmp_path)["calls"] == {}
 
 
-def test_stop_usage_without_agent_id_is_not_assigned_by_session(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
-    lifecycle.register_call(tmp_path, _identity("toolu_running", max_turns=36))
-    call = _running(tmp_path, "toolu_running")
-    budget.open_call(call, tmp_path)
-    budget.observe_tool_uses(call, 31, tmp_path)
-
-    agent_logger.handle_stop(
-        {
-            "stop_reason": "end_turn",
-            "usage": {"input_tokens": 100, "output_tokens": 20},
-        },
-        "shared01",
-        "SubagentStop",
-    )
-
-    assert "usage" not in _running(tmp_path, "toolu_running")
-    assert _budget_state(tmp_path)["calls"]["toolu_running"]["turns"] == 31
-    assert "AGENT_USAGE_UNATTRIBUTED" in (tmp_path / ".hook-events.log").read_text(encoding="utf-8")
-
-
-def test_subagent_stop_closes_missing_post_and_late_duplicate_post_is_idempotent(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
-    events = lifecycle.register_call(tmp_path, _identity("toolu_stop", max_turns=36))
-    lifecycle.append_events(tmp_path, events)
-    call = lifecycle.bind_runtime_agent_id(tmp_path, "toolu_stop", "agent-stop")
-    assert call is not None
-    budget.open_call(call, tmp_path)
-
-    agent_logger.handle_stop(
-        {
-            "agent_id": "agent-stop",
-            "stop_reason": "end_turn",
-            "usage": {"input_tokens": 100, "output_tokens": 20},
-        },
-        "shared01",
-        "SubagentStop",
-    )
-    assert lifecycle.running_calls(tmp_path) == []
-    assert _budget_state(tmp_path)["calls"] == {}
-
-    post = {
-        "tool_name": "Agent",
-        "tool_use_id": "toolu_stop",
-        "tool_input": {
-            "subagent_type": "appsec-advisor:appsec-recon-scanner",
-            "description": "Run recon",
-            "run_in_background": False,
-        },
-        "tool_response": {"content": []},
-        "is_error": False,
-    }
-    agent_logger.handle_post_tool_use(post, "shared01")
-    agent_logger.handle_post_tool_use(post, "shared01")
-    log = (tmp_path / ".hook-events.log").read_text(encoding="utf-8")
-    assert log.count("AGENT_DONE") == 1
-    assert "AGENT_INVOKE" not in log
-
-
-def test_subagent_stop_reads_child_transcript_not_parent_transcript(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
-    events = lifecycle.register_call(tmp_path, _identity("toolu_child", max_turns=36))
-    lifecycle.append_events(tmp_path, events)
-    call = lifecycle.bind_runtime_agent_id(tmp_path, "toolu_child", "agent-child")
-    assert call is not None
-    budget.open_call(call, tmp_path)
-
-    parent_transcript = tmp_path / "parent.jsonl"
-    parent_transcript.write_text(
-        json.dumps(
-            {
-                "message": {
-                    "role": "assistant",
-                    "stop_reason": "tool_use",
-                    "usage": {"input_tokens": 900, "output_tokens": 800},
-                    "content": [{"type": "tool_use", "id": "toolu_parent"}],
-                }
-            }
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    child_transcript = tmp_path / "child.jsonl"
-    child_transcript.write_text(
-        json.dumps(
-            {
-                "message": {
-                    "role": "assistant",
-                    "stop_reason": "end_turn",
-                    "usage": {"input_tokens": 100, "output_tokens": 20},
-                    "content": [{"type": "tool_use", "id": "toolu_child_read"}],
-                }
-            }
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-
-    agent_logger.handle_stop(
-        {
-            "agent_id": "agent-child",
-            "transcript_path": str(parent_transcript),
-            "agent_transcript_path": str(child_transcript),
-        },
-        "shared01",
-        "SubagentStop",
-    )
-
-    state = json.loads(lifecycle.state_path(tmp_path).read_text(encoding="utf-8"))
-    finished = next(row for row in state["calls"] if row["agent_call_id"] == "toolu_child")
-    assert finished["state"] == "done"
-    assert finished["usage"]["input_tokens"] == 100
-    assert finished["usage"]["output_tokens"] == 20
-    assert finished["usage"]["tool_uses"] == 1
-    assert _budget_state(tmp_path)["calls"] == {}
-    log = (tmp_path / ".hook-events.log").read_text(encoding="utf-8")
-    assert "AGENT_DONE" in log
-    assert "AGENT_FAILED" not in log
-    assert "stop_reason=end_turn" in log
-
-
-def test_reordered_post_before_spawn_is_rejected_without_a_start(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
-    agent_logger.handle_post_tool_use(
-        {
-            "tool_name": "Agent",
-            "tool_use_id": "toolu_reordered",
-            "tool_input": {
-                "subagent_type": "appsec-advisor:appsec-recon-scanner",
-                "description": "Run recon",
-                "run_in_background": False,
-            },
-            "tool_response": {"content": []},
-            "is_error": False,
-        },
-        "shared01",
-    )
-    log = (tmp_path / ".hook-events.log").read_text(encoding="utf-8")
-    assert "AGENT_LIFECYCLE_REJECTED" in log
-    assert "AGENT_SPAWN" not in log
-
-
 def test_critical_marker_requires_the_current_call(tmp_path: Path) -> None:
     lifecycle.register_call(tmp_path, _identity("toolu_old", max_turns=10))
     old = _running(tmp_path, "toolu_old")
@@ -414,17 +269,6 @@ def test_five_parallel_starts_exist_before_any_join(tmp_path: Path) -> None:
         )
     assert len(lifecycle.running_calls(tmp_path, "shared01")) == 5
     assert all(call["state"] == "running" for call in lifecycle.running_calls(tmp_path))
-
-
-def test_terminal_cleanup_fails_calls_and_removes_live_state(tmp_path: Path) -> None:
-    lifecycle.register_call(tmp_path, _identity("toolu_interrupted", max_turns=10))
-    budget.open_call(_running(tmp_path, "toolu_interrupted"), tmp_path)
-    agent_logger.clear_terminal_active_tool_calls(tmp_path)
-
-    assert not (tmp_path / lifecycle.STATE_DIR).exists()
-    log = (tmp_path / ".hook-events.log").read_text(encoding="utf-8")
-    assert "AGENT_FAILED" in log
-    assert "reason=outer_session_terminal" in log
 
 
 def test_persisted_lifecycle_and_budget_match_published_schemas(tmp_path: Path) -> None:
@@ -589,77 +433,6 @@ def _launched_call(output_dir: Path, call_id: str, runtime_id: str, *, agent: st
     budget.open_call(_running(output_dir, call_id), output_dir)
 
 
-def test_a_handback_on_the_last_allowed_turn_ends_the_call_for_every_join(tmp_path: Path, monkeypatch) -> None:
-    """The host ends no turn after a handback on the last one, so no SubagentStop follows it."""
-    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
-    _launched_call(tmp_path, "toolu_arch", "agent-arch", agent="architecture-analyst", max_turns=3)
-    for name in ("a.json", "b.json"):
-        agent_logger.handle_post_tool_use(_child_post("Read", "agent-arch", file_path=name), "shared01")
-
-    agent_logger.handle_post_tool_use(_child_post("SubagentHandback", "agent-arch"), "shared01")
-
-    stored = _running(tmp_path, "toolu_arch")
-    assert stored["handback_at_turn_limit"] is True
-    assert wait_agent_calls.still_waiting([stored], time.time(), 3600) == []
-    assert lifecycle.unique_running_call(tmp_path, "shared01") is None
-    assert "toolu_arch" not in _budget_state(tmp_path)["calls"]
-    assert "AGENT_HANDBACK" in (tmp_path / ".hook-events.log").read_text(encoding="utf-8")
-
-
-def test_a_handback_without_a_host_agent_id_goes_to_the_call_its_turns_are_charged_to(
-    tmp_path: Path, monkeypatch
-) -> None:
-    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
-    _launched_call(tmp_path, "toolu_boundary", "agent-boundary", agent="trust-boundary-analyst", max_turns=24)
-
-    agent_logger.handle_post_tool_use(_child_post("SubagentHandback"), "shared01")
-
-    stored = _running(tmp_path, "toolu_boundary")
-    assert "handback_at_turn_limit" not in stored
-    assert not lifecycle.child_has_stopped(stored, now=stored["handback_at"] + 1)
-    assert lifecycle.child_has_stopped(stored, now=stored["handback_at"] + lifecycle.HANDBACK_QUIET_SECONDS)
-
-
-def test_a_child_that_keeps_working_after_its_handback_keeps_its_join(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
-    _launched_call(tmp_path, "toolu_merge", "agent-merge", agent="threat-merger", max_turns=40)
-    quiet = lifecycle.HANDBACK_QUIET_SECONDS
-    monkeypatch.setattr(lifecycle, "_now", lambda: 1_000)
-    agent_logger.handle_post_tool_use(_child_post("SubagentHandback", "agent-merge"), "shared01")
-    monkeypatch.setattr(lifecycle, "_now", lambda: 1_050)
-    agent_logger.handle_post_tool_use(_child_post("Read", "agent-merge", file_path="c.json"), "shared01")
-
-    stored = _running(tmp_path, "toolu_merge")
-    assert stored["child_active_at"] == 1_050
-    assert not lifecycle.child_has_stopped(stored, now=1_000 + quiet)
-    assert lifecycle.child_has_stopped(stored, now=1_050 + quiet)
-
-
-def test_a_handback_no_call_can_be_named_for_changes_no_call(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
-    _launched_call(tmp_path, "toolu_ms", "agent-ms", agent="ms-renderer", max_turns=1)
-    _launched_call(tmp_path, "toolu_sa", "agent-sa", agent="secarch-renderer", max_turns=1)
-
-    agent_logger.handle_post_tool_use(_child_post("SubagentHandback"), "shared01")
-    agent_logger.handle_post_tool_use(_child_post("SubagentHandback", "agent-foreign"), "shared01")
-
-    assert all("handback_at" not in call for call in lifecycle.running_calls(tmp_path))
-
-
-def test_terminal_cleanup_closes_a_handed_back_call_as_done(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
-    _launched_call(tmp_path, "toolu_render", "agent-render", agent="ms-renderer", max_turns=1)
-    agent_logger.handle_post_tool_use(_child_post("SubagentHandback", "agent-render"), "shared01")
-    lifecycle.register_call(tmp_path, _identity("toolu_cut", agent="stride-analyzer-v2", max_turns=5))
-
-    events = lifecycle.fail_all_running(tmp_path, "outer_session_terminal")
-
-    assert sorted((event.event, event.call["agent_call_id"], event.reason) for event in events) == [
-        ("AGENT_DONE", "toolu_render", lifecycle.HANDBACK_WITHOUT_STOP),
-        ("AGENT_FAILED", "toolu_cut", "outer_session_terminal"),
-    ]
-
-
 def test_a_resumed_childs_later_usage_is_recorded_as_its_growth(tmp_path: Path) -> None:
     lifecycle.register_call(tmp_path, _identity("toolu_resumed"))
     lifecycle.bind_runtime_agent_id(tmp_path, "toolu_resumed", "agent-resumed")
@@ -691,29 +464,3 @@ def test_a_resumed_childs_later_usage_is_recorded_as_its_growth(tmp_path: Path) 
     }
     assert lifecycle.record_runtime_usage(tmp_path, "agent-resumed", grown) == []
     assert lifecycle.record_runtime_usage(tmp_path, "agent-resumed", first) == []
-
-
-def test_a_repeated_stop_of_a_known_child_is_not_reported_unattributed(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
-    lifecycle.register_call(tmp_path, _identity("toolu_again"))
-    lifecycle.bind_runtime_agent_id(tmp_path, "toolu_again", "agent-again")
-    stop = {"agent_id": "agent-again", "stop_reason": "end_turn", "usage": {"input_tokens": 100, "output_tokens": 20}}
-
-    agent_logger.handle_stop(stop, "shared01", "SubagentStop")
-    agent_logger.handle_stop(stop, "shared01", "SubagentStop")
-
-    log = (tmp_path / ".hook-events.log").read_text(encoding="utf-8")
-    assert "AGENT_USAGE_UNATTRIBUTED" not in log
-
-
-def test_persisted_handback_fields_match_the_published_schema(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
-    _launched_call(tmp_path, "toolu_schema_hb", "agent-schema", agent="threat-merger", max_turns=1)
-    agent_logger.handle_post_tool_use(_child_post("SubagentHandback", "agent-schema"), "shared01")
-    lifecycle.note_child_stop(tmp_path, "toolu_schema_hb")
-    schema = json.loads(
-        (Path(__file__).parent.parent / "schemas" / "agent-call-lifecycle.schema.json").read_text(encoding="utf-8")
-    )
-    value = json.loads(lifecycle.state_path(tmp_path).read_text(encoding="utf-8"))
-    assert value["calls"][0]["handback_at_turn_limit"] is True
-    assert list(Draft202012Validator(schema).iter_errors(value)) == []

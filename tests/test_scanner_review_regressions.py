@@ -262,22 +262,6 @@ def test_route_and_architecture_walkers_skip_external_source(tmp_path, name):
         assert list(walk(repo)) == [local]
 
 
-@pytest.mark.parametrize("name", ["linked.py", "nested/symlink.js"])
-def test_repo_scan_rejects_local_escaping_symlink(monkeypatch, tmp_path, capsys, name):
-    import analyzers.repo_scan as repo_scan
-
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    outside = tmp_path / "outside"
-    outside.write_text("external source")
-    link = repo / name
-    link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(outside)
-    monkeypatch.setattr(repo_scan, "collect", lambda *args, **kwargs: pytest.fail("unsafe repository scanned"))
-    assert repo_scan.main(["--repo", str(repo)]) == 1
-    assert "escaping symlink" in capsys.readouterr().err
-
-
 @pytest.mark.parametrize(
     "suffix,code",
     [

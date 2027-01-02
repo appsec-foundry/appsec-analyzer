@@ -10,7 +10,6 @@ alone and so treated a folded-in component as unrelated:
 
   * `scripts/validators/validate_intermediate.py::_check_final_boundary_links`
   * `scripts/model/reclassify_components.py` (boundary-ref reconciliation)
-  * `scripts/contexts/slice_cross_repo_for_component.py::_boundary_corpus`
 
 The visible symptom was the 2026-07-31 juice-shop run: `_consolidate` folded
 `external → realtime-channel` and `external → web3-nft` into

@@ -15,7 +15,6 @@ import orchestrator.stride_dispatch_waves as waves
 import pytest
 import renderers.pregenerate_fragments as pregen
 import runtime.agent_lifecycle as lifecycle
-import runtime.agent_logger as agent_logger
 
 ALL = list(waves.STRIDE_CATEGORIES)
 
@@ -155,28 +154,6 @@ def _transcript(path: Path, reasons: list[str | None]) -> str:
     ]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return str(path)
-
-
-@pytest.mark.parametrize(
-    ("reasons", "last", "lossy"),
-    [
-        (["tool_use", "refusal", None, "end_turn"], "end_turn", (1, 0)),
-        (["tool_use", "refusal"], "refusal", (1, 0)),
-        (["tool_use", "max_tokens", "max_tokens", "stop_sequence"], "stop_sequence", (0, 2)),
-        (["tool_use", "end_turn"], "end_turn", (0, 0)),
-        (["tool_use", "tool_use"], "tool_use", (0, 0)),
-    ],
-    ids=["refusal-then-handback", "refusal-last", "truncated", "clean", "cut-off"],
-)
-def test_transcript_scan_keeps_the_last_reason_and_counts_lossy_turns(tmp_path: Path, reasons, last, lossy) -> None:
-    path = _transcript(tmp_path / "child.jsonl", reasons)
-    assert agent_logger._stop_reason_from_transcript(path) == last
-    assert agent_logger._lossy_turns_from_transcript(path) == lossy
-
-
-def test_transcript_scan_tolerates_a_missing_file(tmp_path: Path) -> None:
-    assert agent_logger._lossy_turns_from_transcript(str(tmp_path / "absent.jsonl")) == (0, 0)
-    assert agent_logger._lossy_turns_from_transcript("") == (0, 0)
 
 
 # --- gate: the reason names the cause ------------------------------------------------

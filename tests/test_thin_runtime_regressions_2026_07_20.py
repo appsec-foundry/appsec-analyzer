@@ -6,7 +6,6 @@ docs/internal/analysis/analysis-thin-runtime-regressions-2026-07-20.md
 
   D3  instruction files describe script calls in prose the CLI cannot satisfy
   D6  runtime/aggregate_run_issues.py drops AGENT_ERROR / RENDER_FAILED despite promising them
-  D8  agent_logger wall_secs is unresolvable across hook process boundaries
 """
 
 from __future__ import annotations
@@ -51,36 +50,6 @@ def test_error_extractor_matches_documented_event_list() -> None:
 # --------------------------------------------------------------------------
 # D8 — cross-process hook state
 # --------------------------------------------------------------------------
-
-
-def test_dispatch_times_survive_hook_process_boundary() -> None:
-    """wall_secs must not depend on in-process state.
-
-    hooks.json runs `python3 runtime/agent_logger.py` as a FRESH PROCESS per event, so a
-    module-level dict written during dispatch is always empty by the time the
-    Stop hook reads it. Observed 2026-07-20: wall_secs=? on 211/211 AGENT_COMPLETE
-    trace lines — the trace can never report agent wall-time.
-    """
-    src = (SCRIPTS / "runtime/agent_logger.py").read_text(encoding="utf-8")
-
-    assert "_DISPATCH_TIMES" in src, "dispatch-time bookkeeping not found"
-
-    # The store must be backed by something that outlives the process. Accept any
-    # of the codebase's existing persistence idioms; reject a bare dict literal
-    # that is only ever mutated in memory.
-    decl = re.search(r"^_DISPATCH_TIMES.*$", src, re.M)
-    assert decl, "_DISPATCH_TIMES declaration not found"
-
-    persisted = re.search(
-        r"def _dispatch_time_path\(|_DISPATCH_TIMES_FILE|_read_dispatch_times\(",
-        src,
-    )
-    assert persisted, (
-        "_DISPATCH_TIMES is an in-process dict but hooks.json spawns a new process "
-        "per event (PreToolUse writes it, Stop reads it) — the value is always lost, "
-        "so wall_secs resolves to '?' on every AGENT_COMPLETE. It needs a disk-backed "
-        "store like the existing _active_tool_path() sidecar pattern."
-    )
 
 
 # --------------------------------------------------------------------------

@@ -154,38 +154,3 @@ def test_budget_escalation_is_best_effort() -> None:
 # --------------------------------------------------------------------------
 # E4 — shared-session attribution
 # --------------------------------------------------------------------------
-
-
-def test_session_agent_lookup_returns_the_most_recent_registration(tmp_path, monkeypatch) -> None:
-    """First-match made every STRIDE dispatch report as threat-analyst."""
-    import runtime.agent_logger as agent_logger
-
-    map_file = tmp_path / ".session-agent-map"
-    map_file.write_text(
-        "abcd1234=threat-analyst\nabcd1234=recon-scanner\nabcd1234=stride-analyzer\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(agent_logger, "_session_map_path", lambda: str(map_file))
-
-    assert agent_logger._lookup_session_agent("abcd1234") == "stride-analyzer"
-    assert agent_logger._lookup_session_agents("abcd1234") == [
-        "threat-analyst",
-        "recon-scanner",
-        "stride-analyzer",
-    ]
-
-
-def test_budget_scope_disables_multi_agent_shared_counter(tmp_path, monkeypatch) -> None:
-    """No individual cap can bound aggregate traffic from multiple agents.
-
-    Otherwise a parallel STRIDE wave trips .budget-critical from its own
-    aggregate traffic and forces every in-flight analyzer to wrap up early.
-    """
-    import runtime.agent_logger as agent_logger
-
-    map_file = tmp_path / ".session-agent-map"
-    map_file.write_text("abcd1234=threat-analyst\nabcd1234=stride-analyzer\n", encoding="utf-8")
-    monkeypatch.setattr(agent_logger, "_session_map_path", lambda: str(map_file))
-
-    scope = agent_logger._budget_scope_agent("abcd1234")
-    assert scope is None

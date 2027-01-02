@@ -22,8 +22,6 @@ import importlib.util
 import sys
 from pathlib import Path
 
-import runtime.agent_logger as agent_logger
-
 REPO_ROOT = Path(__file__).parent.parent
 
 
@@ -50,42 +48,6 @@ agg = _load_aggregator()
 # ---------------------------------------------------------------------------
 
 ERROR_KW = ("traceback", "error:", "exit status 1", "no such file or directory")
-
-
-class TestDiagnosticExcerpt:
-    def test_the_reason_survives_instead_of_the_dict_wrapper(self):
-        # Verbatim from run a2a0e355, whose truncated form ended at "…depth: p…"
-        # and left the defect unattributable.
-        stdout = (
-            "/home/mrohr/appsec-advisor/scripts/runtime/log_event.py: cannot validate STRIDE "
-            "logging depth: precondition failed because the wave claim was already released"
-        )
-        out = agent_logger._diagnostic_excerpt("", stdout, {"stdout": stdout}, ERROR_KW)
-        assert out.startswith("/home/mrohr/appsec-advisor/scripts/runtime/log_event.py:")
-        assert "already released" in out
-        assert "{'stdout'" not in out
-
-    def test_a_rejected_kind_keeps_the_vocabulary_it_names(self):
-        stdout = "/plugin/scripts/runtime/log_event.py: unknown kind 'STEP' (expected one of ['info', 'step-start'])"
-        out = agent_logger._diagnostic_excerpt("", stdout, {"stdout": stdout}, ERROR_KW)
-        assert "step-start" in out
-
-    def test_a_traceback_yields_the_exception_not_the_header(self):
-        stderr = 'Traceback (most recent call last):\n  File "x.py", line 3\nValueError: boom'
-        out = agent_logger._diagnostic_excerpt(stderr, "", {"stderr": stderr}, ERROR_KW)
-        assert out == "ValueError: boom"
-
-    def test_stderr_outranks_stdout(self):
-        out = agent_logger._diagnostic_excerpt("prog.py: real failure", "usage: prog.py", {}, ERROR_KW)
-        assert "real failure" in out
-
-    def test_an_unrecognisable_response_still_reports_something(self):
-        out = agent_logger._diagnostic_excerpt("", "", {"weird": 1}, ERROR_KW)
-        assert "weird" in out
-
-    def test_the_excerpt_is_bounded(self):
-        out = agent_logger._diagnostic_excerpt("", "x" * 5000, {}, ERROR_KW, limit=240)
-        assert len(out) <= 241
 
 
 # ---------------------------------------------------------------------------

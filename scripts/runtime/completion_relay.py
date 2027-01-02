@@ -11,7 +11,7 @@ orchestrator never repeats it. Three surfaces are bound here:
   that holds the lock. Without a held lock it records nothing: a manual
   invocation has no hook that would take the record, and it must never surface
   in an unrelated session.
-* ``hook_notice`` — ``runtime/agent_logger.py`` turns the record into a hook
+* ``hook_notice`` — a host hook turns the record into a hook
   ``systemMessage``. The host renders that in full, uncollapsed. The
   ``PostToolUse`` of the Bash call that printed the summary takes it, so it
   appears before the closing message and before any report-error dialog; the

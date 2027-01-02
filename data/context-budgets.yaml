@@ -1,8 +1,6 @@
 version: 1
 
 # Byte budgets are deterministic drift guards, not token-window assumptions.
-# The runtime acceptance test still measures real resident tokens from JSONL
-# with scripts/runtime/context_window_report.py.
 surfaces:
   contributor_instructions:
     # Repository-local development sessions load AGENTS.md. Assessment runs do

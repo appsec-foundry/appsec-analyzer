@@ -58,7 +58,7 @@ The live progress line carries the running figure as `out=<tokens> cost≥$<usd>
 
 It is always a floor and says so with `≥`, because sub-agents report at completion and whatever is in flight is missing from it. It is left out entirely, rather than shown small, when the host has reported no session cost yet or when `usage_source_absent` was logged for the run — that state alone computes $0.19 for a run costing tens of dollars.
 
-Output tokens, not `total_tokens`: the total is ~94 % cache reads, which track context re-reads rather than work and are priced at a fiftieth of an output token. The split by model belongs at the end of the run, where `runtime/headless_usage.py` prints it from the exact result object.
+Output tokens, not `total_tokens`: the total is ~94 % cache reads, which track context re-reads rather than work and are priced at a fiftieth of an output token. The split by model belongs at the end of the run.
 
 A declared soft budget is shown beside the figure as `cost≥$15.96/$25.00 (≥64 %)`, read from `soft_budget_usd` in the resolved config. The hard cut is a `claude --max-budget-usd` launch flag and reaches no file, so `run-headless.sh` exports it as `APPSEC_HARD_BUDGET_USD`. Crossing 80 % or 100 % of the soft budget, or 80 % of the hard cut, logs `RUN_BUDGET_WARN` once per threshold.
 

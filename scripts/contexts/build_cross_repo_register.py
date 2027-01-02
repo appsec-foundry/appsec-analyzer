@@ -16,8 +16,7 @@ filesystem for (2), then emits a unified register at
 ``<OUTPUT_DIR>/.cross-repo-register.json`` that conforms to
 ``schemas/cross-repo-register.schema.json``.
 
-Downstream consumers (``contexts/slice_cross_repo_for_component.py``,
-Phase 11 §5/§7 renderers) read the
+Downstream consumers (Phase 11 §5/§7 renderers) read the
 register instead of re-parsing rendered Markdown or duplicating the discovery
 logic.
 

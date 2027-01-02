@@ -1089,7 +1089,6 @@ requirements:
       - scripts/contexts/build_trust_boundary_assessment_input.py
       - scripts/shared/assessment_sources.py
       - scripts/contexts/build_cross_repo_register.py
-      - scripts/contexts/slice_cross_repo_for_component.py
       - schemas/related-repos.schema.yaml
       - data/stride-analysis-policy.md
       - docs/internal/contracts/requirement-acceptance.md
@@ -1123,7 +1122,6 @@ requirements:
       - scripts/contexts/build_threat_modeling_context.py
       - data/stride-analysis-policy.md
       - schemas/related-repos.schema.yaml
-      - scripts/contexts/slice_cross_repo_for_component.py
       - scripts/analyzers/discover_identity_providers.py
       - scripts/analyzers/arch_coverage_to_threats.py
       - scripts/analyzers/detect_impl_strategy.py
@@ -1508,7 +1506,6 @@ requirements:
       - scripts/model/reconcile_role_access.py
       - scripts/renderers/figure1_detail.py
       - scripts/renderers/figure1_security.py
-      - scripts/renderers/figure1_svg.py
       - scripts/analyzers/embedded_store_access.py
       - data/posture-actor-labels.yaml
       - data/security-capabilities.yaml
@@ -1644,7 +1641,6 @@ requirements:
       - tests/test_e2e_pipeline.py::test_composed_report_has_no_inline_code_residue
       - tests/test_e2e_pipeline.py::test_report_and_figure_explain_actual_actor_groupings
       - tests/test_detect_open_registration.py::test_overview_notes_require_a_represented_actor_and_confirmed_metadata
-      - tests/test_figure1_svg.py::test_actor_grouping_remains_visible_when_card_subtitles_are_hidden
       - tests/test_figure1_dfd.py::test_role_access_projection_remaps_both_flow_ends_without_changing_canonical_model
       - tests/test_figure1_dfd.py::test_an_unclassified_role_shares_the_user_card_and_its_victim
       - tests/test_figure1_dfd.py::test_equal_regular_access_can_fold_without_open_registration
@@ -2016,7 +2012,6 @@ requirements:
       - scripts/runtime/resolve_config.py
       - scripts/orchestrator/orchestration_controller.py
       - appsec_analyzer/assessment/**
-      - scripts/model/persist_run_baseline.py
       - scripts/runtime/assessment_state.py
       - skills/appsec-analyzer/**
       - scripts/model/threat_model_health.py
@@ -2026,7 +2021,6 @@ requirements:
       - scripts/contexts/build_architect_context.py
       - appsec_analyzer/cli.py
       - scripts/runtime/aggregate_run_issues.py
-      - skills/status/**
       - docs/internal/contracts/requirement-acceptance.md
     decisions: []
     documents:
@@ -2254,7 +2248,6 @@ requirements:
       - scripts/runtime/resolve_config.py
       - scripts/orchestrator/orchestration_controller.py
       - appsec_analyzer/assessment/**
-      - scripts/model/persist_run_baseline.py
       - scripts/runtime/assessment_state.py
       - skills/appsec-analyzer/**
       - scripts/model/threat_model_health.py
@@ -2320,7 +2313,6 @@ requirements:
       - schemas/requirements-catalog.schema.yaml
       - schemas/trust-boundaries-repo.schema.yaml
       - schemas/org-profile.schema.yaml
-      - scripts/runtime/skill_policy_gate.py
       - scripts/contexts/resolve_analyst_catalog.py
       - scripts/runtime/resolve_org_profile.py
       - appsec_analyzer/cli.py
@@ -2518,7 +2510,6 @@ requirements:
       - scripts/renderers/compose_threat_model.py
       - schemas/**
       - scripts/runtime/resolve_config.py
-      - scripts/model/persist_run_baseline.py
       - scripts/runtime/assessment_state.py
       - skills/appsec-analyzer/**
       - scripts/model/threat_model_health.py
@@ -3264,7 +3255,6 @@ requirements:
       - schemas/org-profile.schema.yaml
       - skills/analyze-threats/**
       - scripts/runtime/aggregate_run_issues.py
-      - skills/status/**
       - docs/internal/contracts/requirement-acceptance.md
     decisions: []
     documents:
@@ -3316,8 +3306,6 @@ requirements:
       - appsec_analyzer/assessment/**
       - scripts/runtime/ensure_output_gitignore.py
       - scripts/shared/assessment_location.py
-      - scripts/runtime/agent_logger.py
-      - scripts/analyzers/security_steering.py
       - appsec_analyzer/cli.py
       - docs/internal/contracts/requirement-acceptance.md
     decisions:
@@ -3349,7 +3337,6 @@ requirements:
       - tests/test_assessment_location.py::test_destination_is_created_private
       - tests/test_assessment_location.py::test_a_symlinked_level_is_refused
       - tests/test_assessment_location.py::test_a_level_open_to_others_is_refused
-      - tests/test_agent_logger_cov.py::TestOutputDir::test_a_session_without_an_assessment_writes_nothing
       - tests/test_public_scan_cli.py::test_scan_refuses_output_inside_checkout
       - tests/test_public_assessment_operations.py::test_assess_kept_runtime_files_require_private_output
       - tests/test_copilot_cli.py::test_bounded_process_execution

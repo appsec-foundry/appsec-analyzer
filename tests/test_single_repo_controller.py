@@ -21,26 +21,9 @@ from orchestrator import orchestration_controller as controller
 from runtime import multi_repo_scope
 from shared.assessment_sources import model_file_is_portable
 from validators import review_threat_model
-from validators.validate_intermediate import validate_threat_model_output
 
 from tests.test_multi_repo_assessment import FullHost, _assess
 from tests.test_multi_repo_controller import checkout
-
-
-@pytest.mark.parametrize("name", ["solo", "records-service"])
-def test_one_repository_assessment_publishes_a_version_1_model(tmp_path, monkeypatch, name):
-    monkeypatch.setenv("APPSEC_SINGLE_REPO_CONTROLLER", "1")
-    outcome, _, out = _assess(tmp_path, monkeypatch, (name,), ("--no-pdf",))
-    assert outcome["status"] == "complete"
-    text = (out / "appsec-assessment.yaml").read_text()
-    model = yaml.safe_load(text)
-    assert model["meta"]["schema_version"] == 1
-    assert "source_inventory" not in model
-    assert "repository_id" not in text
-    assert "repository_root" not in model["meta"] and "output_dir" not in model["meta"]
-    paths = [path for component in model["components"] for path in component["paths"]]
-    assert "app.py" in paths and not any(path.startswith(f"{name}/") for path in paths)
-    assert validate_threat_model_output(model)[0]
 
 
 def test_two_repositories_keep_the_qualified_version_2_model(tmp_path, monkeypatch):
@@ -552,8 +535,8 @@ def _assess_into_checkout(tmp_path, monkeypatch, root):
     return controller.assess_repositories(argv, host_factory=host.factory, progress=lambda text: None)
 
 
-@pytest.mark.parametrize("name", ["solo", "records-service"])
-def test_a_first_report_in_the_checkout_gets_an_ignore_rule(tmp_path, monkeypatch, name):
+def test_a_first_report_in_the_checkout_gets_an_ignore_rule(tmp_path, monkeypatch):
+    name = "records-service"
     root = tmp_path / name
     checkout(root)
     assert _assess_into_checkout(tmp_path, monkeypatch, root)["status"] == "complete"

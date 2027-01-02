@@ -15,8 +15,6 @@ What is covered:
 
     * Rendering        — compose_threat_model.render() on the fixture produces
                          a markdown document with the canonical MS structure.
-    * Annotation       — renderers/annotate_architecture.py + renderers/annotate_sequences.py run
-                         idempotently on the rendered output (ok exit).
     * QA loop          — validators/qa_checks.py all converges to zero fixable issues.
     * Intermediates    — validators/validate_intermediate.py accepts every artifact
                          (threats_merged, triage_flags, stride). The
@@ -260,51 +258,6 @@ def test_compose_renders_canonical_document(rendered_run: Path) -> None:
     # Every T-NNN in the fixture must be anchored somewhere in the document.
     for tid in ("t-001", "t-002", "t-003", "t-010"):
         assert f'<a id="{tid}"></a>' in md, f"missing anchor for {tid}"
-
-
-def test_annotate_architecture_runs_idempotently(rendered_run: Path) -> None:
-    """First pass writes annotations; second pass is a no-op."""
-    md_path = rendered_run / "threat-model.md"
-    threats = rendered_run / ".threats-merged.json"
-
-    r1 = _run_script(
-        "renderers/annotate_architecture.py",
-        "--markdown",
-        str(md_path),
-        "--threats",
-        str(threats),
-    )
-    assert r1.returncode == 0, r1.stderr
-
-    after_first = md_path.read_text(encoding="utf-8")
-
-    r2 = _run_script(
-        "renderers/annotate_architecture.py",
-        "--markdown",
-        str(md_path),
-        "--threats",
-        str(threats),
-    )
-    assert r2.returncode == 0, r2.stderr
-
-    assert md_path.read_text(encoding="utf-8") == after_first, (
-        "renderers/annotate_architecture.py must be idempotent — second run changed the file"
-    )
-
-
-def test_annotate_sequences_runs_without_error(rendered_run: Path) -> None:
-    """Sequence-diagram annotator succeeds even when no sequences are present."""
-    md_path = rendered_run / "threat-model.md"
-    threats = rendered_run / ".threats-merged.json"
-
-    result = _run_script(
-        "renderers/annotate_sequences.py",
-        "--markdown",
-        str(md_path),
-        "--threats",
-        str(threats),
-    )
-    assert result.returncode == 0, result.stderr
 
 
 def test_qa_checks_all_converges(rendered_run: Path) -> None:
