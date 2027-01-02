@@ -19,20 +19,20 @@ AppSec Verifier tests whether the weaknesses [AppSec Analyzer](../README.md) fou
 
 ## Why start from the code?
 
-A web scanner or a black-box pentest starts from outside: it explores the application and tries attacks to find weak spots. AppSec Verifier starts with a specific suspicion. The Analyzer has already read the code and says where the weakness is and why. The Verifier then tests whether it can be reproduced in the running application.
+A web scanner or a black-box pentest explores the application from outside and tries attacks to find weak spots. AppSec Verifier starts with a specific suspicion: the Analyzer has read the code and says where the weakness is and why. The Verifier then tests whether it can be reproduced in the running application.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/outside-vs-code-dark.svg">
+  <img src="docs/images/outside-vs-code.svg" alt="Two ways to test an application: a web scanner sends requests to every route it discovers and can miss one; the Verifier starts from a finding at routes/search.ts line 23 and sends targeted requests to the one route it concerns" width="100%">
+</picture>
+
+In this [OWASP Juice Shop example](examples/juice-shop/result/verification.md#t-004), the Verifier sends `q=apple'` to the product search and gets a database error. With `q=apple''` it gets a normal answer. Only the broken syntax causes the error, so the input reaches the SQL query and the finding is *verified*.
 
 | | Web scanner | Analyzer and Verifier |
 | --- | --- | --- |
-| Starts from | URLs and forms it discovers | a finding with its place in the code |
 | Question | Is there a weakness here? | Does this weakness show in the running application? |
 | Without a hit | nothing to report | the finding stays in the report, with the test result |
 | Can miss | routes it does not discover | weaknesses the Analyzer did not find |
-
-**Example from OWASP Juice Shop** ([full result](examples/juice-shop/result/verification.md#t-004)):
-
-1. **In the code:** the Analyzer reports a possible SQL injection in the product search, at `routes/search.ts:23`.
-2. **In the running application:** the Verifier sends `q=apple'` and gets a database error (500). With `q=apple''` it gets a normal answer (200).
-3. **Result:** only the broken syntax causes the error, so the input reaches the SQL query. The finding is *verified*.
 
 This does not replace a pentest: weaknesses missing from the assessment are not tested.
 
