@@ -1,6 +1,7 @@
 """REQ-057: the dependency check reaches the report as at most two findings and no model role."""
 
 import json
+import re
 
 import pytest
 import yaml
@@ -37,6 +38,12 @@ def _run(tmp_path, monkeypatch, malware, extra=()):
     return yaml.safe_load((out / "appsec-assessment.yaml").read_text()), out
 
 
+def _section(text, heading):
+    """The section with this heading, up to the next heading of its level or above."""
+    rest = text[text.index(f"\n{heading}\n") + 1 :]
+    return re.split(r"\n##{1,2} ", rest, maxsplit=1)[0]
+
+
 def _card(text, finding):
     start = text.index(f"#### F-{finding['id'].removeprefix('T-')} ·")
     return text[start : text.find("\n#### ", start + 5)]
@@ -67,9 +74,9 @@ def test_many_packages_become_one_finding_each_for_updates_and_malware(tmp_path,
     assert "no dependency scan (SCA) in the pipeline and no Dependabot or Renovate; both may run outside it" in card
     assert "Add a dependency scan (SCA)" in card and "Turn on Dependabot or Renovate" in card
     assert "lockfileVersion" not in card and "lockfileVersion" not in _card(text, malware)
-    summary = text[: text.index("**Security concerns behind this assessment:**")]
+    summary = text[text.index("### Verdict") : text.index("### Dependencies (SCA)")]
     assert "**Dependencies (SCA):** 1 package reported as malicious, check first" in summary
-    section = text[text.index("### Dependencies (SCA)") : text.index("### Security Posture & Top Threats")]
+    section = _section(text, "### Dependencies (SCA)")
     assert "1 package reported as malicious" in section and "5 packages to update" in section
     # Malware leads the verdict, which was written before the finding existed.
     assert model["verdict"]["severity"] == "red"
@@ -78,12 +85,15 @@ def test_many_packages_become_one_finding_each_for_updates_and_malware(tmp_path,
     ] in json.dumps(model["verdict"]["bullets"][0])
     assert "needs checking first" in model["verdict"]["opening"]
     assert "**Component:** Dependencies" in card and "Check the reported packages" in _card(text, malware)
-    walkthroughs = text[text.index("## 3. ") : text.index("## 4. ")]
-    assert "Malicious code" not in walkthroughs  # Versions were compared; no attack was traced.
+    # Top Threats opens the chapter; the walkthroughs follow it.
+    posture = _section(text, "### Security Posture & Top Threats")
+    walkthroughs = text[text.index("\n## 3. ") : text.index("\n## 4. ")]
+    assert posture in walkthroughs
+    assert "Malicious code" not in walkthroughs.replace(posture, "")  # Versions were compared; no attack was traced.
     controls = text[text.index("### 6.11 Operations") : text.index("### 6.12 ")]
     assert "Malicious code in dependencies" in controls and "- None." not in controls
     # REQ-057: old packages are no attack on the build and leave that threat; reported malware is one.
-    overview = text[text.index("### Security Posture & Top Threats") : text.index("### Operational Strengths")]
+    overview = posture
     assert f"#{malware['id'].lower().replace('t-', 'f-')}" in overview
     assert f"#{outdated['id'].lower().replace('t-', 'f-')}" not in overview
     from renderers.summarize_threat_model import completion_rows
@@ -138,5 +148,5 @@ def test_a_failed_check_warns_and_publishes(tmp_path, monkeypatch, capsys, quiet
     assert dict(completion_rows(out))["Dependencies"].startswith("not checked: OSV-Scanner could not")
     text = (out / "appsec-assessment.md").read_text()
     assert "**Dependencies:** not checked, because OSV-Scanner could not be downloaded" in text
-    section = text[text.index("### Dependencies (SCA)") : text.index("### Security Posture & Top Threats")]
+    section = _section(text, "### Dependencies (SCA)")
     assert "Not checked" in section and "OSV-Scanner could not be downloaded" in section

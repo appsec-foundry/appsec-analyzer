@@ -16,7 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 
 - The console of `assess` calls its checks of the code `Code checks` instead of `Verify` and `Verification`, because `verify` now tests the running application. Scripts that read these console rows need the new name.
-- The report shows a Threat Overview directly after the verdict: every type of threat with Critical or High findings by component, with what an attacker can do and how to fix it. Authentication is a type of its own there and in the Top Threats table, separate from hardcoded secrets and weak cryptography. Figure 1, or Figures 1a and 1b, moved from the Management Summary to the start of Architecture Diagrams.
+- The verdict shows a Threat Overview: the most important dangers with what an attacker can do, the weaknesses and findings behind it, and the fix to start with. The Top Threats table with Figure 2 moved from the Management Summary to the start of Attack Walkthroughs, and Figure 1, or Figures 1a and 1b, to the start of Architecture Diagrams. Authentication is a type of threat of its own in the Top Threats table, separate from hardcoded secrets and weak cryptography.
+- A measure for a single finding has the concrete fix of that finding as its title instead of a general one.
 
 ### Fixed
 

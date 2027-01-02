@@ -160,13 +160,14 @@ def test_render_produces_canonical_ms_structure(tmp_path: Path) -> None:
     assert "## Management Summary\n" in rendered
     assert "## 1. Management Summary" not in rendered
 
-    # Four canonical sub-sections, in order. `mitigations` renders as
+    # Canonical sub-sections, in order; the Top Threats open §3. `mitigations` renders as
     # `### Remediation Priorities` directly after the Verdict.
     expected_order = [
         "### Verdict",
         "### Remediation Priorities",
-        "### Security Posture & Top Threats",
         "### Operational Strengths",
+        "## 3. Attack Walkthroughs",
+        "### Security Posture & Top Threats",
     ]
     positions = [rendered.find(h) for h in expected_order]
     assert all(p > 0 for p in positions), f"missing MS subsection(s): {expected_order} at {positions}"
@@ -283,13 +284,12 @@ def test_ai_exposure_renders_in_specialized_band(tmp_path: Path) -> None:
     assert "Excessive Agency" in ms_slice
     # Agentic (ASI) categories of single findings stay out of the table.
     assert "ASI02" not in ms_slice
-    # Ordering (2026-07-14): Verdict → Security Posture & Top Threats → Top
-    # Mitigations → AI Exposure. The LLM callout now sits in the specialized-
-    # surface band after the headline threat/mitigation tables, not at MS #2.
+    # The LLM callout sits in the specialized-surface band after the headline
+    # measures, not at MS #2.
     v = ms_slice.find("### Verdict")
-    s = ms_slice.find("### Security Posture & Top Threats")
+    s = ms_slice.find("### Remediation Priorities")
     a = ms_slice.find("### AI / LLM Exposure")
-    assert v < s < a, f"ai-exposure out of order: verdict={v} posture={s} ai={a}"
+    assert v < s < a, f"ai-exposure out of order: verdict={v} measures={s} ai={a}"
     # A linked finding reference (T-001 normalises to the F-001 anchor).
     assert re.search(r'<a href="#f-00[12]">F-00[12]</a>', ms_slice), f"no linked finding: {ms_slice[a:]!r}"
     # One sentence names the AI component; a summary from the generator follows it as a note.
@@ -6656,6 +6656,7 @@ def test_ms_open_questions_follow_remediation_priorities(monkeypatch) -> None:
             }
         }
         eval_context = {"check_requirements": False}
+        posture_opens_walkthroughs = False
 
         @staticmethod
         def severity_emoji(_severity):
