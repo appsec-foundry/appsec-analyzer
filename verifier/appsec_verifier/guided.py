@@ -56,6 +56,7 @@ from . import cli
 from .agent import DEFAULT_PROFILE, PROFILES
 from .auth import browser_login
 from .auth.paste import PasteError, ask_hidden, ask_hidden_block, session_from_curl
+from .invocation import as_called
 from .limits import Limits
 from .preflight import printable as clean
 from .scope import ScopeGuard
@@ -475,7 +476,24 @@ def equivalent_invocation(args) -> str:
     for CI: --non-interactive with --yes standing in for the confirmation (VER-002).
     With --browser-login it keeps both out, because the sign-in needs a person at
     the terminal (VER-028, VER-069)."""
-    parts = ["appsec-verifier", "verify", "--assessment", str(args.assessment)]
+    parts = _invocation(args)
+    if not getattr(args, "browser_login", False):
+        parts += ["--non-interactive", "--yes"]
+    return _shown(parts)
+
+
+def resume_invocation(args) -> str:
+    """The `verify` command line that continues this run with the same settings. It leaves out --yes and
+    --non-interactive, so the run is confirmed again before it contacts the target (VER-002)."""
+    return _shown(_invocation(args, resume=True, overwrite=False))
+
+
+def _shown(parts: list[str]) -> str:
+    return " ".join([as_called("appsec-verifier verify"), *(shlex.quote(p) for p in parts)])
+
+
+def _invocation(args, **flags: bool) -> list[str]:
+    parts = ["--assessment", str(args.assessment)]
     for attr, flag in _VALUE_OPTIONS:
         value = getattr(args, attr, None)
         if value is not None:
@@ -483,7 +501,4 @@ def equivalent_invocation(args) -> str:
     for attr, flag in (("account", "--account"), ("admin_account", "--admin-account")):
         for value in getattr(args, attr, None) or []:
             parts += [flag, str(value)]
-    parts += [flag for attr, flag in _FLAGS if getattr(args, attr, False)]
-    if not getattr(args, "browser_login", False):
-        parts += ["--non-interactive", "--yes"]
-    return " ".join(shlex.quote(p) for p in parts)
+    return parts + [flag for attr, flag in _FLAGS if flags.get(attr, getattr(args, attr, False))]

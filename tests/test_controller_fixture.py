@@ -786,7 +786,7 @@ def test_shared_candidates_are_answered_once_and_combined_into_one_row_per_test_
     # The progress names the components to verify and each job's part of its component.
     name = next(row["name"] for row in model["components"] if row["id"] == service)
     # REQ-040: the plan comes before the survey and ends with the job count the live progress weighs.
-    planned = said.index(f"Verify planned · 1 component for AuthZ after the survey · {count} jobs")
+    planned = said.index(f"Code checks planned · 1 component for AuthZ after the survey · {count} jobs")
     assert planned < min(said.index(text) for text in said if text.startswith("Surveying component"))
     # The scanners name their hits before the survey; the run header says what they check.
     (scanners,) = [text for text in said if text.startswith("Scanners · ")]
@@ -794,8 +794,8 @@ def test_shared_candidates_are_answered_once_and_combined_into_one_row_per_test_
     assert "Source auth " in scanners and "Architecture " in scanners
     assert said.index(scanners) < min(said.index(text) for text in said if text.startswith("Surveying component"))
     # Before the first job the run says whether the remaining budget covers them all.
-    (start,) = [text for text in said if text.startswith("Verify start · ")]
-    assert start.startswith("Verify start · 1 component · AuthZ · ≈ USD ")
+    (start,) = [text for text in said if text.startswith("Code checks start · ")]
+    assert start.startswith("Code checks start · 1 component · AuthZ · ≈ USD ")
     assert re.search(r" needed, USD \d+\.\d{2} left after the share kept to finish the run · ", start)
     assert start.endswith(f" · {count} jobs")
     assert said.index(start) < min(said.index(text) for text in said if text.startswith("Verifying component "))
@@ -813,18 +813,18 @@ def test_shared_candidates_are_answered_once_and_combined_into_one_row_per_test_
     # The console adds the survey's cost, so the line states none of its own.
     assert said.index(survey) < said.index(start) and " findings" in survey and "USD" not in survey
     # Verification ends, then says per aspect what it found and cost and what each item showed.
-    (done,) = [text for text in said if text.startswith("Verify done")]
+    (done,) = [text for text in said if text.startswith("Code checks done")]
     # The aspects that had a job; the header names the configured ones.
-    assert done == "Verify done · AuthZ"
+    assert done == "Code checks done · AuthZ"
     found = len(_pilot_findings(tmp_path / "pilot"))
-    (aspect,) = [text for text in said if text.startswith("AuthZ · ") and " only by Verify" not in text]
+    (aspect,) = [text for text in said if text.startswith("AuthZ · ") and " only by code checks" not in text]
     assert aspect.startswith(f"AuthZ · {found} finding{'' if found == 1 else 's'} · ≈ USD ")
     assert " component check results (" in aspect and " across " in aspect
     assert said.index(aspect) == said.index(done) + 1
     assert said.index(done) > max(said.index(f"Finished verifying {job}") for job in jobs)
     # The merge says what it combined; the model build how the methods relate per aspect and what it kept.
     (merge,) = [text for text in said if text.startswith("Merge · ")]
-    (methods,) = [text for text in said if text.startswith("AuthZ · ") and " only by Verify · " in text]
+    (methods,) = [text for text in said if text.startswith("AuthZ · ") and " only by code checks · " in text]
     (kept,) = [text for text in said if text.startswith("Phase result: Consolidation: ")]
     assert said.index(done) < said.index(merge) < said.index("Building the assessment model") < said.index(methods)
     assert said.index(methods) < said.index(kept) and " findings in the report" in kept

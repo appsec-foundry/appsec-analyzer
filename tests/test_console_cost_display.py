@@ -196,11 +196,11 @@ def _threat_analysis(console, **limit):
     spend(2, 0.5)
     console.step("Analyzed component: API · 3 findings")
     console.step("Survey done · 3 findings")
-    console.step("Verify start · 1 component for AuthZ · the run's call and time limits apply · 1 job")
+    console.step("Code checks start · 1 component for AuthZ · the run's call and time limits apply · 1 job")
     console.step("Verifying component 1/1, part 1/1, AuthZ: API")
     spend(1, 0.25)
     console.step("Finished verifying component 1/1, part 1/1, AuthZ: API")
-    console.step("Verify done · AuthZ")
+    console.step("Code checks done · AuthZ")
     console.close()
 
 
@@ -209,10 +209,10 @@ def test_finished_steps_but_not_components_show_what_the_run_spent_of_its_limit(
     _threat_analysis(_AssessmentConsole(False, lines.append, clock=lambda: 100.0, live=False, show_costs=True))
     text = "\n".join(lines)
     rows = [line.rstrip() for line in text.splitlines()]
-    assert any(row.endswith("Survey    1/1 API · 3 findings · 0s") for row in rows)
-    assert "Survey    done · 1 component · 3 findings · 0s · ≈ USD 0.50 · total USD 0.50 of 20.00 spent" in text
-    assert any(row.endswith("Verify    1/1 API · AuthZ · 0s") for row in rows)
-    assert "Verify    done · 0s · ≈ USD 0.25 · total USD 0.75 of 20.00 spent" in text
+    assert any(row.endswith("Survey       1/1 API · 3 findings · 0s") for row in rows)
+    assert "Survey       done · 1 component · 3 findings · 0s · ≈ USD 0.50 · total USD 0.50 of 20.00 spent" in text
+    assert any(row.endswith("Code checks  1/1 API · AuthZ · 0s") for row in rows)
+    assert "Code checks  done · 0s · ≈ USD 0.25 · total USD 0.75 of 20.00 spent" in text
     # The phase's end shows the same total as its last step; a log gets no colour codes.
     assert "≈ USD 0.75 · total USD 0.75 of 20.00 spent" in lines[-1]
     assert "\033" not in text

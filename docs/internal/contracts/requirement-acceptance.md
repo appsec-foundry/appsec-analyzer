@@ -522,7 +522,7 @@ Intended and negative cases cover a directory, an HTTPS and an SSH URL compared 
 
 ## REQ-069: Test findings in the running application
 
-`appsec-analyzer verify` starts the installed `appsec-verifier` as its own process and returns its exit code. Analyzer imports no Verifier code, reads no Verifier option and adds none; environment variables reach the Verifier unchanged, because they can hold the credentials of test accounts. Only an absolute `PATH` entry can supply the command.
+`appsec-analyzer verify` starts the installed `appsec-verifier` as its own process and returns its exit code. Analyzer imports no Verifier code, reads no Verifier option and adds none; environment variables reach the Verifier unchanged, because they can hold the credentials of test accounts. One is added, which names the call `appsec-analyzer verify` for the Verifier's logo, help and commands to copy and changes nothing else. Only an absolute `PATH` entry can supply the command.
 
 An assessment or Verifier command in first place is passed on as given; a results directory stands for the `appsec-assessment.yaml` in it. With `--assessment`, the arguments go to the Verifier's `verify` command, otherwise an assessment starts its guided run. `--help` and `--version` are the Verifier's own.
 

@@ -571,7 +571,7 @@ CONTROLS = "assesses the security controls"
 THREATS = "Scanners and Survey"
 FINAL = "builds the report and runs the quality checks"
 # The detail column, after the method column: where a threat analysis row's continuation lines start.
-DETAIL_COLUMN = " " * 76
+DETAIL_COLUMN = " " * 79
 
 
 def _headings(lines):
@@ -711,7 +711,7 @@ def test_a_resumed_run_estimates_left_from_this_attempt_alone():
     clock.tick(60)
     console.step("Analyzed component: API (1/2)")
     header = next(line for line in lines if line.startswith("TIME"))
-    finished = next(line for line in lines if "Survey    1/2 API" in line)
+    finished = next(line for line in lines if "Survey       1/2 API" in line)
     assert _column(header, finished, "ELAPSED") == "1m (3h01m)"
     assert _column(header, finished, "LEFT") == "~1m"
 
@@ -786,7 +786,7 @@ def test_left_at_the_nominal_speed_is_the_nominal_time_ahead(taken_over):
     clock.tick(4 * controls)
     ran[0] += 4
     console.step("Running deterministic source scanners")
-    console.step("Verify planned · 9 components for AuthN after the survey · 28 jobs")
+    console.step("Code checks planned · 9 components for AuthN after the survey · 28 jobs")
     for number in range(1, 5):
         console.step(f"Surveying component: c{number} ({number}/9)")
     clock.tick(60 * per_component["Threat analysis"])
@@ -878,23 +878,23 @@ def test_default_console_writes_every_line_in_one_column_grid():
             "~28%",
             "2m",
             "~13m",
-            "Survey    start · 2 components",
+            "Survey       start · 2 components",
         ),
         # Every STRIDE component gets its own line, so a model status within
         # the heartbeat interval adds none.
-        ("5/8 Threat analysis", "·", "~28%", "2m", "~13m", "Survey    started · API"),
+        ("5/8 Threat analysis", "·", "~28%", "2m", "~13m", "Survey       started · API"),
         (
             "5/8 Threat analysis",
             "⚠",
             "~28%",
             "3m",
             "~13m",
-            "Survey    1 min: no model activity for 95 s (waiting for the API)",
+            "Survey       1 min: no model activity for 95 s (waiting for the API)",
         ),
         # A finished component gets its own event, so `done` marks only a
         # phase's end; the share follows completions, not starts.
-        ("5/8 Threat analysis", "✓", "~35%", "4m", "~8m", "Survey    1/2 API · 2m00s"),
-        ("5/8 Threat analysis", "·", "~35%", "4m", "~8m", "Survey    started · Store"),
+        ("5/8 Threat analysis", "✓", "~35%", "4m", "~8m", "Survey       1/2 API · 2m00s"),
+        ("5/8 Threat analysis", "·", "~35%", "4m", "~8m", "Survey       started · Store"),
         # MR-17: a successful correction is counted on the done line, its reason only under --verbose.
         (
             "5/8 Threat analysis",
@@ -1074,7 +1074,7 @@ def test_progress_counts_the_planned_components(components, share, prior):
     # The phase starts, then the scanners say what they do.
     (phase, event, progress, elapsed, left, _), scanners = _rows(lines)[-2:]
     assert (phase, event, progress, elapsed, left) == ("5/8 Threat analysis", "start", share, "5m", prior)
-    assert _unwrapped(scanners[5]) == "Scanners  start"
+    assert _unwrapped(scanners[5]) == "Scanners     start"
     # Once a component has finished, LEFT extrapolates the measured speed:
     # elapsed × (1 − share) / share. A start alone is no progress (MR-16).
     console.step("Surveying component: api (1/2)")
@@ -1127,7 +1127,7 @@ def test_the_verified_aspects_weigh_the_run_until_the_verification_plan():
     # Standard depth verifies five aspects; its prior matches the measured standard run before any plan.
     assert _prior_minutes(9, qa_depth="full", verify_aspects=5) == pytest.approx(41.0, rel=0.1)
     console.step("Running deterministic source scanners")
-    console.step("Verify planned · 6 components for AuthN after the survey · 24 jobs")
+    console.step("Code checks planned · 6 components for AuthN after the survey · 24 jobs")
     assert console._verify_jobs() == 24
     # The plan comes before the survey: a survey that starts without one has nothing to verify after it.
     other = controller._AssessmentConsole(False, [].append, clock=_Clock())
@@ -1273,8 +1273,8 @@ def test_the_evidence_review_gets_its_own_line_after_the_survey():
     console.step("Survey done · 3 findings")
     console.step("Evidence · 5 checked · 3 confirmed · 1 unclear · 1 refuted (1 scanner hit)")
     assert [_unwrapped(row[5]) for row in _rows(lines)][-2:] == [
-        "Survey    done · 1 component · 3 findings · 5s",
-        "Evidence  5 checked · 3 confirmed · 1 unclear · 1 refuted (1 scanner hit)",
+        "Survey       done · 1 component · 3 findings · 5s",
+        "Evidence     5 checked · 3 confirmed · 1 unclear · 1 refuted (1 scanner hit)",
     ]
     assert console.method == "Survey"
 
@@ -1285,7 +1285,7 @@ def test_each_threat_analysis_method_says_in_plain_words_what_it_does():
     console = controller._AssessmentConsole(False, lines.append, clock=clock)
     console.plan_components(2)
     console.step("Running deterministic source scanners")
-    console.step("Verify planned · 2 components for AuthZ after the survey · 2 jobs")
+    console.step("Code checks planned · 2 components for AuthZ after the survey · 2 jobs")
     console.step("Scanners · 4 hits")
     console.step("Surveying component: API (1/2)")
     console.step("Surveying component: Web (2/2)")
@@ -1294,19 +1294,19 @@ def test_each_threat_analysis_method_says_in_plain_words_what_it_does():
     console.step("Survey done · 3 findings")
     console.step("Evidence · 3 checked · 3 confirmed · 0 unclear · 0 refuted")
     console.step(
-        "Verify start · 2 components · AuthZ · ≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run · 2 jobs"
+        "Code checks start · 2 components · AuthZ · ≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run · 2 jobs"
     )
     console.step("Finished verifying component 1/2, part 1/1, AuthZ: API")
     console.step("Finished verifying component 2/2, part 1/1, AuthZ: Web")
-    console.step("Verify done")
+    console.step("Code checks done")
     console.close()
     details = [_unwrapped(row[5]) for row in _rows(lines)]
     # The scanners get a start line of their own, right after the phase's.
-    assert details[1] == "Scanners  start"
-    assert "Survey    start · 2 components" in details
-    assert "Evidence  3 checked · 3 confirmed · 0 unclear · 0 refuted" in details
+    assert details[1] == "Scanners     start"
+    assert "Survey       start · 2 components" in details
+    assert "Evidence     3 checked · 3 confirmed · 0 unclear · 0 refuted" in details
     assert (
-        "Verify    start · 2 components\n≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run"
+        "Code checks  start · 2 components\n≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run"
     ) in details
     # Each says it once, above its first row, in the wording agreed with users and on one line.
     assert _headings(lines) == [
@@ -1320,11 +1320,11 @@ def test_each_threat_analysis_method_says_in_plain_words_what_it_does():
         ),
         ("Step 5.3 · Finding validation", "an AI model rechecks the findings against the code they cite"),
         (
-            "Step 5.4 · Security control verification",
+            "Step 5.4 · Security control checks",
             'an AI model answers fixed questions at every relevant place, such as "is access to a record limited to its owner?"',
         ),
     ]
-    for name in ("Scanners", "Survey", "Evidence", "Verify"):
+    for name in ("Scanners", "Survey", "Evidence", "Code checks"):
         title = console.HEADINGS[name]
         index = next(i for i, line in enumerate(lines) if f" · {title} ─" in line)
         assert _rows(lines[index + 1 :])[0][5].startswith(name)
@@ -1409,9 +1409,9 @@ def test_a_component_row_leaves_the_budget_to_the_method_and_phase_lines():
     console.step("Surveying component: API (1/2)")
     console.step("Analyzed component: API · 3 findings (1/2)")
     [done] = [row[5] for row in _rows(lines) if row[1] == "✓"]
-    assert done.startswith("Survey    1/2 API · 3 findings") and "USD" not in done
+    assert done.startswith("Survey       1/2 API · 3 findings") and "USD" not in done
     # A start names only the component, so the done line's count is the only one.
-    assert ("·", "Survey    started · API") in [(row[1], row[5]) for row in _rows(lines)]
+    assert ("·", "Survey       started · API") in [(row[1], row[5]) for row in _rows(lines)]
 
 
 def test_a_stop_leads_with_its_reason_and_what_to_do_and_keeps_a_path_whole(monkeypatch):
@@ -1617,7 +1617,7 @@ def test_a_phase_start_line_names_what_the_phase_does_and_its_agents():
     assert starts[0] == f"{RECON} (Haiku)"
     # The threat analysis names its methods; each method's start line names its models.
     assert starts[1] == f"2 components · {THREATS}"
-    assert "Survey    start · 2 components (Sonnet 5.5)" in [_unwrapped(row[5]) for row in _rows(rows)]
+    assert "Survey       start · 2 components (Sonnet 5.5)" in [_unwrapped(row[5]) for row in _rows(rows)]
 
 
 def test_a_phase_with_agents_on_different_models_names_them_by_role():
@@ -1629,14 +1629,14 @@ def test_a_phase_with_agents_on_different_models_names_them_by_role():
     console.step("Discovering every selected repository")
     console.step("Surveying component: API (1/2)")
     console.close()
-    start = next(row[5] for row in _rows(rows) if row[5].startswith("Survey    start"))
+    start = next(row[5] for row in _rows(rows) if row[5].startswith("Survey       start"))
     assert start.partition("\n")[0].endswith("(survey: Sonnet 5.5, evidence review: Haiku)")
 
 
 def test_the_threat_analysis_start_line_names_the_methods_of_the_run_header():
-    """The run header decides the methods; a skipped verification is not named, and Verify names its model."""
+    """The run header decides the methods; a skipped verification is not named, and Code checks names its model."""
     for verify, methods in (
-        ("fixed verification catalog · AuthZ", "Scanners, Survey and Verify"),
+        ("fixed verification catalog · AuthZ", "Scanners, Survey and Code checks"),
         ("skipped · quick depth runs the scanners and the survey only", "Scanners and Survey"),
     ):
         rows, clock = [], _Clock()
@@ -1644,11 +1644,11 @@ def test_the_threat_analysis_start_line_names_the_methods_of_the_run_header():
         console.phase_models = controller._assessment_phase_models(
             {"stride_model": "claude-sonnet-5-5", "evidence_verifier_model": "haiku"}
         )
-        console.facts(None, [("Scanners", "checks"), ("Survey", "review"), ("Verify", verify)], sectioned=True)
+        console.facts(None, [("Scanners", "checks"), ("Survey", "review"), ("Code checks", verify)], sectioned=True)
         console.plan_components(1)
         console.step("Running deterministic source scanners")
         console.step(
-            "Verify start · 1 component · AuthZ · ≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run · 1 job"
+            "Code checks start · 1 component · AuthZ · ≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run · 1 job"
         )
         console.close()
         details = [row[5] for row in _rows(rows) if row[0].endswith("Threat analysis")]
@@ -1656,10 +1656,10 @@ def test_the_threat_analysis_start_line_names_the_methods_of_the_run_header():
         # Verification runs on the survey's model, so one model names both of its roles.
         # The cost estimate stays with the start.
         assert (
-            "Verify    start · 1 component (Sonnet 5.5)\n"
+            "Code checks  start · 1 component (Sonnet 5.5)\n"
             "≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run"
         ) in [_unwrapped(detail) for detail in details]
-        assert not any("Haiku" in detail for detail in details if detail.startswith("Verify"))
+        assert not any("Haiku" in detail for detail in details if detail.startswith("Code checks"))
 
 
 def test_the_phase_models_leave_out_roles_without_a_model():
@@ -1704,7 +1704,7 @@ def test_verbose_console_keeps_the_grid_and_adds_every_step_and_call():
     console.call("result: 3 threats (134 s)", "stride_analyzer", "sonnet")
     console.close()
     details = [(row[1], row[5]) for row in _rows(verbose)]
-    survey = ("Survey    started · API", "Survey    survey [sonnet] answered — 2m14s")
+    survey = ("Survey       started · API", "Survey       survey [sonnet] answered — 2m14s")
     for shown in ("reads app/server.ts:1-200 (3 s)", *survey):
         assert ("·", shown) in details
     assert details[-1] == ("done", "0s · 2 components")
@@ -3515,7 +3515,7 @@ def test_job_timing_reaches_the_per_stage_table(tmp_path):
     assert [(row["stage"], row["duration_ms"]) for row in rows] == [(2, 3000), (9, 12500), (9, 7000)]
     assert "1 reused from an earlier run" in rows[1]["name"] and "reused" not in rows[0]["name"]
     # REQ-040: verification follows the survey as its own step, not as part of the finalization.
-    assert rows[2]["name"].startswith("Verify: ")
+    assert rows[2]["name"].startswith("Code checks: ")
     empty = tmp_path / "empty"
     empty.mkdir()
     controller._write_assessment_stage_stats(empty, {})
@@ -3569,7 +3569,11 @@ def test_the_evidence_review_has_its_own_row_after_verification(tmp_path):
     rows = {"jobs": 1, "reused": 0, "calls": 1, "seconds": 1.0}
     timing = {role: dict(rows) for role in ("evidence_verifier", "stride_analyzer", "test_case_investigator")}
     controller._write_assessment_stage_stats(tmp_path, timing)
-    assert [row["name"].split(":")[0] for row in _read_stage_stats(tmp_path)] == ["Survey", "Verify", "Evidence review"]
+    assert [row["name"].split(":")[0] for row in _read_stage_stats(tmp_path)] == [
+        "Survey",
+        "Code checks",
+        "Evidence review",
+    ]
 
 
 def test_the_budget_keeps_model_time_and_usage_per_role():
@@ -3626,17 +3630,17 @@ def test_every_stride_component_gets_its_own_line_and_the_abuse_cases_one_list(c
     # A control subject stays a status or heartbeat; terminal escapes from a name never print.
     # Components run concurrently (MR-16): a log lists each start, every console each finish
     # in completion order; a terminal shows the running ones as bars instead of start lines.
-    started = ["Survey    started · Gateway", "Survey    started · Ledger ?[2J?"]
+    started = ["Survey       started · Gateway", "Survey       started · Ledger ?[2J?"]
     assert listed == [
-        "Survey    start · 2 components",
+        "Survey       start · 2 components",
         *([] if live else started),
         # The concurrent cases are named once, listed under their group's name; a start prints no line.
         "Technical  2 cases to verify\n" + " " * 66 + "AC-901  Replay a signed callback\n" + " " * 66 + "AC-902?[2J",
     ]
     # A finish counts completions, never a start slot: Ledger started second but finished first.
     assert [row[5] for row in rows if row[1] == "✓"] == [
-        "Survey    1/2 Ledger ?[2J? · 0s",
-        "Survey    2/2 Gateway · 10s",
+        "Survey       1/2 Ledger ?[2J? · 0s",
+        "Survey       2/2 Gateway · 10s",
     ]
     assert [(row[0], row[5]) for row in _rows(lines) if row[1] == "done"][-1] == (
         "7/8 Abuse cases",
@@ -4255,7 +4259,7 @@ def test_the_terminal_status_line_names_each_running_call_with_its_age(capsys, m
     status = _status_frames(capsys.readouterr().err)[-1][-1]
     # Oldest first, at most TICK_CALLS named; the rest counted.
     assert status.endswith(
-        "Survey    0/3 components done · survey 2m10s model is thinking (~9,000 tokens)"
+        "Survey       0/3 components done · survey 2m10s model is thinking (~9,000 tokens)"
         " · controls 20s model is writing its result (~1,200 characters) · +1 more"
     )
     # Without a call in flight, the running controller step and its age.
@@ -4263,7 +4267,7 @@ def test_the_terminal_status_line_names_each_running_call_with_its_age(capsys, m
     console.activity_started = clock.monotonic() - 45
     console.tick()
     status = _status_frames(capsys.readouterr().err)[-1][-1]
-    assert status.endswith("Survey    0/3 components done · Surveying component: Gateway (1/3) · 45s")
+    assert status.endswith("Survey       0/3 components done · Surveying component: Gateway (1/3) · 45s")
     controller._AssessmentConsole.clear_status()
 
 
@@ -4934,7 +4938,7 @@ def test_no_section_row_is_wider_than_the_window_or_loses_text(width):
         f"Surveying component: {name} (1/2)",
         f"Analyzed component: {name} · 3 findings (1/2)",
         "Survey done · 3 findings",
-        "Verify start · 1 component for AuthZ · the remaining budget covers the planned jobs · 1 job",
+        "Code checks start · 1 component for AuthZ · the remaining budget covers the planned jobs · 1 job",
         "AuthZ · 38 findings · ≈ USD 3.10 · 54 component check results (6 items across 9 components): 7 with findings",
     )
     assert all(len(line) < width for line in lines)
@@ -5379,7 +5383,7 @@ def test_a_row_too_long_for_its_column_keeps_a_model_name_whole(monkeypatch):
 
     first, *rest = console._row("·", "start · 9 components (survey: Opus 5.5, evidence review: Sonnet 5.5)").split("\n")
 
-    assert first.endswith("Survey    start")
+    assert first.endswith("Survey       start")
     assert rest == [" " * (10 + first.index("start")) + "9 components (survey: Opus 5.5, evidence review: Sonnet 5.5)"]
 
 
@@ -5437,7 +5441,7 @@ def test_the_status_line_turns_a_spinner_and_draws_a_bar(capsys, monkeypatch):
     frame = lambda status: status[10 + controller._AssessmentConsole._PHASE_WIDTH + 2]  # noqa: E731 - the event column
     assert "━" in first and "─" in first
     # The method column comes before the bar, so it stays aligned with the permanent lines.
-    assert re.search(r"  Survey    \S+  0/4 components done · Surveying component: Gateway \(2/4\) · 0s$", first)
+    assert re.search(r"  Survey       \S+  0/4 components done · Surveying component: Gateway \(2/4\) · 0s$", first)
     # The running component has its own line and bar above the run's row.
     assert len(above) == 1 and "Gateway" in above[0] and above[0].rstrip().endswith("Survey")
     assert {frame(first), frame(second)} <= set(SPINNER) and frame(first) != frame(second)
@@ -5458,11 +5462,11 @@ def test_each_running_component_gets_its_own_bar_and_the_area_clears_whole(capsy
     *above, bottom = _status_frames(capsys.readouterr().err)[-1]
     assert len(above) == 2 and "Gateway" in above[0] and "Ledger" in above[1]
     assert above[0].rstrip().endswith(f"{done}/{total} Survey jobs") and above[1].rstrip().endswith("evidence review")
-    assert "Survey    " in bottom and "0/4 components done" in bottom
+    assert "Survey       " in bottom and "0/4 components done" in bottom
     console.step("Analyzed component: Ledger (1/4)")
     written = capsys.readouterr().err
     # Three status lines are cleared from the bottom up before the permanent line.
-    assert written == "\r\033[K" + "\033[1A\033[K" * 2 and lines[-1].endswith("Survey    1/4 Ledger · 0s")
+    assert written == "\r\033[K" + "\033[1A\033[K" * 2 and lines[-1].endswith("Survey       1/4 Ledger · 0s")
     console.tick()
     assert len(_status_frames(capsys.readouterr().err)[-1]) == 2
     controller._AssessmentConsole.clear_status()
@@ -5478,7 +5482,7 @@ def test_component_rows_start_in_the_status_lines_method_column_and_cut_long_nam
     console.tick()
     *above, bottom = _status_frames(capsys.readouterr().err)[-1]
     controller._AssessmentConsole.clear_status()
-    column = bottom.index("Survey    ")
+    column = bottom.index("Survey       ")
     assert [row.index(row.lstrip()) for row in above] == [column, column]
     assert "…" in above[0] and "long tail" not in above[0] and "Gateway" in above[1]
     assert len({len(row.rstrip()) for row in above}) == 1
@@ -5506,13 +5510,13 @@ def test_each_component_in_verification_gets_its_own_bar_with_the_aspects_at_wor
     monkeypatch.setenv("COLUMNS", "200")
     console = controller._AssessmentConsole(False, [].append, live=True)
     console.plan_components(2)
-    console.step("Verify planned · 2 components for AuthZ, DataProt after the survey · 4 jobs")
+    console.step("Code checks planned · 2 components for AuthZ, DataProt after the survey · 4 jobs")
     console.step("Surveying component: API (1/2)")
     console.step("Surveying component: Web (2/2)")
     console.step("Analyzed component: API · 2 findings")
     console.step("Analyzed component: Web · 1 finding")
     console.step("Survey done · 3 findings")
-    console.step("Verify start · 2 components · AuthZ, DataProt · 4 jobs")
+    console.step("Code checks start · 2 components · AuthZ, DataProt · 4 jobs")
     console.step("Verifying component 1/2, part 1/3, AuthZ: API")
     console.step("Verifying component 2/2, part 1/1, DataProt: Web")
     console.step("Finished verifying component 1/2, part 1/3, AuthZ: API")
@@ -5694,7 +5698,7 @@ def test_verification_is_a_second_threat_analysis_step_whose_share_never_falls()
     console.plan_components(2)
     console.step("Running deterministic source scanners")
     before = console.done
-    console.step("Verify planned · 2 components for AuthZ after the survey · 3 jobs")
+    console.step("Code checks planned · 2 components for AuthZ after the survey · 3 jobs")
     # The plan widens the phase before any of it has finished, so the run's share holds.
     assert console.done == before
     console.step("Scanners · 4 hits")
@@ -5709,7 +5713,7 @@ def test_verification_is_a_second_threat_analysis_step_whose_share_never_falls()
     # The survey says what it found; the console adds its duration and component count.
     console.step("Survey done · 3 findings")
     console.step(
-        "Verify start · 2 components · AuthZ · ≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run · 3 jobs"
+        "Code checks start · 2 components · AuthZ · ≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run · 3 jobs"
     )
     assert console.done == survey and console.current == "0/2 components done"
     console.step("Verifying component 1/2, part 1/2, AuthZ: API")
@@ -5730,7 +5734,7 @@ def test_verification_is_a_second_threat_analysis_step_whose_share_never_falls()
     clock.tick(10)
     console.step("Finished verifying component 2/2, part 1/1, AuthZ: Web")
     assert console.done > second and console.current == "2/2 components done"
-    console.step("Verify done")
+    console.step("Code checks done")
     console.step("AuthZ · 3 findings · ≈ USD 1.10 · 2 items in 2 components: 1 with a finding, 1 partial, 2 no finding")
     console.close()
     rows = [row for row in _rows(lines) if row[0] == "5/8 Threat analysis"]
@@ -5738,31 +5742,31 @@ def test_verification_is_a_second_threat_analysis_step_whose_share_never_falls()
     # so the start line names what the phase does and the scope.
     assert [(event, detail) for _, event, _, _, _, detail in rows] == [
         ("start", THREATS),
-        ("·", "Scanners  start"),
-        ("·", "Scanners  4 hits · 0s"),
-        ("·", "Survey    start · 2 components"),
-        ("·", "Survey    started · API"),
-        ("·", "Survey    started · Web"),
-        ("✓", "Survey    1/2 API · 2 findings · 1m00s"),
-        ("✓", "Survey    2/2 Web · 1 finding · 1m00s"),
-        ("·", "Survey    done · 2 components · 3 findings · 1m05s"),
+        ("·", "Scanners     start"),
+        ("·", "Scanners     4 hits · 0s"),
+        ("·", "Survey       start · 2 components"),
+        ("·", "Survey       started · API"),
+        ("·", "Survey       started · Web"),
+        ("✓", "Survey       1/2 API · 2 findings · 1m00s"),
+        ("✓", "Survey       2/2 Web · 1 finding · 1m00s"),
+        ("·", "Survey       done · 2 components · 3 findings · 1m05s"),
         (
             "·",
-            f"Verify    start · 2 components\n"
+            f"Code checks  start · 2 components\n"
             f"{DETAIL_COLUMN}≈ USD 1.20 needed, USD 3.00 left after the share kept to finish the run",
         ),
-        ("·", "Verify    started · API"),
-        ("·", "Verify    started · Web"),
-        ("⚠", "Verify    1/2 API · AuthZ · 1 of 2 parts without result (budget) · 1m00s"),
-        ("✓", "Verify    2/2 Web · AuthZ · 40s"),
+        ("·", "Code checks  started · API"),
+        ("·", "Code checks  started · Web"),
+        ("⚠", "Code checks  1/2 API · AuthZ · 1 of 2 parts without result (budget) · 1m00s"),
+        ("✓", "Code checks  2/2 Web · AuthZ · 40s"),
         # The end, then what each aspect found and what its items showed.
-        ("·", "Verify    done · 1m10s"),
+        ("·", "Code checks  done · 1m10s"),
         (
             "·",
-            "Verify    AuthZ · 3 findings · ≈ USD 1.10 · 2 items in 2 components: 1 with a finding, 1 partial, "
+            "Code checks  AuthZ · 3 findings · ≈ USD 1.10 · 2 items in 2 components: 1 with a finding, 1 partial, "
             "2 no finding",
         ),
-        ("done", "2m15s · Survey 1m05s · Verify 1m10s · 2 components"),
+        ("done", "2m15s · Survey 1m05s · Code checks 1m10s · 2 components"),
     ]
     shares = [int(row[2].strip("~%")) for row in rows]
     assert shares == sorted(shares)
@@ -5774,7 +5778,7 @@ def test_a_component_verified_for_several_aspects_is_one_step():
     console.plan_components(1)
     console.step("Surveying component: API (1/1)")
     console.step("Analyzed component: API")
-    console.step("Verify start · 1 component · AuthZ, InputVal · the run's call and time limits apply · 2 jobs")
+    console.step("Code checks start · 1 component · AuthZ, InputVal · the run's call and time limits apply · 2 jobs")
     console.step("Verifying component 1/1, part 1/2, AuthZ: API")
     console.step("Verifying component 1/1, part 2/2, InputVal: API")
     clock.tick(20)
@@ -5782,8 +5786,8 @@ def test_a_component_verified_for_several_aspects_is_one_step():
     console.step("Finished verifying component 1/1, part 1/2, AuthZ: API")
     details = [row[-1] for row in _rows(lines)]
     # One row once both aspects ended, naming them in the order their jobs started.
-    assert [detail for detail in details if detail.startswith("Verify    1/1 ")] == [
-        "Verify    1/1 API · AuthZ, InputVal · 20s"
+    assert [detail for detail in details if detail.startswith("Code checks  1/1 ")] == [
+        "Code checks  1/1 API · AuthZ, InputVal · 20s"
     ]
 
 
@@ -5796,14 +5800,14 @@ def test_a_component_whose_every_job_was_reused_says_so():
     console = controller._AssessmentConsole(False, lines.append, clock=clock)
     console.plan_components(2)
     console.step("Running deterministic source scanners")
-    console.step("Verify planned · 2 components for AuthZ after the survey · 3 jobs")
+    console.step("Code checks planned · 2 components for AuthZ after the survey · 3 jobs")
     console.step("Surveying component: API (1/2)")
     console.step("Surveying component: Web (2/2)")
     clock.tick(5)
     console.step("Analyzed component: API · 3 findings (1/2)" + console.REUSED)
     console.step("Analyzed component: Web · 0 findings (2/2)")
     taken = "results of an earlier run are taken over, no model calls expected"
-    console.step(f"Verify start · 2 components · AuthZ · {taken} · 3 jobs")
+    console.step(f"Code checks start · 2 components · AuthZ · {taken} · 3 jobs")
     console.step("Verifying component 1/2, part 1/2, AuthZ: API")
     console.step("Verifying component 1/2, part 2/2, AuthZ: API")
     console.step("Verifying component 2/2, part 1/1, AuthZ: Web")
@@ -5812,17 +5816,17 @@ def test_a_component_whose_every_job_was_reused_says_so():
     console.step("Finished verifying component 2/2, part 1/1, AuthZ: Web · reused")
     # One part of API ran again, so API as a whole was not reused.
     console.step("Finished verifying component 1/2, part 2/2, AuthZ: API")
-    console.step("Verify done")
+    console.step("Code checks done")
     details = [row[-1] for row in _rows(lines)]
-    assert [detail for detail in details if re.match(r"(Survey|Verify) +(\d+/\d+ |done)", detail)] == [
-        "Survey    1/2 API · 3 findings",
-        "Survey    2/2 Web · 0 findings · 5s",
-        "Survey    done · 2 components · 5s · 1 of 2 from the earlier run",
-        "Verify    1/2 Web · AuthZ",
-        "Verify    2/2 API · AuthZ · 5s",
-        "Verify    done · 5s · 1 of 2 from the earlier run",
+    assert [detail for detail in details if re.match(r"(Survey|Code checks) +(\d+/\d+ |done)", detail)] == [
+        "Survey       1/2 API · 3 findings",
+        "Survey       2/2 Web · 0 findings · 5s",
+        "Survey       done · 2 components · 5s · 1 of 2 from the earlier run",
+        "Code checks  1/2 Web · AuthZ",
+        "Code checks  2/2 API · AuthZ · 5s",
+        "Code checks  done · 5s · 1 of 2 from the earlier run",
     ]
-    assert f"Verify    start · 2 components\n{taken}" in [_unwrapped(d) for d in details]
+    assert f"Code checks  start · 2 components\n{taken}" in [_unwrapped(d) for d in details]
     assert not any("reused" in detail for detail in details)
 
 
@@ -5841,7 +5845,7 @@ def test_each_phase_and_method_says_once_when_its_first_job_is_taken_over(resume
     console.taken_over()
     console.step("Analyzed component: API · 1 finding (1/1)" + console.REUSED)
     taken = "results of an earlier run are taken over, no model calls expected"
-    console.step(f"Verify start · 1 component · AuthZ · {taken} · 1 job")
+    console.step(f"Code checks start · 1 component · AuthZ · {taken} · 1 job")
     console.taken_over()
     console.close()
     source = "the earlier attempt" if resumed else "the earlier run"
@@ -5849,8 +5853,8 @@ def test_each_phase_and_method_says_once_when_its_first_job_is_taken_over(resume
     # ELAPSED column is wider, so the rows are matched by phase and ending.
     expected = [
         ("1/8 Reconnaissance", f"  taken over from {source}"),
-        ("5/8 Threat analysis", f"  Survey    taken over from {source}"),
-        ("5/8 Threat analysis", f"  Verify    start · 1 component\n{taken}"),
+        ("5/8 Threat analysis", f"  Survey       taken over from {source}"),
+        ("5/8 Threat analysis", f"  Code checks  start · 1 component\n{taken}"),
     ]
     shown = [_unwrapped(line) for line in lines if "taken over" in line]
     assert len(shown) == len(expected)
@@ -5909,18 +5913,18 @@ def test_a_phase_and_the_survey_and_verify_steps_end_with_what_they_cost():
     spend(2, 0.5, 42_000)
     console.step("Analyzed component: API (1/1)")
     console.step("Survey done · 3 findings")
-    console.step("Verify start · 1 component for AuthZ · the run's call and time limits apply · 1 job")
+    console.step("Code checks start · 1 component for AuthZ · the run's call and time limits apply · 1 job")
     console.step("Verifying component 1/1, part 1/1, AuthZ: API")
     spend(1, 0.25, 8_000)
     console.step("Finished verifying component 1/1, part 1/1, AuthZ: API")
-    console.step("Verify done · 1 finding")
+    console.step("Code checks done · 1 finding")
     console.close()
     details = [row[-1] for row in _rows(lines)]
-    assert next(d for d in details if d.startswith("Survey    done")) == (
-        "Survey    done · 1 component · 3 findings · 0s · ≈ USD 0.50 · 42k tokens"
+    assert next(d for d in details if d.startswith("Survey       done")) == (
+        "Survey       done · 1 component · 3 findings · 0s · ≈ USD 0.50 · 42k tokens"
     )
-    assert next(d for d in details if d.startswith("Verify    done")).startswith(
-        "Verify    done · 0s · ≈ USD 0.25 · 8k tokens"
+    assert next(d for d in details if d.startswith("Code checks  done")).startswith(
+        "Code checks  done · 0s · ≈ USD 0.25 · 8k tokens"
     )
     # The phase's own line carries the sum of its steps.
     done = [row[-1] for row in _rows(lines) if row[1] == "done"]
@@ -5972,10 +5976,10 @@ def test_without_verification_the_threat_analysis_has_no_steps():
     assert details[-1] == "1m00s · 1 component"
     # The survey still names its method and opens with a start line when it is the only approach.
     assert [_unwrapped(detail) for detail in details[1:3]] == [
-        "Survey    start · 1 component",
-        "Survey    started · API",
+        "Survey       start · 1 component",
+        "Survey       started · API",
     ]
-    assert not any(detail.startswith(("Survey    done", "Verify")) for detail in details)
+    assert not any(detail.startswith(("Survey       done", "Code checks")) for detail in details)
 
 
 def test_the_merge_opens_the_consolidation_and_each_says_what_it_kept():
@@ -5986,7 +5990,7 @@ def test_the_merge_opens_the_consolidation_and_each_says_what_it_kept():
     clock.tick(60)
     console.step("Analyzed component: API")
     # Verification ran in between; these lines still belong to the survey.
-    console.method = "Verify"
+    console.method = "Code checks"
     console.step("Remaining files · surveying 2 program files without a lead while the budget lasts")
     console.step("Remaining files · 2 of 2 examined · 1 finding")
     # The evidence review of verification findings and the text combination run inside the merge; the first
@@ -5995,22 +5999,22 @@ def test_the_merge_opens_the_consolidation_and_each_says_what_it_kept():
     console.step("Combining the texts of 2 findings that several methods found")
     console.step("Merge · 8 survey findings and 4 scanner hits merged into 9")
     console.step("Building the assessment model")
-    console.step("AuthZ · 2 found by both · 1 only by Verify · 0 only by the survey")
+    console.step("AuthZ · 2 found by both · 1 only by code checks · 0 only by the survey")
     result = "7 of 9 findings in the report · 2 below the severity floor"
     console.step(f"{controller._AssessmentConsole.RESULT}Consolidation: {result}")
     console.close()
     rows = [(phase, event, detail) for phase, event, _, _, _, detail in _rows(lines)]
     # The threat analysis ends before the merge, which opens the consolidation even without a merge review.
     assert [row[1:] for row in rows if row[0].endswith("Threat analysis")][-3:] == [
-        ("·", "Survey    Remaining files · surveying 2 program files without a lead while the budget lasts"),
-        ("·", "Survey    Remaining files · 2 of 2 examined · 1 finding"),
+        ("·", "Survey       Remaining files · surveying 2 program files without a lead while the budget lasts"),
+        ("·", "Survey       Remaining files · 2 of 2 examined · 1 finding"),
         ("done", "1m00s · 1 component"),
     ]
     consolidation = [row[1:] for row in rows if row[0].endswith("Consolidation")]
     assert consolidation[:3] == [
         ("start", "merges duplicate findings, then reviews and ranks them"),
-        ("·", "Merge     8 survey findings and 4 scanner hits merged into 9"),
-        ("·", "AuthZ · 2 found by both · 1 only by Verify · 0 only by the survey"),
+        ("·", "Merge        8 survey findings and 4 scanner hits merged into 9"),
+        ("·", "AuthZ · 2 found by both · 1 only by code checks · 0 only by the survey"),
     ]
     assert consolidation[-1][0] == "done" and consolidation[-1][1].endswith(f" · {result}")
 
@@ -6202,9 +6206,9 @@ def test_a_terminal_shows_running_verification_jobs_on_the_status_line_only():
     console.plan_components(1)
     console.step("Surveying component: API (1/1)")
     console.step("Analyzed component: API")
-    console.step("Verify start · 1 component for AuthZ · the run's call and time limits apply · 1 job")
+    console.step("Code checks start · 1 component for AuthZ · the run's call and time limits apply · 1 job")
     console.step("Verifying component 1/1, part 1/1, AuthZ: API")
-    assert console.current == "0/1 components done · 1 running" and console.method == "Verify"
+    assert console.current == "0/1 components done · 1 running" and console.method == "Code checks"
     assert not any("started" in line for line in lines)
 
 
@@ -6374,7 +6378,7 @@ def test_closing_summary_aligns_values_keeps_extensions_and_names_review_gaps(tm
     value_column = 15  # Two spaces, the longest label (Verification), then one space.
     for label, value in [
         ("Findings", "0"),
-        ("Verification", "1 check"),
+        ("Code checks", "1 check"),
         ("Abuse checks", "17 planned"),
         ("Cost", "≈ USD"),
     ]:
@@ -6529,7 +6533,7 @@ def test_pipeline_wraps_between_phases_and_merge_details_align_with_their_conten
     physical = [piece for line in lines for piece in line.splitlines()]
     merge = next(line for line in physical if "132 survey" in line)
     continuation = next(line for line in physical if "128 combined" in line)
-    assert "Merge     132 survey" in merge
+    assert "Merge        132 survey" in merge
     assert continuation.index("128 combined") == merge.index("132 survey")
 
 
@@ -6576,8 +6580,8 @@ def test_taint_progress_log_only_reports_injection_batches():
     with controller._taint_progress(send, "API\n", [{"cwe": "CWE-89", "title": "private"}]):
         assert [name for name, _ in _headings(lines[:1])] == [
             "Step 6.1 · Data flow analysis"
-        ] and "Dataflow  start" in lines[1]
-        assert "Dataflow  API? · checking 1 injection candidate" in lines[2]
+        ] and "Dataflow     start" in lines[1]
+        assert "Dataflow     API? · checking 1 injection candidate" in lines[2]
     # A batch that ends without a review result names no outcome.
     assert len(lines) == 4 and "review ended for 1 injection candidate without a result" in lines[-1]
     assert "private" not in str(lines)
@@ -6621,14 +6625,14 @@ def test_taint_review_is_a_visible_step_of_the_threat_analysis():
     with controller._taint_progress(send, "Worker", [{"local_id": "W-1", "cwe": "CWE-918"}]) as reviewed:
         # A failed review stands for itself with decisions that name no source.
         reviewed(controller._unreviewed_evidence({}, [{"local_id": "W-1", "evidence": {"file": "w.py"}}]))
-    starts = [line for line in lines if "Dataflow  start" in line]
+    starts = [line for line in lines if "Dataflow     start" in line]
     assert len(starts) == 1
     [api] = [line for line in lines if "✓" in line and "API" in line]
-    assert "Dataflow  API · 4 injection candidates · 1 from outside input · 1 of unknown origin" in api
+    assert "Dataflow     API · 4 injection candidates · 1 from outside input · 1 of unknown origin" in api
     assert "1 only constants or fixed configuration · 1 refuted" in api
     [worker] = [line for line in lines if "✓" in line and "Worker" in line]
-    assert "Dataflow  Worker · 1 injection candidate · 1 not reviewed" in worker
+    assert "Dataflow     Worker · 1 injection candidate · 1 not reviewed" in worker
     console.close()
-    [done] = [line for line in lines if "Dataflow  done" in line]
+    [done] = [line for line in lines if "Dataflow     done" in line]
     assert "done · 2 components · 5 injection candidates · 1 from outside input · 1 of unknown origin" in done
     assert "1 refuted · 1 not reviewed" in done

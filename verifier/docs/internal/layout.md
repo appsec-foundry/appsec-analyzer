@@ -13,6 +13,7 @@ Paths without a directory lie in `appsec_verifier/`. Keep this table aligned whe
 | `limits.py`, `budget_prompt.py` | `RunBudget`: request, model-call, cost and time caps, raises `LimitExceeded`; in an interactive run the question for a higher cost ceiling (VER-015) |
 | `write_prompt.py` | in an interactive run the question for write requests safe mode does not send (VER-052) |
 | `problem.py` | the message for an unexpected error and the address for reporting a possible defect |
+| `invocation.py` | the command typed, `appsec-verifier` or the Analyzer's `verify`, for the logo, help and commands to copy |
 | `term_style.py` | console colour and logo, adapted from AppSec Analyzer; colour only after `printable` |
 | `progress.py` | `RunProgress`: the run's progress grid and live status line during `verify`, as in AppSec Analyzer |
 | `run_dirs.py`, `runs.py` | without `--output`, each run's own private directory in the user data directory, and the run `--resume` continues (VER-058); the lock of a run in progress, and `runs`: list and remove runs after a yes (VER-064) |

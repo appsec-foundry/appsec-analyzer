@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `appsec-analyzer verify` [tests the findings](docs/security-assessment.md#test-the-findings-in-the-running-application) of an assessment in the running application with AppSec Verifier, which is now part of this repository and installed separately. `assess` shows the command for it at the end.
 - A directory or Git URL is enough to start an assessment: `appsec-analyzer /path/to/project` is short for `assess --repo`.
 
+### Changed
+
+- The console of `assess` calls its checks of the code `Code checks` instead of `Verify` and `Verification`, because `verify` now tests the running application. Scripts that read these console rows need the new name.
+
 ## 0.2.6 (2027-01-02)
 
 ### Added
