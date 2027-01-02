@@ -844,7 +844,7 @@ def test_export_secret_rejection_does_not_disclose_input(tmp_path):
     "markdown",
     [
         "![outside](../outside.svg)",
-        "```text\n![outside](../outside.svg)\n```",
+        "- item\n\n  ![outside](../outside.svg)",
         "![remote](https://example.invalid/private.png)",
         '<img src="file:///etc/passwd">',
         '<div style="background: url(https://example.invalid/x)">x</div>',
@@ -892,6 +892,51 @@ def test_document_export_with_recorded_svg(tmp_path, format_):
     body = (output / ("appsec-assessment." + format_)).read_bytes()
     assert public["model_calls"] == 0
     assert body.startswith(b"%PDF") if format_ == "pdf" else b"data:image/svg+xml" in body
+
+
+# Report text that looks like an image, from findings of different technologies.
+_IMAGE_EXAMPLES = (
+    "Inline `![logo](docs/logo.png)` and `![x](javascript:alert(1))`.\n\n"
+    '```html\n<iframe src="javascript:alert(`xss`)"></iframe>\n<script src="/vendor/app.min.js"></script>\n```\n\n'
+    "```diff\n-![outside](../outside.svg)\n+![remote](https://example.invalid/x.png)\n```\n\n"
+    '<table><tr><td>&lt;img src="@Model.Photo" srcset="/a.png 2x"&gt;</td></tr></table>\n'
+)
+
+
+@pytest.mark.parametrize("format_", ["html", "pdf"])
+def test_document_export_keeps_image_examples_as_text(tmp_path, format_):
+    """REQ-014: code and attack examples that name an image are text; only the report's own image is embedded."""
+    if format_ == "pdf" and not shutil.which("weasyprint"):
+        pytest.skip("WeasyPrint is not installed")
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text x="10" y="20">Saved</text></svg>'
+    markdown = f"# Saved assessment\n\n![Figure](figure.svg)\n\n{_IMAGE_EXAMPLES}"
+    source = _bundle(tmp_path, markdown=markdown, extra={"figure.svg": svg})
+    output = tmp_path / "export"
+    assert export_assessment(str(source), str(output), (format_,))["export_status"] == "complete"
+    body = (output / ("appsec-assessment." + format_)).read_bytes()
+    if format_ == "pdf":
+        assert body.startswith(b"%PDF")
+        return
+    page = body.decode("utf-8")
+    assert page.count("data:image/svg+xml") == 1
+    for example in ("![logo](docs/logo.png)", "![outside](../outside.svg)", '&lt;img src="@Model.Photo"'):
+        assert example in page
+
+
+def test_document_export_accepts_the_paged_architecture_diagram(tmp_path):
+    """REQ-014: a large application's detail diagram has SVG views, which the export check must know."""
+    from renderers.figure1_detail import _assemble, _text_page
+
+    page = _text_page("Saved", [({}, "Saved view", None)])
+    svg = _assemble([page, page]).encode()
+    assert b"<view " in svg
+    source = _bundle(
+        tmp_path,
+        markdown="# Saved assessment\n\n[Detailed architecture diagram](appsec-assessment.figure1-detail.svg)\n",
+        extra={"appsec-assessment.figure1-detail.svg": svg},
+    )
+    public = export_assessment(str(source), str(tmp_path / "export"), ("html",))
+    assert public["export_status"] == "complete"
 
 
 def test_export_rechecks_source_after_conversion(tmp_path, monkeypatch):

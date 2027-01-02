@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import html
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 
 from markdown_it import MarkdownIt
@@ -39,7 +40,6 @@ _LANGUAGE_RE = re.compile(r"[\w+#.-]+")
 _BASE_CSS = "code{white-space: pre-wrap;}\n"
 
 _IMAGE_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
-_SOURCE_ATTR_RE = re.compile(r'\b(src|srcset)="([^"]*)"')
 _EMPTY_HEADER_RE = re.compile(r"<thead>\s*<tr>(?:\s*<th[^>]*>\s*</th>)+\s*</tr>\s*</thead>\s*")
 
 
@@ -84,13 +84,26 @@ def tokens(markdown: str) -> list[Token]:
     return md.parse(markdown)
 
 
+def image_references(markdown: str) -> list[str]:
+    """The images the page will show, in document order. An image written in code is text, not an image."""
+    references = []
+    for block in tokens(markdown):
+        pending = list(block.children or ())
+        while pending:
+            token = pending.pop(0)
+            if token.type == "image":
+                references.append(str(token.attrGet("src") or ""))
+            pending[:0] = token.children or ()
+    return references
+
+
 def highlight_css() -> str:
     """The colours of highlighted code, scoped to code blocks."""
     return "\n".join(_FORMATTER.get_token_style_defs("code.sourceCode")) + "\n"
 
 
 def _data_uri(reference: str, base_dir: Path) -> str:
-    target = html.unescape(reference).strip()
+    target = reference.strip()
     if not target or target.startswith(("data:", "#")):
         return reference
     if re.match(r"^[a-z][a-z0-9+.-]*:", target, re.IGNORECASE) or target.startswith(("/", "\\")):
@@ -104,13 +117,45 @@ def _data_uri(reference: str, base_dir: Path) -> str:
     return f"data:{kind};base64,{base64.b64encode(path.read_bytes()).decode('ascii')}"
 
 
+class _ImageTags(HTMLParser):
+    """Find the tags that load an image, with the embedded form of each.
+
+    Reports quote code and attack examples such as ``src="javascript:..."``. Only a real tag
+    loads something, so the page is read as HTML instead of searched for text like an attribute.
+    """
+
+    def __init__(self, page: str, base_dir: Path) -> None:
+        super().__init__(convert_charrefs=False)
+        self.base_dir = base_dir
+        self.edits: list[tuple[int, int, str]] = []
+        self._lines = [0, *(match.end() for match in re.finditer("\n", page))]
+        self.feed(page)
+        self.close()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        embedded = [
+            (name, _data_uri(value, self.base_dir) if value and name in ("src", "srcset") else value)
+            for name, value in attrs
+        ]
+        if embedded == attrs:
+            return
+        line, column = self.getpos()
+        start, source = self._lines[line - 1] + column, self.get_starttag_text() or ""
+        written = "".join(f" {n}" if v is None else f' {n}="{html.escape(v)}"' for n, v in embedded)
+        self.edits.append((start, start + len(source), f"<{tag}{written}{' />' if source.endswith('/>') else '>'}"))
+
+
 def embed_images(page: str, base_dir: Path) -> str:
     """Replace each local image reference with its content, so the page stands alone.
 
     A missing, remote, or unsupported image stops the conversion: a report without one
     of its figures looks complete but is not.
     """
-    return _SOURCE_ATTR_RE.sub(lambda m: f'{m[1]}="{_data_uri(m[2], base_dir)}"', page)
+    parts, last = [], 0
+    for start, end, tag in _ImageTags(page, base_dir).edits:
+        parts += page[last:start], tag
+        last = end
+    return "".join(parts) + page[last:]
 
 
 def _flow_card(rows: list[list[Token]], status: str, md: MarkdownIt) -> str:

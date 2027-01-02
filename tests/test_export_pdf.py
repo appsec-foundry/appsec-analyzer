@@ -867,6 +867,16 @@ def test_stage_relative_images_skips_external_absolute_and_missing(tmp_path: Pat
     assert not any(work.iterdir())
 
 
+def test_stage_relative_images_ignores_code_and_paths_out_of_the_directory(tmp_path: Path) -> None:
+    src, work = tmp_path / "doc", tmp_path / "out" / "work"
+    src.mkdir()
+    work.mkdir(parents=True)
+    (src / "code.png").write_bytes(b"x")
+    (tmp_path / "secret.svg").write_text("<svg/>")
+    assert ep.stage_relative_images("`![a](code.png)` ![b](../secret.svg)", src, work) == 0
+    assert not any(work.iterdir()) and not (tmp_path / "out" / "secret.svg").exists()
+
+
 def test_stage_relative_images_does_not_overwrite_existing(tmp_path: Path) -> None:
     src = tmp_path / "doc"
     src.mkdir()

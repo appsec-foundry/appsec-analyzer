@@ -518,6 +518,17 @@ def test_the_converter_embeds_no_remote_or_absolute_image(tmp_path, reference):
         markdown_html.markdown_to_page(f'<img src="{reference}">\n', title="t", css="", base_dir=tmp_path)
 
 
+@pytest.mark.parametrize(
+    "tag",
+    ["<img src='https://example.com/x.png'>", "<IMG alt=a SRC=https://example.com/x.png>", '<img srcset="/x.png">'],
+)
+def test_the_converter_reads_image_tags_as_a_browser_does(tmp_path, tag):
+    from exporters import markdown_html
+
+    with pytest.raises(markdown_html.ConversionError, match="not a local file"):
+        markdown_html.markdown_to_page(f"{tag}\n", title="t", css="", base_dir=tmp_path)
+
+
 def test_main_reports_a_missing_image_as_a_conversion_error(tmp_path, capsys):
     report = tmp_path / "report.md"
     report.write_text("# Review\n\n![Figure 1](appsec-assessment.figure1.svg)\n", encoding="utf-8")

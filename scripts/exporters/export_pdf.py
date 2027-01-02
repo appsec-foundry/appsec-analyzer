@@ -897,19 +897,21 @@ def _replace_unsupported_emoji(html: str) -> str:
     return "".join(parts)
 
 
-_MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(\s*<?([^)\s>]+)>?")
-
-
 def stage_relative_images(md_text: str, src_dir: Path, work: Path) -> int:
     """Copy relative image assets referenced by the Markdown (e.g. the
     hand-built ``figure1.svg``) from the document's own directory into the temp
     work dir, where the converter resolves and embeds them. Mermaid images
     already live in ``work``; this covers every other relative ``![...](path)``
-    image. External/absolute refs are skipped. Returns the number of assets staged.
+    image. External/absolute refs and paths out of that directory are skipped; the
+    converter refuses them. Returns the number of assets staged.
     """
+    from exporters.markdown_html import image_references
+
     staged = 0
-    for ref in {m.group(1).strip() for m in _MD_IMAGE_RE.finditer(md_text)}:
-        if re.match(r"^[a-z][a-z0-9+.-]*://", ref) or ref.startswith(("/", "data:", "#")):
+    for ref in set(image_references(md_text)):
+        if not ref or re.match(r"^[a-z][a-z0-9+.-]*:", ref, re.IGNORECASE) or ref.startswith(("/", "#")):
+            continue
+        if ".." in Path(ref).parts:
             continue
         src, dst = src_dir / ref, work / ref
         if src.is_file() and not dst.exists():

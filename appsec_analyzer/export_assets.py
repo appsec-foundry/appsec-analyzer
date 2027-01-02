@@ -23,7 +23,7 @@ def validate_svg(body: bytes) -> None:
     if root.tag != "{http://www.w3.org/2000/svg}svg":
         raise ValueError("report image must be an SVG document")
     allowed = set(
-        "svg g a defs path rect circle ellipse line polyline polygon text tspan title desc metadata marker clipPath mask pattern linearGradient radialGradient stop use style".split()
+        "svg g a defs path rect circle ellipse line polyline polygon text tspan title desc metadata marker clipPath mask pattern linearGradient radialGradient stop use style view".split()
     )
     for index, node in enumerate(root.iter()):
         tag = node.tag.rsplit("}", 1)[-1]
@@ -112,13 +112,11 @@ def validate_document(files: dict[str, bytes], markdown: str) -> None:
         def handle_pi(self, data):
             raise ValueError("report processing instructions are not supported")
 
-    # Legacy converters stage image references with a regex even inside code blocks.
-    # Validate those references as well as the parsed document they will embed.
-    from exporters.export_pdf import _MD_IMAGE_RE, DETAIL_LINK_RE
+    # The converters find the detail diagram by this pattern, not by the parsed document.
+    from exporters.export_pdf import DETAIL_LINK_RE
 
-    for pattern in (_MD_IMAGE_RE, DETAIL_LINK_RE):
-        for match in pattern.finditer(markdown):
-            asset(match.group(1))
+    for match in DETAIL_LINK_RE.finditer(markdown):
+        asset(match.group(1))
 
     pending = tokens(markdown)
     nodes = 0
