@@ -124,6 +124,44 @@ properties:
           left_out: {type: integer, minimum: 0}
           unchecked_total: {type: integer, minimum: 0}
           unchecked: {type: array, maxItems: 50, items: {type: string}}
+      declared_addresses:
+        type: object
+        description: >-
+          Addresses and network entry points the source declares for the application itself (REQ-070), found by fixed
+          rules without a model and never contacted. kind deployment is what a deployment file declares as accepting
+          traffic; kind setting is an address a setting only mentions. Neither proves reachability. address holds
+          scheme, host and port only, and is null for an entry point without a host name, which detail describes. The
+          list holds up to 200 entries with up to 20 sources each; the totals count all. No finding, severity or score
+          depends on it.
+        additionalProperties: false
+        required: [files, entries_total, entries]
+        properties:
+          files: {type: integer, minimum: 0}
+          entries_total: {type: integer, minimum: 0}
+          entries:
+            type: array
+            maxItems: 200
+            items:
+              type: object
+              additionalProperties: false
+              required: [kind, form, address, detail, sources_total, sources]
+              properties:
+                kind: {enum: [deployment, setting]}
+                form: {enum: [published-port, ingress, load-balancer, node-port, cdn, api-gateway, function-url, public-address, dns-record, router-rule, web-server, own-address, sign-in-redirect, api-description]}
+                address: {type: [string, "null"], maxLength: 200}
+                detail: {type: string, maxLength: 200}
+                sources_total: {type: integer, minimum: 1}
+                sources:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [path, line]
+                    properties:
+                      path: {type: string}
+                      line: {type: integer, minimum: 1}
       compromise_check:
         type: object
         description: >-

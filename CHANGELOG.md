@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - `appsec-analyzer verify` [tests the findings](docs/security-assessment.md#test-the-findings-in-the-running-application) of an assessment in the running application with AppSec Verifier, which is now part of this repository and installed separately. `assess` shows the command for it at the end.
+- The report lists [how the application can be reached](docs/security-assessment.md#declared-addresses-and-entry-points) according to the source: host names, public URLs, published ports and load balancers, each with its location. Reports can therefore contain internal host names.
 - A directory or Git URL is enough to start an assessment: `appsec-analyzer /path/to/project` is short for `assess --repo`.
 
 ### Changed

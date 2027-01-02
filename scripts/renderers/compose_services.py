@@ -164,17 +164,24 @@ def _as_list(value) -> list:
     return [value]
 
 
+_DEFAULT_RE = re.compile(r"\$\{\w+:?-([^${}]*)\}")
+_VARIABLE_RE = re.compile(r"\$\{(\w+)[^{}]*\}")
+
+
 def _parse_port(entry) -> Port | None:
     if isinstance(entry, dict):
         target = str(entry.get("target") or "").strip()
         if not target:
             return None
-        return Port(str(entry.get("published") or "").strip(), target, str(entry.get("host_ip") or "").strip())
+        published = _DEFAULT_RE.sub(r"\1", str(entry.get("published") or "").strip())
+        return Port(published, target, str(entry.get("host_ip") or "").strip())
     if isinstance(entry, (int, float)) and not isinstance(entry, bool):
         return Port("", str(int(entry)))
     if not isinstance(entry, str) or not entry.strip():
         return None
-    spec = entry.strip().split("/")[0]
+    # A default such as `${PORT:-8080}` holds colons of its own, so it is resolved before the entry is split.
+    spec = _DEFAULT_RE.sub(r"\1", entry.strip())
+    spec = _VARIABLE_RE.sub(r"${\1}", spec).split("/")[0]
     host_ip = ""
     if spec.startswith("["):  # [::1]:8080:80
         close = spec.find("]")

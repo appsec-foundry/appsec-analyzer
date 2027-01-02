@@ -3910,6 +3910,35 @@ requirements:
       - tests/test_secret_check.py::test_a_file_name_cannot_break_out_of_the_report
       - tests/test_secret_check.py::test_credentials_the_general_masking_misses_stay_out_of_model_input
       - tests/test_secret_check.py::test_one_value_in_two_files_is_named_as_shared
+  REQ-070:
+    applies_to:
+      - appsec_analyzer/declared_addresses.py
+      - appsec_analyzer/secret_check.py
+      - schemas/threat-model.output.schema.yaml
+      - schemas/threat-model.output-v2.schema.yaml
+      - scripts/analyzers/deployment_inventory.py
+      - scripts/orchestrator/orchestration_controller.py
+      - scripts/renderers/compose_services.py
+      - scripts/renderers/compose_threat_model.py
+      - scripts/renderers/declared_addresses.py
+    decisions: []
+    documents:
+      - docs/security-assessment.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/declared-addresses/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_declared_addresses.py::test_a_setting_names_an_own_address
+      - tests/test_declared_addresses.py::test_foreign_local_and_placeholder_addresses_are_left_out
+      - tests/test_declared_addresses.py::test_only_scheme_host_and_port_are_kept
+      - tests/test_declared_addresses.py::test_deployment_files_declare_entry_points
+      - tests/test_declared_addresses.py::test_internal_and_local_entry_points_are_left_out
+      - tests/test_declared_addresses.py::test_malformed_files_are_skipped
+      - tests/test_declared_addresses.py::test_the_report_separates_both_kinds_and_claims_no_reachability
+      - tests/test_declared_addresses.py::test_without_a_result_the_report_says_so
+      - tests/test_declared_addresses.py::test_the_base_address_is_named_or_a_placeholder
+      - tests/test_declared_addresses.py::test_names_from_the_source_cannot_form_markup
+      - tests/test_declared_addresses.py::test_a_run_lists_addresses_in_chapter_five_and_keeps_them_from_models
   REQ-065:
     applies_to:
       - data/code-sites.yaml

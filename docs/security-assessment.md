@@ -669,6 +669,21 @@ Every `assess` and `scan-sources` run looks for traces that known attacks leave 
 
 Scope also names files that couldn't be read, dependencies from Git or a web address, and lockfile entries without a checksum. `scan-sources` shows the signs on the console and in `compromise_signs` and `compromise_notes` of its JSON result.
 
+## Declared addresses and entry points
+
+Chapter 5 of the report opens with a table of the addresses and network entry points your source declares for the application itself. Analyzer finds them with fixed rules. It never contacts them, and no finding or score depends on them.
+
+| Declared as | Examples |
+| --- | --- |
+| Deployment file | Published ports in Docker Compose, Kubernetes ingresses and load balancers, Helm values, Terraform load balancers and DNS records, host names in a web server configuration |
+| Setting | Allowed hosts, the application's own public URL, redirect addresses of a sign-in, servers in an OpenAPI description |
+
+A declared address doesn't prove that the application is reachable there. An address can also be missing: names that could mean another service, such as a plain `base_url`, are left out, as are local addresses, placeholders, tests, and examples.
+
+Below the table, the report names the base address of the paths in chapter 5. It uses your `--base-url`, or the address in the source if there is only one. Otherwise it shows the placeholder `https://<application-host>`, because Analyzer can't tell a test system from production.
+
+The table can contain internal host names, so check it before you share the report. Tools find the entries in `meta.declared_addresses` of the YAML result.
+
 ## Check the deployment's HTTPS settings
 
 With `--base-url URL`, `assess` also checks the TLS settings, certificate, and security headers of your deployed application. It sends one anonymous GET request, follows no redirect, and doesn't read the page body. No model sees the result. The [`check-https` command](../README.md#check-https-https-settings-of-a-deployment) does the same check on its own.

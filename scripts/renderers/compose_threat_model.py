@@ -153,6 +153,7 @@ import renderers._severity_rollup as _severity_rollup
 import renderers.inline_code_formatter as _inline_code_formatter
 import renderers.team_questions as _team_questions
 from renderers import compromise_check as _compromise_check
+from renderers import declared_addresses as _declared_addresses
 from renderers import dependency_check as _dependency_check
 from renderers import deployment_check_links as _deployment_links
 from renderers import finding_flow
@@ -10449,6 +10450,10 @@ def _render_markdown_fragment(ctx: RenderContext, section_id: str, section: dict
     # escape pass runs in the END-OF-RENDER pipeline (see `render()` near
     # the bottom of this file) so every section type is covered.
 
+    # After every prose pass, so host names and paths stay exactly as the source declares them.
+    if section_id == "attack_surface":
+        md = _declared_addresses.insert(ctx.yaml_data, md)
+
     return restore_figures(md).rstrip() + "\n"
 
 
@@ -12501,13 +12506,15 @@ def _escape_dot_tld_identifiers(md: str) -> str:
         return f"`{full}`"
 
     for chunk in re.split(
-        r"(```[^\n]*\n.*?\n```|`[^`\n]+`|<!--.*?-->|\[[^\]]+\]\([^)]+\)|https?://[^\s<>()\]]+)",
+        r"(```[^\n]*\n.*?\n```|`[^`\n]+`|<code>[^\n]*?</code>|<!--.*?-->|\[[^\]]+\]\([^)]+\)|https?://[^\s<>()\]]+)",
         md,
         flags=re.DOTALL,
     ):
         if (
             chunk.startswith("```")
             or chunk.startswith("`")
+            # Code in an HTML table, where an added backslash or backtick would be shown.
+            or chunk.startswith("<code>")
             or chunk.startswith("<!--")
             or chunk.startswith("[")
             or chunk.startswith("http://")

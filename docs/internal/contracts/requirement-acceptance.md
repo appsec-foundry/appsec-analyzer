@@ -532,6 +532,22 @@ Without an installed Verifier, the call ends with exit 2 and the installation co
 
 Intended and negative cases cover unchanged arguments and exit code, a results directory, yes and no to the proposal, each situation without a question, a missing Verifier, a command in a relative `PATH` entry, and the closing summary with and without findings.
 
+## REQ-070: See how the application can be reached
+
+Run the search in every `assess` run with fixed rules, without a model or a network connection. Never contact, resolve or test a found address, and never start the check of REQ-053 for it. No model role, finding, severity, or score depends on the result.
+
+List as declared by deployment files: published ports of the primary Compose file that are not bound to a loopback or private address, Kubernetes and OpenShift ingresses, routes, gateways, node ports and load balancers, the ingress and service of a Helm values file, Terraform load balancers, content delivery networks, API gateways, public function URLs, DNS records and resources with a public address, and host names of a web server or proxy configuration. Leave out a load balancer that is marked internal or whose setting a variable decides.
+
+List as mentioned by settings: allowed hosts, names that mean the application's own public address, redirect addresses of a sign-in, and absolute servers of an OpenAPI or Swagger description. A name that can also mean another service does not count, so an own address can be missing. State that in the report.
+
+Leave out loopback, private and reserved addresses, names reserved for examples and tests, public names that resolve to the own machine, placeholders, comments, comparisons, tests, examples, documentation, and files of the build pipeline. Use the default a file states for a variable; describe a port without one as set at deployment.
+
+Show and save only scheme, host and port, never user information, path, query or fragment. Internal host names are shown. Read files left out of the capture because of their name, such as `.env`, on the user's machine only.
+
+Open chapter 5 with one table that separates both kinds and names the source locations, deployment files first. Join equal addresses of one kind. State that neither kind proves reachability and that no address was contacted. Without a result, state that the source does not show where the application can be reached. Name the base address of the listed paths: the URL the user gave with `--base-url`, otherwise the address of the source if it names exactly one host, otherwise a visible placeholder with the reason. Never choose between several addresses. An assessment saved before this check shows no such section.
+
+Intended and negative cases cover each kind of place in several technologies, foreign services, placeholders and local addresses, a URL with credentials and a query, a variable with and without a default, an internal load balancer, malformed files, an empty result, names that try to form markup, and a complete run whose model requests do not hold an address from a file left out of the capture.
+
 ## REQ-060: Examine AI features and agents
 
 At the depths that verify AI use (REQ-040), a component with an AI part gets the AI test cases that fit it. The part shows by its library or protocol: a model SDK or agent framework in Python, JavaScript, TypeScript, Java, C#, or Go; the Model Context Protocol, also in a server without an SDK; or a vector store. An MCP server gets the questions about untrusted content, tools, and the attacker's goal even when it calls no model itself. It counts neither as a model integration nor as an agent. A dependency entry and a developer's own MCP configuration are no part of the application.

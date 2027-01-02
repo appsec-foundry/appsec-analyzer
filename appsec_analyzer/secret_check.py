@@ -39,13 +39,13 @@ class Hit(NamedTuple):
 # Files
 # ---------------------------------------------------------------------------------------------------------------------
 
-_TEST_PATH = re.compile(
+TEST_PATH = re.compile(
     r"(?i)(?:^|/)(?:[\w.-]*[_-])?(?:tests?|__tests__|specs?|e2e|cypress|playwright|__mocks__|mocks?|__fixtures__|fixtures?|testdata|testing|unit"
     r"|test-?resources|examples?|samples?|demos?|stories|benchmarks?)(?:/|$)"
     r"|\.(?:spec|test|tests|cy|stories|e2e)\.\w+$|(?:^|/)(?:test_[^/]*|conftest\.py|(?:playwright|jest|vitest|karma|cypress)\.[^/]*|[^/]*_test\.\w+|tests?\.\w+|[^/]*(?-i:Tests?|IT|Spec)\.\w+)$"
     r"|(?:^|[._-])(?:examples?|samples?|template|tmpl|dist|defaults?|tests?|testing|ci)(?:\.[a-z]+)?$"
 )
-_PIPELINE = re.compile(
+PIPELINE = re.compile(
     r"(?:^|/)(?:\.github/workflows/|\.gitlab-ci|\.circleci/|azure-pipelines|\.travis|bitbucket-pipelines)"
 )
 _DOCUMENT_NAMES = re.compile(
@@ -478,7 +478,7 @@ def _credentials(path: str, text: str) -> tuple[list[tuple[int, Hit]], set[int]]
     hits: list[tuple[int, Hit]] = []
     left_out: set[int] = set()
     embedded = documentation = None
-    ci = bool(_PIPELINE.search(path))
+    ci = bool(PIPELINE.search(path))
     for at, kind, value, name, verdict in _search(path, text, _relevant(text)):
         if verdict is None:
             continue
@@ -534,7 +534,7 @@ def _text(data: bytes) -> str | None:
     return None if "\0" in text else text
 
 
-def _sources(repo) -> Iterator[tuple[str, str | None, bool]]:
+def sources(repo) -> Iterator[tuple[str, str | None, bool]]:
     """(path, text, captured) of every file to search; a text of None could not be read.
 
     The capture leaves out files named like credentials, such as `.env`, so that no model sees them. They are read
@@ -556,9 +556,9 @@ def check_repository(repo) -> dict:
     """Rows with file, line and kind, plus what later steps need to recognise the same credential."""
     rows, unread, files, left_out = [], [], 0, 0
     by_value: dict[str, int] = {}
-    for path, text, captured in _sources(repo):
+    for path, text, captured in sources(repo):
         name = PurePosixPath(path)
-        test = bool(_TEST_PATH.search(path))
+        test = bool(TEST_PATH.search(path))
         if name.suffix.lower() in _NOT_READ or name.name in _LOCKFILES or _TEXTS.search(path):
             continue
         if not test and is_excluded(path):
