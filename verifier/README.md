@@ -228,7 +228,7 @@ The Verifier is a program of its own in the AppSec Analyzer repository, and both
 
 - The Verifier is in alpha. Live runs have been made only against local instances of OWASP Juice Shop and DVWA with the `claude` profile. `codex-cli` and `copilot-cli` have been tested only with simulated answers.
 - A confirmed finding shows that the tested step works, not that a complete attack chain does.
-- Findings that need custom request headers or browser interactions such as clicks cannot be tested.
+- Findings that need browser interactions such as clicks cannot be tested.
 - On very large pages, injection findings can stay undecided.
 - Copied sessions are not renewed during a run.
 

@@ -16,11 +16,9 @@ This repository holds two programs for two steps:
 | Step | Command | What it does |
 | --- | --- | --- |
 | 1. Find | `appsec-analyzer assess` | Analyzer reads the source code and reports findings. |
-| 2. Test | `appsec-analyzer verify` | [AppSec Verifier](verifier/README.md) tests these findings in an application you are authorized to test and shows which ones it could reproduce. You install it separately. |
+| 2. Test | `appsec-analyzer verify` | AppSec Verifier [tests these findings](#test-the-findings-in-the-running-application) in the running application and shows which ones it can reproduce. Optional, installed separately. |
 
-Each step is useful on its own. This page covers Analyzer.
-
-[OWASP Juice Shop report](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.html) · [Quick start](#quick-start) · [Test the findings](#test-the-findings-in-the-running-application-optional) · [Cost limits](#cost-limits) · [Commands](#commands)
+[OWASP Juice Shop report](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.html) · [Quick start](#quick-start) · [Test the findings](#test-the-findings-in-the-running-application) · [Cost limits](#cost-limits) · [Commands](#commands)
 
 <a href="docs/images/figure1-example.svg">
 <picture>
@@ -44,7 +42,7 @@ Each step is useful on its own. This page covers Analyzer.
 
 Analyzer also looks for [signs of a compromised repository](docs/security-assessment.md#signs-of-a-compromised-repository) and [stored passwords, keys, and tokens](docs/security-assessment.md#secrets). With `--sca`, it [checks your dependencies](docs/security-assessment.md#check-dependencies-for-known-problems) for known vulnerabilities and malware and writes an SBOM.
 
-**Limits:** `assess` doesn't attack the running application. It can't tell whether an attack works in production or which protections are active there; [`verify`](#test-the-findings-in-the-running-application-optional) can test that for some findings. It also doesn't replace a full secret scan.
+**Limits:** `assess` doesn't attack the running application. It can't tell whether an attack works in production or which protections are active there; [`verify`](#test-the-findings-in-the-running-application) can test that for some findings. It also doesn't replace a full secret scan.
 
 ## Quick start
 
@@ -96,17 +94,6 @@ This is short for `appsec-analyzer assess --repo /path/to/project`, takes the sa
 
 To [resume an interrupted run](docs/security-assessment.md#output-and-continuation), repeat the command with `--resume`.
 
-### Test the findings in the running application (optional)
-
-[Install AppSec Verifier](verifier/README.md#install), start the application, and name the assessment and the address:
-
-```sh
-appsec-analyzer verify ~/assessments/juice-shop/appsec-assessment.yaml \
-  --url http://localhost:3000
-```
-
-The Verifier shows its plan and sends requests only after you confirm. Test only applications you are authorized to test. Some findings need test accounts; the [Verifier quick start](verifier/README.md#quick-start) shows a complete run with Juice Shop, and its [safety rules](verifier/README.md#safety) say what it sends.
-
 ### Review the findings with an assistant (optional)
 
 Install and sign in to Claude Code or Codex. The assistant uses its own account and usage limits.
@@ -121,8 +108,6 @@ appsec-analyzer review ~/assessments/juice-shop
 
 For Critical and High findings, open `README.md` in the output directory. The HTML report works offline. You'll also find a Markdown copy and the underlying YAML model linking findings to components, data flows, and controls.
 
-We used [AppSec Verifier](verifier/README.md) to test selected findings against a running Juice Shop instance. Compare the [original report](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.html) with the [runtime test results](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.annotated.html).
-
 <a href="docs/images/figure1b-example.svg">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/figure1b-example-crop-dark.svg">
@@ -133,6 +118,40 @@ We used [AppSec Verifier](verifier/README.md) to test selected findings against 
 *OWASP Juice Shop · [Full diagram of the build pipeline and supply chain](docs/images/figure1b-example.svg)*
 
 Add `--sarif` to `assess` for code scanning tools. [`export`](docs/security-assessment.md#exports-and-compatibility) writes HTML, YAML, PDF, or [individual SVG diagrams](docs/security-assessment.md#export-individual-svg-diagrams) from saved results without model calls.
+
+## Test the findings in the running application
+
+[AppSec Verifier](verifier/README.md) takes the finished assessment and tests its findings in the running application. A language model plans the requests for each finding. A finding counts as verified only when the Verifier's own code finds the proof in the responses.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="verifier/docs/images/console-dark.png">
+  <img src="verifier/docs/images/console.png" alt="Console output for three OWASP Juice Shop findings: a SQL injection and an unprotected key file are verified, a missing role check stays confirmed in code because the runtime test gave no result">
+</picture>
+
+*Three findings in OWASP Juice Shop · [Report with runtime results](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.annotated.html)*
+
+Install the Verifier, start the application, and name the assessment and the address:
+
+```sh
+pipx install "git+https://github.com/appsec-foundry/appsec-analyzer.git@main#subdirectory=verifier"
+
+appsec-analyzer verify ~/assessments/juice-shop/appsec-assessment.yaml \
+  --url http://localhost:3000
+```
+
+It can test cross-site scripting, access control, injection, path traversal, open redirects, SSRF, and session cookies. Each needs [its own proof](verifier/README.md#what-it-verifies), and some need preparation, such as two test accounts.
+
+> [!IMPORTANT]
+> The Verifier sends attack requests. Test only applications you are authorized to test. It starts after you confirm, contacts only the address you name, and asks before any request that could change data. Findings and responses of the application go to your model provider.
+
+| To | Read |
+| --- | --- |
+| Run a complete example with Juice Shop | [Verifier quick start](verifier/README.md#quick-start) |
+| Set up test accounts and a scope file | [Scope and test accounts](verifier/README.md#scope-and-test-accounts) |
+| Know what the Verifier sends and what limits it | [Safety](verifier/README.md#safety) |
+| Understand the results | [Verdicts](verifier/README.md#verdicts) |
+| Look up commands and options | [Verifier command guide](verifier/docs/cli.md) |
+| See how a finding is tested | [How verification works](verifier/docs/how-verification-works.md) |
 
 ## Security and data use
 
