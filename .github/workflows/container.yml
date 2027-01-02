@@ -2,7 +2,7 @@ name: Container image
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, dev-0.3]
     paths:
       - Dockerfile
       - .dockerignore
