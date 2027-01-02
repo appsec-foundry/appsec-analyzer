@@ -8,6 +8,7 @@ limits and confirmations are the Verifier's alone.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -16,13 +17,19 @@ from pathlib import Path
 
 from appsec_analyzer import ENGINE_VERSION
 from appsec_analyzer.terminal import field
+from appsec_analyzer.version_info import build_info
 
 VERIFIER = "appsec-verifier"
+_DEVELOPMENT_BRANCH = re.compile(r"dev(?:-\d+\.\d+)?")
 
 
 def install_command() -> str:
-    """Install the Verifier from the branch this Analyzer comes from: releases from main, others from dev."""
-    branch = "dev" if ".dev" in ENGINE_VERSION else "main"
+    """Install the Verifier from main for a release, else from the development branch this Analyzer was built from."""
+    branch = "main"
+    if ".dev" in ENGINE_VERSION:
+        built_from = (build_info() or {}).get("branch") or ""
+        # A feature branch may exist only locally or be deleted after its merge.
+        branch = built_from if _DEVELOPMENT_BRANCH.fullmatch(built_from) else "dev"
     source = f"git+https://github.com/appsec-foundry/appsec-analyzer.git@{branch}#subdirectory=verifier"
     return f'pipx install "{source}"'
 

@@ -99,9 +99,23 @@ def test_without_a_person_or_a_saved_assessment_it_must_be_named(started, monkey
     assert started == []
 
 
-@pytest.mark.parametrize("version, branch", [("0.3.0", "main"), ("0.3.1.dev0", "dev")])
-def test_a_missing_verifier_names_the_installation_and_starts_nothing(started, monkeypatch, capsys, version, branch):
+@pytest.mark.parametrize(
+    "version, build, branch",
+    [
+        ("0.3.0", {"branch": "main"}, "main"),
+        ("0.3.0", {"branch": "dev-0.3"}, "main"),
+        ("0.3.1.dev0", {"branch": "dev"}, "dev"),
+        ("0.3.0.dev0", {"branch": "dev-0.3"}, "dev-0.3"),
+        ("0.3.0.dev0", {"branch": "feature/dev-0.3"}, "dev"),
+        ("0.3.0.dev0", {}, "dev"),
+        ("0.3.0.dev0", None, "dev"),
+    ],
+)
+def test_a_missing_verifier_names_the_installation_and_starts_nothing(
+    started, monkeypatch, capsys, version, build, branch
+):
     monkeypatch.setattr(verify, "ENGINE_VERSION", version)
+    monkeypatch.setattr(verify, "build_info", lambda: build)
     monkeypatch.setattr(verify.shutil, "which", lambda name, path: None)
     assert _main("a.yaml") == 2
     err = capsys.readouterr().err
