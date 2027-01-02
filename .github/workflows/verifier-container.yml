@@ -2,7 +2,7 @@ name: Verifier container image
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, dev-0.3]
     paths:
       - verifier/Dockerfile*
       - verifier/container/**
