@@ -6,19 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; move them under a dated heading at release. -->
 
-- The annotated copies of the Analyzer's report show the runtime results after the Management Summary instead of before it, name each finding's result once and leave out the course of the internal reviews, which stays in `verification.html`. Open review questions are still shown.
-- The overview of findings in the annotated copies shows each finding's runtime status again, below its code check. It was missing for reports of AppSec Analyzer since December 23, 2026.
+## 0.1.2 (2027-01-02)
+
+- An assessment of a newer AppSec Analyzer no longer stops the run before the first test because its test details hold a field or value the Verifier does not know. Unknown fields are ignored, and findings whose test details are read only in part are named before the run starts.
 - Findings on GraphQL endpoints can be tested through a single argument of an operation, for injection and for access to another account's record, also one a test account creates for the test. A GraphQL query sent as POST needs `--allow-intrusive`.
-- Findings that name a GraphQL operation only by its route reference are tested at the operation's endpoint, and a route that answers every method (`ANY` in the assessment, for example in Symfony, Django or ASP.NET) is read as such, so the requests to it are no longer refused. Saved assessments profit without a new analysis.
-- An answer that holds only GraphQL errors counts as no access although its status is 200, so it no longer confirms missing authentication, and a GraphQL mutation sent as GET is treated as a write.
-- A finding about another account's record can be confirmed when the record is readable without a login, if your access rule reserves it or a list in the application shows it to its owner only. Records that a list shows to others count as public. An access rule `anyone` in the scope file excludes requests that are meant to be public.
-- The test agent can read routes and names such as `/user/role` when the password of a test account is the same plain word, here `user`. The password is still masked where it stands as a value, but the model can read the word if the target prints it in running text.
-- With the `claude` profile, a finding no longer ends without a result because the model took its actions for unavailable ("No such tool available"). The action it called is taken as its next step and checked like any other; only if it is not a valid step is the model asked once more.
 - Endpoints that take a raw request body, such as XML, SOAP or XML-RPC, can be tested for injection: the Verifier places its controls and the finding's marker into the body with the matching content type. These requests count as writes and need `--allow-intrusive`.
 - Endpoints that receive a file upload can be tested: the Verifier sends a multipart file part with a small harmless file that carries the finding's marker, never a real or your own file. An upload is a write and needs `--allow-intrusive`.
-- Command injection can be confirmed through an evidenced path segment: where the proof needs a command separator in the path, the scope check allows that one separator for that control, while host, port and path prefix stay enforced.
 - A finding whose input is a request header can now be tested. An ordinary header, such as `X-Forwarded-For`, `Referer` or `True-Client-IP`, is sent with the value the test needs; a finding that names the `Authorization` or `Cookie` header as its input is tested with the test account's session. The `Host` and proxy headers are still not set from a finding's input.
-- An assessment of a newer AppSec Analyzer no longer stops the run before the first test because its test details hold a field or value the Verifier does not know. Unknown fields are ignored, and findings whose test details are read only in part are named before the run starts.
+- Command injection can be confirmed through an evidenced path segment: where the proof needs a command separator in the path, the scope check allows that one separator for that control, while host, port and path prefix stay enforced.
+- A finding about another account's record can be confirmed when the record is readable without a login, if your access rule reserves it or a list in the application shows it to its owner only. Records that a list shows to others count as public. An access rule `anyone` in the scope file excludes requests that are meant to be public.
+- With the `claude` profile, a finding no longer ends without a result because the model took its actions for unavailable ("No such tool available"). The action it called is taken as its next step and checked like any other; only if it is not a valid step is the model asked once more.
+- The test agent can read routes and names such as `/user/role` when the password of a test account is the same plain word, here `user`. The password is still masked where it stands as a value, but the model can read the word if the target prints it in running text.
+- Findings that name a GraphQL operation only by its route reference are tested at the operation's endpoint, and a route that answers every method (`ANY` in the assessment, for example in Symfony, Django or ASP.NET) is read as such, so the requests to it are no longer refused. Saved assessments profit without a new analysis.
+- An answer that holds only GraphQL errors counts as no access although its status is 200, so it no longer confirms missing authentication, and a GraphQL mutation sent as GET is treated as a write.
+- The annotated copies of the Analyzer's report show the runtime results after the Management Summary instead of before it, name each finding's result once and leave out the course of the internal reviews, which stays in `verification.html`. Open review questions are still shown.
+- The overview of findings in the annotated copies shows each finding's runtime status again, below its code check. It was missing for reports of AppSec Analyzer since December 23, 2026.
 
 ## 0.1.1 (2026-12-30)
 
