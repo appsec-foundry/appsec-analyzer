@@ -326,13 +326,13 @@ sections:
       # Top Threats" section (heatmap + Top Threats table). The former
       # top_findings / architecture_assessment / top_threats children are all
       # folded into it.
-      - security_posture_at_a_glance
       - operational_strengths
     # Rendered order and blocks: specs/changes/report-anatomy/report-anatomy.md
     # → Management Summary.
     optional_subsections:
-      # REQ-012: absent when the model has no Critical or High finding.
-      - { id: threat_overview_ms,          condition: "has_critical_or_high" }
+      # It opens §3 (`attack_walkthroughs.opening_subsection`) and stays here only
+      # in a report without that chapter.
+      - { id: security_posture_at_a_glance, condition: "skip_attack_walkthroughs" }
       - { id: open_questions_for_team,      condition: "has_open_questions" }
       # architectural_anti_patterns and systemic_posture no longer render as
       # Management Summary blocks (retired 2026-07-14). They stay listed so
@@ -360,16 +360,6 @@ sections:
       - "^Overall Security Rating$"
       - "^⚠ Worst Case Scenarios$"
 
-  # The main types of threat by component, each with an example finding and its
-  # fix, directly after the Verdict (REQ-012). Drawn by
-  # `renderers/threat_overview.py`; a figure that fails its self-check renders as
-  # a table.
-  threat_overview_ms:
-    heading: "### Threat Overview"
-    heading_numbered: false
-    fragment_type: computed
-    conditional: "has_critical_or_high"
-
   # Deterministic questions selected from threat-model.yaml by the same module
   # that supplies the completion summary. It follows Remediation Priorities and
   # is absent when no team decision remains.
@@ -392,6 +382,9 @@ sections:
 
   # -- MS sub-sections ------------------------------------------------------
 
+  # The Threat Overview (`renderers/threat_overview.py`, REQ-012) follows the
+  # opening sentence when the model has a Critical or High finding. The blockquote
+  # below it explains its dangers.
   verdict:
     heading: "### Verdict"
     heading_numbered: false
@@ -835,6 +828,8 @@ sections:
   attack_walkthroughs:
     heading: "## 3. Attack Walkthroughs"
     heading_numbered: true
+    # The Top Threats table and Figure 2 stand before the first walkthrough.
+    opening_subsection: security_posture_at_a_glance
     fragment_type: markdown
     fragment: "attack-walkthroughs.md"
     # §3 is a flat list of per-Critical walkthroughs: `### 3.1`, `### 3.2`, …

@@ -1342,13 +1342,13 @@ def check_invariants(md_path: Path) -> Report:
 _MS_REQUIRED_SUBSECTIONS: tuple[str, ...] = (
     "Verdict",
     "Remediation Priorities",
-    "Security Posture & Top Threats",
     "Operational Strengths",
 )
+# It opens §3, and stands in the Management Summary of a report without that chapter.
+_POSTURE_SUBSECTION = "Security Posture & Top Threats"
 
 _MS_CANONICAL_SUBSECTION_ORDER: tuple[str, ...] = (
     "Verdict",
-    "Threat Overview",
     "Remediation Priorities",
     "Open Questions for the Team",
     "Dependencies (SCA)",
@@ -1525,6 +1525,9 @@ def check_ms_structure(md_path: Path) -> tuple[Report, str]:
     for required in _MS_REQUIRED_SUBSECTIONS:
         if required not in names:
             report.issues.append(f"Management Summary missing required sub-section '### {required}' — rerun required")
+
+    if not re.search(rf"^### {re.escape(_POSTURE_SUBSECTION)}[ \t]*$", text, re.MULTILINE):
+        report.issues.append(f"Report missing required sub-section '### {_POSTURE_SUBSECTION}' — rerun required")
 
     # --- Check 2: required and known optional sub-sections match canonical order.
     if all(r in names for r in _MS_REQUIRED_SUBSECTIONS):
@@ -1787,6 +1790,8 @@ def check_contract(md_path: Path, contract_path: Path = DEFAULT_CONTRACT_PATH) -
         section = contract.get("sections", {}).get(sid) or {}
         parent_heading = (section.get("heading") or "").strip()
         required_subs = section.get("required_subsections") or []
+        if opening := section.get("opening_subsection"):
+            required_subs = [opening, *required_subs]
         if not parent_heading or not required_subs:
             continue
         parent_match = re.search(rf"(?m)^{re.escape(parent_heading)}[ \t]*$", stripped_text)

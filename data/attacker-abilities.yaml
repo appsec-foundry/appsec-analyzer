@@ -1,0 +1,215 @@
+# attacker-abilities.yaml: what an attacker can do with a weakness, and the short name of the weakness (REQ-012).
+#
+# The Threat Overview takes its dangers from the verdict. Critical and High findings that the verdict does not name
+# join a danger with the same effect, or form a danger of their own that carries the text below. The text follows
+# from the CWE alone, never from a title or a technology, and must hold for every finding with that CWE: name the
+# effect the weakness has anywhere, not the worst case. Start with a verb, because the heading of the figure
+# supplies the subject ("What an attacker can do").
+#
+#   reason:  one sentence that explains the danger where the verdict does not.
+#   means:   the text names a way in, not an effect, so such a finding never joins another danger by it.
+#   same_as: another text with the same effect; findings of both belong to one danger.
+#
+# A CWE stands in one entry of `abilities`. A CWE without an entry takes the text of its attack class under
+# `class_default` (ids of data/attack-class-taxonomy.yaml); outside every class the title of the finding is shown.
+#
+# `weaknesses` names the technical cause with a term developers know, and the icon of the danger. A CWE without an
+# entry shows the title of the finding.
+
+schema_version: 1
+
+abilities:
+  - text: "Read or change data in the database"
+    cwes: [CWE-89, CWE-943]
+  - text: "Run commands on the server"
+    same_as: "Run their own code on the server"
+    cwes: [CWE-77, CWE-78, CWE-88]
+  - text: "Run their own code on the server"
+    cwes: [CWE-94, CWE-95, CWE-502, CWE-1336]
+  - text: "Read internal files or systems through XML input"
+    cwes: [CWE-611]
+  - text: "Act as another user"
+    reason: "The application accepts an identity that an attacker can set or forge."
+    cwes: [CWE-287, CWE-289, CWE-290, CWE-294, CWE-302, CWE-303, CWE-305, CWE-345, CWE-347, CWE-384, CWE-565, CWE-1390]
+  - text: "Use functions without signing in"
+    reason: "These functions answer without checking who is calling."
+    means: true
+    cwes: [CWE-306]
+  - text: "Skip a security check"
+    cwes: [CWE-288, CWE-304, CWE-807]
+  - text: "Take over accounts through password change or reset"
+    cwes: [CWE-620, CWE-640]
+  - text: "Guess passwords or other sign-in data"
+    cwes: [CWE-258, CWE-307, CWE-308, CWE-521, CWE-1391, CWE-1392, CWE-1393]
+  - text: "Keep using an old session"
+    cwes: [CWE-613]
+  - text: "Lock users out of their accounts"
+    cwes: [CWE-645]
+  - text: "Access data of other users"
+    reason: "A signed-in user can open or change records that belong to someone else, because ownership is not checked."
+    cwes: [CWE-566, CWE-639]
+  - text: "Use functions they have no right to"
+    reason: "Functions meant for certain roles also answer users without that role."
+    cwes: [CWE-284, CWE-285, CWE-425, CWE-551, CWE-862, CWE-863, CWE-1220]
+  - text: "Gain more rights than intended"
+    cwes: [CWE-250, CWE-266, CWE-269, CWE-732]
+  - text: "Change data they must not change"
+    cwes: [CWE-915]
+  - text: "Use passwords or keys found in the code"
+    reason: "Anyone who can read the source code can use them."
+    means: true
+    cwes: [CWE-259, CWE-321, CWE-547, CWE-798]
+  - text: "Recover passwords from stored data"
+    cwes: [CWE-256, CWE-257, CWE-261, CWE-328, CWE-759, CWE-760, CWE-916]
+  - text: "Predict tokens or keys"
+    cwes: [CWE-330, CWE-331, CWE-335, CWE-338, CWE-340]
+  - text: "Access files on the server"
+    cwes: [CWE-22, CWE-23, CWE-36, CWE-73, CWE-158, CWE-530, CWE-552]
+  - text: "Make the server call addresses they choose"
+    reason: "The server fetches addresses from user input, which can open a way to internal systems."
+    cwes: [CWE-918]
+  - text: "Read confidential data"
+    cwes: [CWE-200, CWE-209, CWE-213, CWE-215, CWE-312, CWE-359, CWE-497, CWE-532, CWE-538, CWE-548]
+  - text: "Read unprotected data"
+    cwes: [CWE-311, CWE-319, CWE-523]
+  - text: "Send users to a harmful website"
+    cwes: [CWE-601]
+  - text: "Run scripts in the browsers of other users"
+    reason: "Attacker input is shown as part of a page, so it can act in the name of whoever opens it."
+    cwes: [CWE-79, CWE-80, CWE-83, CWE-84, CWE-85, CWE-86]
+  - text: "Steal sessions once a script runs in the browser"
+    cwes: [CWE-922, CWE-1004]
+  - text: "Trigger actions on behalf of signed-in users"
+    cwes: [CWE-352]
+  - text: "Read answers of the application from another website"
+    cwes: [CWE-942]
+  - text: "Upload harmful files"
+    cwes: [CWE-434]
+  - text: "Reach internal services directly"
+    cwes: [CWE-668, CWE-1327]
+  - text: "Use debug functions in production"
+    cwes: [CWE-489]
+  - text: "Steer the AI into unintended actions"
+    cwes: [CWE-1427]
+  - text: "Exploit known flaws in dependencies"
+    cwes: [CWE-1395]
+  - text: "Get around business rules"
+    cwes: [CWE-840, CWE-841]
+
+class_default:
+  injection: "Change what a query or command does"
+  auth-bypass: "Get around the sign-in"
+  privilege-escalation: "Do more than they are allowed to"
+  sensitive-data-exposure: "Read confidential data"
+  remote-code-execution: "Change how the server code runs"
+  cross-site-scripting: "Run scripts in the browsers of other users"
+  cross-site-request-forgery: "Trigger actions on behalf of signed-in users"
+  supply-chain: "Bring their own code into the application"
+  secrets-and-cryptography: "Break or get around the encryption"
+
+weaknesses:
+  - name: "SQL injection"
+    icon: data
+    cwes: [CWE-89]
+  - name: "NoSQL injection"
+    icon: data
+    cwes: [CWE-943]
+  - name: "Code injection"
+    icon: terminal
+    cwes: [CWE-94, CWE-95, CWE-96, CWE-1336]
+  - name: "Command injection"
+    icon: terminal
+    cwes: [CWE-77, CWE-78]
+  - name: "Argument injection"
+    icon: terminal
+    cwes: [CWE-88]
+  - name: "Insecure deserialization"
+    icon: terminal
+    cwes: [CWE-502]
+  - name: "File upload"
+    icon: file
+    cwes: [CWE-434]
+  - name: "Cross-site scripting (XSS)"
+    icon: client
+    cwes: [CWE-79, CWE-80, CWE-83, CWE-87, CWE-116]
+  - name: "XML external entities (XXE)"
+    icon: warning
+    cwes: [CWE-611]
+  - name: "Path traversal"
+    icon: file
+    cwes: [CWE-22, CWE-23, CWE-36, CWE-73, CWE-552]
+  - name: "Server-side request forgery (SSRF)"
+    icon: globe
+    cwes: [CWE-918]
+  - name: "Cross-site request forgery (CSRF)"
+    icon: globe
+    cwes: [CWE-352]
+  - name: "Missing ownership check (IDOR)"
+    icon: users
+    cwes: [CWE-639, CWE-566]
+  - name: "Missing or faulty permission check"
+    icon: users
+    cwes: [CWE-285, CWE-862, CWE-863, CWE-284, CWE-269]
+  - name: "Mass assignment"
+    icon: users
+    cwes: [CWE-915]
+  - name: "Missing authentication"
+    icon: lock
+    cwes: [CWE-306, CWE-288]
+  - name: "Weak authentication"
+    icon: lock
+    cwes: [CWE-287, CWE-290, CWE-1390, CWE-302, CWE-384]
+  - name: "Missing or faulty signature check"
+    icon: key
+    cwes: [CWE-347, CWE-345]
+  - name: "Unprotected cookie value"
+    icon: key
+    cwes: [CWE-565]
+  - name: "Weak password recovery"
+    icon: lock
+    cwes: [CWE-640]
+  - name: "Weak password change"
+    icon: lock
+    cwes: [CWE-620]
+  - name: "Hard-coded secret"
+    icon: key
+    cwes: [CWE-798, CWE-321, CWE-259, CWE-547]
+  - name: "Default or weak password"
+    icon: lock
+    cwes: [CWE-1392, CWE-1391, CWE-521, CWE-258]
+  - name: "No limit on login attempts"
+    icon: warning
+    cwes: [CWE-307]
+  - name: "Weak password hashing"
+    icon: lock
+    cwes: [CWE-916, CWE-328, CWE-759, CWE-760]
+  - name: "Passwords stored in plain text"
+    icon: lock
+    cwes: [CWE-256]
+  - name: "Weak encryption"
+    icon: warning
+    cwes: [CWE-327, CWE-326, CWE-311, CWE-312, CWE-319]
+  - name: "Predictable tokens"
+    icon: warning
+    cwes: [CWE-330, CWE-338, CWE-331]
+  - name: "Prompt injection"
+    icon: ai
+    cwes: [CWE-1427]
+  - name: "Debug mode"
+    icon: warning
+    cwes: [CWE-489, CWE-215]
+  - name: "Data exposure"
+    icon: warning
+    cwes: [CWE-200, CWE-213, CWE-497, CWE-209, CWE-359, CWE-532]
+  - name: "Session token readable by scripts"
+    icon: warning
+    cwes: [CWE-922, CWE-1004]
+  - name: "Vulnerable dependency"
+    icon: warning
+    cwes: [CWE-1395, CWE-1104]
+  - name: "Unpinned third-party code"
+    icon: warning
+    cwes: [CWE-829, CWE-494, CWE-1357]
+  - name: "Insecure configuration"
+    icon: warning
+    cwes: [CWE-16, CWE-250, CWE-732, CWE-668, CWE-1188, CWE-1327]
