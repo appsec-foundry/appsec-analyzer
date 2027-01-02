@@ -41,7 +41,7 @@ def test_bundled_defaults_apply_before_assessment_without_environment_or_cwd_loo
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("APPSEC_ADVISOR_ORG_PROFILE", "/not-the-bundled-profile.yaml")
     seen = []
-    monkeypatch.setattr(cli, "_assess", lambda ns: seen.append(ns) or 0)
+    monkeypatch.setattr(cli, "_assess", lambda ns, **_options: seen.append(ns) or 0)
     assert organization.main("nordlicht_appsec", ["assess", "--repo", str(tmp_path / "application")]) == 0
     assert seen[0].org_profile == str(bundle / "org-profile.yaml")
     assert seen[0].run_profile["settings"]["budget"] == 20
@@ -52,7 +52,7 @@ def test_bundled_defaults_apply_before_assessment_without_environment_or_cwd_loo
 @pytest.mark.parametrize("override", ["--org-profile=/operator/profile.yaml", "--no-org-profile"])
 def test_explicit_operator_choices_override_distribution_defaults(bundle, tmp_path, monkeypatch, override):
     seen = []
-    monkeypatch.setattr(cli, "_assess", lambda ns: seen.append(ns) or 0)
+    monkeypatch.setattr(cli, "_assess", lambda ns, **_options: seen.append(ns) or 0)
     subprocess.run(["git", "init", "-q", str(tmp_path / "application")], check=True)
     arguments = ["assess", "--repo", str(tmp_path / "application"), "--profile=claude", "--budget=5", override]
     assert organization.main("nordlicht_appsec", arguments) == 0
@@ -62,7 +62,7 @@ def test_explicit_operator_choices_override_distribution_defaults(bundle, tmp_pa
 
 
 def test_show_and_validate_do_not_start_assessment(bundle, monkeypatch, capsys):
-    monkeypatch.setattr(cli, "_assess", lambda ns: pytest.fail("Offline inspection cannot call a model"))
+    monkeypatch.setattr(cli, "_assess", lambda ns, **_options: pytest.fail("Offline inspection cannot call a model"))
     assert organization.main("nordlicht_appsec", ["organization", "validate"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["valid"] and result["organization"]["id"] == "nordlicht"
@@ -124,7 +124,7 @@ def test_invalid_context_and_advisor_only_integration_are_rejected(bundle):
 
 
 def test_distribution_cannot_be_selected_from_assessed_sources(bundle, monkeypatch):
-    monkeypatch.setattr(cli, "_assess", lambda ns: pytest.fail("Source-owned defaults cannot reach a host"))
+    monkeypatch.setattr(cli, "_assess", lambda ns, **_options: pytest.fail("Source-owned defaults cannot reach a host"))
     assert organization.main("nordlicht_appsec", ["assess", "--repo", str(bundle)]) == 2
 
 
@@ -521,7 +521,7 @@ def test_composed_assessment_reaches_existing_resolver_without_model_access(
     monkeypatch.setenv("APPSEC_ADVISOR_NO_ORG_PROFILE", "1")
     observed = []
 
-    def assess(ns):
+    def assess(ns, **_options):
         from runtime import resolve_config
 
         effective = organization.effective_config(
@@ -576,7 +576,7 @@ def test_composed_assessment_inspection_resolves_preset_and_clamps_models(
     tmp_path, monkeypatch, capsys, flags, selected
 ):
     path, _ = _composition_config(tmp_path)
-    monkeypatch.setattr(cli, "_assess", lambda *a: pytest.fail("Inspection cannot execute an assessment"))
+    monkeypatch.setattr(cli, "_assess", lambda *a, **_options: pytest.fail("Inspection cannot execute an assessment"))
     assert (
         cli.main(
             [
@@ -625,7 +625,9 @@ def test_composed_assessment_inspection_resolves_preset_and_clamps_models(
 def test_composed_assessment_rejects_policy_bypasses_before_preparation(tmp_path, monkeypatch, arguments):
     path, _ = _composition_config(tmp_path)
     monkeypatch.setattr(cli, "_prepare_profile", lambda *a: pytest.fail("Policy must precede provider settings"))
-    monkeypatch.setattr(cli, "_assess", lambda *a: pytest.fail("Rejected config must not access credentials or Git"))
+    monkeypatch.setattr(
+        cli, "_assess", lambda *a, **_options: pytest.fail("Rejected config must not access credentials or Git")
+    )
     assert cli.main(["organization-config", "run", "--config", str(path), "--", *arguments]) == 2
 
 
@@ -740,7 +742,7 @@ def test_composed_assessment_provider_policy_precedes_credentials(tmp_path, monk
         }
 
     monkeypatch.setattr(cli, "_prepare_profile", prepare)
-    monkeypatch.setattr(cli, "_assess", lambda ns: observed.append(ns) or 8)
+    monkeypatch.setattr(cli, "_assess", lambda ns, **_options: observed.append(ns) or 8)
     assert cli.main(
         [
             "organization-config",
@@ -760,7 +762,7 @@ def test_composed_assessment_provider_policy_precedes_credentials(tmp_path, monk
 @pytest.mark.parametrize("flag", ["--conf", "--profile-sour"])
 def test_composition_control_options_require_exact_names(tmp_path, monkeypatch, flag):
     path, _ = _composition_config(tmp_path)
-    monkeypatch.setattr(cli, "_assess", lambda *a: pytest.fail("Unknown controls cannot execute"))
+    monkeypatch.setattr(cli, "_assess", lambda *a, **_options: pytest.fail("Unknown controls cannot execute"))
     with pytest.raises(SystemExit) as error:
         cli.main(["organization-config", "show", "--config", str(path), flag, "/unchecked.yaml"])
     assert error.value.code == 2
