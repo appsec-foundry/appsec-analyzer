@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+## 0.2.6 (2027-01-02)
+
 ### Added
 
 - Assessments [check](docs/security-assessment.md#what-each-depth-verifies) MCP servers, more agent frameworks, and vector stores with the AI questions, not only code that calls a known model library. This can add model calls for applications with such parts.
