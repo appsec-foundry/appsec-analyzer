@@ -1,6 +1,6 @@
 # Release runbook
 
-Follow these steps in order to release `appsec-analyzer`. The [reference](#reference) covers branches, version formats, gates, and CI.
+Follow these steps in order to release `appsec-analyzer` and `appsec-verifier`. Both programs get the same version, one tag, and one GitHub release, also when only one of them changed. The [reference](#reference) covers branches, version formats, gates, and CI.
 
 ## Prerequisites
 
@@ -11,7 +11,8 @@ Follow these steps in order to release `appsec-analyzer`. The [reference](#refer
 
 ```
 [ ] 1. Curate Unreleased, set the release version everywhere, promote to a dated CHANGELOG.md heading, commit
-[ ] 2. make release-check BASE=<previous release tag>   # offline gate and release metadata
+[ ] 2. make release-check BASE=<previous release tag>   # offline gate and release metadata of both programs
+       make -C verifier release-check                   # lint and offline tests of the Verifier
 [ ] 3. make e2e-full BUDGET=<USD>                       # live run with the installed CLI; costs model budget
 [ ] 4. Merge dev → main, tag, push
 [ ] 5. Check that the release workflow created the GitHub release
@@ -29,7 +30,9 @@ Entries under `## Unreleased` accumulate one change at a time, so review them as
 - Move each remaining bullet to the category that fits the released result: new capability under `Added`, changed behavior under `Changed`, removed behavior under `Removed`, and corrected defects under `Fixed`. A defect in a feature added in the same release is not a `Fixed` entry; fold it into that feature's bullet.
 - Order bullets within each category by user impact, most significant first.
 
-Then set the release version in every place listed under [version formats](#version-formats) and move the curated notes under a dated heading such as `## 0.2.0 (2026-12-15)`. Keep the `## Unreleased` heading and leave it empty; `scripts/check_release_meta.py` rejects both a missing heading and remaining notes. Commit all metadata changes together:
+Do the same for [verifier/CHANGELOG.md](../verifier/CHANGELOG.md), which has no categories. If nothing changed for its users, say so in one line under the release heading.
+
+Then set the release version in every place listed under [version formats](#version-formats) and move the curated notes under a dated heading such as `## 0.2.0 (2026-12-15)`. Use the same heading in both changelogs. Keep the `## Unreleased` heading and leave it empty; `scripts/check_release_meta.py` rejects both a missing heading and remaining notes. Commit all metadata changes together:
 
 ```sh
 git commit -am "release: 0.2.0"
@@ -41,7 +44,13 @@ git commit -am "release: 0.2.0"
 make release-check BASE=v0.1.0
 ```
 
-Set `BASE` to the previous release tag, so the requirement checks cover every change since that release. The gate runs `make check` (requirement changes, lint, the public contract tests, the wheel and source-archive inventory, and the offline controller runs) and then `scripts/check_release_meta.py`. The controller runs alone take about 15 minutes. The gate makes no model calls.
+Set `BASE` to the previous release tag, so the requirement checks cover every change since that release. The gate runs `make check` (requirement changes, lint, the public contract tests, the wheel and source-archive inventory, and the offline controller runs) and then the metadata checks of both programs, which also compare their versions. The controller runs alone take about 15 minutes. The gate makes no model calls.
+
+Then run the lint and the offline tests of the Verifier, with the packages of `verifier/requirements-dev.lock` installed:
+
+```sh
+make -C verifier release-check
+```
 
 Fix failures at their source. Do not relax schemas, patch generated output, or weaken tests to pass the gate. `make fix` repairs lint and formatting only.
 
@@ -76,9 +85,9 @@ git push origin main --follow-tags
 
 ### 5. Check the release
 
-Pushing the tag starts the [release workflow](../.github/workflows/release.yml). It reruns `make release-check` on the tagged commit and then creates the GitHub release, marked as a prerelease for an `a`, `b`, or `rc` version. Confirm that the workflow is green and the release appears on GitHub.
+Pushing the tag starts the [release workflow](../.github/workflows/release.yml). It reruns `make release-check` and the Verifier's tests on the tagged commit and then creates the GitHub release, marked as a prerelease for an `a`, `b`, or `rc` version. Confirm that the workflow is green and the release appears on GitHub.
 
-Users install releases with `pipx install git+https://github.com/appsec-foundry/appsec-analyzer.git@main`, so a release reaches them through `appsec-analyzer update` once `main` carries it. Analyzer is not published on PyPI.
+Users install releases with `pipx install git+https://github.com/appsec-foundry/appsec-analyzer.git@main`, so a release reaches them through `appsec-analyzer update` once `main` carries it. The [Verifier](../verifier/README.md#install) comes from the same branch with `#subdirectory=verifier`, and `appsec-verifier update` updates it. Neither is published on PyPI.
 
 ### 6. Reopen `dev` for development
 
@@ -109,6 +118,8 @@ The version uses PEP 440 spelling in every place: `0.2.0` for a release, `0.2.0r
 | `engine.json` `engine_version` | `0.2.0` |
 | `appsec_analyzer/__init__.py` `ENGINE_VERSION` | `0.2.0` |
 | README version badge | `version-0.2.0-orange.svg` |
+| `verifier/appsec_verifier/version_info.py` `ENGINE_VERSION` | `0.2.0` |
+| `verifier/README.md` version badge | `version-0.2.0-orange.svg` |
 | Example distribution pins in `examples/organization-distribution/` (`setup.cfg`, `requirements.lock`, `organization.yaml`, README) | `appsec-analyzer==0.2.0` |
 | Git tag | `v0.2.0` |
 | `CHANGELOG.md` heading | `## 0.2.0 (2026-12-15)` |
@@ -120,7 +131,7 @@ The version uses PEP 440 spelling in every place: `0.2.0` for a release, `0.2.0r
 ### The gates
 
 - **`make check`**: the standalone offline gate, including the offline controller runs. Its `BASE` defaults to `HEAD`, which reviews only uncommitted requirement changes.
-- **`make release-check`**: `make check` plus `scripts/check_release_meta.py`. Run it before tagging; CI repeats it on the tag. On an ordinary development commit the release-metadata check fails by design.
+- **`make release-check`**: `make check` plus `scripts/check_release_meta.py` and `verifier/scripts/check_release_meta.py`, which must find the same version. Run it before tagging; CI repeats it on the tag. On an ordinary development commit the release-metadata check fails by design.
 - **`make release-all`**: `make release-check` followed by `make e2e-full`. It needs `BUDGET` and stops if the first gate fails.
 
 The full inherited test suite is not part of these gates; the [coverage workflow](../.github/workflows/coverage.yml) runs it on every push to `main` and `dev`.
@@ -129,7 +140,7 @@ The full inherited test suite is not part of these gates; the [coverage workflow
 
 - **Coverage workflow**: every push to `main` and `dev` and every pull request to `main`: the full offline suite; pull requests to `dev`: the fast tests. With coverage and a Codecov upload for pushes to `main`.
 - **Container workflow**: pull requests and pushes to `main` and `dev` that change the image inputs, and a weekly build.
-- **Release workflow**: only on a `v*` tag. A gate job with a read-only token runs `make release-check`; a separate job with write access creates the GitHub release and never runs project code.
+- **Release workflow**: only on a `v*` tag. A gate job with a read-only token runs `make release-check`, the Verifier's tests run beside it, and a separate job with write access creates the GitHub release and never runs project code.
 
 CI excludes the live check because it is not deterministic and spends model budget.
 

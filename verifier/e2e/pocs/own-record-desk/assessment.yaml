@@ -1,0 +1,82 @@
+# Hand-written assessment for the desk fixture (app/), in the shape AppSec Analyzer writes. The line number points
+# into app/; keep it in step when the app changes. Expected verdicts per variant: expected.yaml.
+meta:
+  schema_version: 1
+  project: desk-fixture
+  project_description: Small support desk API used as a test target for the Verifier's end-to-end runs.
+  generated: '2026-12-22T00:00:00Z'
+  mode: full
+  analyst: hand-written e2e fixture
+
+threats:
+  - id: T-001
+    title: Any account can read another account's ticket — desk/store.py:12
+    cwe: CWE-639
+    severity: High
+    effective_severity: High
+    stride: Tampering
+    component_name: Desk API
+    scenario: The ticket is looked up by the id in the path without comparing its author with the caller, so any signed-in account reads the tickets of others.
+    evidence:
+      - file: desk/store.py
+        line: 12
+    verification_context:
+      version: 1
+      variants:
+        - id: variant-001
+          request:
+            method: GET
+            path: /api/tickets/:id
+            inputs:
+              - location: path
+                name: id
+          hypothesis: The lookup uses only the id, so another account's session reads the ticket.
+          prerequisites:
+            - A ticket that belongs to one account
+          expected_observations:
+            - Another account's session returns the ticket
+          negative_controls:
+            - A request without a session is refused with 401
+          unknowns:
+            - Which request creates the record
+          evidence:
+            - file: desk/store.py
+              line: 12
+          required_capabilities: []
+
+  - id: T-002
+    title: Notices can be changed without login — desk/store.py:24
+    cwe: CWE-862
+    severity: High
+    effective_severity: High
+    stride: Tampering
+    component_name: Desk API
+    scenario: Creating a notice needs a login, changing one does not, so anyone can replace the text of any notice.
+    evidence:
+      - file: desk/store.py
+        line: 24
+    verification_context:
+      version: 1
+      variants:
+        - id: variant-001
+          request:
+            method: PUT
+            path: /api/notices/:id
+            inputs:
+              - location: path
+                name: id
+              - location: json
+                name: text
+          hypothesis: The change is accepted without a session.
+          prerequisites:
+            - A notice of one account
+          expected_observations:
+            - The notice shows the text a request without a session sent
+          negative_controls:
+            - Creating a notice without a session is refused with 401
+          unknowns:
+            - Which request creates the record
+          evidence:
+            - file: desk/store.py
+              line: 24
+          required_capabilities: []

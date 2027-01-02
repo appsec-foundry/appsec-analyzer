@@ -21,13 +21,51 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Which program a pull request to dev changes. Everything else runs the tests of both.
+  # Files outside verifier/ belong to the Analyzer; .github/ belongs to both.
+  changes:
+    name: Find the changed program
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      analyzer: ${{ steps.find.outputs.analyzer }}
+      verifier: ${{ steps.find.outputs.verifier }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          # The merge commit of the pull request and its first parent, the target branch.
+          fetch-depth: 2
+          persist-credentials: false
+      - id: find
+        env:
+          SELECT: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' }}
+        run: |
+          analyzer=true verifier=true
+          if [ "$SELECT" = true ]; then
+            files="$(git diff --no-renames --name-only HEAD^1 HEAD)"
+            grep -qv '^verifier/' <<<"$files" || analyzer=false
+            grep -qE '^(verifier|\.github)/' <<<"$files" || verifier=false
+          fi
+          echo "analyzer=$analyzer verifier=$verifier"
+          printf 'analyzer=%s\nverifier=%s\n' "$analyzer" "$verifier" >> "$GITHUB_OUTPUT"
+
+  # The Verifier's own tests, or only those of both programs together.
+  verifier:
+    name: Verifier
+    needs: changes
+    uses: ./.github/workflows/verifier.yml
+    with:
+      only_interplay: ${{ needs.changes.outputs.verifier != 'true' }}
+
   # A pull request to dev runs the fast tests (--fast in tests/conftest.py), a push to dev and a pull
   # request to main all of them. Coverage is left out: it makes the suite about three times slower.
   # Every test runs in exactly one part (--part).
   parts:
     name: Offline tests (${{ matrix.part }}/${{ strategy.job-total }})
+    needs: changes
     if: >-
-      ${{ !(inputs.suite == 'coverage' ||
+      ${{ needs.changes.outputs.analyzer == 'true' && !(inputs.suite == 'coverage' ||
           (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -81,22 +119,25 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The one check for a branch rule: green only if the job this event needs succeeded.
+  # The one check for a branch rule: green only if every job this event needs succeeded.
   tests:
     name: Offline tests and coverage
-    needs: [parts, coverage]
+    needs: [changes, verifier, parts, coverage]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Check the results
         env:
+          ANALYZER: ${{ needs.changes.outputs.analyzer }}
+          VERIFIER: ${{ needs.verifier.result }}
           PARTS: ${{ needs.parts.result }}
           COVERAGE: ${{ needs.coverage.result }}
         run: |
-          echo "parts: $PARTS, coverage: $COVERAGE"
-          case "$PARTS $COVERAGE" in
-            "success skipped" | "skipped success") ;;
+          echo "analyzer changed: $ANALYZER, verifier: $VERIFIER, parts: $PARTS, coverage: $COVERAGE"
+          [ "$VERIFIER" = success ]
+          case "$ANALYZER $PARTS $COVERAGE" in
+            "true success skipped" | "true skipped success" | "false skipped skipped") ;;
             *) exit 1 ;;
           esac
 

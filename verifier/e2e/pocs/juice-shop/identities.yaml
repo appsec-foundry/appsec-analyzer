@@ -1,0 +1,23 @@
+# Two of the customers Juice Shop creates on every start, so they exist in a fresh container. Their passwords come
+# from poc.sh as environment variables. Juice Shop signs in with a JSON form POST and returns a bearer token.
+identities:
+  - role: customer-a
+    method: form
+    auth:
+      login_url: ${TARGET}/rest/user/login
+      username_field: email
+      password_field: password
+      username_env: E2E_CUST_A_USER
+      password_env: E2E_CUST_A_PASS
+
+  - role: customer-b
+    method: form
+    auth:
+      login_url: ${TARGET}/rest/user/login
+      username_field: email
+      password_field: password
+      username_env: E2E_CUST_B_USER
+      password_env: E2E_CUST_B_PASS
+
+  - role: anonymous
+    method: none

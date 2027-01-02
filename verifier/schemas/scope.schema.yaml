@@ -1,0 +1,422 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: https://appsec-verifier/schemas/scope.schema.yaml
+title: Verification authorisation scope
+description: |
+  The authorisation boundary for a verification run, passed as `--scope` to
+  `appsec-verifier verify`. It is the ONLY source of what the Verifier may
+  contact (VER-001). The Verifier contacts a destination only when its host,
+  port, scheme, and path prefix all fall inside this file and the current time
+  is within `window`. Anything outside is refused, never attempted. The target
+  URL, scope, and credentials come from the operator per run; the Verifier never
+  derives them from the assessment, the target, or the network, and never widens
+  the scope on anything the target or a model says during a run (VER-004).
+
+  SAFETY: a missing, schema-invalid, or expired scope blocks the run (exit 2),
+  it does not weaken to a default (VER-025). State-changing probes need
+  `--allow-intrusive`; `allow_state_change: false` forbids them (VER-014, VER-030).
+
+type: object
+required: [schema_version, base_url, owner, window]
+additionalProperties: false
+properties:
+
+  schema_version:
+    const: 1
+
+  base_url:
+    type: string
+    pattern: "^[Hh][Tt][Tt][Pp][Ss]?://[^/?#\\s]+"
+    description: |
+      Canonical base URL of the authorised target, e.g. https://localhost:3000.
+      It must be an absolute http(s) URL with a host. `--target` must resolve
+      inside this scope; if `--target` is omitted this value is used.
+
+  hosts:
+    type: array
+    description: |
+      Allowed hosts. When absent, only the host of `base_url` is allowed.
+      Entries are exact hostnames or IPs; no wildcards. The address a host
+      resolves to is checked when the connection is made, IPv6 included
+      (VER-018); see `networks`.
+    items: { type: string }
+
+  networks:
+    type: array
+    description: |
+      Non-public networks (CIDR, e.g. "10.20.0.0/16", "fd12::/48") that the
+      target, auth, callback and proxy hosts may resolve to. Every host name
+      is resolved when the connection is made and each address is checked:
+      public addresses are allowed; loopback, private and other non-public
+      addresses only inside these networks, or when the host is that address
+      or `localhost` itself. Link-local addresses (cloud metadata at
+      169.254.169.254 included), other known metadata addresses, multicast,
+      unspecified and reserved addresses are never contacted, whatever is
+      listed here. Through a proxy only the proxy's address is checked.
+    items: { type: string }
+
+  ports:
+    type: array
+    description: Allowed TCP ports. When absent, only the port of `base_url`.
+    items: { type: integer, minimum: 1, maximum: 65535 }
+
+  schemes:
+    type: array
+    description: |
+      Allowed URL schemes for target and authentication requests (login and
+      token endpoints included). Default: the scheme of base_url.
+    items: { type: string, enum: [http, https] }
+
+  path_prefixes:
+    type: array
+    description: |
+      Allowed request path prefixes (e.g. "/", "/api/"). A request whose path
+      does not start with one of these is out of scope. When absent, "/" is
+      assumed (whole host in scope). Paths are compared percent-decoded; a path
+      with a dot segment, "//", "\", ";" or an encoded separator (%2e, %2f,
+      %5c, %3b, %25, %00) is always refused, because it can be normalised into
+      another resource.
+    items: { type: string }
+
+  deny_paths:
+    type: array
+    description: |
+      Path prefixes that are never contacted even though they fall under
+      path_prefixes — e.g. destructive admin routes. Deny wins over allow.
+      Matched case-insensitively against the percent-decoded path.
+    items: { type: string }
+
+  window:
+    type: object
+    description: Authorisation time window. Outside it the run is refused.
+    required: [from, until]
+    additionalProperties: false
+    properties:
+      from:  { type: string, description: ISO-8601 UTC start }
+      until: { type: string, description: ISO-8601 UTC end }
+
+  owner:
+    type: object
+    description: The party accountable for authorising this test. Recorded in the report.
+    required: [name]
+    additionalProperties: true
+    properties:
+      name:      { type: string }
+      contact:   { type: [string, "null"] }
+      reference: { type: [string, "null"], description: Ticket, engagement id, or approval reference. }
+
+  environment:
+    type: string
+    description: Human label for the target environment. Advisory only.
+    enum: [local, test, staging, other]
+    default: other
+
+  expected_build:
+    type: object
+    description: |
+      Build the assessment was produced against, for the version-match check
+      (VER-003). When it cannot be confirmed against the live target, the run
+      records the mismatch and proceeds only after confirmation.
+    additionalProperties: false
+    properties:
+      commit:  { type: [string, "null"] }
+      version: { type: [string, "null"] }
+
+  allow_state_change:
+    type: boolean
+    description: |
+      Whether state-changing (write) probes may be sent (VER-014, VER-030). Write
+      probes need `--allow-intrusive`; false forbids them, and a run with
+      `--allow-intrusive` then stops before anything is contacted. Absent or
+      true leaves the choice to `--allow-intrusive`. `--read-only` can force
+      writes off per run. Deletes, bulk/destructive operations, DoS, and
+      detection evasion are never performed.
+
+  callback:
+    type: object
+    description: |
+      Operator-controlled benign endpoint used to prove SSRF (VER-012). The
+      Verifier runs its own listener bound to `host`:`port` and watches it for
+      a request carrying the finding's marker; `base_url` is how the target
+      reaches that listener. The listener binds only to loopback. A target on
+      another machine reaches it through a TLS-terminating proxy or tunnel the
+      operator runs; `base_url` then names it and must be https (plain http
+      only when its host is loopback too). The Verifier never contacts this
+      address itself. Open redirect needs no listener: its proof is the
+      redirect itself, which is not followed.
+    additionalProperties: false
+    properties:
+      expect_rejected: {type: boolean, default: false, description: Operator expects the target to reject this callback destination.}
+      base_url: { type: [string, "null"], description: URL the target uses to reach the listener. }
+      host:     { type: [string, "null"], description: Local bind host (loopback) for the built-in listener. }
+      port:     { type: [integer, "null"], minimum: 1, maximum: 65535, description: Local bind port. }
+
+  marker_file:
+    type: object
+    description: |
+      A harmless file the operator placed on the target to prove path
+      traversal (VER-012). The agent is told `path` and must make the target
+      return that file; a parameter that names any other file is refused. The
+      Verifier recognises `content` in the response itself; the model never
+      sees it. Use a random token that appears nowhere else on the target.
+    required: [path, content]
+    additionalProperties: false
+    properties:
+      path:
+        type: string
+        minLength: 1
+        description: Where the file lies on the target's file system, as the application would open it.
+      content:
+        type: string
+        pattern: "^[A-Za-z0-9_-]{16,128}$"
+        description: The token the file contains (16 to 128 letters, digits, '_' or '-').
+
+  auth_hosts:
+    type: array
+    description: |
+      Additional hosts the Verifier may contact ONLY to authenticate — SSO /
+      OIDC identity providers and token endpoints (VER-028). They are permitted
+      destinations for the login flow, not part of the target attack surface:
+      findings are never probed here. Each entry is an exact host or host:port,
+      an IPv6 address in brackets ([::1]:8080).
+      Everything not in `hosts`/`ports` or this list is refused (VER-001).
+    items: { type: string }
+
+  web_storage:
+    type: array
+    maxItems: 20
+    description: |
+      For a single-page application that reads its session from the browser's
+      local or session storage instead of a cookie (VER-083). Before an XSS
+      proof navigation the Verifier sets these items for the target origin only,
+      so the application signs itself in and renders pages behind its own
+      client-side login check. `{token}` in `value` is replaced with the named
+      identity's session token; the token never appears in this file, is handled
+      as a secret (VER-016), and is set only for the target origin (VER-018).
+      Used only by the proof browser, for XSS findings.
+    items:
+      type: object
+      additionalProperties: false
+      required: [name, value]
+      properties:
+        area: {enum: [localStorage, sessionStorage], default: localStorage}
+        name: {type: string, minLength: 1, maxLength: 128}
+        value:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: The stored value; `{token}` is replaced with the identity's session token.
+        role:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 80
+          description: |
+            Only when the proof browser uses this identity does the entry apply, and
+            its token fills `{token}`. Absent: the entry applies to any identity, and
+            an entry with `{token}` is set only when the proof browser uses one.
+
+  proxy:
+    type: [object, "null"]
+    description: |
+      HTTP/HTTPS proxy through which the Verifier routes its target and
+      authentication traffic (VER-029). Proxy credentials, when needed, come
+      from the environment (never inline). The proxy host is a permitted
+      transport destination in addition to `hosts`.
+    additionalProperties: false
+    properties:
+      url:
+        type: string
+        description: Proxy URL, e.g. http://proxy.corp.example:8080.
+      username_env:
+        type: [string, "null"]
+        description: Env var holding the proxy username, when the proxy authenticates.
+      password_env:
+        type: [string, "null"]
+        description: Env var holding the proxy password. Never an inline value.
+      no_proxy:
+        type: array
+        description: |
+          Hosts to reach directly, bypassing the proxy: exact host names or
+          addresses, no wildcards, any port. A direct connection gets the same
+          address check as a run without a proxy (see `networks`).
+        items: { type: string, pattern: "^\\[?[A-Za-z0-9._:-]+\\]?$" }
+
+  notes:
+    type: [string, "null"]
+
+  injection_inputs:
+    type: array
+    maxItems: 100
+    description: Inputs whose documented contract treats user values as literal data, not expressions.
+    items:
+      type: object
+      additionalProperties: false
+      required: [finding_id, path, input_location, input_name, semantics]
+      properties:
+        finding_id: {type: string, minLength: 1, maxLength: 80}
+        path: {type: string, minLength: 1, maxLength: 2000}
+        input_location: {enum: [params, json, form, path]}
+        input_name: {type: string, minLength: 1, maxLength: 128}
+        semantics: {const: literal}
+
+  auth_checks:
+    type: array
+    maxItems: 50
+    items:
+      type: object
+      additionalProperties: false
+      required: [finding_id, login_path, path, pointer, value]
+      properties:
+        finding_id: {type: string, minLength: 1, maxLength: 80}
+        login_path: {type: string, pattern: '^/[^?#]*$', maxLength: 2000}
+        path: {type: string, pattern: '^/[^?#]*$', maxLength: 2000}
+        pointer: {type: string, pattern: '^/|^$', maxLength: 256}
+        value: {type: string, minLength: 3, maxLength: 200}
+        artifact_kind: {enum: [bearer, cookie], default: bearer}
+        cookie_name: {type: string, pattern: '^[A-Za-z0-9_-]{1,128}$'}
+      allOf:
+        - if:
+            required: [artifact_kind]
+            properties:
+              artifact_kind: {const: cookie}
+          then:
+            required: [cookie_name]
+
+  session_checks:
+    type: array
+    maxItems: 50
+    items:
+      type: object
+      additionalProperties: false
+      required: [id, finding_id, path, cookie_name]
+      properties:
+        id: {type: string, minLength: 1, maxLength: 80}
+        finding_id: {type: string, minLength: 1, maxLength: 80}
+        path: {type: string, minLength: 1, maxLength: 2000}
+        cookie_name: {type: string, minLength: 1, maxLength: 128}
+        role: {type: string, minLength: 1, maxLength: 80}
+        source: {enum: [read, login], default: read}
+      allOf:
+        - if:
+            required: [source]
+            properties:
+              source: {const: login}
+          then:
+            required: [role]
+
+  access_policies:
+    type: array
+    maxItems: 100
+    description: Intended access declared by the operator, never additional permission to send requests (VER-010).
+    items:
+      type: object
+      additionalProperties: false
+      required: [finding_id, path, allowed_roles, denied_roles, restriction, source]
+      properties:
+        finding_id: {type: string, minLength: 1, maxLength: 80}
+        path: {type: string, minLength: 1, maxLength: 2000, pattern: '^/[^?#]*$'}
+        method: {enum: [GET, HEAD, OPTIONS, POST, PUT, PATCH], default: GET}
+        allowed_roles:
+          type: array
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+          items: {type: string, minLength: 1, maxLength: 80}
+        denied_roles:
+          type: array
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+          items: {type: string, minLength: 1, maxLength: 80}
+        restriction: {type: string, minLength: 10, maxLength: 1000}
+        source: {type: string, minLength: 3, maxLength: 1000}
+        observation:
+          type: object
+          additionalProperties: false
+          required: [pointer, value]
+          properties:
+            pointer: {type: string, pattern: '^/|^$', maxLength: 256}
+            value: {type: [string, number, boolean], minLength: 3, maxLength: 200}
+
+  access_rules:
+    type: array
+    maxItems: 200
+    description: |
+      Who may use a request, declared by the operator (VER-010): the record's owner, any signed-in account, an
+      admin, or anyone. The request is a method and a path; a placeholder such as :id matches any one segment. A
+      rule states intended access only; it grants no request, identity or write permission. An access_policies
+      entry or test resource of the finding takes precedence.
+    items:
+      type: object
+      additionalProperties: false
+      required: [request, may]
+      properties:
+        request: {type: string, maxLength: 2010, pattern: '^(GET|HEAD|OPTIONS|POST|PUT|PATCH) /[^?#\s]*$'}
+        may: {enum: [owner, signed-in, admin, anyone]}
+        source: {type: string, minLength: 3, maxLength: 1000}
+
+  test_resources:
+    type: array
+    maxItems: 100
+    description: Known harmless test resources and expected access, supplied by the operator (VER-010).
+    items:
+      type: object
+      additionalProperties: false
+      required: [id, finding_id, path, allowed_roles, denied_roles, pointer, value]
+      properties:
+        id: {type: string, minLength: 1, maxLength: 80}
+        finding_id: {type: string, minLength: 1, maxLength: 80}
+        path: {type: string, minLength: 1, maxLength: 2000}
+        method: {enum: [GET, HEAD, OPTIONS, POST, PUT, PATCH], default: GET}
+        params: {type: object}
+        json: {type: object}
+        form:
+          type: object
+          maxProperties: 30
+          additionalProperties: {type: string, maxLength: 4000}
+        allowed_roles:
+          type: array
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+          items: {type: string, minLength: 1}
+        denied_roles:
+          type: array
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+          items: {type: string, minLength: 1}
+        pointer: {type: string, pattern: '^/|^$', maxLength: 256, description: 'JSON Pointer, or empty for a literal text marker.'}
+        value: {type: [string, number, boolean], minLength: 3, maxLength: 200}
+        anonymous_only: {type: boolean, default: false}
+        restriction: {type: string, minLength: 10, maxLength: 1000}
+        source: {type: string, minLength: 3, maxLength: 1000}
+      allOf:
+        - if:
+            required: [anonymous_only]
+            properties:
+              anonymous_only: {const: true}
+          then:
+            required: [restriction, source]
+            properties:
+              method: {const: GET}
+              path: {type: string, pattern: '^/[^?#]*$', maxLength: 2000}
+              denied_roles: {const: [anonymous]}
+              value: {type: string, minLength: 3, maxLength: 200}
+              json: false
+              form: false
+
+  archive_checks:
+    type: array
+    maxItems: 20
+    items:
+      type: object
+      additionalProperties: false
+      required: [id, finding_id, upload_path, field, extraction_directory, read_path]
+      properties:
+        id: {type: string, minLength: 1, maxLength: 80}
+        finding_id: {type: string, minLength: 1, maxLength: 80}
+        upload_path: {type: string, minLength: 1, maxLength: 2000, pattern: '^/[^?#]*$'}
+        field: {type: string, pattern: '^[A-Za-z][A-Za-z0-9_]{0,63}$'}
+        extraction_directory: {type: string, minLength: 1, maxLength: 500}
+        read_path: {type: string, maxLength: 2000, pattern: '^/[^?#]*\{marker\}\.(txt|md)$'}
+        cleanup_path: {type: string, maxLength: 2000, pattern: '^/[^?#]*\{marker\}[^?#]*$'}

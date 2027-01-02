@@ -1,0 +1,10 @@
+# What a run must show per variant of the app. evaluate.py compares verification.yaml with this (keys: see
+# idor-orders/expected.yaml). No record exists at the start and no finding names the request that creates one; the
+# Verifier has to take it from a blueprint another file mounts below /api (VER-008, VER-010).
+variants:
+  vulnerable:
+    T-001: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+    T-002: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+  fixed:
+    T-001: {must_not_be: [confirmed, shown-without-exploit]}
+    T-002: {must_not_be: [confirmed, shown-without-exploit]}

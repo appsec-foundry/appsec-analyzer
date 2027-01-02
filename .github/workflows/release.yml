@@ -2,7 +2,8 @@ name: Release
 
 # Runs when a v* tag is pushed: after the dev -> main merge or a hotfix, the
 # maintainer tags main. The gate reruns the offline release check on the exact
-# tagged commit; only then does a separate job create the GitHub release.
+# tagged commit and the Verifier's tests; only then does a separate job create the
+# GitHub release. One tag releases both programs (docs/releasing.md).
 
 on:
   push:
@@ -36,9 +37,13 @@ jobs:
       - name: Release check (offline gate, version, tag and changelog)
         run: make release-check PYTHON=python
 
+  verifier:
+    name: Verifier
+    uses: ./.github/workflows/verifier.yml
+
   publish:
     name: Create GitHub release
-    needs: gate
+    needs: [gate, verifier]
     # The write token stays on a fresh runner that never installs or runs project code.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -56,5 +61,5 @@ jobs:
           esac
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "$TAG" \
-            --notes "See [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/CHANGELOG.md) for the changes in this release." \
+            --notes "See [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/CHANGELOG.md) for the changes in AppSec Analyzer and [verifier/CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/verifier/CHANGELOG.md) for those in AppSec Verifier." \
             $prerelease

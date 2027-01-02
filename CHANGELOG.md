@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+### Added
+
+- `appsec-analyzer verify` [tests the findings](docs/security-assessment.md#test-the-findings-in-the-running-application) of an assessment in the running application with AppSec Verifier, which is now part of this repository and installed separately. `assess` shows the command for it at the end.
+- A directory or Git URL is enough to start an assessment: `appsec-analyzer /path/to/project` is short for `assess --repo`.
+
 ## 0.2.6 (2027-01-02)
 
 ### Added
@@ -26,6 +31,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - More findings name the [entry point](docs/security-assessment.md#data-for-further-tests) that reaches them, in the report and in `route_ids`, so that they can be tested in the running application. In Express applications this includes controllers that export an object or a class, and routes registered with `router.route(...)`; the analysis then also reads that code with the route, which can change findings and cost. When such a finding names a route the source resolves to a handler but records no request, the route's method and path are added as a request marked as derived from the route inventory.
 - A finding whose request takes a raw body, such as XML, SOAP, or XML-RPC, records it as that body with its content type and a template, not as form fields, so that a test reaches it with the right body.
 - Findings that the evidence review [contradicts](docs/security-assessment.md#follow-up-on-open-findings) no longer appear among the open findings of the report, whichever method found them. They stand with location and reason under "Dismissed by the code check" at the end of the findings register and count nowhere. Finding totals of a report can fall; YAML and SARIF are unchanged.
+- The report shows a Threat Overview directly after the verdict: the main types of threat by component, each with an example finding, its number of Critical and High findings, and the fix. Figure 1, or Figures 1a and 1b, moved from the Management Summary to the start of Architecture Diagrams.
 - The report is easier to read: one count of findings instead of findings and risks, one line for code check and reliability on each finding, and notes about the analysis itself at the end of the findings register. The section "Critical Findings by Root Cause" is gone, because Remediation Priorities shows the same root causes. In a wide window the HTML report shows its contents only beside the text.
 
 ### Fixed

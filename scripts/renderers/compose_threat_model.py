@@ -5386,9 +5386,9 @@ def _figure1_intro(project: str, facts: dict, *, runtime: bool = False) -> str:
         system += f" and exchanges data with {pluralize(facts['external_services'], 'external service')}"
     shown = ("Figure 1a" if runtime else "Figure 1") + " shows these data flows"
     if facts["scenarios"] == 1:
-        shown += " and where the attack scenario below begins"
+        shown += " and where the attack scenario under [Top Threats](#security-posture--top-threats) begins"
     elif facts["scenarios"]:
-        shown += f" and where each of the {facts['scenarios']} attack scenarios below begins"
+        shown += f" and where each of the {facts['scenarios']} attack scenarios under [Top Threats](#security-posture--top-threats) begins"
     return f"{system}. {shown}."
 
 
@@ -6733,7 +6733,7 @@ def _build_security_posture_actor_legend(
     # actor box.
     has_victim = "victim-required" in drives
     victim = victim_name or _victim_label()
-    intro = "**Threat actors.** The actors below drive the numbered attack paths in the figures above."
+    intro = "**Threat actors.** The actors below drive the numbered attack paths in Figure 2."
     if has_victim:
         intro += (
             f" The **{victim}** is the *victim* of client-side attacks (XSS / CSRF), "
@@ -6914,6 +6914,187 @@ def _verdict_bullet_refs_suffix(refs: list[str], ctx: RenderContext) -> str:
     return f" *({tail})*"
 
 
+def _render_architecture_overview(ctx: RenderContext) -> str:
+    """Figure 1, or Figures 1a and 1b, with the notes on roles: the overview that opens §2.
+
+    Figure 1 is built DETERMINISTICALLY from yaml + the SAME reconciled attack_paths order that drives
+    Figure 2's glyphs, so ①–⑦ agree across both figures, the Threat Overview and the Top Threats table.
+    Precedence, see `_render_figure1_svg`: the self-checked data-flow diagram, whose failure stops the
+    report; when it has nothing to draw, the Mermaid builder below, and an LLM/operator-authored
+    `.fragments/top-threats-architecture.md` ONLY when every deterministic builder yields nothing (e.g. no
+    attack_paths). The fragment comes last on purpose: when it was preferred it produced free-form diagrams
+    that ignored the prescribed structure and emitted out-of-range `linkStyle` indices that crash Mermaid
+    (2026-05-30 regression).
+    """
+    attack_taxonomy = _load_attack_class_taxonomy()
+    attack_paths_data = _load_attack_paths_fragment(ctx, attack_taxonomy, ctx.yaml_data.get("threats") or [])
+    figure1_paths = copy.deepcopy(attack_paths_data)
+    actor_notes = overview_actor_notes(ctx.yaml_data, figure1_paths, attack_taxonomy)
+    figure1_md = _render_figure1_svg(ctx, figure1_paths, attack_taxonomy).strip()
+    # FALLBACK 1: the legacy deterministic Mermaid builder when the SVG builder has nothing to draw.
+    split = _supply_chain_split(ctx) is not None
+    if not figure1_md:
+        meta = ctx.yaml_data.get("meta") or {}
+        if meta.get("open_user_registration"):
+            _collapse_open_registration_actors(attack_paths_data)
+        if meta.get("public_source_repo"):
+            _collapse_public_repo_actors(attack_paths_data)
+        try:
+            if split:
+                from renderers.figure1_dfd import runtime_model
+
+                runtime_ctx = dataclasses.replace(ctx, yaml_data=runtime_model(ctx.yaml_data))
+                figure1_md = _render_top_threats_architecture(
+                    runtime_ctx, _runtime_attack_paths(attack_paths_data), attack_taxonomy
+                ).strip()
+            else:
+                figure1_md = _render_top_threats_architecture(ctx, attack_paths_data, attack_taxonomy).strip()
+        except Exception:  # noqa: BLE001 — Figure 1 is non-essential
+            figure1_md = ""
+    # FALLBACK 2: an LLM/operator-authored fragment.
+    if not figure1_md:
+        fig1_path = ctx.fragments_dir / "top-threats-architecture.md"
+        try:
+            if fig1_path.is_file():
+                figure1_md = fig1_path.read_text(encoding="utf-8").strip()
+        except OSError:
+            figure1_md = ""
+        if figure1_md and split and _names_a_build_component(ctx, figure1_md):
+            # A saved diagram that still draws the pipeline would undo the runtime split (R7).
+            ctx.warnings.append("figure1: saved top-threats-architecture fragment draws a build component — not used")
+            figure1_md = ""
+
+    parts: list[str] = []
+    if figure1_md:
+        caption = (
+            "**Figure 1a — Runtime Architecture and Threat Overview**"
+            if split
+            else "**Figure 1 — Architecture and Threat Overview**"
+        )
+        parts += [caption, "", figure1_md, ""]
+        if strip := _figure1b_strip(ctx):
+            parts += [strip, ""]
+    if inventory_actors(ctx.yaml_data):
+        parts += ["Role access and finding assignments are listed in [Identified Actors](#identified-actors).", ""]
+    if actor_notes:
+        parts += ["**Actor grouping.** " + " ".join(actor_notes), ""]
+    if figure1b_md := _render_figure1b(ctx):
+        parts += [figure1b_md.rstrip(), ""]
+    return "\n".join(parts).rstrip()
+
+
+def _threat_overview_basename(ctx: RenderContext) -> str:
+    """`<stem>.figure1.svg` → `<stem>.figure-threats.svg`; the stamp and rebuild globs (`*.figure*.svg`) match it."""
+    base = ctx.figure_basename or "figure1.svg"
+    return base.replace(".figure1.", ".figure-threats.") if ".figure1." in base else "figure-threats.svg"
+
+
+def _threat_overview_view(ctx: RenderContext) -> dict[str, Any] | None:
+    """What the Threat Overview shows, from the rows and severities the Top Threats table uses (REQ-012)."""
+    from renderers.threat_overview import build_view
+
+    taxonomy = _load_attack_class_taxonomy()
+    class_meta = {c.get("id"): c for c in taxonomy.get("classes", []) if isinstance(c, dict)}
+    glyphs = taxonomy.get("glyph_sequence") or []
+    threats = _threat_lookup(ctx)
+    paths = _load_attack_paths_fragment(ctx, taxonomy, list(threats.values()))
+    types = []
+    for number, path in [
+        *zip(glyphs, paths.get("attack_paths") or [], strict=False),  # the table ends with the last glyph
+        *(("", p) for p in paths.get("other_attack_paths") or []),
+    ]:
+        meta = class_meta.get(path.get("class"), {})
+        label = meta.get("threat_label") or meta.get("label") or path.get("class") or ""
+        types.append({"number": number, "label": label, "findings": list(_path_members(threats, path))})
+
+    def title(ref: str) -> str:
+        return re.sub(r"\s*\(F-\d+\)$", "", ctx.lookup_label(ref)).replace("`", "").strip()
+
+    components = {}
+    for component in _component_lookup(ctx).values():
+        cid = component.get("id") or component.get("_canonical_id")
+        tech = next(
+            (v for k in ("framework", "language") if (v := str(component.get(k) or "")) not in ("", "None")), ""
+        )
+        components[cid] = {
+            "id": cid,
+            "name": str(component.get("name") or cid),
+            "tier": component.get("tier") or _pregen_classify_tier(component),
+            "tech": tech,
+        }
+    lookup = _component_lookup(ctx)
+    with_fix = {
+        _finding_key(ref)
+        for m in _mitigation_lookup(ctx).values()
+        if m.get("kind") != "review"
+        for ref in m.get("addresses") or m.get("threat_ids") or []
+    }
+    findings = {}
+    for tid, threat in threats.items():
+        fid = _finding_key(tid)
+        owner = lookup.get(str(threat.get("component") or threat.get("component_id") or "").strip()) or {}
+        findings[fid] = {
+            "title": title(fid),
+            "severity": _member_severity(ctx, threat).capitalize(),
+            "elevated": str(threat.get("effective_severity") or "").strip().capitalize(),
+            "check": _finding_state.code_check(threat),
+            "component": owner.get("id") or owner.get("_canonical_id") or "",
+            "has_fix": fid in with_fix,
+        }
+
+    def fix_title(fid: str) -> str:
+        return next((text for mid in _primary_measures(ctx, [fid]) if (text := title(mid))), "")
+
+    data = ctx.yaml_data
+    return build_view(
+        types,
+        findings,
+        list(components.values()),
+        [f for f in data.get("data_flows") or [] if isinstance(f, dict)],
+        [
+            {**e, "name": str(e.get("name") or e["id"])}
+            for e in data.get("external_entities") or []
+            if isinstance(e, dict) and e.get("id")
+        ],
+        fix_title,
+    )
+
+
+def _render_threat_overview(ctx: RenderContext) -> str:
+    """`### Threat Overview`: where the main types of threat are and how to fix them (REQ-012).
+
+    A drawing that fails its self-check gives way to a table with the same content, so a flaw in the picture
+    neither hides a threat nor stops the report. Without Critical or High findings there is no overview.
+    """
+    from renderers.threat_overview import counts_text, render, render_table
+
+    basename = _threat_overview_basename(ctx)
+    view = _threat_overview_view(ctx)
+    if view is None:
+        _remove_figure(ctx, basename)
+        return ""
+    try:
+        svg, problems = render(view)
+    except Exception as exc:  # noqa: BLE001 — a renderer crash falls back to the table like a failed check
+        svg, problems = "", [f"{type(exc).__name__}: {exc}"]
+    intro = (
+        "Each row names one type of threat with an example finding and its fix. "
+        "[Top Threats](#security-posture--top-threats) links the findings behind each number. "
+        "[Architecture Diagrams](#2-architecture-diagrams) show the system in detail."
+    )
+    if problems:
+        _remove_figure(ctx, basename)
+        ctx.warnings.append(
+            f"threat overview: figure failed its checks ({'; '.join(problems[:3])}) — rendered as a table"
+        )
+        body = render_table(view)
+    else:
+        _write_figure(ctx, basename, svg)
+        alt = "Threat Overview - " + "".join(counts_text(view))
+        body = _figure_image(alt, basename, svg, _embed_figures_enabled(ctx))
+    return f"### Threat Overview\n\n{intro}\n\n{body}\n"
+
+
 def _render_security_posture_at_a_glance(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
     """Emit the `### Security Posture at a Glance` section per contract v2.
 
@@ -6950,8 +7131,8 @@ def _render_security_posture_at_a_glance(ctx: RenderContext, env: jinja2.Environ
     impact_taxonomy = _load_business_impact_taxonomy()
     actor_labels = _load_posture_actor_labels()
     attack_paths_data = _load_attack_paths_fragment(ctx, attack_taxonomy, threats)
-    figure1_paths = copy.deepcopy(attack_paths_data)
-    actor_notes = overview_actor_notes(ctx.yaml_data, figure1_paths, attack_taxonomy)
+    figure2_paths = copy.deepcopy(attack_paths_data)
+    overview_actor_notes(ctx.yaml_data, figure2_paths, attack_taxonomy)  # aligns the actor groups in place
 
     # Reach-equivalent regular accounts share an overview origin; findings
     # retain their actual authentication prerequisites and privileged roles.
@@ -7081,7 +7262,7 @@ def _render_security_posture_at_a_glance(ctx: RenderContext, env: jinja2.Environ
     # (`diagram_md`) when the SVG builder yields nothing. When the SVG is used,
     # the intro paragraph (emitted inside `diagram_md` by the template) is
     # re-prepended so the caption text is preserved.
-    figure2_svg_md = _render_figure2_svg(ctx, figure1_paths, attack_taxonomy, impact_taxonomy)
+    figure2_svg_md = _render_figure2_svg(ctx, figure2_paths, attack_taxonomy, impact_taxonomy)
     figure2_intro = (
         "Each route: one example finding, the access it needs, its weakness (W-ID) and the potential harm. "
         "Red = attack · dashed red = victim involved · grey = potential harm."
@@ -7326,68 +7507,14 @@ def _render_security_posture_at_a_glance(ctx: RenderContext, env: jinja2.Environ
     # The standalone attack-path bullet list is no longer rendered: the
     # Top Threats table below carries the same per-class detail (general
     # architectural weakness + linked findings/components/mitigations). The
-    # section now reads: heading → Figure 1 (optional architecture diagram)
-    # → Figure 2 (the risk-flow heatmap above) → Top Threats table.
+    # section reads: heading → Top Threats table → Figure 2 (the risk-flow
+    # heatmap above). Figure 1 opens §2 (`_render_architecture_overview`).
     _ = paths_template_data  # built above; intentionally not rendered as bullets
-
-    # Figure 1 is built DETERMINISTICALLY from yaml + the SAME reconciled
-    # attack_paths order that drives Figure 2's glyphs, so ①–⑦ agree across
-    # both figures and the Top Threats table. Precedence, see
-    # `_render_figure1_svg`: the self-checked data-flow diagram, whose failure
-    # stops the report; when it has nothing to draw, the Mermaid builder below,
-    # and an LLM/operator-authored `.fragments/top-threats-architecture.md` ONLY
-    # when every deterministic builder yields nothing (e.g. no attack_paths). The
-    # fragment comes last on purpose: when it was preferred it produced free-form
-    # diagrams that ignored the prescribed structure and emitted out-of-range
-    # `linkStyle` indices that crash Mermaid (2026-05-30 regression).
-    figure1_md = _render_figure1_svg(ctx, figure1_paths, attack_taxonomy).strip()
-    # FALLBACK 1: the legacy deterministic Mermaid builder when the SVG builder has nothing to draw.
-    split = _supply_chain_split(ctx) is not None
-    if not figure1_md:
-        try:
-            if split:
-                from renderers.figure1_dfd import runtime_model
-
-                runtime_ctx = dataclasses.replace(ctx, yaml_data=runtime_model(ctx.yaml_data))
-                figure1_md = _render_top_threats_architecture(
-                    runtime_ctx, _runtime_attack_paths(attack_paths_data), attack_taxonomy
-                ).strip()
-            else:
-                figure1_md = _render_top_threats_architecture(ctx, attack_paths_data, attack_taxonomy).strip()
-        except Exception:  # noqa: BLE001 — Figure 1 is non-essential
-            figure1_md = ""
-    # FALLBACK 2: an LLM/operator-authored fragment.
-    if not figure1_md:
-        fig1_path = ctx.fragments_dir / "top-threats-architecture.md"
-        try:
-            if fig1_path.is_file():
-                figure1_md = fig1_path.read_text(encoding="utf-8").strip()
-        except OSError:
-            figure1_md = ""
-        if figure1_md and split and _names_a_build_component(ctx, figure1_md):
-            # A saved diagram that still draws the pipeline would undo the runtime split (R7).
-            ctx.warnings.append("figure1: saved top-threats-architecture fragment draws a build component — not used")
-            figure1_md = ""
 
     table_md = _render_top_threats(ctx, env, {"template": "top-threats.md.j2"}).rstrip()
 
-    # The table is the overview; the figures below show where each numbered threat runs.
+    # The table lists the threats; the figure below shows where each numbered threat runs.
     parts: list[str] = ["### Security Posture & Top Threats", "", table_md, ""]
-    if figure1_md:
-        caption = (
-            "**Figure 1a — Runtime Architecture and Threat Overview**"
-            if split
-            else "**Figure 1 — Architecture and Threat Overview**"
-        )
-        parts += [caption, "", figure1_md, ""]
-        if strip := _figure1b_strip(ctx):
-            parts += [strip, ""]
-    if inventory_actors(ctx.yaml_data):
-        parts += ["Role access and finding assignments are listed in [Identified Actors](#identified-actors).", ""]
-    if actor_notes:
-        parts += ["**Actor grouping.** " + " ".join(actor_notes), ""]
-    if figure1b_md := _render_figure1b(ctx):
-        parts += [figure1b_md.rstrip(), ""]
     parts += [
         "**Figure 2 — Attack Routes and Impact**",
         "",
@@ -9899,6 +10026,8 @@ def _render_management_summary(ctx: RenderContext, env: jinja2.Environment, sect
     sections = ctx.contract["sections"]
     for sid in (
         "verdict",
+        # REQ-012: where the main types of threat are and how to fix them, before the detail.
+        "threat_overview_ms",
         # architectural_anti_patterns RETIRED as a separate MS callout (2026-07-14):
         # the anti-patterns are the architecturally-framed view of the systemic
         # weaknesses and now fold INTO the §6 Weakness Register cards
@@ -9922,7 +10051,7 @@ def _render_management_summary(ctx: RenderContext, env: jinja2.Environment, sect
         # REQ-057: the dependency check, before the threats, because known vulnerabilities belong to none of them.
         "dependencies_ms",
         # security_posture_at_a_glance renders "### Security Posture & Top Threats"
-        # (Figure 1 + Figure 2 heatmap + the Top Threats table).
+        # (the Top Threats table + Figure 2).
         "security_posture_at_a_glance",
         # ai_exposure_ms — optional AI/LLM-exposure callout, moved (2026-07-14) from
         # MS position #2 into the specialized-surface band AFTER Top Threats. On
@@ -9936,6 +10065,10 @@ def _render_management_summary(ctx: RenderContext, env: jinja2.Environment, sect
         "platform_deployment_ms",
         "operational_strengths",
     ):
+        if sid == "threat_overview_ms":
+            if sid in sections and (overview_ms := _render_threat_overview(ctx)):
+                parts.append(overview_ms.rstrip())
+            continue
         if sid == "dependencies_ms":
             if dependencies_ms := _dependency_check.summary_section(ctx.yaml_data):
                 parts.append(dependencies_ms)
@@ -10074,6 +10207,7 @@ def _render_markdown_fragment(ctx: RenderContext, section_id: str, section: dict
             figures=_render_detail_figures(ctx),
             people=_overview_people(ctx),
             supply_chain_anchor=_FIGURE1B_ANCHOR if _supply_chain_split(ctx) is not None else None,
+            overview=_render_architecture_overview(ctx),
         )
     else:
         md = _load_fragment(ctx, section_id, fragment_name)
@@ -19704,6 +19838,11 @@ def render(
             "has_resolved_actors": bool(inventory_actors(yaml_data))
             or any((t.get("vektor") or "").strip() for t in (yaml_data.get("threats") or []) if isinstance(t, dict)),
             "has_trust_boundaries": bool(yaml_data.get("trust_boundaries")),
+            "has_critical_or_high": any(
+                _severity_rollup.register_severity(t) in ("Critical", "High")
+                for t in yaml_data.get("threats") or []
+                if isinstance(t, dict)
+            ),
             "has_dependency_check": _dependency_check.check_of(yaml_data) is not None,
             "has_platform_or_deployment_checks": _platform_deployment.present(yaml_data),
             "has_test_case_results": bool((yaml_data.get("test_case_results") or {}).get("results")),

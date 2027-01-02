@@ -1,0 +1,58 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: https://appsec-verifier/schemas/assessment.schema.yaml
+title: The fields the Verifier reads from an appsec-assessment.yaml
+description: |
+  Not the AppSec Analyzer output schema: only the fields the Verifier reads,
+  with the types it needs (VER-005, VER-032). Other fields pass unchecked. A
+  finding without a CWE or an evidence location is valid here; it is reported
+  as unsupported or input-incomplete.
+
+type: object
+required: [threats]
+properties:
+
+  meta:
+    type: object
+
+  # Known abuse cases and attack chains, read for the plan of the run (VER-084, run_plan.py).
+  abuse_case_analysis:
+    type: [object, "null"]
+
+  threats:
+    type: array
+    items:
+      type: object
+      required: [id]
+      properties:
+        id:                 { type: string, minLength: 1 }
+        title:              { type: [string, "null"] }
+        cwe:                { type: [string, "null"] }
+        severity:           { type: [string, "null"] }
+        effective_severity: { type: [string, "null"] }
+        # Read for the reports only (VER-081, static_evidence.py), so no value of them refuses an assessment.
+        evidence_tier: {}
+        evidence_basis: {}
+        evidence_check: {}
+        confirmed: {}
+        evidence_review_contradicted: {}
+        verification_dependencies:
+          type: array
+          maxItems: 12
+          uniqueItems: true
+          items: {type: string, minLength: 1, maxLength: 128}
+        attack_walkthrough: {type: [object, array, string]}
+        # The assessment's exploitation path for the finding, read for the plan of the run (VER-084, run_plan.py).
+        exploit_path: {type: [object, "null"]}
+        evidence:
+          type: [array, object, "null"]
+          items: { $ref: "#/$defs/location" }
+          properties: { file: { type: [string, "null"] } }
+        instances:
+          type: [array, "null"]
+          items: { $ref: "#/$defs/location" }
+
+$defs:
+  location:
+    description: An evidence location. Entries that are not mappings are skipped.
+    properties:
+      file: { type: [string, "null"] }

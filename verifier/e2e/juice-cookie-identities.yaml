@@ -1,0 +1,32 @@
+# Juice Shop test accounts whose sessions carry the token as header AND cookie (session-cookie handover,
+# 2026-12-13, step 1). juice_login.py, next to this file, signs in at POST /rest/user/login and prints
+# {"headers": {"Authorization": "Bearer …"}, "cookies": {"token": "…"}} (VER-040). User names and passwords come
+# from JIM_USER/JIM_PW and BENDER_USER/BENDER_PW, which `e2e/juice_effort_poc.sh cookie` sets (passwords from
+# VERIFIER_JIM_PASS / VERIFIER_BENDER_PASS or asked hidden); Juice Shop's URL from JUICE_URL (default
+# http://localhost:3000). `username_env` lets the Verifier recognise an account's own record by its user name
+# (VER-067), as with --account; the user name is no secret (VER-016), the password and the token are.
+#
+# The roles keep the names --account gives (account-1, account-2), so the runs compare with the effort PoC's.
+# There is no admin-1: an identities file cannot mark an identity privileged (read-only, VER-030), and an admin
+# that may write would loosen that lock. The four findings measured (T-058, T-130, T-131, T-135) contrast the two
+# normal accounts and anonymous. Run it with: e2e/juice_effort_poc.sh cookie T-058,T-130,T-131,T-135
+
+identities:
+  - role: account-1
+    method: command
+    auth:
+      command: [python3, juice_login.py, JIM_USER, JIM_PW]
+      username_env: JIM_USER
+      headers: [Authorization, Cookie]
+      target_origin: http://localhost:3000
+
+  - role: account-2
+    method: command
+    auth:
+      command: [python3, juice_login.py, BENDER_USER, BENDER_PW]
+      username_env: BENDER_USER
+      headers: [Authorization, Cookie]
+      target_origin: http://localhost:3000
+
+  - role: anonymous
+    method: none

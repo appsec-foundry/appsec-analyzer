@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-labelledby="title">
+<title id="title">AppSec Analyzer reads the source code and writes appsec-assessment.yaml. AppSec Verifier reads that file, sends requests to the running application, writes a verification report and, with --annotate, adds its results to the Analyzer's report.</title>
+<style>
+text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+.t { fill: #e6eaf0; font-size: 13px; }
+.m { fill: #9ba6b5; font-size: 12px; }
+.title { fill: #e6eaf0; font-size: 19px; font-weight: 600; }
+.h { fill: #e6eaf0; font-size: 14px; font-weight: 600; }
+.mono { fill: #e6eaf0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace; font-size: 12px; }
+.eb { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; }
+.box { fill: #1a2029; stroke: #3a4452; stroke-width: 1.5; }
+.box-a { fill: #1b2947; stroke: #86a8ff; stroke-width: 2; }
+.box-v { fill: #3d2518; stroke: #f39c66; stroke-width: 2; }
+.doc { fill: #11151b; stroke: #e6eaf0; stroke-width: 1.5; }
+.fold { fill: none; stroke: #e6eaf0; stroke-width: 1.5; }
+.e { fill: none; stroke: #9ba6b5; stroke-width: 1.6; }
+.ed { fill: none; stroke: #9ba6b5; stroke-width: 1.4; stroke-dasharray: 5 4; }
+</style>
+<defs>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path fill="#9ba6b5" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+
+<text class="eb" fill="#86a8ff" x="40" y="26">STAGE 1 · STATIC</text>
+<text class="eb" fill="#9ba6b5" x="370" y="26">HANDOFF</text>
+<text class="eb" fill="#f39c66" x="640" y="26">STAGE 2 · DYNAMIC</text>
+
+<rect class="box" x="40" y="46" width="260" height="64" rx="8"/>
+<text class="h" x="170" y="73" text-anchor="middle">Source code</text>
+<text class="m" x="170" y="93" text-anchor="middle">one directory or several repositories</text>
+
+<rect class="box" x="700" y="46" width="200" height="64" rx="8"/>
+<text class="h" x="800" y="73" text-anchor="middle">Running application</text>
+<text class="m" x="800" y="93" text-anchor="middle">a target you may test</text>
+
+<line class="e" x1="170" y1="110" x2="170" y2="168" marker-end="url(#arr)"/>
+<text class="m" x="180" y="144">reads</text>
+
+<polyline class="ed" points="300,78 664,78 664,168" marker-end="url(#arr)"/>
+<text class="m" x="482" y="70" text-anchor="middle">optional with --source: helps to plan the tests</text>
+
+<line class="e" x1="780" y1="170" x2="780" y2="112" marker-end="url(#arr)"/>
+<line class="e" x1="820" y1="110" x2="820" y2="168" marker-end="url(#arr)"/>
+<text class="m" x="770" y="138" text-anchor="end">requests</text>
+<text class="m" x="770" y="153" text-anchor="end">within scope</text>
+<text class="m" x="830" y="138">responses</text>
+<text class="m" x="830" y="153">as proof</text>
+
+<rect class="box-a" x="40" y="170" width="260" height="120" rx="10"/>
+<text class="title" x="170" y="202" text-anchor="middle">AppSec Analyzer</text>
+<text class="t" x="170" y="228" text-anchor="middle">traces data flows in the code,</text>
+<text class="t" x="170" y="247" text-anchor="middle">looks for evidence with a language</text>
+<text class="t" x="170" y="266" text-anchor="middle">model, reports possible weaknesses</text>
+
+<line class="e" x1="300" y1="230" x2="368" y2="230" marker-end="url(#arr)"/>
+<text class="m" x="334" y="222" text-anchor="middle">writes</text>
+
+<path class="doc" d="M370 170 H552 L570 188 V290 H370 Z"/>
+<path class="fold" d="M552 170 V188 H570"/>
+<text class="mono" x="470" y="204" text-anchor="middle">appsec-assessment.yaml</text>
+<text class="m" x="470" y="230" text-anchor="middle">findings with severity,</text>
+<text class="m" x="470" y="247" text-anchor="middle">CWE and code references,</text>
+<text class="m" x="470" y="264" text-anchor="middle">and context for the test</text>
+
+<line class="e" x1="570" y1="230" x2="638" y2="230" marker-end="url(#arr)"/>
+<text class="m" x="604" y="222" text-anchor="middle">reads</text>
+
+<rect class="box-v" x="640" y="170" width="260" height="120" rx="10"/>
+<text class="title" x="770" y="202" text-anchor="middle">AppSec Verifier</text>
+<text class="t" x="770" y="228" text-anchor="middle">a language model plans the requests,</text>
+<text class="t" x="770" y="247" text-anchor="middle">the Verifier sends them and</text>
+<text class="t" x="770" y="266" text-anchor="middle">checks the proof itself</text>
+
+<line class="e" x1="900" y1="230" x2="968" y2="230" marker-end="url(#arr)"/>
+<text class="m" x="934" y="222" text-anchor="middle">writes</text>
+
+<path class="doc" d="M970 170 H1142 L1160 188 V290 H970 Z"/>
+<path class="fold" d="M1142 170 V188 H1160"/>
+<text class="h" x="1065" y="204" text-anchor="middle">Verification report</text>
+<text class="mono" x="1065" y="229" text-anchor="middle">verification.html / .md</text>
+<text class="mono" x="1065" y="248" text-anchor="middle">verification.yaml</text>
+<text class="mono" x="1065" y="267" text-anchor="middle">evidence/</text>
+
+<line class="e" x1="470" y1="290" x2="470" y2="378" marker-end="url(#arr)"/>
+<text class="m" x="460" y="332" text-anchor="end">the Analyzer's report</text>
+<text class="m" x="460" y="347" text-anchor="end">as the base</text>
+
+<polyline class="e" points="770,290 770,430 622,430" marker-end="url(#arr)"/>
+<text class="m" x="782" y="372">with --annotate: adds verdict, rating after</text>
+<text class="m" x="782" y="387">verification and proof of concept per finding</text>
+
+<path class="doc" d="M320 380 H602 L620 398 V480 H320 Z"/>
+<path class="fold" d="M602 380 V398 H620"/>
+<text class="mono" x="470" y="412" text-anchor="middle">appsec-assessment.annotated.html / .md</text>
+<text class="m" x="470" y="437" text-anchor="middle">the same report with the result of the</text>
+<text class="m" x="470" y="454" text-anchor="middle">runtime test for each tested finding</text>
+</svg>

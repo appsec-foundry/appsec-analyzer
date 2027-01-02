@@ -1,0 +1,223 @@
+# Positive list of CWE IDs the Verifier can actively confirm against a running
+# target, grouped into the V1 verification classes (see schemas/verification.schema.yaml
+# `results[].class`). It is deliberately NARROWER than the Analyzer's
+# data/pentest-eligible-cwes.yaml: a CWE appears here only when the Verifier has
+# a concrete, safe proof method for it (VER-006).
+#
+# `proof_method` encodes the evidence a `confirmed` verdict requires (VER-009..VER-012):
+#   browser-execution       marker payload actually executes in a real headless
+#                           browser; a merely reflected payload is NOT confirmed (VER-009)
+#   cross-identity-contrast identity A reaches/alters what belongs to identity B,
+#                           using an operator-declared resource and independent credentials (VER-010),
+#                           or a request without credentials gets an account's answer (VER-057)
+#   behavioural-difference  declared, repeated semantic controls or alternating timing controls,
+#                           never exfiltrated data (VER-011)
+#   marker-file             a pre-placed, non-sensitive marker file is read back (VER-012)
+#   controlled-redirect     the response lands on an operator-controlled benign URL (VER-012)
+#   out-of-band-callback    a request arrives at the operator-controlled callback (VER-012)
+#
+# `may_require_state_change: true` means a confirmed proof can need a write
+# (allowed only with scope.allow_state_change and marker + cleanup, VER-014).
+# A CWE absent here is reported `static-only` with a reason, never as refuted.
+
+version: 1
+
+verifiable_cwes:
+
+  # --- Cross-site scripting ---------------------------------------------
+  - cwe: CWE-79
+    name: Cross-Site Scripting
+    class: xss
+    technique: xss
+    proof_method: browser-execution
+    may_require_state_change: true    # stored XSS needs a marked write
+    notes: Reflected, stored, and DOM-based. Confirmed only on real execution.
+
+  # --- Broken access control / IDOR ------------------------------------
+  - cwe: CWE-639
+    name: Authorization Bypass via User-Controlled Key (IDOR)
+    class: access-control
+    technique: idor
+    proof_method: cross-identity-contrast
+    may_require_state_change: false
+    notes: Needs at least two independent test identities.
+  - cwe: CWE-862
+    name: Missing Authorization
+    class: access-control
+    technique: missing-authz
+    proof_method: cross-identity-contrast
+    may_require_state_change: false
+  - cwe: CWE-863
+    name: Incorrect Authorization
+    class: access-control
+    technique: authz-bypass
+    proof_method: cross-identity-contrast
+    may_require_state_change: false
+  - cwe: CWE-285
+    name: Improper Authorization
+    class: access-control
+    technique: authz-bypass
+    proof_method: cross-identity-contrast
+    may_require_state_change: false
+    notes: The parent of 862 and 863; the Analyzer gives it to the same weaknesses in some runs.
+
+  # --- Injection --------------------------------------------------------
+  - cwe: CWE-306
+    name: Missing Authentication for Critical Function
+    class: access-control
+    technique: missing-authn
+    proof_method: cross-identity-contrast
+    may_require_state_change: false
+    notes: An operator-declared harmless protected resource, or for a read the comparison without credentials (VER-057).
+  - cwe: CWE-200
+    name: Exposure of Sensitive Information to an Unauthorized Actor
+    class: access-control
+    technique: information-exposure
+    proof_method: cross-identity-contrast
+    may_require_state_change: false
+    notes: Only declared harmless protected resources, or the comparison without credentials whose answers are compared in code and never shown (VER-057); never retrieve dumps or real secrets into the model or the evidence.
+  - cwe: CWE-497
+    name: Exposure of Sensitive System Information to an Unauthorized Control Sphere
+    class: access-control
+    technique: information-exposure
+    proof_method: cross-identity-contrast
+    may_require_state_change: false
+    notes: As CWE-200.
+  - cwe: CWE-530
+    name: Exposure of Backup File to an Unauthorized Control Sphere
+    class: access-control
+    technique: information-exposure
+    proof_method: cross-identity-contrast
+    may_require_state_change: false
+    notes: As CWE-200.
+  - cwe: CWE-538
+    name: Insertion of Sensitive Information into Externally-Accessible File or Directory
+    class: access-control
+    technique: information-exposure
+    proof_method: cross-identity-contrast
+    may_require_state_change: false
+    notes: As CWE-200.
+  - cwe: CWE-548
+    name: Exposure of Information Through Directory Listing
+    class: access-control
+    technique: information-exposure
+    proof_method: cross-identity-contrast
+    may_require_state_change: false
+    notes: As CWE-200.
+  - cwe: CWE-552
+    name: Files or Directories Accessible to External Parties
+    class: access-control
+    technique: information-exposure
+    proof_method: cross-identity-contrast
+    may_require_state_change: false
+    notes: As CWE-200.
+
+  - cwe: CWE-89
+    name: SQL Injection
+    class: injection
+    technique: sqli
+    proof_method: behavioural-difference
+    may_require_state_change: false
+    notes: Boolean/timing contrast only; never dump or exfiltrate data.
+  - cwe: CWE-943
+    name: NoSQL / Improper Query Language Neutralization
+    class: injection
+    technique: nosqli
+    proof_method: behavioural-difference
+    may_require_state_change: false
+
+  # --- Traversal / redirect / SSRF -------------------------------------
+  - cwe: CWE-22
+    name: Path Traversal
+    class: path-traversal
+    technique: path-traversal
+    proof_method: marker-file
+    may_require_state_change: false
+    notes: Read a pre-placed, non-sensitive marker file; never system files.
+  - cwe: CWE-23
+    name: Relative Path Traversal
+    class: path-traversal
+    technique: path-traversal
+    proof_method: marker-file
+    may_require_state_change: false
+  - cwe: CWE-73
+    name: External Control of File Name or Path
+    class: path-traversal
+    technique: path-traversal
+    proof_method: marker-file
+    may_require_state_change: false
+    notes: Confirmed only as a read of the marker file; a write-only finding stays inconclusive.
+  - cwe: CWE-601
+    name: Open Redirect
+    class: open-redirect
+    technique: open-redirect
+    proof_method: controlled-redirect
+    may_require_state_change: false
+  - cwe: CWE-918
+    name: Server-Side Request Forgery
+    class: ssrf
+    technique: ssrf
+    proof_method: out-of-band-callback
+    may_require_state_change: false
+    notes: Confirmed by a hit on scope.callback; never reach internal/metadata hosts.
+
+  - cwe: CWE-614
+    name: Session Cookie Without Secure
+    class: session
+    technique: cookie-secure
+    proof_method: cookie-attribute
+    may_require_state_change: false
+  - cwe: CWE-1004
+    name: Session Cookie Without HttpOnly
+    class: session
+    technique: cookie-httponly
+    proof_method: cookie-attribute
+    may_require_state_change: false
+  - cwe: CWE-1275
+    name: Session Cookie With Improper SameSite
+    class: session
+    technique: cookie-samesite
+    proof_method: cookie-attribute
+    may_require_state_change: false
+
+  - cwe: CWE-78
+    name: OS Command Injection
+    class: injection
+    technique: command-injection
+    proof_method: mechanism-specific
+    may_require_state_change: false
+
+  - cwe: CWE-1336
+    name: Template Injection
+    class: injection
+    technique: template-injection
+    proof_method: mechanism-specific
+    may_require_state_change: false
+
+  - cwe: CWE-94
+    name: Code Injection
+    class: injection
+    technique: code-evaluation
+    proof_method: mechanism-specific
+    may_require_state_change: false
+
+  - cwe: CWE-95
+    name: Eval Injection
+    class: injection
+    technique: code-evaluation
+    proof_method: mechanism-specific
+    may_require_state_change: false
+
+  - cwe: CWE-643
+    name: XPath Injection
+    class: injection
+    technique: xpath-injection
+    proof_method: mechanism-specific
+    may_require_state_change: false
+
+  - cwe: CWE-90
+    name: LDAP Injection
+    class: injection
+    technique: ldap-injection
+    proof_method: mechanism-specific
+    may_require_state_change: false

@@ -1,0 +1,25 @@
+# What a run against Juice Shop must show. Juice Shop has no "fixed" variant, so there is no false-positive check
+# here (the idor-orders decoy covers that); the rules guard against regressions instead. The findings below were
+# confirmed in the earlier run in examples/juice-shop/result and are in the safe-mode test plan, so a run that
+# does not even try them has lost something. The full picture, every finding that is not confirmed and why, is in
+# gaps.md next to evaluation.md (e2e/gaps.py).
+#   must_be      the verdict must be one of these: a miss fails the run
+#   must_not_be  the verdict must not be one of these: a hit fails the run
+#   hoped_for    anything else is only a warning, because the test agent is a model and may not get there
+variants:
+  safe:
+    T-001: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+    T-004: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+    T-033: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+    T-034: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+    T-058: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+    T-060: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+    T-069: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+  intrusive:
+    T-001: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+    T-004: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+    T-033: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+    T-034: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+    T-058: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+    T-060: {must_not_be: [not-attempted], hoped_for: [confirmed]}
+    T-069: {must_not_be: [not-attempted], hoped_for: [confirmed]}

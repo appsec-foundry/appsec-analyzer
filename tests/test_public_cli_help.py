@@ -37,7 +37,13 @@ def test_every_registered_command_is_listed_in_exactly_one_group():
 
 def test_top_level_help_leads_with_assess_and_review_and_shows_examples(capsys):
     out = _help(capsys)
-    assert out.index("Start here:") < out.index("  assess ") < out.index("  review ") < out.index("Quick checks")
+    assert (
+        out.index("Start here:")
+        < out.index("  assess ")
+        < out.index("  verify ")
+        < out.index("  review ")
+        < out.index("Quick checks")
+    )
     assert out.count("{") == 0, "the flat command list must not return"
     assert "appsec-analyzer assess --repo" in out and "appsec-analyzer review" in out
     assert "usage: appsec-analyzer [-h] <command> [options]" in out
@@ -84,6 +90,33 @@ def test_assess_with_repo_still_reaches_the_assessment(monkeypatch, tmp_path):
     assert cli.main(["assess", "--repo", str(tmp_path)]) == 0
 
 
+@pytest.mark.parametrize(
+    "repository", [".", "https://github.com/your-org/your-project.git", "git@github.com:your-org/your-project.git"]
+)
+def test_a_repository_in_place_of_the_command_starts_the_same_assessment(monkeypatch, tmp_path, repository):
+    seen = []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "_assess", lambda ns: seen.append(vars(ns)) or 0)
+    assert cli.main([repository, "--quick", "--budget", "5"]) == 0
+    assert cli.main(["assess", "--repo", repository, "--quick", "--budget", "5"]) == 0
+    assert seen[0] == seen[1] and seen[0]["repo"] == [repository]
+
+
+def test_a_command_wins_over_a_directory_of_the_same_name(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "version").mkdir()
+    monkeypatch.setattr(cli, "_assess", lambda ns: pytest.fail("version must not start an assessment"))
+    assert cli.main(["version"]) == 0
+
+
+@pytest.mark.parametrize("argument", ["asess", "./missing", "asess:x", "README.md"])
+def test_anything_else_in_place_of_the_command_starts_nothing(monkeypatch, tmp_path, capsys, argument):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "README.md").write_text("a file, not a repository")
+    monkeypatch.setattr(cli, "_assess", lambda ns: pytest.fail("an unknown command must not start an assessment"))
+    assert f"unknown command: {argument!r}" in _refused(capsys, argument)
+
+
 def test_preflight_without_repo_keeps_its_default(monkeypatch):
     seen = []
 
@@ -118,19 +151,19 @@ def test_unknown_command_describes_every_command_and_ends_with_the_error(capsys)
     for name in _registered(cli._parser()):
         assert f"  {name:<21}{summaries[name]}" in err
     assert "choose from" not in err
-    assert err.splitlines()[-1] == "appsec-analyzer: error: invalid choice: 'udpate'"
+    assert err.splitlines()[-1].startswith("appsec-analyzer: error: unknown command: 'udpate' ")
 
 
 def test_unknown_command_lists_only_the_commands_of_an_organization_distribution(capsys):
     err = _refused(capsys, "udpate", organization=SimpleNamespace(command="northstar"))
     assert "  organization " in err and "  distribution " not in err
-    assert err.splitlines()[-1] == "northstar: error: invalid choice: 'udpate'"
+    assert err.splitlines()[-1].startswith("northstar: error: unknown command: 'udpate' ")
 
 
 def test_unknown_command_cannot_write_control_characters_to_the_terminal(capsys):
     err = _refused(capsys, "bad\x1b]0;title\x07\nname")
     assert "\x1b" not in err and "\x07" not in err
-    assert err.splitlines()[-1].endswith(r"invalid choice: 'bad\x1b]0;title\x07\nname'")
+    assert r"unknown command: 'bad\x1b]0;title\x07\nname' " in err.splitlines()[-1]
 
 
 def test_unknown_subcommand_keeps_its_own_short_choice_list(capsys):

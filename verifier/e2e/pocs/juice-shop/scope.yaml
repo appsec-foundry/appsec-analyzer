@@ -1,0 +1,25 @@
+# Scope of the disposable Juice Shop container. run_poc.sh fills the placeholders from the run: port, test window
+# and the marker token it copied into the container. Schema: schemas/scope.schema.yaml.
+schema_version: 1
+base_url: ${TARGET}
+hosts: [localhost, 127.0.0.1]
+ports: [${PORT}]
+schemes: [http]
+path_prefixes: [/]
+deny_paths: []
+window:
+  from: "${WINDOW_FROM}"
+  until: "${WINDOW_UNTIL}"
+owner:
+  name: appsec-verifier e2e
+  contact: null
+  reference: disposable local Juice Shop
+environment: local
+expected_build:
+  commit: null
+  version: null
+allow_state_change: true      # writes still need --allow-intrusive (variant intrusive); the container is thrown away
+marker_file:
+  path: ${MARKER_PATH}
+  content: ${MARKER_TOKEN}
+notes: "Disposable Juice Shop container, started and removed by run_poc.sh."

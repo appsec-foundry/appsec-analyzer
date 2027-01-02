@@ -1,0 +1,9 @@
+include README.md
+include requirements.md
+recursive-include schemas *.yaml *.json
+recursive-include data *.yaml
+include docs/cli.md
+include docs/specification.md
+recursive-include examples *.yaml *.py
+global-exclude __pycache__/*
+global-exclude *.pyc

@@ -2,6 +2,8 @@
 
 AppSec Analyzer is a standalone Python CLI with an extracted analysis engine. Start with [AGENTS.md](AGENTS.md), the [architecture overview](ARCHITECTURE.md), [product requirements](requirements.md), and the [script layout](scripts/README.md). Current user instructions live in the README and current guides; earlier Advisor guides are marked as [history](docs/history/advisor/INDEX.md).
 
+This guide covers Analyzer. AppSec Verifier in `verifier/` is a package of its own; see its [contributor guide](verifier/CONTRIBUTING.md) and [instructions](verifier/AGENTS.md).
+
 ## Development environment
 
 Use an isolated environment. Python 3.12+ and Git are required. Runtime dependencies are declared in `setup.py`; the requirements extra supplies retained catalog tooling. For development:
@@ -61,7 +63,9 @@ The [coverage workflow](.github/workflows/coverage.yml) runs on pull requests, p
 
 Pull requests and pushes to `dev` run the suite without coverage, because measuring makes it about three times slower. The full suite runs in four jobs at the same time, and each test runs in exactly one of them. Pushes to `main` and manual dispatch measure coverage in one job; the **suite** input of a manual run selects `full` or `fast` instead.
 
-Pull requests to `dev` leave out the tests in [tests/slow-tests.txt](tests/slow-tests.txt), those of a second or longer, except a few whole runs named in `tests/conftest.py`. These slow tests run after the merge, on the push to `dev`, and in pull requests to `main`. Check the run on `dev` after a merge. `make test-fast` runs the same selection locally. A new test counts as fast until `make slow-tests` measures the whole suite and writes the list again; do that when pull request runs get slower. The check **Offline tests and coverage** is green only if all tests of the run passed.
+Pull requests to `dev` leave out the tests in [tests/slow-tests.txt](tests/slow-tests.txt), those of a second or longer, except a few whole runs named in `tests/conftest.py`. These slow tests run after the merge, on the push to `dev`, and in pull requests to `main`. Check the run on `dev` after a merge. `make test-fast` runs the same selection locally. A new test counts as fast until `make slow-tests` measures the whole suite and writes the list again; do that when pull request runs get slower. The check **Offline tests and coverage** is green only if all tests of the run passed, including those of the Verifier.
+
+The same workflow runs the [Verifier's tests](.github/workflows/verifier.yml). A pull request to `dev` that changes only `verifier/` leaves out the Analyzer's tests, and one that changes nothing in `verifier/` or `.github/` leaves out the Verifier's. The tests of both programs together always run. Pushes and pull requests to `main` run everything. `make test-verifier` runs the Verifier's offline tests locally.
 
 Pull requests and pushes to `dev` therefore get no Codecov report.
 
@@ -92,7 +96,7 @@ Enabling the upload sends coverage paths, line-hit data, and commit metadata to 
 
 ## Container image
 
-The [container workflow](.github/workflows/container.yml) builds the image from the [Dockerfile](Dockerfile) and runs `tests/test_container_smoke.py` against it. It runs on pull requests and pushes that change the image's inputs, every Monday, and on manual dispatch. It needs no provider credentials, makes no model calls, and builds only `amd64`.
+The [container workflow](.github/workflows/container.yml) builds the image from the [Dockerfile](Dockerfile) and runs `tests/test_container_smoke.py` against it. It runs on pull requests and pushes that change the image's inputs, every Monday, and on manual dispatch. It needs no provider credentials, makes no model calls, and builds only `amd64`. The [Verifier's image](verifier/docs/container.md) has a workflow of its own.
 
 The base image, the Python packages, and Claude CLI are pinned to a digest or hash, and the Debian packages that the Dockerfile names are pinned to a version. Updates of these inputs need a change in the repository:
 
@@ -156,6 +160,7 @@ For report sections, follow the [section runbook](docs/internal/runbooks/adding-
 | `agents/` | Role instructions and shared contracts consumed by the engine. |
 | `skills/` | Current entry skill and retained Advisor material; selected resources enter the wheel. |
 | `data/`, `schemas/`, `templates/` | Catalogs, structured contracts, and report assets. |
+| `verifier/` | AppSec Verifier, a separate package with its own code, tests, documentation, and requirements. |
 | `tests/` | Offline tests, fixtures, explicitly enabled live qualification. |
 | `docs/` | Current guides, technical contracts, reviews, and marked history. |
 | `specs/changes/` | Requirement-change rationale and migration records. |

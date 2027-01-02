@@ -90,6 +90,7 @@ GROUPS = {
         figure_deployment
         figure_details
         figure_theme
+        threat_overview
         final_render_guards
         fragment_authoring_fidelity
         fragment_invariant_parity
@@ -541,6 +542,8 @@ GROUPS = {
         console_cost_display
         console_log
         public_update_cli
+        public_verify_cli
+        verifier_separation
         version_info
         active_stride_policy
         analyst_documents
@@ -642,7 +645,7 @@ SOURCE_TESTS = {
     # Public dispatch includes module entry, installed commands, and subprocess callers.
     "appsec_analyzer/cli.py": _tests("""
         public_cli_help public_scan_cli public_export_cli public_review_cli public_score_cli
-        public_update_cli public_repo_profile_cli public_abuse_cases_cli public_assessment_operations
+        public_update_cli public_verify_cli public_repo_profile_cli public_abuse_cases_cli public_assessment_operations
         requirements_audit_cli authnz_review_cli threat_analysis_cli module_boundaries
         analyzer_distribution organization_distribution distribution runtime_doc_cli_contract
         assessment_host analyst_isolation review_sources remote_repositories plain_directory
@@ -652,6 +655,7 @@ SOURCE_TESTS = {
         codex_cli version_info repository_link_check several_catalogs result_robustness
         platform_security_settings https_check full_run_e2e_driver
     """),
+    "appsec_analyzer/verify.py": _tests("public_verify_cli public_cli_help analyzer_distribution verifier_separation"),
     "appsec_analyzer/assessment/console.py": _tests("""
         console_log console_cost_display assess_depth_prompt version_info codex_cli analyst_host
         assessment_review multi_repo_controller multi_repo_assessment single_repo_controller
@@ -1904,6 +1908,15 @@ SOURCE_TESTS = {
         multi_repo_figures
     """
     ),
+    "scripts/renderers/threat_overview.py": _tests("""
+        check_target_specificity
+        compose_threat_model
+        e2e_pipeline
+        figure_theme
+        report_anatomy
+        threat_fixture
+        threat_overview
+    """),
     "scripts/renderers/figure2_svg.py": _tests("""
         actor_presentation
         analysis_version_upgrade

@@ -11,10 +11,16 @@ AppSec Analyzer uses static scanners and language models to find security flaws 
 
 You can assess a single directory or several repositories as one application.
 
-> [!TIP]
-> **Test the findings in the running application:** [AppSec Verifier](https://github.com/appsec-foundry/appsec-verifier) reads the finished assessment, sends test requests to an application you are authorized to test, and shows which findings it could reproduce. See the [Juice Shop comparison](#reports-and-exports).
+This repository holds two programs for two steps:
 
-[OWASP Juice Shop report](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.html) · [Quick start](#quick-start) · [Cost limits](#cost-limits) · [Commands](#commands)
+| Step | Command | What it does |
+| --- | --- | --- |
+| 1. Find | `appsec-analyzer assess` | Analyzer reads the source code and reports findings. |
+| 2. Test | `appsec-analyzer verify` | [AppSec Verifier](verifier/README.md) tests these findings in an application you are authorized to test and shows which ones it could reproduce. You install it separately. |
+
+Each step is useful on its own. This page covers Analyzer.
+
+[OWASP Juice Shop report](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.html) · [Quick start](#quick-start) · [Test the findings](#test-the-findings-in-the-running-application-optional) · [Cost limits](#cost-limits) · [Commands](#commands)
 
 <a href="docs/images/figure1-example.svg">
 <picture>
@@ -38,7 +44,7 @@ You can assess a single directory or several repositories as one application.
 
 Analyzer also looks for [signs of a compromised repository](docs/security-assessment.md#signs-of-a-compromised-repository) and [stored passwords, keys, and tokens](docs/security-assessment.md#secrets). With `--sca`, it [checks your dependencies](docs/security-assessment.md#check-dependencies-for-known-problems) for known vulnerabilities and malware and writes an SBOM.
 
-**Limits:** Analyzer doesn't attack the running application. It can't tell whether an attack works in production or which protections are active there. It also doesn't replace a full secret scan.
+**Limits:** `assess` doesn't attack the running application. It can't tell whether an attack works in production or which protections are active there; [`verify`](#test-the-findings-in-the-running-application-optional) can test that for some findings. It also doesn't replace a full secret scan.
 
 ## Quick start
 
@@ -80,9 +86,26 @@ appsec-analyzer assess --repo https://github.com/juice-shop/juice-shop.git \
 
 Open `~/assessments/juice-shop/appsec-assessment.html` in your browser.
 
-For your own project, pass `--repo` once per local path or Git URL. Choose a new output directory outside the source tree.
+For your own project, the path or Git URL is enough:
+
+```sh
+appsec-analyzer /path/to/project
+```
+
+This is short for `appsec-analyzer assess --repo /path/to/project`, takes the same options and asks for the depth. To assess several repositories as one application, use `assess` with `--repo` once per path or URL. Results go to a private directory in your user data unless you name one with `--output`; choose it outside the source tree.
 
 To [resume an interrupted run](docs/security-assessment.md#output-and-continuation), repeat the command with `--resume`.
+
+### Test the findings in the running application (optional)
+
+[Install AppSec Verifier](verifier/README.md#install), start the application, and name the assessment and the address:
+
+```sh
+appsec-analyzer verify ~/assessments/juice-shop/appsec-assessment.yaml \
+  --url http://localhost:3000
+```
+
+The Verifier shows its plan and sends requests only after you confirm. Test only applications you are authorized to test. Some findings need test accounts; the [Verifier quick start](verifier/README.md#quick-start) shows a complete run with Juice Shop, and its [safety rules](verifier/README.md#safety) say what it sends.
 
 ### Review the findings with an assistant (optional)
 
@@ -98,7 +121,7 @@ appsec-analyzer review ~/assessments/juice-shop
 
 For Critical and High findings, open `README.md` in the output directory. The HTML report works offline. You'll also find a Markdown copy and the underlying YAML model linking findings to components, data flows, and controls.
 
-We used [AppSec Verifier](https://github.com/appsec-foundry/appsec-verifier) to test selected findings against a running Juice Shop instance. Compare the [original report](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.html) with the [runtime test results](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.annotated.html).
+We used [AppSec Verifier](verifier/README.md) to test selected findings against a running Juice Shop instance. Compare the [original report](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.html) with the [runtime test results](https://appsec-foundry.github.io/appsec-analyzer-examples/juice-shop/appsec-assessment-juice-shop-standard.annotated.html).
 
 <a href="docs/images/figure1b-example.svg">
 <picture>
@@ -159,11 +182,12 @@ List cases with `appsec-analyzer abuse-cases --repo .`. For a single repository,
 
 ## Commands
 
-Run `appsec-analyzer --help` for the full list or `appsec-analyzer assess --help` for assessment options.
+Run `appsec-analyzer --help` for the full list or `appsec-analyzer assess --help` for assessment options. A path or Git URL in place of a command starts `assess`.
 
 | Task | Command | Model use |
 | --- | --- | --- |
 | Assess a [whole application](docs/security-assessment.md) | `assess` | Yes |
+| Test the findings in the [running application](docs/security-assessment.md#test-the-findings-in-the-running-application) | `verify` | Yes, by the Verifier |
 | Discuss a saved report | `review` | Your assistant |
 | Get a score or inspect raw hits | `score`, `scan-sources` | None |
 | Inspect project size, languages, and layout | `repo-profile` | None |
@@ -189,11 +213,12 @@ The check sends one anonymous GET without a model call. It follows no redirects 
 
 ### Version
 
-`appsec-analyzer --version` shows the release or development commit. Run `appsec-analyzer update` to update a pipx installation from its original source.
+`appsec-analyzer --version` shows the release or development commit. Run `appsec-analyzer update` to update a pipx installation from its original source. The Verifier has its own `appsec-verifier update`.
 
 ## Documentation
 
 - [Security assessment](docs/security-assessment.md)
+- [AppSec Verifier](verifier/README.md)
 - [Run assessments in CI](docs/headless-mode.md)
 - [Docker and OpenShift](docs/container.md)
 - [Configuration](docs/configuration.md) and [organization profiles](docs/org-profiles.md)
@@ -208,10 +233,10 @@ AppSec Analyzer is in alpha, and reports of failed runs help improve it. When a 
 
 Issues are public. Replace private paths, host names and repository names, and leave out credentials, source code, findings, reports and `failed-jobs.json`. Findings can describe an unpatched vulnerability, even in a public repository. Keep the output directory in case a maintainer asks for details. Analyzer sends nothing by itself.
 
-For ideas and questions, open a [blank issue](https://github.com/appsec-foundry/appsec-analyzer/issues/new). Report vulnerabilities in Analyzer itself [privately](SECURITY.md#version-and-reporting).
+For a failed Verifier run, see [its instructions](verifier/README.md#report-a-problem). For ideas and questions, open a [blank issue](https://github.com/appsec-foundry/appsec-analyzer/issues/new). Report vulnerabilities in Analyzer itself [privately](SECURITY.md#version-and-reporting).
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and tests. The [product requirements](requirements.md) describe intended behavior. Read [AGENTS.md](AGENTS.md) before changing runtime behavior or report contracts.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and tests; the Verifier has [its own](verifier/CONTRIBUTING.md). The [product requirements](requirements.md) describe intended behavior. Read [AGENTS.md](AGENTS.md) before changing runtime behavior or report contracts.
 
 AppSec Analyzer grew out of [AppSec Advisor](https://github.com/appsec-foundry/appsec-advisor) for Claude Code and is distributed under the [Apache 2.0 license](LICENSE).

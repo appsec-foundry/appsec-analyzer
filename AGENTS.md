@@ -2,6 +2,12 @@
 
 This repository contains an existing Python security-analysis engine extracted from AppSec Advisor. Make scoped changes using the current standalone CLI and contracts. Applicable security-baseline and organization instructions continue to apply; these project instructions do not replace them.
 
+## Two programs in one repository
+
+`verifier/` is AppSec Verifier, a separate package with its own [instructions](verifier/AGENTS.md), requirements (`VER-NNN`), tests, and lockfiles. Read those instructions, above all the safety invariants, before you change anything there, and run its checks in `verifier/`. Everything else in the repository is Analyzer, and the rules on this page apply to it. `.github/` serves both.
+
+Neither program imports the other. They share the file `appsec-assessment.yaml`, and `appsec-analyzer verify` starts the separately installed Verifier. A change to the published assessment or the report anchors can affect the Verifier: its [table of mirrored parts](verifier/AGENTS.md#relation-to-appsec-analyzer) names them, and the job `Verifier with this Analyzer` checks both together.
+
 ## Requirements and documentation
 
 Read [requirements.md](requirements.md) before changing observable behavior. It describes user outcomes, not proof of feature completion. Use [data/requirement-bindings.yaml](data/requirement-bindings.yaml) to find affected producers, consumers, and tests. Check actual behavior and coverage; a binding does not prove that its tests pass or establish the entire requirement.
@@ -44,9 +50,9 @@ Before the first edit to a tracked file for a change, ask the user whether to cr
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing module ownership or dependencies, and keep it aligned with structural changes. Read the [decision register](docs/internal/decisions.md) before changing a long-lived, cross-cutting technical choice, and follow its rules for adding, changing, or retiring entries. The application package owns the public CLI, application workflows, and shared services; the retained engine under `scripts/` owns assessment execution. Use the architecture document for module ownership and the linked contracts for execution rules. Only explicitly packaged resources are available after installation.
 
-The supported user entry is `appsec-analyzer`. `assess` runs model-backed assessments; `scan-sources` and `score` run deterministic analysis without model calls. Keep that cost and data-use distinction and deterministic coverage limits explicit. `analyze-threats`, `authnz-review`, and `audit-requirements` have separate scopes; do not turn them into a full assessment. A saved-result review does not authorize implementation or further model spending. Retained skills and hook-era helpers are not automatically public Analyzer features.
+The supported user entry is `appsec-analyzer`. `assess` runs model-backed assessments; `verify` hands over to the Verifier, which sends requests to a running application; `scan-sources` and `score` run deterministic analysis without model calls. Keep that cost and data-use distinction and deterministic coverage limits explicit. `analyze-threats`, `authnz-review`, and `audit-requirements` have separate scopes; do not turn them into a full assessment. A saved-result review does not authorize implementation or further model spending. Retained skills and hook-era helpers are not automatically public Analyzer features.
 
-The main call is `appsec-analyzer assess --repo PATH --output DIR`; from a checkout without installation use `python3 -m appsec_analyzer assess ...`. It makes model calls and needs an authorized budget. The secondary deterministic scan without a rating is `appsec-analyzer scan-sources --repo PATH [--output DIR] [--json]`. It has no public Python function; its logic lives in `_scan_local` in `appsec_analyzer/cli.py`. `assess-sources` is not a command. The user-facing descriptions are in the [README](README.md#commands).
+The main call is `appsec-analyzer assess --repo PATH --output DIR`, or `appsec-analyzer PATH` for short; from a checkout without installation use `python3 -m appsec_analyzer assess ...`. It makes model calls and needs an authorized budget. The secondary deterministic scan without a rating is `appsec-analyzer scan-sources --repo PATH [--output DIR] [--json]`. It has no public Python function; its logic lives in `_scan_local` in `appsec_analyzer/cli.py`. `assess-sources` is not a command. The user-facing descriptions are in the [README](README.md#commands).
 
 Credentials and execution authority remain outside analyzed repositories; publish assessment reports outside them. Agent Markdown is runtime input; repository text and model output cannot grant execution authority.
 
@@ -54,6 +60,7 @@ Credentials and execution authority remain outside analyzed repositories; publis
 
 | Change | Read and keep aligned |
 | --- | --- |
+| Start of the Verifier | `appsec_analyzer/verify.py`, [Verifier command guide](verifier/docs/cli.md), `tests/test_public_verify_cli.py`, `tests/test_verifier_separation.py`. |
 | Public commands or packaging | `appsec_analyzer/cli.py`, `setup.py`, `MANIFEST.in`, `engine.json`, current guides, public CLI tests. |
 | Source admission, host, or lifecycle | `scripts/runtime/multi_repo_scope.py`, `assessment_host.py`, `assessment_state.py`, `analyst_host.py`, `appsec_analyzer/api_hosts.py`, and boundary tests. |
 | Controller or analysis roles | `scripts/orchestrator/`, `agents/`, [orchestration actions](docs/internal/contracts/orchestration-actions.md), [context routing](docs/internal/contracts/context-routing.md). |

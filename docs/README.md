@@ -7,6 +7,7 @@ Start with the [repository README](../README.md) to choose a source scan, full a
 | Task | Guide |
 | --- | --- |
 | Analyze a complete system | [Security assessment](security-assessment.md) |
+| Test the findings in the running application | [AppSec Verifier](../verifier/README.md), [command guide](../verifier/docs/cli.md) |
 | Run unattended and inspect results | [Command-line operation](headless-mode.md) |
 | Run in Docker or OpenShift | [Container](container.md) |
 | Select settings and organization defaults | [Configuration](configuration.md), [organization profiles](org-profiles.md) |

@@ -28,6 +28,13 @@ install:  ## Install the latest release (main) from GitHub with pipx; appsec-ana
 install-dev:  ## Install the latest dev branch from GitHub with pipx; appsec-analyzer update then follows dev
 	@pipx install --force --python python3.12 git+https://github.com/appsec-foundry/appsec-analyzer.git@dev
 
+# AppSec Verifier in verifier/ is a package of its own with its own Makefile:
+# `make -C verifier help`. This target runs its offline tests, which need the
+# packages of verifier/requirements-dev.lock.
+.PHONY: test-verifier
+test-verifier:  ## Run the offline tests of AppSec Verifier in verifier/; VERIFIER_PYTHON=<python with its packages>
+	@cd verifier && $(or $(VERIFIER_PYTHON),$(if $(wildcard verifier/.venv/bin/python3),.venv/bin/python3,python3)) -m pytest -q
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Manual E2E full-run
 #
@@ -267,11 +274,17 @@ validate:  ## Validate config, registry, target neutrality, and requirement bind
 	@$(PYTHON) scripts/check_specs.py
 	@$(PYTHON) scripts/run_tests.py --check-groups
 
+# Both programs carry one version and share one tag (docs/releasing.md).
+.PHONY: release-meta-verifier
+release-meta-verifier:  ## Check the Verifier's release metadata against the Analyzer's version
+	@python3 verifier/scripts/check_release_meta.py \
+		--tag "v$$(python3 -c 'import json; print(json.load(open("engine.json"))["engine_version"])')"
+
 .PHONY: release-check
-release-check:  ## Release-boundary gate: `check` + version/tag/changelog consistency
+release-check:  ## Release-boundary gate: `check` + version/tag/changelog consistency of Analyzer and Verifier
 	@mkdir -p .cache
 	@bash scripts/run-interruptible.sh .cache/release-check.log \
-		bash -c '$(MAKE) --no-print-directory check && python3 scripts/check_release_meta.py'
+		bash -c '$(MAKE) --no-print-directory check && python3 scripts/check_release_meta.py && $(MAKE) --no-print-directory release-meta-verifier'
 
 .PHONY: release-all
 release-all:  ## Full pre-release sequence: release-check then a live e2e-full (quick)

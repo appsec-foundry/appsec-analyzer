@@ -139,6 +139,8 @@ npm-debug.log*
 # Recorded log samples under tests/fixtures/logs/ are fixtures, not run output.
 !tests/fixtures/logs/*.log
 !tests/fixtures/full-run/**/*.log
+!verifier/tests/fixtures/full-run/**/*.log
+!verifier/examples/**/console.log
 
 # Windows download markers created when files cross the WSL boundary.
 *:Zone.Identifier

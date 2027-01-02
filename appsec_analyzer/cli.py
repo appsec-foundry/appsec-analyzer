@@ -73,6 +73,7 @@ _COMMAND_GROUPS = (
         "Start here",
         (
             ("assess", "Full security assessment (model calls, default limit USD 12, 20, or 40 by depth)"),
+            ("verify", "Test the findings in the running application with AppSec Verifier (model calls)"),
             ("review", "Discuss a finished assessment with Claude Code or Codex"),
         ),
     ),
@@ -99,7 +100,7 @@ _COMMAND_GROUPS = (
             ("status", "Inspect the state of an assessment"),
             ("progress", "Read the progress feed of a running assessment"),
             ("stop", "Request cancellation of a running assessment"),
-            ("results", "List and verify the published deliverables"),
+            ("results", "List the published deliverables and check them for changes"),
             ("query", "Read saved assessment facts"),
             ("export", "Convert a finished assessment to SARIF, HTML, PDF, and other formats"),
             ("abuse-cases", "List the defined abuse cases or show one"),
@@ -125,7 +126,9 @@ _COMMAND_GROUPS = (
 
 
 _EXAMPLES = (
+    "/path/to/project",
     "assess --repo /path/to/project --output ~/assessments/project",
+    "verify ~/assessments/project/appsec-assessment.yaml --url http://localhost:3000",
     "review ~/assessments/project",
     "score /path/to/project",
 )
@@ -141,6 +144,7 @@ def _command_overview(registered) -> str:
         "Examples:",
         *(f"  %(prog)s {example}" for example in _EXAMPLES),
         "",
+        "A directory or Git URL without a command starts 'assess' for it, with the same options.",
         "Run '%(prog)s <command> --help' for the options of a command.",
     ]
     return "\n".join(lines)
@@ -167,14 +171,18 @@ class _CommandParser(argparse.ArgumentParser):
     def _check_value(self, action, value):
         if action.dest == "command" and value not in action.choices:
             # The error comes last so that it stays visible below the long overview.
-            self.exit(2, f"{self.format_help()}\n{self.prog}: error: invalid choice: {value!r}\n")
+            self.exit(
+                2,
+                f"{self.format_help()}\n{self.prog}: error: unknown command: {value!r} "
+                "(also not an existing directory or Git URL)\n",
+            )
         super()._check_value(action, value)
 
 
 def _parser(*, organization=None) -> argparse.ArgumentParser:
     parser = _CommandParser(
         prog=organization.command if organization else "appsec-analyzer",
-        usage="%(prog)s [-h] <command> [options]",
+        usage="%(prog)s [-h] <command> [options]\n       %(prog)s PATH_OR_URL [assess options]",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--version", action=_Version)
@@ -260,7 +268,8 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
     assess = commands.add_parser(
         "assess",
         help="Run the full headless security assessment with live progress",
-        description="Assess the selected repository with live progress and publish security reports.",
+        description="Assess the selected repository with live progress and publish security reports.\n"
+        f"'assess --repo' can be left out: {parser.prog} /path/to/project",
         usage="%(prog)s --repo PATH [--output DIR] [--budget USD] [options]",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
@@ -302,6 +311,8 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
         ),
     )
     _add_assessment_arguments(assess, default_repo=True, organization=organization)
+    # main() passes everything after `verify` on unread, so the Verifier answers --help and its own options.
+    commands.add_parser("verify", help="Test the findings in the running application with AppSec Verifier")
     preflight = commands.add_parser(
         "preflight",
         help="Check Git read access and provider setup without starting an assessment",
@@ -474,7 +485,7 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
         ("status", "Inspect a versioned assessment state"),
         ("progress", "Read the bounded assessment progress feed"),
         ("stop", "Request bounded cancellation of a running assessment"),
-        ("results", "List and verify published assessment deliverables"),
+        ("results", "List the published deliverables and check them for changes"),
     ):
         command = commands.add_parser(name, help=help_text)
         command.add_argument("--output", required=True, metavar="DIR")
@@ -970,6 +981,7 @@ def _capabilities() -> dict:
         "repo_profile": {"available": True, "model_calls": False},
         "abuse_cases": {"available": True, "model_calls": False},
         "export": {"available": True, "model_calls": False, "requires_completed_assessment": True},
+        "verify": {"available": True, "model_calls": True, "separate_installation": "appsec-verifier"},
         "review": {
             "available": True,
             "model_calls": True,
@@ -1942,8 +1954,27 @@ def _authnz(ns: argparse.Namespace) -> int:
         return 2
 
 
+def _is_git_url(value: str) -> bool:
+    """Whether the first argument is meant as a Git URL; `assess` then checks it and explains what is wrong."""
+    host, separator, _ = value.partition(":")
+    return "://" in value or bool(separator and re.fullmatch(r"[\w.-]+@[\w.-]+|[\w-]+(\.[\w-]+)+", host))
+
+
+def _with_command(argv: list[str], parser: argparse.ArgumentParser) -> list[str]:
+    """A repository in place of the command starts `assess` for it (REQ-068)."""
+    commands = next(action for action in parser._actions if action.dest == "command").choices
+    if not argv or argv[0].startswith("-") or argv[0] in commands:
+        return argv
+    return ["assess", "--repo", *argv] if _is_git_url(argv[0]) or Path(argv[0]).is_dir() else argv
+
+
 def main(argv: list[str] | None = None, *, organization=None) -> int:
-    ns = _parser(organization=organization).parse_args(argv)
+    parser = _parser(organization=organization)
+    argv = _with_command(sys.argv[1:] if argv is None else list(argv), parser)
+    if argv[:1] == ["verify"]:
+        ns = argparse.Namespace(command="verify", arguments=argv[1:])
+    else:
+        ns = parser.parse_args(argv)
     if ns.command == "preflight":
         # Share assessment defaults and profile resolution without accepting assessment-only options.
         supplied = {key: value for key, value in vars(ns).items() if value is not None}
@@ -1954,9 +1985,12 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
         _use_claude_token_variable(ns)
         if ns.command is None:
             # Same layout as an unknown command: the overview first, the error last so it stays visible.
-            parser = _parser(organization=organization)
             print(f"{parser.format_help()}\n{parser.prog}: error: no command given", file=sys.stderr)
             return 2
+        if ns.command == "verify":
+            from appsec_analyzer.verify import run as verify
+
+            return verify(ns.arguments, command=parser.prog)
         if ns.command == "assessment-entry":
             from appsec_analyzer.assessment_entry import run
 

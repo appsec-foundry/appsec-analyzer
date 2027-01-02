@@ -1,0 +1,256 @@
+{
+  "accounting": {
+    "calls": 190,
+    "reused_calls": 0,
+    "reused_usd": 0.0,
+    "spent_usd": 19.610363299999975,
+    "unavailable": false
+  },
+  "budget_authorizations": [
+    {
+      "approved_at": 1796837872,
+      "max_usd": 40.0,
+      "previous_max_usd": 20.0
+    }
+  ],
+  "deliverables": {
+    "appsec-assessment.figure1-dark.svg": "1f45c17d5c1cd7ab627b3dc6cd8affc2a9385049b7745a2b01364d84a51ce2a1",
+    "appsec-assessment.figure1.svg": "35c4493fdc756fcfd4ac4a9283fc6cbedbb9a9b0993d68f3d2a30a4ad6cdb35e",
+    "appsec-assessment.figure1b-dark.svg": "cb516ca6a837458c95ad64221c56ebd8b189dc10cc2b484765f0dec28b6420fb",
+    "appsec-assessment.figure1b.svg": "e41831bee41392f825951bd4d1e4cec9772146445872b1f78b03912d05ddce67",
+    "appsec-assessment.figure2-dark.svg": "1536969c21f8e2476de81916793d19ec1cf65648347f1586b1ce160921b9411e",
+    "appsec-assessment.figure2.svg": "d130e4bd0a871416d22e84f624d690b76da6060587e6920f664afa5546f85476",
+    "appsec-assessment.html": "27106669b6990bdc9b716198324c98edc15fe662b430cd2928a26014fb633303",
+    "appsec-assessment.md": "0d5276eca441d4808234f6adf9c85ec2f40302c852e68ae967d019627cc8446f",
+    "appsec-assessment.yaml": "2ed187b1af154b3c9005e00f49b34205d2360305af8c2b312e05e9ec1a17ace4"
+  },
+  "expires_at": 1796849588,
+  "identity": {
+    "configuration_sha256": "f80cc65cdded57d4de9a5e94e83f8a58cf8e38285b1dc8ca2d27e6eb80ba3f0a",
+    "limits": {
+      "call_usd": 2.0,
+      "max_calls": 47256,
+      "max_usd": 20.0,
+      "timeout_s": 14400
+    },
+    "runtime_sha256": "cee9dff2818f1bbb422c1cba293121cef1ee693cef2bd1be489b05ddc10cacf3",
+    "scope_sha256": "998ef17aed446ce11ff4cb55ad17608074adf74d347a240e205e520fd8a14af9"
+  },
+  "operator_profile": {
+    "adapter": "claude-cli",
+    "attributes": {},
+    "definition_sha256": "872961a8005e887bd644143261bfcc903b733d93eca2873bddcd6216b07f40f5",
+    "description": "Default assessment with claude",
+    "files": [],
+    "models": {
+      "abuse_case_deriver": {
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "requested_model": "claude-sonnet-5-5"
+      },
+      "abuse_case_verifier": {
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "requested_model": "claude-sonnet-5-5"
+      },
+      "actor_discoverer": {
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "requested_model": "claude-sonnet-5-5"
+      },
+      "architect_reviewer": {
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "requested_model": "claude-sonnet-5-5"
+      },
+      "architecture_analyst": {
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "requested_model": "claude-sonnet-5-5"
+      },
+      "control_analyst": {
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "requested_model": "claude-sonnet-5-5"
+      },
+      "evidence_verifier": {
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "requested_model": "claude-sonnet-5-5"
+      },
+      "ms_renderer": {
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "requested_model": "claude-sonnet-5-5"
+      },
+      "post_stride_synthesizer": {
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "requested_model": "claude-sonnet-5-5"
+      },
+      "recon_scanner": {
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "requested_model": "claude-sonnet-5-5"
+      },
+      "secarch_renderer": {
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "requested_model": "claude-sonnet-5-5"
+      },
+      "stride_analyzer": {
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "requested_model": "claude-sonnet-5-5"
+      },
+      "threat_merger": {
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "requested_model": "claude-sonnet-5-5"
+      },
+      "triage_validator": {
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "requested_model": "claude-sonnet-5-5"
+      },
+      "trust_boundary_analyst": {
+        "model": "claude-sonnet-5-5",
+        "reasoning_effort": "medium",
+        "requested_model": "claude-sonnet-5-5"
+      }
+    },
+    "name": "claude",
+    "origins": {
+      "models": {
+        "abuse_case_deriver": {
+          "model": "Claude controller/CLI",
+          "reasoning_effort": "builtin:claude:defaults"
+        },
+        "abuse_case_verifier": {
+          "model": "Claude controller/CLI",
+          "reasoning_effort": "builtin:claude:defaults"
+        },
+        "actor_discoverer": {
+          "model": "builtin:claude:defaults",
+          "reasoning_effort": "builtin:claude:defaults"
+        },
+        "architect_reviewer": {
+          "model": "builtin:claude:defaults",
+          "reasoning_effort": "builtin:claude:defaults"
+        },
+        "architecture_analyst": {
+          "model": "builtin:claude:defaults",
+          "reasoning_effort": "builtin:claude:defaults"
+        },
+        "control_analyst": {
+          "model": "builtin:claude:defaults",
+          "reasoning_effort": "builtin:claude:defaults"
+        },
+        "evidence_verifier": {
+          "model": "builtin:claude:defaults",
+          "reasoning_effort": "builtin:claude:defaults"
+        },
+        "ms_renderer": {
+          "model": "Claude controller/CLI",
+          "reasoning_effort": "builtin:claude:defaults"
+        },
+        "post_stride_synthesizer": {
+          "model": "Claude controller/CLI",
+          "reasoning_effort": "builtin:claude:defaults"
+        },
+        "recon_scanner": {
+          "model": "Claude controller/CLI",
+          "reasoning_effort": "builtin:claude:defaults"
+        },
+        "secarch_renderer": {
+          "model": "Claude controller/CLI",
+          "reasoning_effort": "builtin:claude:defaults"
+        },
+        "stride_analyzer": {
+          "model": "Claude controller/CLI",
+          "reasoning_effort": "builtin:claude:defaults"
+        },
+        "threat_merger": {
+          "model": "Claude controller/CLI",
+          "reasoning_effort": "builtin:claude:defaults"
+        },
+        "triage_validator": {
+          "model": "Claude controller/CLI",
+          "reasoning_effort": "builtin:claude:defaults"
+        },
+        "trust_boundary_analyst": {
+          "model": "builtin:claude:defaults",
+          "reasoning_effort": "builtin:claude:defaults"
+        }
+      },
+      "settings": {
+        "abuse_case_files": "analyzer default",
+        "assessment_depth": "CLI",
+        "budget": "CLI",
+        "check_abuse_cases": "analyzer default",
+        "depth_settings": {
+          "abuse_cases": "analyzer default",
+          "actor_discovery": "analyzer default",
+          "architect_review": "analyzer default",
+          "budget": "analyzer default",
+          "derived_abuse_cases": "analyzer default",
+          "verify": "analyzer default"
+        },
+        "depths": "analyzer default",
+        "max_parallel": "analyzer default",
+        "model_profile": "builtin:claude",
+        "outputs": "builtin:claude",
+        "skip_abuse_cases": "analyzer default",
+        "test_cases": "analyzer default for standard depth"
+      }
+    },
+    "qualified": false,
+    "schema_version": 1,
+    "settings": {
+      "abuse_case_files": [],
+      "assessment_depth": "standard",
+      "budget": 20.0,
+      "check_abuse_cases": [],
+      "depth_settings": {
+        "abuse_cases": 16,
+        "actor_discovery": true,
+        "architect_review": false,
+        "budget": 20,
+        "derived_abuse_cases": 0,
+        "verify": [
+          "AuthN",
+          "SessionMgmt",
+          "AuthZ",
+          "InputVal",
+          "AI"
+        ]
+      },
+      "depths": {},
+      "max_parallel": 4,
+      "model_profile": "claude",
+      "outputs": [
+        "markdown",
+        "yaml",
+        "html"
+      ],
+      "skip_abuse_cases": [],
+      "test_cases": {
+        "aspects": [
+          "AuthN",
+          "SessionMgmt",
+          "AuthZ",
+          "InputVal",
+          "AI"
+        ],
+        "disable": []
+      }
+    }
+  },
+  "render_checkpoint": "8de4a979e5277738fcf81bd0b2febc85db495300988d81fa3b38c7876a7461c8",
+  "run_id": "assessment-b01e3311b05d50f30ccd7e6e263c236b",
+  "schema_version": 1,
+  "started_at": 1796835188,
+  "status": "complete",
+  "time_used_seconds": 2992,
+  "worked_seconds": 2980
+}

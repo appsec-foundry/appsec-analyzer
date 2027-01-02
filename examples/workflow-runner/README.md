@@ -21,7 +21,7 @@ Omit `--step` to choose steps from the terminal menu. Repeat `--step` to choose 
 
 ## Assess, verify and review in one call
 
-The `verify` step tests the published findings in the running application with [AppSec Verifier](https://github.com/appsec-foundry/appsec-verifier). It needs an installed `appsec-verifier` command and `--base-url`. This call assesses OWASP Juice Shop, tests the findings in a local container, and opens the review with the results:
+The `verify` step tests the published findings in the running application with [AppSec Verifier](../../verifier/README.md). It needs an installed `appsec-verifier` command and `--base-url`. This call assesses OWASP Juice Shop, tests the findings in a local container, and opens the review with the results:
 
 ```sh
 python3 workflow.py juice-shop \

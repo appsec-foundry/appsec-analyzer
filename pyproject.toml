@@ -59,6 +59,8 @@ exclude = [
 ]
 
 [tool.pytest.ini_options]
+# verifier/ has its own tests, run from there.
+testpaths = ["tests"]
 addopts = "--strict-markers --strict-config"
 filterwarnings = [
     "error::DeprecationWarning:scripts",

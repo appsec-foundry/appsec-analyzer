@@ -6059,13 +6059,15 @@ def test_render_figure1_svg_skill_config_false_is_file_reference(tmp_path: Path)
             "Kiosk Portal",
             {"components": 8, "layers": 4, "external_services": 3, "scenarios": 7},
             "Kiosk Portal has 8 components in 4 layers and exchanges data with 3 external services. "
-            "Figure 1 shows these data flows and where each of the 7 attack scenarios below begins.",
+            "Figure 1 shows these data flows and where each of the 7 attack scenarios "
+            "under [Top Threats](#security-posture--top-threats) begins.",
         ),
         (
             "ledger",
             {"components": 1, "layers": 1, "external_services": 1, "scenarios": 1},
             "ledger has 1 component in 1 layer and exchanges data with 1 external service. "
-            "Figure 1 shows these data flows and where the attack scenario below begins.",
+            "Figure 1 shows these data flows and where the attack scenario "
+            "under [Top Threats](#security-posture--top-threats) begins.",
         ),
         (
             "Archive",
@@ -6086,7 +6088,8 @@ def test_render_figure1_svg_prefers_the_data_flow_diagram(tmp_path: Path) -> Non
     md = compose._render_figure1_svg(ctx, _FIG1_APD, _FIG1_TAX)
     # Without a recorded or manifest name the subject stays neutral instead of a directory name.
     assert md.startswith(
-        "The system has 3 components in 3 layers. Figure 1 shows these data flows and where the attack scenario below begins."
+        "The system has 3 components in 3 layers. Figure 1 shows these data flows and where the attack scenario "
+        "under [Top Threats](#security-posture--top-threats) begins."
     )
     assert "Architecture and Threat Overview" in md
     assert not (out / "figure1-detail.svg").exists()

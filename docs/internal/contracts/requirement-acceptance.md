@@ -304,6 +304,10 @@ List the threat overview by risk: a threat with a higher risk never stands below
 
 When any threat has a Critical or High finding, the overview table, the figures, and the attack path list show only such threats, and a line below the table names the others with their finding counts. All counts of threats in the report follow the same selection. Without Critical or High findings, all threats appear.
 
+Directly after the Verdict, the section Threat Overview shows the threats by component: one lane per component, with the type of threat, the title of an example finding, the number of Critical and High findings, and the example's fix. Every type with a Critical finding appears, however many there are; types with High findings fill up to five in the order of the Top Threats table and keep its numbers. Critical and High findings that belong to no row of that table form a type of their own, so none stays uncounted. Types left out stand below with their numbers. Severities and counts are those of the findings register, and a finding the code check contradicts neither counts nor serves as the example.
+
+The example is the finding with the highest severity; then the elevated severity, the result of the code check, a recorded fix, and the lowest number decide. A type stands at the component of its example and names other components with Critical findings of that type. Components without a shown type share one summary that names the Critical findings they hold. Names and titles wrap and are never cut. The same model always gives the same overview, without a model call. A figure that fails its own check gives way to a table with the same content. A report without Critical or High findings has no Threat Overview. Figure 1, or Figures 1a and 1b, open the chapter Architecture Diagrams as the detailed view.
+
 ## REQ-013: Make the report easy to follow
 
 Provide a readable report with consistent finding references, legible architecture diagrams, and detailed catalogs for omitted connections. Show evidenced build-time risks separately, using a table when needed. Highlight up to three unresolved business, design, or deployment decisions and list any further ones with the supporting detail. Do not delegate finding verification to the reader.
@@ -507,6 +511,26 @@ A finding a runtime test could check, whose weakness class the pentest export li
 A route resolves only when the inventory ties it to a concrete handler; a route that is merely inferred, named by the model in free text, or without a handler does not, so its finding keeps no request and its unknown stays. Method and path are never taken from model free text. A finding that already has a request variant is unchanged. This runs deterministically after findings are merged, without a model call and without contacting any target, so it changes no finding, rating, or count, and the report continues to treat a verification context as planning data, never as authorization to test.
 
 Intended and negative cases cover a testable finding with a resolved route and no variant that gains an inventory-derived request, a finding whose route is only inferred that gains none, a finding that already has a variant that is unchanged, a non-testable or review-contradicted finding that is skipped, and the derived request's provenance marking it as planning data.
+
+## REQ-068: Start an assessment by naming the repository
+
+`appsec-analyzer REPOSITORY [options]` is the same call as `assess --repo REPOSITORY [options]`: same options, depth question, provider profile, limits and results. REPOSITORY is the first argument and either an existing directory or a Git URL (HTTPS, SSH or `host:path`). A command name wins over a directory of the same name; `./NAME` selects the directory. Further repositories are added with `--repo`.
+
+A mistyped command, a file, or a missing path ends with exit 2, the command overview and the message `unknown command`, before any source, network or model access. A URL that the Git URL policy refuses gets the explanation `assess` gives for it. Without arguments, the overview is shown and the call ends with exit 2, as before. The same holds for the command of an organization distribution.
+
+Intended and negative cases cover a directory, an HTTPS and an SSH URL compared with the named command, a directory named like a command, a typo, a file, and a missing path.
+
+## REQ-069: Test findings in the running application
+
+`appsec-analyzer verify` starts the installed `appsec-verifier` as its own process and returns its exit code. Analyzer imports no Verifier code, reads no Verifier option and adds none; environment variables reach the Verifier unchanged, because they can hold the credentials of test accounts. Only an absolute `PATH` entry can supply the command.
+
+An assessment or Verifier command in first place is passed on as given; a results directory stands for the `appsec-assessment.yaml` in it. With `--assessment`, the arguments go to the Verifier's `verify` command, otherwise an assessment starts its guided run. `--help` and `--version` are the Verifier's own.
+
+If no assessment is named, Analyzer shows the name, time and path of the newest one in the default results directory and uses it only after Enter or `y`. Results written with `--output` are not found there. Without a terminal, with `--non-interactive`, or under `CI`, it asks nothing and ends with exit 2 and the way to name the assessment.
+
+Without an installed Verifier, the call ends with exit 2 and the installation command, before any question. `assess` never starts the Verifier. Its closing summary names the `verify` command when the run published findings.
+
+Intended and negative cases cover unchanged arguments and exit code, a results directory, yes and no to the proposal, each situation without a question, a missing Verifier, a command in a relative `PATH` entry, and the closing summary with and without findings.
 
 ## REQ-060: Examine AI features and agents
 

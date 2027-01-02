@@ -2,6 +2,10 @@
 
 AppSec Analyzer is a Python command-line application. Its analysis engine was extracted from AppSec Advisor. This guide explains which modules own each workflow and how they may depend on one another. For usage, see the [README](README.md) and [user guides](docs/README.md). Detailed execution and data rules live in the [technical contracts](docs/internal/contracts/).
 
+## Analyzer and Verifier
+
+The repository holds two programs. [AppSec Verifier](verifier/README.md) in `verifier/` is a package of its own, with its own dependencies, tests, and [instructions](verifier/AGENTS.md); this guide covers Analyzer. They meet in two places: the Verifier reads the published `appsec-assessment.yaml`, and [verify.py](appsec_analyzer/verify.py) starts the installed `appsec-verifier` command as its own process. Neither imports the other, which [test_verifier_separation.py](tests/test_verifier_separation.py) checks. The Analyzer's package contains no Verifier files.
+
 ## Application and engine
 
 The public command is `appsec-analyzer`. [cli.py](appsec_analyzer/cli.py) parses its arguments; [__main__.py](appsec_analyzer/__main__.py) starts the same command through `python -m appsec_analyzer`.
@@ -18,6 +22,7 @@ flowchart TD
     CLI --> Scanners[scan-sources: run fixed checks]
     CLI --> Export[export: convert saved results]
     CLI --> Review[review: open assessment in an assistant]
+    CLI --> Verify[verify: start the installed AppSec Verifier]
     Score --> Collection[Scanner collection and score calculation]
     Analyst --> AnalystController[Analyst controller]
     Request --> AssessmentController[Assessment controller]
@@ -92,7 +97,7 @@ The route inventory includes this metadata in use classification under the same 
 | Verification jobs | [assessment_test_cases.py](scripts/orchestrator/assessment_test_cases.py) runs the selected aspects, reports budget coverage before the first job, and saves component results, findings, and incomplete aspects in the working directory. |
 | Injection evidence | [Source selection](scripts/contexts/multi_repo_analysis.py) uses [language-specific clues](scripts/analyzers/injection_flow.py) to locate likely callers, assignments and writes in admitted files and to check fixed inputs against served source. [Assessment jobs](scripts/runtime/assessment_jobs.py) bind the depth limits to the request. The [host](scripts/runtime/assessment_host.py) enforces them within the assessment budget. |
 | Open review | `AssessmentBudget.hold` in [assessment_jobs.py](scripts/runtime/assessment_jobs.py) reserves its budget. The open review does not run yet. |
-| Report and export | The composer renders the appendix, verification findings, and finding links. [compact_tables.py](scripts/renderers/compact_tables.py) holds the shared rules for short tables, such as what may fold. [report_markup.py](scripts/renderers/report_markup.py) keeps only allowed HTML in report text. [mermaid_svg.py](scripts/renderers/mermaid_svg.py) draws the report's Mermaid diagrams as plain SVG for the HTML report when the Mermaid CLI does not. The SARIF exporter names linked findings by verification item. |
+| Report and export | The composer renders the appendix, verification findings, and finding links. [compact_tables.py](scripts/renderers/compact_tables.py) holds the shared rules for short tables, such as what may fold. [report_markup.py](scripts/renderers/report_markup.py) keeps only allowed HTML in report text. [mermaid_svg.py](scripts/renderers/mermaid_svg.py) draws the report's Mermaid diagrams as plain SVG for the HTML report when the Mermaid CLI does not. [threat_overview.py](scripts/renderers/threat_overview.py) selects and draws the Threat Overview after the Verdict. The SARIF exporter names linked findings by verification item. |
 
 ## Shared services and dependency direction
 

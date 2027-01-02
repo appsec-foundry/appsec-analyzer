@@ -733,7 +733,7 @@ def test_scan_command_is_removed(capsys):
     with pytest.raises(SystemExit) as error:
         cli.main(["scan", "--repo", "."])
     assert error.value.code == 2
-    assert "invalid choice: 'scan'" in capsys.readouterr().err
+    assert "unknown command: 'scan'" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("command", ["assess"])

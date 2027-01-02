@@ -534,7 +534,7 @@ If only a call shows the connection, its authentication is unknown and it isn't 
 
 ## Sign-in through an identity provider
 
-If users sign in through OAuth 2.0 or OpenID Connect, Figure 1 of the report shows the steps that the code contains: the sign-in, the token request, and the requests with the access token. Numbered hexagons name the method, such as authorization code with PKCE. A grey `0` marks public data, such as the provider's signing keys.
+If users sign in through OAuth 2.0 or OpenID Connect, Figure 1 in the chapter Architecture Diagrams of the report shows the steps that the code contains: the sign-in, the token request, and the requests with the access token. Numbered hexagons name the method, such as authorization code with PKCE. A grey `0` marks public data, such as the provider's signing keys.
 
 This works for any provider, such as Keycloak, Microsoft Entra ID, Okta, or Auth0. Analyzer looks at paths, settings, and library calls. Recognized libraries include:
 
@@ -715,6 +715,22 @@ An invalid certificate stops the request.
 - **Optional policies:** Permissions-Policy, COOP, COEP, and CORP are described if present.
 
 The report and `check-https` suggest a fix for each weak or missing protection.
+
+## Test the findings in the running application
+
+`verify` starts [AppSec Verifier](https://github.com/appsec-foundry/appsec-analyzer/blob/main/verifier/README.md) for a finished assessment. The Verifier sends requests to the application and reports which findings it could reproduce. Test only applications you are authorized to test.
+
+```sh
+appsec-analyzer verify ~/assessments/project/appsec-assessment.yaml --url http://localhost:3000
+```
+
+- The Verifier is installed separately. If it is missing, `verify` shows the installation command and ends.
+- Everything after `verify` goes to the Verifier unchanged. `appsec-analyzer verify --help` shows its commands and options, and its [command guide](https://github.com/appsec-foundry/appsec-analyzer/blob/main/verifier/docs/cli.md) explains them.
+- Without an assessment, `verify` proposes the latest one in the default results directory and asks before it uses it. Name an assessment that you wrote with `--output`.
+- Without a terminal, for example in CI, name the assessment and give the [settings the Verifier would ask for](https://github.com/appsec-foundry/appsec-analyzer/blob/main/verifier/README.md#run-without-questions-ci).
+- The Verifier uses its own model calls and limits, outside the assessment's budget. It shows its plan and sends requests only after confirmation.
+
+`assess` never starts these tests. Its closing summary shows the command for them.
 
 ## Review an assessment with AI
 
