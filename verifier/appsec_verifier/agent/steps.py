@@ -358,16 +358,18 @@ def parse_step(step) -> dict:
 
 
 def called_step(name, args, schema: dict) -> dict | None:
-    """The wire step a model meant that called an action as a tool (VER-015), or None when the call is no valid step:
-    an action the call's schema does not offer, or arguments that break the action's own schema. The arguments may be
-    the action's, or the whole step as the prompt describes it."""
+    """The wire step a model meant that called an action as a tool (VER-015), or None when the call is no step
+    of this call: an action its schema does not offer, or arguments that are no object. The arguments may be the
+    action's, or the whole step as the prompt describes it. Arguments that break the action's own schema make a step
+    that `parse_step` refuses with the fault named, as in an answer, so the model can correct it."""
     actions = schema.get("properties", {}).get("action", {}).get("enum", ())
     if name not in actions or not isinstance(args, dict):
         return None
     step = ({"action": name, **args} if "args_json" in args
             else {"action": name, "args_json": json.dumps(args), "note": ""})
     parsed = parse_step(step) if step["action"] == name else {}
-    return step if "tool" in parsed or ("verdict" in parsed and not isinstance(parsed["verdict"], Unusable)) else None
+    return step if {"tool", "refused"} & set(parsed) or (
+        "verdict" in parsed and not isinstance(parsed["verdict"], Unusable)) else None
 
 
 def _with_note(action: dict, note, reasoning="") -> dict:

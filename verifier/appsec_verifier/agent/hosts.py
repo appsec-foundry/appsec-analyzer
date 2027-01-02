@@ -53,8 +53,8 @@ def _passing(error: str) -> bool:
 STOP_FAILURES = {"refusal": "model_refused", "max_tokens": "output_truncated"}
 # The model called one of the Verifier's actions as a tool instead of answering with the step. The session has none, so
 # nothing ran, but the model takes the CLI's "No such tool available" for an outage and gives the finding up. What it
-# answers after that is never used. The call itself, made before the error, is taken as the step if it is a valid one
-# (steps.called_step); otherwise the step is asked for once more with the note below (VER-015).
+# answers after that is never used. The call itself, made before the error, is taken as the step, wrong arguments
+# included (steps.called_step); one that is no step is asked for once more with the note below (VER-015).
 ACTION_CALLED = "action_called_as_tool"
 ACTION_CALLED_NOTE = ("\n\nYour last reply called an action as a tool and was discarded; nothing ran. "
                       "This session has no tools. The actions work: name the action in your answer.")
@@ -271,7 +271,7 @@ class _PassingFailure(HostCallError):
 
 
 class _ActionCalled(HostCallError):
-    """The model called an action as a tool and the call is no valid step (ACTION_CALLED); the planner asks once more
+    """The model called an action as a tool and the call is no step (ACTION_CALLED); the planner asks once more
     and says so (VER-015)."""
 
 
