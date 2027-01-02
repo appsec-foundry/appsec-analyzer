@@ -95,7 +95,10 @@ def test_many_packages_become_one_finding_each_for_updates_and_malware(tmp_path,
     # REQ-057: old packages are no attack on the build and leave that threat; reported malware is one.
     overview = posture
     assert f"#{malware['id'].lower().replace('t-', 'f-')}" in overview
-    assert f"#{outdated['id'].lower().replace('t-', 'f-')}" not in overview
+    # It is named below the table instead, as a finding outside every type.
+    (outside,) = [line for line in overview.splitlines() if "findings outside these types:**" in line]
+    link = f"#{outdated['id'].lower().replace('t-', 'f-')}"
+    assert link in outside and link not in overview.replace(outside, "")
     from renderers.summarize_threat_model import completion_rows
 
     f_malware, f_outdated = (t["id"].replace("T-", "F-") for t in (malware, outdated))
