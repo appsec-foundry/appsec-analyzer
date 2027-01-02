@@ -245,7 +245,7 @@ For ideas and questions, open a [blank issue](https://github.com/appsec-foundry/
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Setup, checks and repository layout are in [AGENTS.md](AGENTS.md), the product requirements in [requirements.md](requirements.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). Setup and checks are in [AGENTS.md](AGENTS.md), the role of each module in the [layout](docs/internal/layout.md), the product requirements in [requirements.md](requirements.md).
 
 ## License
 
