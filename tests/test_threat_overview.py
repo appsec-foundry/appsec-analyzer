@@ -128,7 +128,10 @@ def test_each_weakness_counts_only_its_own_findings():
         ("NoSQL injection", "F-001", 0, "High"),
         ("Debug mode", "F-004", 0, "High"),
     ]
-    assert "SQL injection F-002 and 1 more \u00b7 NoSQL injection F-001 \u00b7 1 other weakness · in 2 components" in _drawn(view)
+    assert (
+        "SQL injection F-002 and 1 more \u00b7 NoSQL injection F-001 \u00b7 1 other weakness · in 2 components"
+        in _drawn(view)
+    )
 
 
 def test_a_danger_in_several_components_always_says_so():
