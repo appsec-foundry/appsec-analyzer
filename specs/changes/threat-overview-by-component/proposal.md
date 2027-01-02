@@ -1,7 +1,7 @@
 ---
 reason: The Management Summary explained the threats with a table and a dense architecture figure. A reader could not see at a glance which component has which main problem and how to fix it.
 affected_ids: [REQ-012]
-compatibility: The REQ-012 outcome grows by the section Threat Overview after the Verdict, with the files `appsec-assessment.figure-threats.svg` and `appsec-assessment.figure-threats-dark.svg`. Figure 1, or Figures 1a and 1b, move from Security Posture & Top Threats to the start of chapter 2; their file names and the anchor `#figure-1b` stay. The Top Threats table, Figure 2, all counts, YAML and SARIF are unchanged. Saved reports stay as they are until they are rendered again. No model call is added.
+compatibility: The REQ-012 outcome grows by the section Threat Overview after the Verdict, with the files `appsec-assessment.threats.svg` and `appsec-assessment.threats-dark.svg`. Figure 1, or Figures 1a and 1b, move from Security Posture & Top Threats to the start of chapter 2; their file names and the anchor `#figure-1b` stay. The Top Threats table, Figure 2, all counts, YAML and SARIF are unchanged. Saved reports stay as they are until they are rendered again. No model call is added.
 verification: '`tests/test_threat_overview.py` covers the selection with more and fewer than five types, Critical and High findings outside every type, findings without a component, long and hostile texts, large systems, repeated rendering, the table that replaces a failed figure, a report without Critical or High findings, and the place and counts in the composed report. The report anatomy and golden tests cover the order of the sections.'
 ---
 

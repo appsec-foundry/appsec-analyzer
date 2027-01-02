@@ -2,7 +2,7 @@
 """Stamp a finished assessment's deliverables with a shared random postfix so
 several assessments can be copied into one directory without overwriting each other.
 
-Copies ``appsec-assessment.{md,yaml,figure*.svg,pdf,html,sarif.json}`` and
+Copies ``appsec-assessment.{md,yaml,figure*.svg,threats*.svg,pdf,html,sarif.json}`` and
 ``pentest-tasks.yaml`` (whichever exist) to their ``-<slug>`` stamped names and
 rewrites copied figure/pentest references inside the copied Markdown so they
 point at the stamped files. A directory holding the legacy ``threat-model.*``
@@ -47,6 +47,9 @@ _SLUG_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 # alongside the others (its own prefix — it is not an assessment-stem file).
 _STATIC_SUFFIXES = [".md", ".yaml", ".pdf", ".html", ".sarif.json", ".threatdragon.json"]
 
+# The numbered figures and the threat overview, each with its variants such as `-dark`.
+_FIGURE_PATTERNS = ("figure*.svg", "threats*.svg")
+
 # Known deliverable prefixes; none is a prefix of another, so the match is unambiguous.
 _STAMP_PREFIXES = ("appsec-assessment", "threat-model", "pentest-tasks", "sbom")
 
@@ -73,8 +76,13 @@ def _stamped_name(basename: str, slug: str) -> str:
     raise ValueError(f"unstampable basename: {basename!r}")
 
 
+def _figures(directory: Path, prefix: str) -> list[Path]:
+    """The report's figure files in ``directory`` whose names start with ``prefix``."""
+    return sorted(p for pattern in _FIGURE_PATTERNS for p in directory.glob(f"{prefix}.{pattern}") if p.is_file())
+
+
 def _figure_basenames(src_dir: Path) -> list[str]:
-    return sorted(p.name for p in src_dir.glob(f"{_stem(src_dir)}.figure*.svg") if p.is_file())
+    return [p.name for p in _figures(src_dir, _stem(src_dir))]
 
 
 def _deliverable_basenames(src_dir: Path) -> list[str]:
@@ -93,8 +101,8 @@ def _orphaned_copies(src_dir: Path, dest_dir: Path, slug: str) -> list[Path]:
         and not (src_dir / basename).is_file()
     ]
     stamped_prefix = f"{stem}-{slug}"
-    for copy in sorted(dest_dir.glob(f"{stamped_prefix}.figure*.svg")):
-        if copy.is_file() and not (src_dir / (stem + copy.name[len(stamped_prefix) :])).is_file():
+    for copy in _figures(dest_dir, stamped_prefix):
+        if not (src_dir / (stem + copy.name[len(stamped_prefix) :])).is_file():
             orphans.append(copy)
     return orphans
 

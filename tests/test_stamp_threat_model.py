@@ -93,6 +93,21 @@ def test_detail_diagram_travels_with_stamped_report(tmp_path):
     assert "(threat-model-detail.figure1-detail.svg)" in (tmp_path / "threat-model-detail.md").read_text()
 
 
+def test_the_threat_overview_travels_with_the_stamped_report(tmp_path):
+    names = ("threats.svg", "threats-dark.svg")
+    (tmp_path / "appsec-assessment.md").write_text("".join(f"![x](appsec-assessment.{name})\n" for name in names))
+    for name in names:
+        (tmp_path / f"appsec-assessment.{name}").write_text("<svg/>\n")
+    assert _run("--output-dir", str(tmp_path), "--slug", "a3f9").returncode == 0
+    text = (tmp_path / "appsec-assessment-a3f9.md").read_text()
+    for name in names:
+        assert (tmp_path / f"appsec-assessment-a3f9.{name}").is_file() and f"(appsec-assessment-a3f9.{name})" in text
+        (tmp_path / f"appsec-assessment.{name}").unlink()
+    # A later report without an overview takes its stamped copies along.
+    assert _run("--output-dir", str(tmp_path), "--slug", "a3f9").returncode == 0
+    assert not list(tmp_path.glob("*threats*.svg"))
+
+
 def test_missing_model_errors(tmp_path):
     r = _run("--output-dir", str(tmp_path), "--slug", "x")
     assert r.returncode == 2
