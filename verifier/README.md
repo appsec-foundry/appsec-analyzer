@@ -10,40 +10,27 @@ AppSec Verifier tests whether the weaknesses [AppSec Analyzer](../README.md) fou
 > [!IMPORTANT]
 > **You need an assessment from [AppSec Analyzer](../README.md) first.** The Verifier reads its `appsec-assessment.yaml` and does not look for further weaknesses. Test only applications you are authorised to test.
 
-[Why start from the code?](#why-start-from-the-code) · [Quick start](#quick-start) · [What it verifies](#what-it-verifies) · [Safety](#safety) · [Commands](#commands) · [Example report](examples/juice-shop/result/verification.md)
+[How it works](#how-it-works) · [Quick start](#quick-start) · [What it verifies](#what-it-verifies) · [Safety](#safety) · [Commands](#commands) · [Example report](examples/juice-shop/result/verification.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-dark.png">
   <img src="docs/images/console.png" alt="Console output for three OWASP Juice Shop findings: a SQL injection and an unprotected key file are verified, a missing role check stays confirmed in code because the runtime test gave no result" width="100%">
 </picture>
 
-## Why start from the code?
-
-A web scanner works outside-in: it explores the application and tries attacks on everything it discovers. That can trigger actions nobody intended, such as sent emails, test orders or changed data.
-
-AppSec Verifier works inside-out. The Analyzer has read the code and says where a weakness is and why. The Verifier sends only the requests it needs to test that finding, and by default only reading ones.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/outside-vs-code-dark.svg">
-  <img src="docs/images/outside-vs-code.svg" alt="Outside-in: a web scanner tries many requests on everything it discovers, which can send emails, create orders or change data, and it can miss a page. Inside-out: a finding at search.ts line 23 leads to targeted requests to the product search only; the Verifier only reads by default and writes only if you allow it" width="100%">
-</picture>
-
-In this [OWASP Juice Shop example](examples/juice-shop/result/verification.md#t-004), the Verifier sends `q=apple'` to the product search and gets a database error. With `q=apple''` it gets a normal answer. Only the broken syntax causes the error, so the input reaches the SQL query and the finding is *verified*.
-
-| | Web scanner | Analyzer and Verifier |
-| --- | --- | --- |
-| Question | Is there a weakness here? | Does this weakness show in the running application? |
-| Side effects | possible wherever it submits forms or calls an API | limited: writes need your permission, DELETE is never sent |
-| Can miss | pages it does not discover | weaknesses the Analyzer did not find |
-
-The Verifier still sends attack requests, so use a test system where you can and read the [safety rules](#safety). It does not replace a pentest: weaknesses missing from the assessment are not tested.
-
 ## How it works
 
+The tests are code-based: AppSec Analyzer first finds weaknesses in the source code, then the Verifier tests in the running application those that can be tested there.
+
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/analyzer-verifier-dark.svg">
-  <img src="docs/images/analyzer-verifier.svg" alt="Diagram of the two stages: AppSec Analyzer reads the source code and writes appsec-assessment.yaml; AppSec Verifier reads that file, sends requests within scope to the running application and writes the verification report; with --annotate it adds its results to the Analyzer's report" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/code-based-testing-dark.svg">
+  <img src="docs/images/code-based-testing.svg" alt="Code-based testing: AppSec Analyzer finds weaknesses in the code, then AppSec Verifier tests them in the running application. A SQL injection and exposed key files are verified; a weak password hash has no runtime test and is not tested" width="100%">
 </picture>
+
+*Findings from OWASP Juice Shop, simplified*
+
+A web scanner works the other way round and tries attacks on everything it discovers from outside. That can send emails, create orders or change data. The Verifier sends only the requests a finding needs, and by default only reading ones. In return, it does not find weaknesses the Analyzer missed, so it does not replace a pentest.
+
+For each run, the Verifier goes through four steps:
 
 1. **Plan.** The Verifier lists the findings it can test. It contacts the target only after you confirm.
 2. **Test.** For each finding, the model proposes one step at a time, such as a request with a test value. The Verifier checks each step against your scope and limits before it runs it.

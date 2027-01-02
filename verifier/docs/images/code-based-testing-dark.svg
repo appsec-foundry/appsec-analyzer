@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 290" width="900" height="290" role="img" aria-labelledby="title">
+<title id="title">Code-based testing. Step 1: AppSec Analyzer finds weaknesses in the code. Step 2: AppSec Verifier tests them in the running application. Result: the SQL injection and the exposed key files are verified, the weak password hash has no runtime test and is not tested.</title>
+<style>text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; text-anchor: middle; }</style>
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path fill="#9ba6b5" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect x="10" y="10" width="250" height="270" rx="10" fill="#1b2947" stroke="#86a8ff" stroke-width="2"/>
+<text x="135" y="42" font-size="19" font-weight="600" fill="#e6eaf0">1. Find in the code</text>
+<text x="135" y="66" font-size="16" font-weight="400" fill="#9ba6b5">AppSec Analyzer</text>
+<rect x="325" y="10" width="250" height="270" rx="10" fill="#3d2518" stroke="#f39c66" stroke-width="2"/>
+<text x="450" y="42" font-size="19" font-weight="600" fill="#e6eaf0">2. Test in the application</text>
+<text x="450" y="66" font-size="16" font-weight="400" fill="#9ba6b5">AppSec Verifier</text>
+<rect x="640" y="10" width="250" height="270" rx="10" fill="#11151b" stroke="#3a4452" stroke-width="2"/>
+<text x="765" y="42" font-size="19" font-weight="600" fill="#e6eaf0">Result</text>
+<text x="765" y="66" font-size="16" font-weight="400" fill="#9ba6b5">per finding</text>
+<rect x="25" y="86" width="220" height="46" rx="7" fill="#11151b" stroke="#3a4452" stroke-width="1.5"/>
+<text x="135" y="115" font-size="17" font-weight="400" fill="#e6eaf0">SQL injection</text>
+<rect x="340" y="86" width="220" height="46" rx="7" fill="#11151b" stroke="#3a4452" stroke-width="1.5"/>
+<text x="450" y="115" font-size="17" font-weight="400" fill="#e6eaf0">database error</text>
+<rect x="655" y="86" width="220" height="46" rx="7" fill="#16301f" stroke="#6fdd8b" stroke-width="1.5"/>
+<text x="765" y="115" font-size="17" font-weight="600" fill="#6fdd8b">verified</text>
+<line x1="246" y1="109" x2="338" y2="109" stroke="#9ba6b5" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="561" y1="109" x2="653" y2="109" stroke="#9ba6b5" stroke-width="2" marker-end="url(#arr)"/>
+<rect x="25" y="148" width="220" height="46" rx="7" fill="#11151b" stroke="#3a4452" stroke-width="1.5"/>
+<text x="135" y="177" font-size="17" font-weight="400" fill="#e6eaf0">Exposed key files</text>
+<rect x="340" y="148" width="220" height="46" rx="7" fill="#11151b" stroke="#3a4452" stroke-width="1.5"/>
+<text x="450" y="177" font-size="17" font-weight="400" fill="#e6eaf0">open without login</text>
+<rect x="655" y="148" width="220" height="46" rx="7" fill="#16301f" stroke="#6fdd8b" stroke-width="1.5"/>
+<text x="765" y="177" font-size="17" font-weight="600" fill="#6fdd8b">verified</text>
+<line x1="246" y1="171" x2="338" y2="171" stroke="#9ba6b5" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="561" y1="171" x2="653" y2="171" stroke="#9ba6b5" stroke-width="2" marker-end="url(#arr)"/>
+<rect x="25" y="210" width="220" height="46" rx="7" fill="#11151b" stroke="#3a4452" stroke-width="1.5"/>
+<text x="135" y="239" font-size="17" font-weight="400" fill="#e6eaf0">Weak password hash</text>
+<rect x="340" y="210" width="220" height="46" rx="7" fill="#11151b" stroke="#3a4452" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="450" y="239" font-size="17" font-weight="400" fill="#9ba6b5">no runtime test</text>
+<rect x="655" y="210" width="220" height="46" rx="7" fill="#11151b" stroke="#3a4452" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="765" y="239" font-size="17" font-weight="400" fill="#9ba6b5">not tested</text>
+<line x1="246" y1="233" x2="338" y2="233" stroke="#9ba6b5" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="561" y1="233" x2="653" y2="233" stroke="#9ba6b5" stroke-width="2" marker-end="url(#arr)"/>
+</svg>

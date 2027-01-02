@@ -124,11 +124,11 @@ Add `--sarif` to `assess` for code scanning tools. [`export`](docs/security-asse
 
 ## Test the findings in the running application
 
-A web scanner tries attacks on everything it discovers from outside. [AppSec Verifier](verifier/README.md) starts from the findings in the code and sends only the requests it needs to test them in the running application. This is [more targeted and causes fewer side effects](verifier/README.md#why-start-from-the-code). A language model plans the requests for each finding. A finding counts as verified only when the Verifier's own code finds the proof in the responses.
+[AppSec Verifier](verifier/README.md) takes the findings from the code and tests them in the running application, as far as they can be tested there. Unlike a web scanner, it sends [only the requests a finding needs](verifier/README.md#how-it-works). A language model plans the requests for each finding. A finding counts as verified only when the Verifier's own code finds the proof in the responses.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="verifier/docs/images/analyzer-verifier-dark.svg">
-  <img src="verifier/docs/images/analyzer-verifier.svg" alt="Diagram of the two stages: AppSec Analyzer reads the source code and writes appsec-assessment.yaml; AppSec Verifier reads that file, sends requests within scope to the running application and writes the verification report; with --annotate it adds its results to the Analyzer's report" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="verifier/docs/images/code-based-testing-dark.svg">
+  <img src="verifier/docs/images/code-based-testing.svg" alt="Code-based testing: AppSec Analyzer finds weaknesses in the code, then AppSec Verifier tests them in the running application. A SQL injection and exposed key files are verified; a weak password hash has no runtime test and is not tested" width="100%">
 </picture>
 
 <picture>
