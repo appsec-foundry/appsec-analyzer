@@ -887,3 +887,9 @@ class TestCoverBranding:
         ctx = _mk_ctx(tmp_path)
         assert compose._stage_branding_logo(ctx, "http://127.0.0.1/logo.png") is None
         assert not (ctx.output_dir / "branding-logo.png").exists()
+
+
+@pytest.mark.parametrize("name", ["compose.yml", "shop.acorn.io"])
+def test_code_in_an_html_table_is_left_as_it_is(name):
+    cell = f"<td><code>{name}</code></td>"
+    assert compose._escape_dot_tld_identifiers(cell) == cell

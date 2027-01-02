@@ -160,6 +160,7 @@ import renderers._severity_rollup as _severity_rollup
 import renderers.inline_code_formatter as _inline_code_formatter
 import renderers.team_questions as _team_questions
 from renderers import compromise_check as _compromise_check
+from renderers import declared_addresses as _declared_addresses
 from renderers import dependency_check as _dependency_check
 from renderers import deployment_check_links as _deployment_links
 from renderers import finding_flow
@@ -12620,13 +12621,15 @@ def _escape_dot_tld_identifiers(md: str) -> str:
         return f"`{full}`"
 
     for chunk in re.split(
-        r"(```[^\n]*\n.*?\n```|`[^`\n]+`|<!--.*?-->|\[[^\]]+\]\([^)]+\)|https?://[^\s<>()\]]+)",
+        r"(```[^\n]*\n.*?\n```|`[^`\n]+`|<code>[^\n]*?</code>|<!--.*?-->|\[[^\]]+\]\([^)]+\)|https?://[^\s<>()\]]+)",
         md,
         flags=re.DOTALL,
     ):
         if (
             chunk.startswith("```")
             or chunk.startswith("`")
+            # Code in an HTML table, where an added backslash or backtick would be shown.
+            or chunk.startswith("<code>")
             or chunk.startswith("<!--")
             or chunk.startswith("[")
             or chunk.startswith("http://")
@@ -20346,6 +20349,8 @@ def render(
     # Last, once every producer has written its finding links: a link to a
     # finding without a card leads nowhere and fails toc_closure.
     rendered = _close_register_links(ctx, rendered)
+    # After every prose pass, so none of them changes the address.
+    rendered = _declared_addresses.name_address(ctx.yaml_data, rendered)
 
     # Report-integrity manifest: certify which sections rendered and which
     # fragments were wired, surfaced on the console and consumed by the QA

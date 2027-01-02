@@ -669,6 +669,14 @@ Every `assess` and `scan-sources` run looks for traces that known attacks leave 
 
 Scope also names files that couldn't be read, dependencies from Git or a web address, and lockfile entries without a checksum. `scan-sources` shows the signs on the console and in `compromise_signs` and `compromise_notes` of its JSON result.
 
+## Application address
+
+Attack steps and checks in the report show full URLs, so you can try them directly. If you pass `--base-url`, they use its host. Otherwise Analyzer looks in the source for the application's own address, such as an allowed host, a public URL, a sign-in redirect, or an ingress. It never contacts an address it finds there, and no finding or score depends on it.
+
+If the source names none or several, the URLs start with the placeholder `https://<application-host>`, because Analyzer can't tell a test system from production. Names that could mean another service, such as a plain `base_url`, are left out, so an address can be missing. All URLs use the same address, which can be wrong for an application whose services run under different ones.
+
+`meta.declared_addresses` of the YAML result lists all addresses, published ports, and load balancers with their locations. It can contain internal host names, and so can the URLs in the report.
+
 ## Check the deployment's HTTPS settings
 
 With `--base-url URL`, `assess` also checks the TLS settings, certificate, and security headers of your deployed application. It sends one anonymous GET request, follows no redirect, and doesn't read the page body. No model sees the result. The [`check-https` command](../README.md#check-https-https-settings-of-a-deployment) does the same check on its own.

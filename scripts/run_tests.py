@@ -527,6 +527,7 @@ GROUPS = {
         dependency_check
         compromise_check
         secret_check
+        declared_addresses
         lockfile_check
         dependency_check_controller
         https_check
@@ -634,7 +635,13 @@ SOURCE_TESTS = {
         compromise_check lockfile_check public_scan_cli
     """),
     "appsec_analyzer/secret_check.py": _tests("""
-        secret_check multi_repo_scope model_secrets
+        secret_check declared_addresses multi_repo_scope model_secrets
+    """),
+    "appsec_analyzer/declared_addresses.py": _tests("""
+        declared_addresses
+    """),
+    "scripts/renderers/declared_addresses.py": _tests("""
+        declared_addresses
     """),
     "appsec_analyzer/lockfile_check.py": _tests("""
         compromise_check lockfile_check
