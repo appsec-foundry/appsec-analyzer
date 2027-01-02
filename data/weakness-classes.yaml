@@ -71,12 +71,12 @@ diagram_annotations:
       priority_group: interpreter
     Insecure Command Handling:
       tie_break_order: 50
-      cwes: [CWE-77, CWE-78]
+      cwes: [CWE-77, CWE-78, CWE-88]
       mechanisms: [application-data-as-command]
       priority_group: interpreter
     Insecure Code Evaluation:
       tie_break_order: 30
-      cwes: [CWE-94, CWE-95, CWE-917]
+      cwes: [CWE-94, CWE-95, CWE-96, CWE-917]
       mechanisms: [application-data-as-code]
       priority_group: interpreter
     Insecure Template Handling:
@@ -95,7 +95,7 @@ diagram_annotations:
       cwes: [CWE-1427]
     Insecure File Handling:
       tie_break_order: 120
-      cwes: [CWE-22, CWE-23, CWE-73, CWE-377, CWE-434]
+      cwes: [CWE-22, CWE-23, CWE-36, CWE-73, CWE-377, CWE-434]
     Insecure Deserialization:
       tie_break_order: 100
       cwes: [CWE-502]
@@ -115,13 +115,13 @@ diagram_annotations:
       tie_break_order: 10
       control_family: authentication
       variant_order: 2
-      cwes: [CWE-287, CWE-288, CWE-290, CWE-294, CWE-303, CWE-306, CWE-620]
+      cwes: [CWE-287, CWE-288, CWE-289, CWE-290, CWE-294, CWE-302, CWE-303, CWE-304, CWE-305, CWE-306, CWE-620]
       mechanisms: [missing-endpoint-authentication, request-controlled-authentication-bypass]
     Weak Authentication:
       tie_break_order: 11
       control_family: authentication
       variant_order: 1
-      cwes: [CWE-308, CWE-521, CWE-640, CWE-1390, CWE-1391]
+      cwes: [CWE-258, CWE-308, CWE-521, CWE-640, CWE-1390, CWE-1391, CWE-1393]
     Insecure Authentication:
       tie_break_order: 12
       control_family: authentication
@@ -135,12 +135,12 @@ diagram_annotations:
       tie_break_order: 400
       # CWE-565 covers security decisions based on unchecked client cookies,
       # including non-session state such as roles and prices (CWE-602 child).
-      cwes: [CWE-565, CWE-602]
+      cwes: [CWE-565, CWE-602, CWE-807]
     Broken Authorization:
       tie_break_order: 290
       control_family: authorization
       variant_order: 1
-      cwes: [CWE-285, CWE-639, CWE-862, CWE-863]
+      cwes: [CWE-285, CWE-425, CWE-551, CWE-566, CWE-639, CWE-862, CWE-863, CWE-1220]
     Insecure Authorization:
       tie_break_order: 291
       control_family: authorization
@@ -165,15 +165,15 @@ diagram_annotations:
       mechanisms: [browser-clients-without-bff, script-readable-sensitive-cookies]
     Insecure Secret Management:
       tie_break_order: 220
-      cwes: [CWE-214, CWE-256, CWE-259, CWE-260, CWE-321, CWE-324, CWE-522, CWE-547, CWE-798, CWE-1392]
+      cwes: [CWE-214, CWE-256, CWE-257, CWE-259, CWE-260, CWE-321, CWE-324, CWE-522, CWE-547, CWE-798, CWE-1392]
       mechanisms: [secrets-committed-to-source]
     Insecure Cryptography:
       tie_break_order: 70
-      cwes: [CWE-261, CWE-326, CWE-327, CWE-328, CWE-329, CWE-330, CWE-338, CWE-759, CWE-760, CWE-916]
+      cwes: [CWE-261, CWE-323, CWE-325, CWE-326, CWE-327, CWE-328, CWE-329, CWE-330, CWE-331, CWE-335, CWE-338, CWE-340, CWE-759, CWE-760, CWE-780, CWE-916, CWE-1240]
       mechanisms: [weak-cryptographic-primitives, application-owned-cryptography]
     Improper Authenticity Checks:
       tie_break_order: 340
-      cwes: [CWE-345, CWE-347]
+      cwes: [CWE-322, CWE-345, CWE-347]
       mechanisms: [unsigned-token-acceptance]
     Improper Origin Validation:
       tie_break_order: 360
@@ -194,7 +194,7 @@ diagram_annotations:
       cwes: [CWE-601]
     Insufficient Resource Isolation:
       tie_break_order: 380
-      cwes: [CWE-668]
+      cwes: [CWE-668, CWE-1327]
     Insecure Resource References:
       tie_break_order: 381
       # CWE-610 concerns attacker-selected resource references, not proof of
@@ -202,7 +202,7 @@ diagram_annotations:
       cwes: [CWE-610]
     Insecure Data Transmission:
       tie_break_order: 250
-      cwes: [CWE-319]
+      cwes: [CWE-319, CWE-523]
     Improper Certificate Validation:
       tie_break_order: 20
       cwes: [CWE-295]
@@ -215,13 +215,13 @@ diagram_annotations:
       cwes: [CWE-312, CWE-922]
     Improper File Exposure:
       tie_break_order: 310
-      cwes: [CWE-538, CWE-540, CWE-548, CWE-552]
+      cwes: [CWE-530, CWE-538, CWE-540, CWE-548, CWE-552]
     Insecure URL Data Handling:
       tie_break_order: 311
       cwes: [CWE-598]
     Insecure Error Handling:
       tie_break_order: 110
-      cwes: [CWE-209, CWE-636, CWE-703]
+      cwes: [CWE-209, CWE-215, CWE-636, CWE-703]
     Insecure Log Handling:
       tie_break_order: 150
       cwes: [CWE-117, CWE-532]
@@ -245,6 +245,9 @@ diagram_annotations:
     CWE-208: A timing discrepancy alone does not identify the failed protection mechanism; use an evidenced parent mechanism.
     CWE-213: Conflicting exposure policies alone do not identify the deficient control; use an evidenced parent mechanism.
     CWE-489: Active debug code alone does not identify the exposed protection; use an evidenced parent mechanism.
+    CWE-841: A missing workflow step does not identify which control is deficient; use an evidenced parent mechanism.
+    CWE-497: System information exposure alone does not identify the failed protection mechanism; use an evidenced parent mechanism.
+    CWE-645: An overly restrictive account lockout is a denial of service, not a missing mechanism this figure names; use an evidenced parent mechanism.
     CWE-840: Business logic errors are a category, not a deficient security mechanism; use an evidenced parent mechanism.
     CWE-358: A nonconforming security check does not identify which control is deficient; use an evidenced parent mechanism.
     CWE-359: Personal information exposure alone does not establish a storage, access, or handling defect; use an evidenced parent mechanism.

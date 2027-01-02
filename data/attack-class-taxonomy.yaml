@@ -1,6 +1,6 @@
-# attack-class-taxonomy.yaml — the eight canonical attack classes the
+# attack-class-taxonomy.yaml — the canonical attack classes the
 # Security Posture heatmap aggregates findings into. Each class becomes
-# one numbered red arrow (① … ⑧) in the Mermaid diagram and one bullet
+# one numbered red arrow (① ② …) in the Mermaid diagram and one bullet
 # in the **Attack paths** list below the diagram.
 #
 # Consumed by:
@@ -18,6 +18,11 @@
 # `injection` BEFORE `remote-code-execution` because some CWEs (CWE-94
 # Code Injection) are listed in both.
 #
+# `exclusive: true` keeps a finding whose CWE belongs to the class out of the
+# paths of all other classes, whatever a model or an older fragment listed there.
+# Sign-in weaknesses and exposed secrets need it, because both lead to a forged
+# identity and would otherwise be counted under both.
+#
 # Extension contract: additive only. New classes go at the end.
 
 schema_version: 1
@@ -26,7 +31,7 @@ schema_version: 1
 # will emit. Position-based: the renderer orders the non-empty classes by
 # risk (REQ-012), so the most severe gets ①, the next ②, … The `classes`
 # list order only settles a tie.
-glyph_sequence: ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧"]
+glyph_sequence: ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨"]
 
 classes:
   - id: injection
@@ -51,6 +56,7 @@ classes:
       - CWE-91   # XML Injection
       - CWE-77   # Generic Command Injection
       - CWE-78   # OS Command Injection
+      - CWE-88   # Argument Injection
       - CWE-611  # XXE
       - CWE-643  # XPath Injection
       - CWE-943  # NoSQL Injection
@@ -62,27 +68,40 @@ classes:
     label: "Auth Bypass"
     short_label: "Auth Bypass"
     diagram_label: "Bypass or Forge Authentication"
-    threat_label: "Hardcoded Secrets & Weak Cryptography"
+    threat_label: "Broken Authentication & Session Management"
+    exclusive: true
     stride: "S·E"
     description: >-
-      authentication can be circumvented or forged because credentials,
-      signing keys, or password hashes are weak, missing, or exposed.
+      a caller can act without signing in or as somebody else, because a sign-in check is missing, a token
+      or session is not verified, or a sign-in, reset or password rule can be guessed or skipped.
     default_actor: internet-anon
     default_target_tier: application
     cwes:
+      - CWE-258  # Empty Password in Configuration File
       - CWE-287  # Improper Authentication
+      - CWE-288  # Authentication Bypass Using an Alternate Path
+      - CWE-289  # Authentication Bypass by Alternate Name
+      - CWE-290  # Authentication Bypass by Spoofing
       - CWE-294  # Authentication Bypass by Capture-replay
+      - CWE-302  # Authentication Bypass by Assumed-Immutable Data
       - CWE-303  # Incorrect Implementation of Authentication Algorithm
-      - CWE-321  # Use of Hard-coded Cryptographic Key (RSA / signing keys)
-      - CWE-326  # Inadequate Encryption Strength
-      - CWE-327  # Use of a Broken or Risky Cryptographic Algorithm (alg:none)
-      - CWE-328  # Use of Weak Hash
-      - CWE-330  # Use of Insufficiently Random Values
-      - CWE-347  # Improper Verification of Cryptographic Signature
-      - CWE-759  # Password Hash without per-user Salt
-      - CWE-760  # Password Hash with Predictable Salt
-      - CWE-798  # Use of Hard-coded Credentials (HMAC / API keys)
-      - CWE-916  # Use of Password Hash with Insufficient Computational Effort (MD5/SHA1)
+      - CWE-304  # Missing Critical Step in Authentication
+      - CWE-305  # Authentication Bypass by Primary Weakness
+      - CWE-306  # Missing Authentication for Critical Function
+      - CWE-307  # Improper Restriction of Excessive Authentication Attempts
+      - CWE-308  # Use of Single-factor Authentication
+      - CWE-345  # Insufficient Verification of Data Authenticity
+      - CWE-347  # Improper Verification of Cryptographic Signature (alg:none)
+      - CWE-384  # Session Fixation
+      - CWE-521  # Weak Password Requirements
+      - CWE-613  # Insufficient Session Expiration
+      - CWE-620  # Unverified Password Change
+      - CWE-640  # Weak Password Recovery Mechanism
+      - CWE-645  # Overly Restrictive Account Lockout Mechanism
+      - CWE-1390 # Weak Authentication
+      - CWE-1391 # Use of Weak Credentials
+      - CWE-1392 # Use of Default Credentials
+      - CWE-1393 # Use of Default Password
     default_impacts:
       - full-admin-takeover
       - customer-data-exfiltration
@@ -106,8 +125,12 @@ classes:
       - CWE-639  # Authorization Bypass Through User-Controlled Key (BOLA / IDOR)
       - CWE-862  # Missing Authorization
       - CWE-863  # Incorrect Authorization
+      - CWE-266  # Incorrect Privilege Assignment
+      - CWE-425  # Direct Request (Forced Browsing)
+      - CWE-551  # Authorization Before Parsing and Canonicalization
+      - CWE-566  # Authorization Bypass Through User-Controlled SQL Primary Key
+      - CWE-1220 # Insufficient Granularity of Access Control
       - CWE-565  # Reliance on Cookies without Validation
-      - CWE-620  # Unverified Password Change
       - CWE-732  # Incorrect Permission Assignment
       - CWE-915  # Mass Assignment of Sensitive Fields
     default_impacts:
@@ -134,6 +157,10 @@ classes:
       - CWE-312  # Cleartext Storage of Sensitive Information
       - CWE-319  # Cleartext Transmission of Sensitive Information
       - CWE-359  # Exposure of Private Personal Information
+      - CWE-213  # Exposure of Sensitive Information Due to Incompatible Policies
+      - CWE-215  # Insertion of Sensitive Information Into Debugging Code
+      - CWE-497  # Exposure of Sensitive System Information
+      - CWE-530  # Exposure of Backup File
       - CWE-532  # Insertion of Sensitive Information into Log File
       - CWE-538  # File and Directory Information Exposure
       - CWE-548  # Exposure of Information Through Directory Listing
@@ -141,6 +168,9 @@ classes:
       - CWE-601  # Open Redirect
       - CWE-918  # Server-Side Request Forgery (SSRF — server fetches on attacker's behalf)
       - CWE-22   # Path Traversal
+      - CWE-23   # Relative Path Traversal
+      - CWE-36   # Absolute Path Traversal
+      - CWE-73   # External Control of File Name or Path
       - CWE-158  # Null-byte Path Component
     default_impacts:
       - customer-data-exfiltration
@@ -188,6 +218,7 @@ classes:
       - CWE-84   # Improper Neutralization of Encoded URI Schemes
       - CWE-85   # Doubled Character XSS Manipulations
       - CWE-86   # Improper Neutralization of Invalid Characters
+      - CWE-1004 # Sensitive Cookie Without HttpOnly Flag
       - CWE-922  # Insecure Storage of Sensitive Information (token in localStorage; amplifies XSS into session theft)
     default_impacts:
       - customer-session-hijack
@@ -232,4 +263,48 @@ classes:
     cwes_from: build-time
     default_impacts:
       - full-server-compromise
+      - customer-data-exfiltration
+
+  - id: secrets-and-cryptography
+    label: "Secrets & Cryptography"
+    short_label: "Secrets & Crypto"
+    diagram_label: "Use Exposed Keys or Weak Cryptography"
+    threat_label: "Hardcoded Secrets & Weak Cryptography"
+    exclusive: true
+    stride: "S·I"
+    description: >-
+      keys, passwords or password hashes are stored where others can read them or protected by weak cryptography.
+    default_actor: internet-anon
+    default_target_tier: application
+    cwes:
+      - CWE-256  # Plaintext Storage of a Password
+      - CWE-257  # Storing Passwords in a Recoverable Format
+      - CWE-259  # Use of Hard-coded Password
+      - CWE-260  # Password in Configuration File
+      - CWE-261  # Weak Encoding for Password
+      - CWE-321  # Use of Hard-coded Cryptographic Key
+      - CWE-322  # Key Exchange without Entity Authentication
+      - CWE-323  # Reusing a Nonce, Key Pair in Encryption
+      - CWE-324  # Use of a Key Past its Expiration Date
+      - CWE-325  # Missing Cryptographic Step
+      - CWE-326  # Inadequate Encryption Strength
+      - CWE-327  # Use of a Broken or Risky Cryptographic Algorithm
+      - CWE-328  # Use of Weak Hash
+      - CWE-329  # Generation of Predictable IV with CBC Mode
+      - CWE-330  # Use of Insufficiently Random Values
+      - CWE-331  # Insufficient Entropy
+      - CWE-335  # Incorrect Usage of Seeds in PRNG
+      - CWE-338  # Use of Cryptographically Weak PRNG
+      - CWE-340  # Generation of Predictable Numbers or Identifiers
+      - CWE-522  # Insufficiently Protected Credentials
+      - CWE-523  # Unprotected Transport of Credentials
+      - CWE-547  # Use of Hard-coded, Security-relevant Constants
+      - CWE-759  # Password Hash without Salt
+      - CWE-760  # Password Hash with Predictable Salt
+      - CWE-780  # Use of RSA Algorithm without OAEP
+      - CWE-798  # Use of Hard-coded Credentials
+      - CWE-916  # Password Hash with Insufficient Computational Effort
+      - CWE-1240 # Use of a Cryptographic Primitive with a Risky Implementation
+    default_impacts:
+      - full-admin-takeover
       - customer-data-exfiltration

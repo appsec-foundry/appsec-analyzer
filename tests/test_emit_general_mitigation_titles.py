@@ -415,3 +415,16 @@ def test_architect_accepted_title_wins_the_collision():
     }
     egm.apply(data, reviewed=frozenset({("T-001", accepted)}))
     assert [m["title"] for m in data["mitigations"]] == [accepted, f"{accepted} (F-002)"]
+
+
+def test_a_measure_for_one_finding_keeps_the_fix_the_finding_names():
+    def title(fix, **measure):
+        threats = [{"id": "T-001", "cwe": "CWE-89", "mitigation_title": fix}, {"id": "T-002", "cwe": "CWE-89"}]
+        row = {"id": "M-001", "title": fix, "cwe": "CWE-89", "threat_ids": ["T-001"], **measure}
+        egm.apply({"mitigations": [row], "threats": threats})
+        return row["title"]
+
+    general = title("", title="Anything at all")
+    assert title("Use `bound` parameters in the query.") == "Use bound parameters in the query"
+    assert title("Bind the invoice number", threat_ids=["T-001", "T-002"]) == general
+    assert title("Pin base image to @sha256:<digest>") == title("Escape") == general

@@ -1,6 +1,6 @@
 {#- ### Verdict — leads with the concern-level label and the authored verdict,
-    then the deterministic tally, the worst-case blockquote, the closing
-    sentence, and finally the basis of the assessment (what was modeled and
+    then the Threat Overview, the explanations of its dangers as a blockquote,
+    the deterministic tally, the closing sentence, and finally the basis of the assessment (what was modeled and
     how). The verdict comes first because it is the one sentence a reader who
     stops after the first paragraph must get; the basis qualifies it and so
     follows it.
@@ -13,10 +13,12 @@
              severity_emoji is a filter-injected helper.
              verdict_label (renderer-computed): the concern-level wording for
              data.severity, shared with the overview.
-             verified_suffixes[] (renderer-computed, one per bullet): the links
-             to the cited findings and weaknesses, and which of them the
+             threat_overview (renderer-computed, optional): the figure, or its
+             table when the figure failed its check.
+             concerns[{title,body,suffix}] (renderer-computed): the bullets in
+             the order of the figure, with the dangers it adds. The suffix links
+             the cited findings, weaknesses and first fix, and names what the
              evidence review left open.
-             Finding and design-risk references render as compact evidence links.
              intro_line (renderer-computed, optional): what kind of assessment
              this is and the size of the modeled system.
              method_limits (renderer-computed, unconditional): one sentence on
@@ -25,23 +27,25 @@
 ### Verdict
 
 {{ severity_emoji(data.severity) }} **{{ verdict_label }}** — {{ data.opening }}
-{% if risk_distribution %}
-{{ risk_distribution }}
+{% if threat_overview %}
+{{ threat_overview }}
 {% endif %}
-{% if data.bullets %}<br/>
+{% if concerns %}<br/>
 
 **{{ data.bullets_intro or ("Residual risks worth reviewing:" if data.severity == "green" else "Security concerns behind this assessment:") }}**
 
 <blockquote style="border-left: 3px solid #dc2626; padding: 16px 20px; margin: 0;">
 
-{% for bullet in data.bullets -%}
-- **{{ bullet.title }}** — {{ bullet.body }}{{ verified_suffixes[loop.index0] if verified_suffixes else "" }}
+{% for concern in concerns -%}
+- **{{ concern.title }}**{% if concern.body %} — {{ concern.body }}{% endif %}{{ concern.suffix }}
 {% endfor %}
 </blockquote>
 
-{% endif %}<br/>
+{% endif %}{% if risk_distribution %}{% if concerns %}<br/>
 
-{{ data.closing }}
+{% endif %}{{ risk_distribution }}
+
+{% endif %}{{ data.closing }}
 {% if intro_line %}
 {{ intro_line }}
 {% endif %}

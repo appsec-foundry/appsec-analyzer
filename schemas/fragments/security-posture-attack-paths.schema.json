@@ -33,7 +33,7 @@
     "attack_paths": {
       "type": "array",
       "minItems": 0,
-      "maxItems": 8,
+      "maxItems": 9,
       "description": "One entry per non-empty attack class. The order of this list carries no meaning: the renderer orders the entries by risk and assigns glyphs ① ② … to that order. An assessment with zero injection findings simply omits the `injection` entry.",
       "items": {
         "type": "object",
@@ -50,7 +50,8 @@
               "remote-code-execution",
               "cross-site-scripting",
               "cross-site-request-forgery",
-              "supply-chain"
+              "supply-chain",
+              "secrets-and-cryptography"
             ],
             "description": "Slug of one canonical class in data/attack-class-taxonomy.yaml. Each slug appears at most once across the array."
           },

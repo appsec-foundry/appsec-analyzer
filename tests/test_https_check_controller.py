@@ -86,7 +86,7 @@ def test_the_observation_reaches_the_report_but_no_model_role(tmp_path, monkeypa
     assert "**Deployment:** one request to `https://app.test/login` found 1 open protection" in overview
     # The Management Summary shows the results in one table before the strengths, also what is in place.
     start = report.index("### Platform & Deployment Checks")
-    assert report.index("### Security Posture") < start < report.index("### Operational Strengths")
+    assert report.index("### Verdict") < start < report.index("### Operational Strengths")
     table = report[start : report.index("### Operational Strengths")]
     assert "TLS 1.3, valid certificate" in table and "<code>Strict-Transport-Security</code> missing" in table
     # The open protection is one finding with the recorded exchange, added after all model work.

@@ -160,13 +160,14 @@ def test_render_produces_canonical_ms_structure(tmp_path: Path) -> None:
     assert "## Management Summary\n" in rendered
     assert "## 1. Management Summary" not in rendered
 
-    # Four canonical sub-sections, in order. `mitigations` renders as
+    # Canonical sub-sections, in order; the Top Threats open §3. `mitigations` renders as
     # `### Remediation Priorities` directly after the Verdict.
     expected_order = [
         "### Verdict",
         "### Remediation Priorities",
-        "### Security Posture & Top Threats",
         "### Operational Strengths",
+        "## 3. Attack Walkthroughs",
+        "### Security Posture & Top Threats",
     ]
     positions = [rendered.find(h) for h in expected_order]
     assert all(p > 0 for p in positions), f"missing MS subsection(s): {expected_order} at {positions}"
@@ -283,13 +284,12 @@ def test_ai_exposure_renders_in_specialized_band(tmp_path: Path) -> None:
     assert "Excessive Agency" in ms_slice
     # Agentic (ASI) categories of single findings stay out of the table.
     assert "ASI02" not in ms_slice
-    # Ordering (2026-07-14): Verdict → Security Posture & Top Threats → Top
-    # Mitigations → AI Exposure. The LLM callout now sits in the specialized-
-    # surface band after the headline threat/mitigation tables, not at MS #2.
+    # The LLM callout sits in the specialized-surface band after the headline
+    # measures, not at MS #2.
     v = ms_slice.find("### Verdict")
-    s = ms_slice.find("### Security Posture & Top Threats")
+    s = ms_slice.find("### Remediation Priorities")
     a = ms_slice.find("### AI / LLM Exposure")
-    assert v < s < a, f"ai-exposure out of order: verdict={v} posture={s} ai={a}"
+    assert v < s < a, f"ai-exposure out of order: verdict={v} measures={s} ai={a}"
     # A linked finding reference (T-001 normalises to the F-001 anchor).
     assert re.search(r'<a href="#f-00[12]">F-00[12]</a>', ms_slice), f"no linked finding: {ms_slice[a:]!r}"
     # One sentence names the AI component; a summary from the generator follows it as a note.
@@ -5895,6 +5895,52 @@ def test_authored_paths_release_build_time_findings_to_the_supply_chain_path(tmp
     assert paths["supply-chain"]["actor"] == "build-time"
 
 
+@pytest.mark.parametrize(
+    ("cwe", "expected"),
+    [
+        ("CWE-306", "auth-bypass"),
+        ("CWE-347", "auth-bypass"),
+        ("CWE-384", "auth-bypass"),
+        ("CWE-640", "auth-bypass"),
+        ("CWE-639", "privilege-escalation"),
+        ("CWE-862", "privilege-escalation"),
+        ("CWE-321", "secrets-and-cryptography"),
+        ("CWE-798", "secrets-and-cryptography"),
+        ("CWE-916", "secrets-and-cryptography"),
+        ("CWE-89", "injection"),
+        ("CWE-400", None),
+    ],
+)
+def test_authentication_authorization_and_secrets_are_separate_types(cwe, expected):
+    taxonomy = compose._load_attack_class_taxonomy()
+    assert compose._classify_finding_class({"id": "T-001", "cwe": cwe}, taxonomy) == expected
+    listed = [c for cls in taxonomy["classes"] if not cls.get("cwes_from") for c in cls["cwes"]]
+    assert len(listed) == len(set(listed))  # one type per CWE, so the order of the classes decides nothing here
+
+
+def test_an_older_fragment_releases_secrets_listed_under_authentication(tmp_path):
+    ctx = _fig1_ctx(tmp_path)
+    threats = [
+        _attributed("T-001", "api", "CWE-347"),
+        _attributed("T-002", "api", "CWE-798"),
+        _attributed("T-003", "api", "CWE-89"),
+        _attributed("T-004", "api", "CWE-639"),
+    ]
+    ctx.yaml_data["threats"] = threats
+    data = {
+        "actors": ["internet-anon"],
+        "attack_paths": [
+            {"class": "auth-bypass", "actor": "internet-anon", "findings": ["F-001", "F-002"]},
+            {"class": "injection", "actor": "internet-anon", "findings": ["F-003", "F-004"]},
+        ],
+    }
+    compose._reconcile_attack_path_membership(data, compose._load_attack_class_taxonomy(), threats, ctx)
+    paths = {p["class"]: [f.replace("T-", "F-") for f in p["findings"]] for p in data["attack_paths"]}
+    assert set(paths["auth-bypass"]) == {"F-001"} and paths["secrets-and-cryptography"] == ["F-002"]
+    # Other classes keep what was authored for them.
+    assert {"F-003", "F-004"} <= set(paths["injection"])
+
+
 @pytest.mark.parametrize("registration", [True, False])
 @pytest.mark.parametrize("access", [True, False])
 def test_figure1_role_grouping_explanation_follows_image_only_when_drawn(tmp_path, registration, access):
@@ -6610,6 +6656,7 @@ def test_ms_open_questions_follow_remediation_priorities(monkeypatch) -> None:
             }
         }
         eval_context = {"check_requirements": False}
+        posture_opens_walkthroughs = False
 
         @staticmethod
         def severity_emoji(_severity):
