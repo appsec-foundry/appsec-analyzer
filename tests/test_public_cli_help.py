@@ -86,7 +86,7 @@ def test_assess_without_repo_stops_before_any_work(capsys, monkeypatch):
 
 
 def test_assess_with_repo_still_reaches_the_assessment(monkeypatch, tmp_path):
-    monkeypatch.setattr(cli, "_assess", lambda ns: 0)
+    monkeypatch.setattr(cli, "_assess", lambda ns, **_options: 0)
     assert cli.main(["assess", "--repo", str(tmp_path)]) == 0
 
 
@@ -96,7 +96,7 @@ def test_assess_with_repo_still_reaches_the_assessment(monkeypatch, tmp_path):
 def test_a_repository_in_place_of_the_command_starts_the_same_assessment(monkeypatch, tmp_path, repository):
     seen = []
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli, "_assess", lambda ns: seen.append(vars(ns)) or 0)
+    monkeypatch.setattr(cli, "_assess", lambda ns, **_options: seen.append(vars(ns)) or 0)
     assert cli.main([repository, "--quick", "--budget", "5"]) == 0
     assert cli.main(["assess", "--repo", repository, "--quick", "--budget", "5"]) == 0
     assert seen[0] == seen[1] and seen[0]["repo"] == [repository]
@@ -105,7 +105,7 @@ def test_a_repository_in_place_of_the_command_starts_the_same_assessment(monkeyp
 def test_a_command_wins_over_a_directory_of_the_same_name(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "version").mkdir()
-    monkeypatch.setattr(cli, "_assess", lambda ns: pytest.fail("version must not start an assessment"))
+    monkeypatch.setattr(cli, "_assess", lambda ns, **_options: pytest.fail("version must not start an assessment"))
     assert cli.main(["version"]) == 0
 
 
@@ -113,14 +113,16 @@ def test_a_command_wins_over_a_directory_of_the_same_name(monkeypatch, tmp_path)
 def test_anything_else_in_place_of_the_command_starts_nothing(monkeypatch, tmp_path, capsys, argument):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "README.md").write_text("a file, not a repository")
-    monkeypatch.setattr(cli, "_assess", lambda ns: pytest.fail("an unknown command must not start an assessment"))
+    monkeypatch.setattr(
+        cli, "_assess", lambda ns, **_options: pytest.fail("an unknown command must not start an assessment")
+    )
     assert f"unknown command: {argument!r}" in _refused(capsys, argument)
 
 
 def test_preflight_without_repo_keeps_its_default(monkeypatch):
     seen = []
 
-    def record(ns):
+    def record(ns, **_options):
         seen.append(ns.repo)
         return 0
 
