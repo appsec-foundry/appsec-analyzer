@@ -3946,11 +3946,11 @@ requirements:
       - tests/test_declared_addresses.py::test_deployment_files_declare_entry_points
       - tests/test_declared_addresses.py::test_internal_and_local_entry_points_are_left_out
       - tests/test_declared_addresses.py::test_malformed_files_are_skipped
-      - tests/test_declared_addresses.py::test_the_report_separates_both_kinds_and_claims_no_reachability
-      - tests/test_declared_addresses.py::test_without_a_result_the_report_says_so
-      - tests/test_declared_addresses.py::test_the_base_address_is_named_or_a_placeholder
-      - tests/test_declared_addresses.py::test_names_from_the_source_cannot_form_markup
-      - tests/test_declared_addresses.py::test_a_run_lists_addresses_in_chapter_five_and_keeps_them_from_models
+      - tests/test_declared_addresses.py::test_equal_addresses_of_one_kind_are_joined
+      - tests/test_declared_addresses.py::test_an_older_result_keeps_its_paths
+      - tests/test_declared_addresses.py::test_examples_use_one_address_or_a_placeholder
+      - tests/test_declared_addresses.py::test_only_routes_in_attack_steps_and_checks_become_urls
+      - tests/test_declared_addresses.py::test_a_run_saves_addresses_and_keeps_them_from_models
   REQ-065:
     applies_to:
       - data/code-sites.yaml

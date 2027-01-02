@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 from renderers.compose_services import _parse_port
-from renderers.declared_addresses import insert, section
+from renderers.declared_addresses import base_address, name_address
 
 from appsec_analyzer import declared_addresses as addresses
 from tests.test_controller_fixture import _seed
@@ -203,7 +203,7 @@ def _check(tmp_path, files):
     return addresses.check(Scope(), SimpleNamespace(qualify=lambda rid, path: path))
 
 
-def test_the_report_separates_both_kinds_and_claims_no_reachability(tmp_path):
+def test_equal_addresses_of_one_kind_are_joined(tmp_path):
     files = {
         "k8s/ingress.yaml": INGRESS,
         "settings.py": 'ALLOWED_HOSTS = ["shop.acorn.io"]\n',
@@ -216,46 +216,72 @@ def test_the_report_separates_both_kinds_and_claims_no_reachability(tmp_path):
         ("deployment", "shop.acorn.io", 1),
         ("setting", "https://shop.acorn.io", 2),
     ]
-    chapter = insert({"meta": {"declared_addresses": found}}, "## 5. Attack Surface\n\nIntro.\n\n### 5.1 A\n\nx\n")
-    assert chapter.index("Declared Addresses") < chapter.index("### 5.1 A")
-    assert "Deployment file: Ingress" in chapter and "Setting: Own address" in chapter
-    assert "Neither proves that the application is reachable" in chapter
 
 
-def test_without_a_result_the_report_says_so(tmp_path):
+def test_an_older_result_keeps_its_paths(tmp_path):
     found = _check(tmp_path, {"a.py": "x = 1\n"})
     assert found == {"files": 1, "entries_total": 0, "entries": []}
-    assert "not known from the source" in section({"meta": {"declared_addresses": found}})
-    # A result saved before the check keeps its chapter.
-    assert insert({"meta": {}}, "## 5\n\n### 5.1\n") == "## 5\n\n### 5.1\n"
+    model = {"meta": {}, "attack_surface": [{"entry_point": "GET /a"}]}
+    assert name_address(model, "**Check:** Open `/a`.") == "**Check:** Open `/a`."
+    model["meta"]["declared_addresses"] = found
+    assert name_address(model, "**Check:** Open `/a`.") == "**Check:** Open `https://<application-host>/a`."
 
 
 @pytest.mark.parametrize(
     "named, hosts, expected",
     [
-        ("https://staging.acorn.io/login", ["https://shop.acorn.io"], "`https://staging.acorn.io`, given"),
-        (None, ["shop.acorn.io", "https://shop.acorn.io", None], "`https://shop.acorn.io`, the only address"),
-        (None, ["https://shop.acorn.io", "https://demo.acorn.io"], "placeholder because the source names several"),
-        (None, ["*.acorn.io", None], "`https://<application-host>`, a placeholder because the source names no address"),
-        (None, [], "`https://<application-host>`, a placeholder because the source names no address"),
+        ("https://staging.acorn.io:8443/login", ["https://a.acorn.io"], "https://staging.acorn.io:8443"),
+        (None, ["shop.acorn.io", "http://shop.acorn.io", None], "http://shop.acorn.io"),
+        (None, ["shop.acorn.io"], "https://shop.acorn.io"),
+        (None, ["wss://shop.acorn.io"], "https://shop.acorn.io"),
+        (None, ["https://a.acorn.io", "https://b.acorn.io"], "https://<application-host>"),
+        (None, ["*.acorn.io", None], "https://<application-host>"),
     ],
 )
-def test_the_base_address_is_named_or_a_placeholder(named, hosts, expected):
-    row = {"kind": "setting", "form": "own-address", "detail": "", "sources_total": 1}
-    entries = [row | {"address": host, "sources": [{"path": "a.py", "line": 1}]} for host in hosts]
-    meta = {"declared_addresses": {"files": 1, "entries_total": len(entries), "entries": entries}}
+def test_examples_use_one_address_or_a_placeholder(named, hosts, expected):
+    meta = {"declared_addresses": {"entries": [{"address": host} for host in hosts]}}
     if named:
         meta["deployment"] = {"base_url": named, "expected_exposure": "unknown"}
-    assert expected in section({"meta": meta})
+    assert base_address({"meta": meta}) == expected
 
 
-def test_names_from_the_source_cannot_form_markup(tmp_path):
-    found = _check(tmp_path, {"compose.yml": 'services:\n  "a`<img src=x>|b":\n    ports: ["80:80"]\n'})
-    text = section({"meta": {"declared_addresses": found}})
-    assert "<img" not in text and "service a" in text
+@pytest.mark.parametrize(
+    "path, known",
+    [
+        ("/orders/7", True),
+        ("POST /orders/7?full=1", True),
+        ("/orders/", True),
+        ("/wp-json/shop/v1/items/3", True),
+        ("/etc/passwd", False),
+        ("/orders/7/lines", False),
+        ("/ord", False),
+        ("//cdn.acorn.io/x", False),
+    ],
+)
+def test_only_routes_in_attack_steps_and_checks_become_urls(path, known):
+    points = ["GET /orders/{id}", "GET /wp-json/shop/v1/items/<int:id>", "GET /:lang/:page", "OPTIONS *", "queue jobs"]
+    meta = {"deployment": {"base_url": "https://staging.acorn.io/"}}
+    model = {"meta": meta, "attack_surface": [{"entry_point": point} for point in points]}
+    method, _, rest = path.rpartition(" ")
+    url = f"{method} https://staging.acorn.io{rest}".strip() if known else path
+    other = f"Entry: `{path}`\n\n1. Step outside `{path}`\n\n```\n**Check:** `{path}`\n```\n"
+    text = "{other}\n**Attack Steps**\n\n1. Call `{path}`.\n\n**Key takeaway:** `{same}`\n\n_Check:_ Open `{path}`.\n"
+    expected = text.format(other=other, path=url, same=path)
+    assert name_address(model, text.format(other=other, path=path, same=path)) == expected
 
 
-def test_a_run_lists_addresses_in_chapter_five_and_keeps_them_from_models(tmp_path, monkeypatch):
+class NamingRoute(Recording):
+    """Names a route in the check of every proposed fix."""
+
+    def invoke(self, role, *args):
+        reply = super().invoke(role, *args)
+        if role == "fix_proposer":
+            for fix in reply.output["artifact"]["fixes"]:
+                fix["check"] = "Send POST `/rest/login` without a name."
+        return reply
+
+
+def test_a_run_saves_addresses_and_keeps_them_from_models(tmp_path, monkeypatch):
     def seed(repos):
         _seed(repos)
         repo = repos[0]
@@ -265,7 +291,7 @@ def test_a_run_lists_addresses_in_chapter_five_and_keeps_them_from_models(tmp_pa
         identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
         subprocess.run(["git", "-C", str(repo), *identity, "commit", "-qm", "files"], check=True)
 
-    host = Recording()
+    host = NamingRoute()
     outcome, _, out = _assess(tmp_path, monkeypatch, ("shop",), ("--no-pdf",), seed=seed, host=host)
     assert outcome["status"] == "complete"
     model = yaml.safe_load((out / "appsec-assessment.yaml").read_text())
@@ -275,9 +301,6 @@ def test_a_run_lists_addresses_in_chapter_five_and_keeps_them_from_models(tmp_pa
         ("setting", "https://intern.acorn.corp", ""),
     ]
     text = (out / "appsec-assessment.md").read_text()
-    chapter = text[text.index("## 5. Attack Surface\n") :].replace("<wbr>", "")
-    assert "<code>compose.yml:2</code>" in chapter
-    assert chapter.index("https://intern.acorn.corp") < chapter.index("### 5.1 ")
-    assert "**Base address of the paths below:** `https://intern.acorn.corp`" in chapter
+    assert "**Check:** Send POST `https://intern.acorn.corp/rest/login` without a name." in text
     prompts = [prompt for group in host.prompts.values() for prompt in group]
     assert prompts and not any("intern.acorn.corp" in prompt for prompt in prompts)

@@ -10507,10 +10507,6 @@ def _render_markdown_fragment(ctx: RenderContext, section_id: str, section: dict
     # escape pass runs in the END-OF-RENDER pipeline (see `render()` near
     # the bottom of this file) so every section type is covered.
 
-    # After every prose pass, so host names and paths stay exactly as the source declares them.
-    if section_id == "attack_surface":
-        md = _declared_addresses.insert(ctx.yaml_data, md)
-
     return restore_figures(md).rstrip() + "\n"
 
 
@@ -20294,6 +20290,8 @@ def render(
     # Last, once every producer has written its finding links: a link to a
     # finding without a card leads nowhere and fails toc_closure.
     rendered = _close_register_links(ctx, rendered)
+    # After every prose pass, so none of them changes the address.
+    rendered = _declared_addresses.name_address(ctx.yaml_data, rendered)
 
     # Report-integrity manifest: certify which sections rendered and which
     # fragments were wired, surfaced on the console and consumed by the QA
