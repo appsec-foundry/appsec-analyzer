@@ -118,7 +118,7 @@ def test_several_signs_become_one_finding_that_leaves_the_verdict(tmp_path, monk
     assert "does not show that the repository is compromised" in card and "**Component:** Repository" in card
     assert (
         f"**Signs of a compromise:** 3 locations to check (🟠 [{shown}](#{shown.lower()}))"
-        in text[: text.index("**Security concerns behind")]
+        in text[text.index("### Verdict") : text.index("**About this assessment:**")]
     )
     from renderers.summarize_threat_model import completion_rows
 

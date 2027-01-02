@@ -128,7 +128,20 @@ def test_each_weakness_counts_only_its_own_findings():
         ("NoSQL injection", "F-001", 0, "High"),
         ("Debug mode", "F-004", 0, "High"),
     ]
-    assert "SQL injection F-002 and 1 more \u00b7 NoSQL injection F-001 \u00b7 1 other weakness" in _drawn(view)
+    assert "SQL injection F-002 and 1 more \u00b7 NoSQL injection F-001 \u00b7 1 other weakness · in 2 components" in _drawn(view)
+
+
+def test_a_danger_in_several_components_always_says_so():
+    """The tile stands under one component, so a second weakness must not push the others out of sight."""
+    findings = {
+        "F-001": _finding("Critical", effect="A"),
+        "F-002": _finding("High", "web", effect="A", cause="Unsafe deserialization"),
+        "F-003": _finding("High", "web", effect="A", cause="A weakness with quite a long name of its own"),
+    }
+    for count in (2, 3):
+        named = dict(list(findings.items())[:count])
+        (line,) = [t for t in _drawn(_view(named, ("Server taken over", list(named)))) if "F-001" in t]
+        assert "in 2 components" in line
 
 
 def test_the_fix_is_the_most_urgent_one_with_its_measure_and_file():
@@ -164,6 +177,8 @@ def test_effects_and_weaknesses_are_short_and_complete():
         assert len(names) == len(set(names)) and all(len(n) <= limit for n in names)
     texts = {entry["text"] for entry in data["abilities"]}
     assert all(entry.get("same_as", entry["text"]) in texts for entry in data["abilities"])
+    assert all(entry["reason"].endswith(".") for entry in data["abilities"])
+    assert set(data["class_default"].values()) <= texts
     assert {entry["icon"] for entry in data["weaknesses"]} <= set(overview.ICONS)
     assert set(data["class_default"]) == {cls["id"] for cls in compose._load_attack_class_taxonomy()["classes"]}
 
@@ -292,6 +307,35 @@ def test_a_figure_that_fails_its_check_renders_as_a_table(run_dir, monkeypatch):
     assert not (run_dir / "appsec-assessment.threats.svg").exists()
 
 
+def test_a_check_of_the_whole_application_belongs_to_no_component_and_no_type(run_dir):
+    _rate(run_dir, "Medium")
+    path = run_dir / "threat-model.yaml"
+    model = yaml.safe_load(path.read_text(encoding="utf-8"))
+    last = model["threats"][-1]
+    last.update(source="dependency-check", component="dependencies", cwe="CWE-1395", risk="High")
+    last.update(effective_severity="High", component_id=None)
+    path.write_text(yaml.safe_dump(model, sort_keys=False), encoding="utf-8")
+    report = _compose(run_dir)
+    svg = (run_dir / "appsec-assessment.threats.svg").read_text(encoding="utf-8")
+    assert overview.WHOLE_SYSTEM in svg and "Exploit known flaws in dependencies" in svg
+    assert "Packages that the application uses have published vulnerabilities." in _section(report, "Verdict")
+    number = last["t_id"][2:]
+    posture = _section(report, "Security Posture & Top Threats")
+    assert re.search(rf"findings outside these types:\*\* .*\[F-{number}\]\(#f-{number}\)", posture)
+
+
+def test_a_raised_danger_says_why_it_is_critical(run_dir):
+    _rate(run_dir, "High")
+    path = run_dir / "threat-model.yaml"
+    model = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for threat in model["threats"]:
+        threat.update(effective_severity="Critical", evidence_check="verified")
+    path.write_text(yaml.safe_dump(model, sort_keys=False), encoding="utf-8")
+    assert "raised to Critical, see " in _section(_compose(run_dir), "Verdict")
+    _rate(run_dir, "Critical")
+    assert "raised to Critical, see " not in _section(_compose(run_dir), "Verdict")
+
+
 def test_without_critical_or_high_findings_there_is_no_overview(run_dir):
     _rate(run_dir, "Medium", "Low")
     assert "threat-overview" not in _compose(run_dir)
@@ -303,6 +347,10 @@ def test_the_top_threats_open_the_attack_walkthroughs(run_dir):
     chapter = report.index("\n## 3. Attack Walkthroughs")
     assert chapter < report.index("\n### Security Posture & Top Threats") < report.index("\n## 4. ")
     assert report.count("\n### Security Posture & Top Threats") == 1
+    contents = report[report.index("## Table of Contents") : report.index("\n## Management Summary")]
+    entry = contents.index("[Security Posture & Top Threats](#security-posture--top-threats)")
+    assert contents.index("(#3-attack-walkthroughs)") < entry < contents.index("[3.1 ")
+    assert report.index("This chapter starts with the [Top Threats]", chapter) < report.index("\n### ", chapter)
 
 
 def test_a_report_without_walkthroughs_keeps_the_top_threats_in_the_summary(run_dir):

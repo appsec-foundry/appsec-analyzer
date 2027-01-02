@@ -6,7 +6,7 @@
 # effect the weakness has anywhere, not the worst case. Start with a verb, because the heading of the figure
 # supplies the subject ("What an attacker can do").
 #
-#   reason:  one sentence that explains the danger where the verdict does not.
+#   reason:  one sentence that explains the danger where the verdict does not. Every text has one.
 #   means:   the text names a way in, not an effect, so such a finding never joins another danger by it.
 #   same_as: another text with the same effect; findings of both belong to one danger.
 #
@@ -20,13 +20,17 @@ schema_version: 1
 
 abilities:
   - text: "Read or change data in the database"
+    reason: "Input from outside becomes part of a database query, so an attacker can change what the query does."
     cwes: [CWE-89, CWE-943]
   - text: "Run commands on the server"
+    reason: "Input from outside becomes part of a system command."
     same_as: "Run their own code on the server"
     cwes: [CWE-77, CWE-78, CWE-88]
   - text: "Run their own code on the server"
+    reason: "Input from outside is executed as code."
     cwes: [CWE-94, CWE-95, CWE-502, CWE-1336]
   - text: "Read internal files or systems through XML input"
+    reason: "The XML parser follows references that the sender of the document chooses."
     cwes: [CWE-611]
   - text: "Act as another user"
     reason: "The application accepts an identity that an attacker can set or forge."
@@ -36,65 +40,106 @@ abilities:
     means: true
     cwes: [CWE-306]
   - text: "Skip a security check"
+    reason: "A check can be avoided by taking another way or by changing the value it relies on."
     cwes: [CWE-288, CWE-304, CWE-807]
   - text: "Take over accounts through password change or reset"
+    reason: "The application changes a password without making sure that the owner of the account asks for it."
     cwes: [CWE-620, CWE-640]
   - text: "Guess passwords or other sign-in data"
+    reason: "Passwords or other sign-in data are easy to guess, or the number of attempts is not limited."
     cwes: [CWE-258, CWE-307, CWE-308, CWE-521, CWE-1391, CWE-1392, CWE-1393]
   - text: "Keep using an old session"
+    reason: "A session stays valid longer than it should."
     cwes: [CWE-613]
   - text: "Lock users out of their accounts"
+    reason: "Anyone can trigger the lock of an account that belongs to someone else."
     cwes: [CWE-645]
   - text: "Access data of other users"
-    reason: "A signed-in user can open or change records that belong to someone else, because ownership is not checked."
+    reason: "Callers can open or change records that belong to someone else, because ownership is not checked."
     cwes: [CWE-566, CWE-639]
   - text: "Use functions they have no right to"
     reason: "Functions meant for certain roles also answer users without that role."
     cwes: [CWE-284, CWE-285, CWE-425, CWE-551, CWE-862, CWE-863, CWE-1220]
   - text: "Gain more rights than intended"
+    reason: "The application or its files have more rights than they need."
     cwes: [CWE-250, CWE-266, CWE-269, CWE-732]
   - text: "Change data they must not change"
+    reason: "The application also saves fields of a request that users must not set."
     cwes: [CWE-915]
   - text: "Use passwords or keys found in the code"
     reason: "Anyone who can read the source code can use them."
     means: true
     cwes: [CWE-259, CWE-321, CWE-547, CWE-798]
   - text: "Recover passwords from stored data"
+    reason: "Passwords are stored in a form that can be read or computed back once someone has the data."
     cwes: [CWE-256, CWE-257, CWE-261, CWE-328, CWE-759, CWE-760, CWE-916]
   - text: "Predict tokens or keys"
+    reason: "Tokens or keys come from a source of random values that is not strong enough."
     cwes: [CWE-330, CWE-331, CWE-335, CWE-338, CWE-340]
   - text: "Access files on the server"
+    reason: "Input from outside decides which file the application opens, or files are served that should not be."
     cwes: [CWE-22, CWE-23, CWE-36, CWE-73, CWE-158, CWE-530, CWE-552]
   - text: "Make the server call addresses they choose"
     reason: "The server fetches addresses from user input, which can open a way to internal systems."
     cwes: [CWE-918]
   - text: "Read confidential data"
+    reason: "The application shows or records information that is not meant for everyone who can see it."
     cwes: [CWE-200, CWE-209, CWE-213, CWE-215, CWE-312, CWE-359, CWE-497, CWE-532, CWE-538, CWE-548]
   - text: "Read unprotected data"
+    reason: "Data is stored or sent without encryption."
     cwes: [CWE-311, CWE-319, CWE-523]
   - text: "Send users to a harmful website"
+    reason: "A link of the application can forward to an address that an attacker chooses."
     cwes: [CWE-601]
   - text: "Run scripts in the browsers of other users"
     reason: "Attacker input is shown as part of a page, so it can act in the name of whoever opens it."
     cwes: [CWE-79, CWE-80, CWE-83, CWE-84, CWE-85, CWE-86]
   - text: "Steal sessions once a script runs in the browser"
+    reason: "Scripts in the page can read the session."
     cwes: [CWE-922, CWE-1004]
   - text: "Trigger actions on behalf of signed-in users"
+    reason: "The application does not check whether a request comes from its own pages."
     cwes: [CWE-352]
   - text: "Read answers of the application from another website"
+    reason: "The application allows other websites to read its answers."
     cwes: [CWE-942]
   - text: "Upload harmful files"
+    reason: "The application accepts files without restricting their type sufficiently."
     cwes: [CWE-434]
   - text: "Reach internal services directly"
+    reason: "A service or resource is reachable from places that should have no access."
     cwes: [CWE-668, CWE-1327]
   - text: "Use debug functions in production"
+    reason: "Debug functions stay active where the application runs."
     cwes: [CWE-489]
   - text: "Steer the AI into unintended actions"
+    reason: "Text from outside reaches the AI model as if it were an instruction."
     cwes: [CWE-1427]
   - text: "Exploit known flaws in dependencies"
+    reason: "Packages that the application uses have published vulnerabilities."
     cwes: [CWE-1395]
   - text: "Get around business rules"
+    reason: "The application does not enforce the intended order or limits of its steps."
     cwes: [CWE-840, CWE-841]
+  # Texts that only `class_default` uses.
+  - text: "Change what a query or command does"
+    reason: "Input from outside becomes part of a query or command."
+    cwes: []
+  - text: "Get around the sign-in"
+    reason: "The sign-in or the session can be avoided or misused."
+    cwes: []
+  - text: "Do more than they are allowed to"
+    reason: "The application does not check sufficiently who may do what."
+    cwes: []
+  - text: "Change how the server code runs"
+    reason: "Input from outside influences which code the server runs."
+    cwes: []
+  - text: "Bring their own code into the application"
+    reason: "Code or packages from others enter the application without a sufficient check."
+    cwes: []
+  - text: "Break or get around the encryption"
+    reason: "Secrets or encryption do not protect the data as intended."
+    cwes: []
 
 class_default:
   injection: "Change what a query or command does"
