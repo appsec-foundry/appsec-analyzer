@@ -15,9 +15,13 @@ python -m pytest -q         # must pass
 ruff check .                # must be clean (config in pyproject.toml)
 ```
 
-Choose checks by what the change affects. Code, schema, data and packaging changes need `ruff check .` and the tests that cover them: the test files of the changed modules and those that import them, run as `python -m pytest -q tests/test_x.py …`. Run the whole suite once before the change is reported as done or committed. Purely editorial changes to documentation or these instructions need no pytest: check the diff, the links, and that commands and flags match `--help`. Do not repeat a passing check unless what it checks has changed. Report which checks ran and which did not; never present a failing or unexecuted check as passed.
+Choose checks by what the change affects. Code, schema, data and packaging changes need `ruff check .` and the tests that cover them: the test files of the changed modules and those that import them, run as `python -m pytest -q tests/test_x.py …`. Run the whole suite only on request; CI runs it for every pull request that changes `verifier/`. Name in the summary what you left to CI. Purely editorial changes to documentation or these instructions need no pytest: check the diff, the links, and that commands and flags match `--help`. Do not repeat a passing check unless what it checks has changed. Report which checks ran and which did not; never present a failing or unexecuted check as passed.
 
 Do not run `verify`, `preflight` or the guided run against a real target, or with real model calls, to check a change. That needs an explicit request, a target the maintainer is authorised to test, and a cost limit; a request to test or verify a change is not one. `scope` and `preflight --offline` contact nothing and may be used.
+
+Tests run offline. Network, model and agent-CLI calls are replaced by fakes (`FakeTransport`, `FakeClient`, `FakeRun`, `httpx.MockTransport`). Never let a test start a real CLI, reach a real host, or need a real API key. The only exception is opt-in: `APPSEC_VERIFIER_BROWSER_TESTS=1 python -m pytest tests/test_browser_live.py` starts Google Chrome against a fake target (needs the `[browser]` extra; still no network), which CI runs in a job of its own.
+
+For offline analysis of real output, such as an Analyzer assessment, Verifier verdicts, logs or failed findings, start with the recorded full Juice Shop run in [tests/fixtures/full-run/](tests/fixtures/full-run/juice-shop-20261209/README.md) instead of a new live run. Add newer runs there as separate directories and keep existing ones unchanged.
 
 ## Improvement log
 
@@ -36,7 +40,13 @@ A new or extended feature starts with an agreed requirement, before any code. A 
 
 ## Making a change
 
-Fix the cause, not the case. A change prompted by one run, target, finding or failing test must hold for every case with the same cause (other targets and frameworks, other findings of the class, proof forms, model hosts), so do not branch on one target's routes, field names, messages or test data. Test the triggering case and, where the cause reaches further, one that differs from it; say in the summary where the change does not apply.
+The Verifier must work for any application. Fix the cause, not the case: a change prompted by one run, target, finding or failing test must hold for every case with the same cause, including other applications, languages and frameworks, other findings of the class, proof forms and model hosts.
+
+- Find the cause before you change anything, and fix it where it arises, not where it becomes visible in a later step or in the report.
+- Do not branch on one target's routes, field names, messages or test data, and do not tune prompts, probes or limits to improve the result of one test application.
+- Look for a general solution first. Treat a technology separately only where its behaviour differs and a general solution does not work. Say why, and define what happens for all others.
+- Give missing, unexpected or malformed input a defined outcome. It must not pass silently as a correct result or a verdict.
+- Test the case that prompted the change, one from a different application or technology, and one the change must not affect. Say in the summary where the change does not apply.
 
 Before changing behaviour, find and read the tests that cover it. If one fails afterwards, decide whether the change broke what it protects (then fix the change) or the behaviour was meant to change (then update the test and name it in the summary). Never delete, skip or loosen an assertion to make a change pass.
 
@@ -44,19 +54,15 @@ Check the model cost of a change to what reaches the model or how often: prompts
 
 ## Branches
 
-Development happens on `dev`. `main` carries only releases and changes only through a release merge from `dev` or a hotfix; never commit to it directly. Start branches from `dev` and target pull requests at `dev`, whatever base a tool offers. A hotfix branches from `main`, targets `main` and is merged back into `dev` right after its tag.
+The Verifier is developed in `verifier/` of this repository, on `dev`. If a branch `dev-X.Y` exists for the next minor version, work for that version starts there and targets it, and so do all changes in `verifier/` as long as `dev` has no `verifier/`. Target pull requests at the branch the work started from, whatever base a tool offers. `main` changes only through a release merge from `dev` or a hotfix, which branches from `main`, targets `main` and is merged back into `dev` right after its tag; never commit to `main` directly.
 
-Before the first edit to a tracked file for a change, ask whether to work on a feature branch from `dev` or directly on `dev`, and wait for the answer. Recommend one with a short reason, for example a branch for a feature built over several steps and `dev` for a self-contained change of a few files. If the request names the branch, use it. The answer covers that change only. Create a feature branch in a separate git worktree, because other sessions may use the shared checkout at the same time. The choice does not authorise commits, merges or pushes.
+Before the first edit to a tracked file for a change, ask whether to work on a feature branch or directly on the development branch, and wait for the answer. Recommend one with a short reason: a branch for a feature built over several steps, the development branch for a self-contained change of a few files. If the request names the branch, use it. The answer covers that change only and does not authorise commits, merges or pushes. Create a feature branch in a separate git worktree, because other sessions may use the shared checkout.
 
 ## Dependencies
 
-`requirements.lock` (runtime: base, `[agent]`, `[browser]`) and `requirements-dev.lock` (plus `[dev]`) pin every package, build tools included, with hashes. They were generated for Python 3.12 with pip-tools 7.6.2; the command is in each file's header. The container image (Python 3.12, without `[browser]`) installs from `container/requirements.txt` and `container/build-requirements.txt`, with the versions and hashes of `requirements.lock`; a version raised there is raised in both, and `tests/test_container_image.py` checks that they agree.
+`requirements.lock` (runtime: base, `[agent]`, `[browser]`) and `requirements-dev.lock` (plus `[dev]`) pin every package with hashes, for Python 3.12; the command that generates them is in each file's header. The container image installs from `container/requirements.txt` and `container/build-requirements.txt` with the same versions and hashes. A version raised in one is raised in the other, which `tests/test_container_image.py` checks.
 
-Versions are never raised automatically. Do not run `pip-compile --upgrade`, do not merge bot or tool updates unreviewed, and do not install from the version ranges in `setup.py` where the lockfiles apply. Regenerating a lockfile after a change to `setup.py` keeps the existing pins; check the diff, and revert any pin that moved without a reason. Raising a version is a change of its own: name the packages, read their changelog, check them for known vulnerabilities (OSV), run the tests with the new lockfile, and give the reason in the commit. `anthropic` stays below 1 (1.x moved to httpx2; `host_anthropic.py` is written against 0.x) until that migration is done.
-
-Tests run offline. Network, model and agent-CLI calls are replaced by fakes (`FakeTransport`, `FakeClient`, `FakeRun`, `httpx.MockTransport`). Never let a test start a real CLI, reach a real host, or need a real API key. The only exception is opt-in: `APPSEC_VERIFIER_BROWSER_TESTS=1 python -m pytest tests/test_browser_live.py` starts Google Chrome against a fake target (needs the `[browser]` extra; still no network), which CI runs in a job of its own.
-
-For offline analysis of real output, such as an Analyzer assessment, Verifier verdicts, logs or failed findings, start with the recorded full Juice Shop run in [tests/fixtures/full-run/](tests/fixtures/full-run/juice-shop-20261209/README.md) instead of a new live run. Add newer runs there as separate directories and keep existing ones unchanged.
+Versions are never raised automatically: no `pip-compile --upgrade`, no unreviewed bot or tool updates, no install from the ranges in `setup.py` where the lockfiles apply. After a change to `setup.py`, regenerate the lockfile with the existing pins and revert any pin that moved without a reason. Raising a version is a change of its own: name the packages, read their changelog, check them for known vulnerabilities (OSV), run the tests with the new lockfile, and give the reason in the commit. `anthropic` stays below 1 until `host_anthropic.py` is migrated to httpx2.
 
 ## Versions and releases
 
@@ -66,52 +72,11 @@ Add a [changelog](CHANGELOG.md) entry under `Unreleased` only for changes users 
 
 ## Layout
 
-| Path | Role |
-| --- | --- |
-| `appsec_verifier/cli.py` | argparse entry point: `scope`, `verify`, `preflight`, `export`, `runs`, `update`; without a command the guided run (`guided.py`) |
-| `loader.py`, `matchkey.py`, `locations.py` | read the assessment, classify and select findings, narrow a grouped finding to each location (VER-082) (offline) |
-| `graphql.py` | GraphQL requests (VER-086): an argument as an input, mutations as writes, answers of errors alone (offline) |
-| `scope/guard.py` | `ScopeGuard`: allows or refuses each host, port, path and scheme |
-| `preflight.py` | confirmation gate (VER-002) and the pre-flight checks before the first finding (VER-032) |
-| `run_plan.py` | the model's plan of the run before the first test: its input, the check of the answer, the order and each finding's part (VER-084) |
-| `limits.py`, `budget_prompt.py` | `RunBudget`: request, model-call, cost and time caps, raises `LimitExceeded`; in an interactive run the question for a higher cost ceiling (VER-015) |
-| `write_prompt.py` | in an interactive run the question for write requests safe mode does not send (VER-052) |
-| `problem.py` | the message for an unexpected error and the address for reporting a possible defect |
-| `term_style.py` | console colour and logo, adapted from AppSec Analyzer; colour only after `printable` |
-| `progress.py` | `RunProgress`: the run's progress grid and live status line during `verify`, as in AppSec Analyzer |
-| `run_dirs.py`, `runs.py` | without `--output`, each run's own private directory in the user data directory, and the run `--resume` continues (VER-058); the lock of a run in progress, and `runs`: list and remove runs after a yes (VER-064) |
-| `update.py`, `version_info.py` | `update`: pipx reinstall after a yes (VER-033); `--version` from the build stamp `build-info.json` (written by `setup.py`) or Git |
-| `tools/http.py` | `GuardedHttpClient`: every target request goes through scope and budget |
-| `auth/` | sessions per test identity (`sessions.py`), the token of a login answer (`login_token.py`); sign-ins in the operator's browser (`interactive.py`); the operator's sign-in in a Chrome the Verifier opens, renewed from its in-memory browser state (`browser_login.py`, VER-069); the login program (`program.py`); pasted sessions and hidden input (`paste.py`) |
-| `agent/` | agent loop and narrow tool set; what findings hand on about creating a test record (`preparation.py`, VER-085); model profiles (`profiles.py`), the shared action schemas and prompts (`prompts.py`), the step contract (`steps.py`), `HostPlanner` (`hosts.py`) with one `host_*.py` per CLI/API |
-| `verify/` | runner (injectable, offline-testable; with `parallel.py` several findings at the same time, VER-065), probes, proof of concept per finding (`poc.py`), report/export/annotate |
-| `schemas/`, `data/` | JSON schemas (YAML) and defaults (`limits.yaml`, `verifiable-cwes.yaml`, `model-catalog.yaml`, `anthropic-model-catalog.yaml`) |
-| `examples/` | sample scope and identities files |
-| `Dockerfile`, `container/` | container image without the proof browser (`docs/container.md`); `container/check_pins.py` reports newer Debian packages and Claude CLI |
+The entry point is `appsec_verifier/cli.py`; without a command it starts the guided run (`guided.py`). `scope/`, `tools/` and `limits.py` guard target contact, `auth/` holds the sessions, `agent/` the agent loop, prompts and model hosts, `verify/` the runner, probes, proof and report. [docs/internal/layout.md](docs/internal/layout.md) names the role of each module; read it when you look for where something belongs, and update it with structural changes.
 
 ## Relation to AppSec Analyzer
 
-The Verifier reads the Analyzer's `appsec-assessment.yaml` and mirrors parts of its code and data. The two programs stay separate: neither imports the other, which `../tests/test_verifier_separation.py` checks, and the Analyzer starts the Verifier only as the installed command (`../appsec_analyzer/verify.py`, REQ-069). Code both need is mirrored, not shared. The Analyzer is the reference: where the two differ, the Verifier follows, and the Analyzer is not changed for the Verifier unless the maintainer asks for it. When you work on a row below, compare it with the Analyzer's current file in the repository root. For the `annotate_assessment` row, `APPSEC_VERIFIER_ANALYZER_SCHEMA=../schemas/threat-model.output.schema.yaml python -m pytest -q tests/test_report.py -k analyzers_schema` does that check. The job `Verifier with this Analyzer` in `../.github/workflows/verifier.yml` runs it, and with `APPSEC_VERIFIER_ANALYZER_SOURCE` set to the absolute path of the repository root the test of the annotated reports, for every pull request. Deliberate differences are noted in the Verifier file's docstring or comment.
-
-| Verifier | AppSec Analyzer (reference) |
-| --- | --- |
-| `loader.py`, `schemas/assessment.schema.yaml` (only the fields read) | `schemas/threat-model.output.schema.yaml`, published as `appsec-assessment.yaml` |
-| `matchkey.py` | `_match_key` and `_CWE_FAMILIES` in `scripts/model/build_threat_model_yaml.py` (`MATCH_KEY_VERSION` 2) |
-| `data/model-catalog.yaml` | `data/model-catalog.yaml`: same models and prices |
-| `agent/host_codex_cli.py`, `agent/host_copilot_cli.py` | `appsec_analyzer/codex_cli.py`, `appsec_analyzer/copilot_cli.py`: same flags, versions and environment |
-| `agent/host_claude.py` | `scripts/runtime/analyst_host.py`; the Verifier is stricter and stays so |
-| `--profile` selection, cost limit and cost display in `cli.py` | `appsec_analyzer/cli.py` |
-| `term_style.py`, `progress.py` | `scripts/renderers/term_style.py`, `appsec_analyzer/assessment/console.py` |
-| `budget_prompt.py` | `scripts/runtime/interactive_budget.py` |
-| `scripts/check_release_meta.py` | the file of the same name; both programs are released with one version and one tag ([release runbook](../docs/releasing.md)) |
-| `run_dirs.py` | `data_base` and `_slug` in `scripts/shared/assessment_location.py`: same platform data directories and name rule |
-| `Dockerfile`, `container/`, `docs/container.md` | `Dockerfile`, `container/`, `docs/container.md`: same base image, Claude CLI pin and hardening |
-| `export`, `schemas/analyzer-annotations.schema.yaml` (VER-021) | no reader yet |
-| `verify/report.py` `annotate_assessment`, `schemas/annotated-assessment.schema.yaml` (VER-027) | `threats[]` and the root of `schemas/threat-model.output.schema.yaml` must keep accepting additional fields; `threats[].verification` is the Analyzer's |
-| `verify/annotated_report.py` (VER-038) | one `<a id="t-…"></a>` line per finding from `scripts/renderers/compose_threat_model.py`, the column `Code check` of its overview of findings (`_OVERVIEW_HEAD`), the line of labels under the title from `_run_labels` there; in `appsec-assessment.html` from `scripts/exporters/export_html.py` the same anchors, each before its finding's `<section class="card …">` or folded `<details class="card …">`, the labels as a paragraph of `<code>`, the contents in `<nav>`, and its content security policy (images only as `data:`) |
-| `verify/report.py` severity colours and the link to a finding in the Analyzer's report (VER-020) | `BADGES` in `scripts/renderers/compact_tables.py`, `display_id` in `scripts/_severity_rollup.py` (T-NNN shown as F-NNN), the `<a id="t-…"></a>` anchor per finding |
-| `static_evidence.py` (VER-081) | `is_confirmed` in `scripts/shared/_finding_state.py` and `_exploitation_card` in `scripts/renderers/compose_threat_model.py`: which finding is "confirmed by static analysis" |
-| `verify/rating.py` (VER-039) | the levels of `threats[].likelihood`, `impact`, `risk` and `effective_severity` |
+The Verifier reads the Analyzer's `appsec-assessment.yaml` and mirrors parts of its code and data. The two programs stay separate: neither imports the other, which `../tests/test_verifier_separation.py` checks, and the Analyzer starts the Verifier only as the installed command (`../appsec_analyzer/verify.py`, REQ-069). Code both need is mirrored, not shared. The Analyzer is the reference: where the two differ, the Verifier follows, and the Analyzer is not changed for the Verifier unless the maintainer asks for it. Read the [table of mirrored parts](docs/internal/analyzer-mirrors.md) before you change one of these, and compare it with the Analyzer's current file: reading the assessment, match keys, the model catalog, model host adapters, profiles and cost display, console output, run directories, the container, release files, and the annotated assessment and report. For the `annotate_assessment` row, `APPSEC_VERIFIER_ANALYZER_SCHEMA=../schemas/threat-model.output.schema.yaml python -m pytest -q tests/test_report.py -k analyzers_schema` does that check. The job `Verifier with this Analyzer` in `../.github/workflows/verifier.yml` runs it, and with `APPSEC_VERIFIER_ANALYZER_SOURCE` set to the absolute path of the repository root the test of the annotated reports, for every pull request. Deliberate differences are noted in the Verifier file's docstring or comment.
 
 ## Safety invariants (do not weaken)
 
@@ -145,14 +110,12 @@ Changes to these controls need tests that cover the refused case (out of scope, 
 
 Applies to `README.md`, `docs/`, changelog and release notes, help texts and messages users read.
 
-- `README.md` is the overview: what the Verifier does, quick start, what it verifies, safety, model profiles, commands, output, install, limitations. `docs/cli.md` is the user guide: what each command does, the flags and files a user needs, with examples, and what the results mean; for exact rules it links to the specification. Exact flags, proof rules, file formats, limits and edge cases go into `docs/specification.md`, by command or file. A change adds to the README at most a table row or a sentence in the section it concerns, never a paragraph appended at the end, and to `docs/cli.md` only what a user needs to act. Where several files describe the same rule, the README and `docs/cli.md` only summarise it and must not contradict `docs/specification.md` or the code.
-- Work a change into the existing text: rewrite the sentence or section it changes and remove what it makes wrong, instead of adding a paragraph next to it. Before adding a sentence, search the file for where it already says that.
-- Write for the user: what changes for them, what they have to do, what they will see. Leave out internals (class, function and module names, refactorings, how a bug was found, implementation allowances) unless the user needs them to act. No words that age, such as "new", "now" or "currently".
-- Plain, factual sentences. No promotional or inflated words ("powerful", "seamless", "robust", "comprehensive", "significantly"), no filler ("It's worth noting", "Note that", "In summary"), no closing summary section.
-- Say each thing once. No extra headings, lists, tables or examples that add nothing new; a short paragraph is often clearer than a nested list. Bold sparingly, no emoji, no dashes in place of commas or full stops.
-- Name things as the user sees them: command, flag, file, message text. Describe only what the code does now.
-- In every Markdown file, including `requirements.md` and this one, write each paragraph and each list item on one source line, as AppSec Analyzer does. Headings, tables and code blocks keep their own lines.
-- Changelog: one line per change, breaking changes first with what to do. Not "Introduced a robust self-update mechanism that significantly improves the upgrade experience", but "New `update` command: reinstalls the Verifier with pipx after you confirm."
+- `README.md` is the overview, `docs/cli.md` the user guide to commands, flags, files and results, and `docs/specification.md` holds the exact flags, proof rules, file formats, limits and edge cases. The first two only summarise a rule and must not contradict the specification or the code. A change adds at most a table row or a sentence to the README, and to `docs/cli.md` only what a user needs to act.
+- Work a change into the existing text: rewrite the sentence or section it changes and remove what it makes wrong. Before adding a sentence, search the file for where it already says that, and say each thing once.
+- Write for the user: what changes for them, what they have to do, what they will see. Name things as they see them: command, flag, file, message text. Leave out internals (class, function and module names, refactorings, how a bug was found) unless the user needs them to act. Describe only what the code does, without words that age, such as "new", "now" or "currently".
+- Plain, short, factual sentences. No promotional words ("powerful", "seamless", "robust"), filler ("It's worth noting") or closing summary. No headings, lists, tables or examples that add nothing. Bold sparingly, no emoji, no dashes in place of commas or full stops.
+- In every Markdown file, including `requirements.md` and this one, write each paragraph and each list item on one source line. Headings, tables and code blocks keep their own lines.
+- Changelog: one line per change, breaking changes first with what to do. For example: "New `update` command: reinstalls the Verifier with pipx after you confirm."
 
 ## Commits
 

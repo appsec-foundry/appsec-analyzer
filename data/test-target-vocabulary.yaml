@@ -1,8 +1,8 @@
 # Vocabulary of the repositories this plugin is exercised against.
 #
 # `scripts/check_target_specificity.py` reads this file to keep test-target
-# specifics out of production behavior (AGENTS.md → "Production behavior must
-# work for arbitrary repositories"). Two kinds, enforced differently:
+# specifics out of production behavior (AGENTS.md → "Fix the cause, not
+# the case"). Two kinds, enforced differently:
 #
 #   names      Repository names. Allowed in prose and comments, where they
 #              record which run produced a calibration or exposed a defect.
