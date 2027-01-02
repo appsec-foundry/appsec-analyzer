@@ -463,11 +463,14 @@ def _title_lines(danger: dict[str, Any]) -> tuple[list[str], float]:
 
 
 def _weakness_runs(danger: dict[str, Any], theme: dict[str, Any]) -> list[Run]:
-    """As many weaknesses as fit, each with its first finding, then how many others there are."""
+    """As many weaknesses as fit, each with its first finding, then how many others and how many components.
+
+    The tile stands under one component, so the number of components never gives way to a second weakness.
+    """
     muted, room = theme["muted"], TEXT_END - _pill_width(danger["severity"]) - 10 - TEXT_X
     weaknesses = danger["weaknesses"]
 
-    def runs(named: int, where: bool, limit: float = 1e9) -> list[Run]:
+    def runs(named: int, limit: float = 1e9) -> list[Run]:
         out: list[Run] = []
         for w in weaknesses[:named]:
             finding = w["finding"] + (f" and {w['more']} more" if w["more"] else "")
@@ -475,7 +478,7 @@ def _weakness_runs(danger: dict[str, Any], theme: dict[str, Any]) -> list[Run]:
             out.append((shorten(w["name"], limit, BODY), True, theme[w["severity"]]["ink"]))
             out.append((finding, False, muted))
         tails = [_count(n, "other weakness", "other weaknesses")] if (n := len(weaknesses) - named) else []
-        tails += [f"in {danger['components']} components"] if where else []
+        tails += [f"in {danger['components']} components"] if danger["components"] > 1 else []
         for tail in tails:
             out += [("\u00b7", False, muted), (tail, False, muted)]
         return out
@@ -483,14 +486,11 @@ def _weakness_runs(danger: dict[str, Any], theme: dict[str, Any]) -> list[Run]:
     def fits(candidate: list[Run]) -> bool:
         return sum(text_width(t, BODY, bold=b) + GAP for t, b, _ in candidate) - GAP <= room
 
-    for named in range(min(WEAKNESSES, len(weaknesses)), 1, -1):
-        if fits(runs(named, False)):
-            return runs(named, False)
-    for where in (True, False) if danger["components"] > 1 else (False,):
-        if fits(runs(1, where)):
-            return runs(1, where)
-    rest = sum(text_width(t, BODY, bold=b) + GAP for t, b, _ in runs(1, False)[1:])
-    return runs(1, False, room - rest)
+    for named in range(min(WEAKNESSES, len(weaknesses)), 0, -1):
+        if fits(runs(named)):
+            return runs(named)
+    rest = sum(text_width(t, BODY, bold=b) + GAP for t, b, _ in runs(1)[1:])
+    return runs(1, room - rest)
 
 
 def _fix_runs(fix: dict[str, Any], theme: dict[str, Any]) -> tuple[list[Run], float]:

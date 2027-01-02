@@ -483,8 +483,8 @@ def _compose_entry(nodes: list[dict], services) -> dict | None:
 # aborting the scan. Each namespace with workloads becomes one environment of the figure.
 
 
-def _k8s_docs(root: Path) -> list[tuple[str, dict, int]]:
-    """(file, document, line of its ``kind:``) for every well-formed document of a kind in K8S_KINDS."""
+def _k8s_docs(root: Path, kinds: frozenset[str] | set[str] = K8S_KINDS) -> list[tuple[str, dict, int]]:
+    """(file, document, line of its ``kind:``) for every well-formed document of one of these kinds."""
     out = []
     files = _walk(
         root,
@@ -508,7 +508,7 @@ def _k8s_docs(root: Path) -> list[tuple[str, dict, int]]:
         kind_lines = [i + 1 for i, ln in enumerate(text.splitlines()) if re.match(r"^kind:\s*", ln)]
         k = 0
         for d in docs[:64]:
-            if isinstance(d, dict) and _k8s_shape_ok(d) and d["kind"] in K8S_KINDS:
+            if isinstance(d, dict) and _k8s_shape_ok(d) and d["kind"] in kinds:
                 line = kind_lines[k] if k < len(kind_lines) else 1
                 out.append((rel, d, line))
             if isinstance(d, dict) and d.get("kind"):

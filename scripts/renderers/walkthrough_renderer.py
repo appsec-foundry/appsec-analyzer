@@ -1701,8 +1701,8 @@ def render_attack_walkthroughs_md(
         )
     else:
         out.append(
-            f"This section walks through how the highest-risk findings {_exploited} "
-            "exploited — one short walkthrough per Critical, each with attack "
+            f"The walkthroughs show how the highest-risk findings {_exploited} "
+            "exploited — one short walkthrough for each of the most severe ones, with attack "
             "steps, a focused sequence diagram, and the primary mitigation. "
             "Full per-finding context (severity rationale, assets, detection signals) is in the "
             "[§8 Findings Register](#8-findings-register)."

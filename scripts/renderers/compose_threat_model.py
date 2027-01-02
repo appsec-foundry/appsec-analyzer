@@ -146,6 +146,12 @@ from shared._manifest_readers import (
 )
 from shared._register_titles import clamp_heading_title as _clamp_heading_title
 from shared._register_titles import concrete_fix_title
+from shared._shared_sources import (
+    COMPROMISE_SOURCES,
+    DEPENDENCY_SOURCES,
+    DEPLOYMENT_SOURCES,
+    SECRET_SOURCES,
+)
 from shared.artifact_names import MODEL, REPORT, published_name
 from shared.assessment_sources import runtime_details
 
@@ -154,6 +160,7 @@ import renderers._severity_rollup as _severity_rollup
 import renderers.inline_code_formatter as _inline_code_formatter
 import renderers.team_questions as _team_questions
 from renderers import compromise_check as _compromise_check
+from renderers import declared_addresses as _declared_addresses
 from renderers import dependency_check as _dependency_check
 from renderers import deployment_check_links as _deployment_links
 from renderers import finding_flow
@@ -2154,6 +2161,8 @@ def _compute_toc_entries(ctx: RenderContext) -> list[dict[str, Any]]:
         display_title = _strip_label_code(display_title)
         anchor = sec.get("anchor") or _anchor_from_heading(heading)
         children = _toc_children_for_section(ctx, sid, sec)
+        if sid == "attack_walkthroughs" and ctx.posture_opens_walkthroughs:
+            children.insert(0, {"title": "Security Posture & Top Threats", "anchor": "security-posture--top-threats"})
         # Computed §1 subsections fold below System Overview. Either may be
         # absent, so this is an explicit parent rule rather than adjacency.
         if (
@@ -6989,6 +6998,12 @@ def _threat_overview_basename(ctx: RenderContext) -> str:
     return base.replace(".figure1.", ".threats.") if ".figure1." in base else "threats.svg"
 
 
+def _counts_as_critical(threat: dict[str, Any]) -> bool:
+    """Whether a finding was raised to Critical and its evidence is established."""
+    raised = str(threat.get("effective_severity") or "").strip().lower() == "critical"
+    return raised and _finding_state.evidence_established(threat)
+
+
 def _threat_overview_view(ctx: RenderContext) -> dict[str, Any] | None:
     """What the Threat Overview shows, from the verdict's concerns and the registered findings (REQ-012)."""
     from renderers.figure1_dfd import _project_name
@@ -7041,7 +7056,7 @@ def _threat_overview_view(ctx: RenderContext) -> dict[str, Any] | None:
         findings[fid] = {
             "title": title,
             "severity": _member_severity(ctx, threat).capitalize(),
-            "raised": established and str(threat.get("effective_severity") or "").strip().lower() == "critical",
+            "raised": _counts_as_critical(threat),
             "established": established,
             "class": cls,
             "component": owner.get("id") or owner.get("_canonical_id") or "",
@@ -7116,6 +7131,14 @@ def _verdict_concerns(
     """
     from renderers.threat_overview import WEAKNESSES, dangers
 
+    threats = {_finding_key(tid): threat for tid, threat in _threat_lookup(ctx).items()}
+
+    def raised_by(danger: dict[str, Any]) -> str:
+        """The finding that makes a danger Critical although every mark in its explanation says less."""
+        critical = danger["critical"]
+        rated = any(_member_severity(ctx, threats[fid]).lower() == "critical" for fid in critical)
+        return critical[0] if critical and not rated else ""
+
     def linked(danger: dict[str, Any], refs: list[str]) -> tuple[list[str], int]:
         known = {_finding_key(str(r)) for r in refs}
         named = {
@@ -7126,10 +7149,15 @@ def _verdict_concerns(
         refs = [*refs, *(fid for fid in danger["findings"] if fid in named and fid not in known)]
         return refs, len(set(danger["findings"]) - known - named)
 
-    def entry(title: str, body: str, refs: list[str], measure: str = "", more: int = 0) -> dict[str, str]:
+    def entry(
+        title: str, body: str, refs: list[str], danger: dict[str, Any] | None = None, more: int = 0
+    ) -> dict[str, str]:
         suffix = _verdict_bullet_refs_suffix(refs, ctx, more)
-        if measure and suffix.endswith(")*"):
-            suffix = f"{suffix[:-2]}; first fix [{measure}](#{measure.lower()}))*"
+        if danger and suffix.endswith(")*"):
+            reason, measure = raised_by(danger), danger["fix"]["id"]
+            notes = f"; raised to Critical, see [{reason}](#{reason.lower()})" if reason else ""
+            notes += f"; first fix [{measure}](#{measure.lower()})" if measure else ""
+            suffix = f"{suffix[:-2]}{notes})*"
         return {"title": title, "body": body, "suffix": suffix + _verdict_bullet_open_review(refs, ctx)}
 
     out, named = [], set()
@@ -7137,11 +7165,11 @@ def _verdict_concerns(
         place = danger["concern"]
         refs, more = linked(danger, [] if place is None else bullets[place].get("refs") or [])
         if place is None:
-            out.append(entry(danger["title"], danger["reason"], refs, danger["fix"]["id"], more))
+            out.append(entry(danger["title"], danger["reason"], refs, danger, more))
         else:
             named.add(place)
             bullet = bullets[place]
-            out.append(entry(bullet["title"], bullet["body"], refs, danger["fix"]["id"], more))
+            out.append(entry(bullet["title"], bullet["body"], refs, danger, more))
     return out + [entry(b["title"], b["body"], b.get("refs") or []) for i, b in enumerate(bullets) if i not in named]
 
 
@@ -9821,13 +9849,32 @@ def _other_threats_line(ctx: RenderContext) -> str:
                 "; " if tally else ""
             ) + f"[deployment check]({_deployment_links.ANCHOR}): {', '.join(topics)} open"
         parts.append(f"{name} ({tally})" if tally else name)
-    if not parts:
-        return ""
-    return (
-        "**Further threats without Critical or High findings:** "
-        + " · ".join(parts)
-        + ". Their findings are in the [§8 Findings Register](#8-findings-register)."
-    )
+    lines = []
+    if outside := _severe_findings_outside_types(ctx, threats, taxonomy):
+        lines.append(f"**Critical and High findings outside these types:** {', '.join(outside)}.")
+    if parts:
+        lines.append(
+            "**Further threats without Critical or High findings:** "
+            + " · ".join(parts)
+            + ". Their findings are in the [§8 Findings Register](#8-findings-register)."
+        )
+    return "\n\n".join(lines)
+
+
+def _severe_findings_outside_types(ctx: RenderContext, threats: dict[str, dict], taxonomy: dict) -> list[str]:
+    """Links to the Critical and High findings that no type of threat covers, so none goes missing unnoticed."""
+    paths = _load_attack_paths_fragment(ctx, taxonomy, list(threats.values()))
+    typed = {
+        _finding_key(fid)
+        for path in [*(paths.get("attack_paths") or []), *(paths.get("other_attack_paths") or [])]
+        for fid in _path_members(threats, path)
+    }
+    severe = {
+        _finding_key(tid)
+        for tid, threat in threats.items()
+        if _member_severity(ctx, threat).lower() in ("critical", "high")
+    }
+    return [f"[{fid}](#{fid.lower()})" for fid in sorted(severe - typed)]
 
 
 def _compute_top_threats_rows(ctx: RenderContext) -> list[dict[str, Any]]:
@@ -10509,11 +10556,19 @@ def _render_markdown_fragment(ctx: RenderContext, section_id: str, section: dict
     return restore_figures(md).rstrip() + "\n"
 
 
+_POSTURE_OPENS_CHAPTER = (
+    "This chapter starts with the [Top Threats](#security-posture--top-threats), one row per kind of attack, "
+    "and the routes attackers take (Figure 2). The walkthroughs follow."
+)
+
+
 def _open_walkthroughs(body: str, posture: str) -> str:
-    """§3 with the Top Threats table and Figure 2 before its first walkthrough."""
+    """§3 with the Top Threats table and Figure 2 before its introduction and its first walkthrough."""
+    heading = re.search(r"^## .*$", body, re.MULTILINE)
+    start = heading.end() if heading else 0
     first = re.search(r"^### ", body, re.MULTILINE)
     at = first.start() if first else len(body)
-    parts = (body[:at].rstrip(), posture.strip(), body[at:].strip())
+    parts = (body[:start], _POSTURE_OPENS_CHAPTER, body[start:at].strip(), posture.strip(), body[at:].strip())
     return "\n\n".join(part for part in parts if part) + "\n"
 
 
@@ -12566,13 +12621,15 @@ def _escape_dot_tld_identifiers(md: str) -> str:
         return f"`{full}`"
 
     for chunk in re.split(
-        r"(```[^\n]*\n.*?\n```|`[^`\n]+`|<!--.*?-->|\[[^\]]+\]\([^)]+\)|https?://[^\s<>()\]]+)",
+        r"(```[^\n]*\n.*?\n```|`[^`\n]+`|<code>[^\n]*?</code>|<!--.*?-->|\[[^\]]+\]\([^)]+\)|https?://[^\s<>()\]]+)",
         md,
         flags=re.DOTALL,
     ):
         if (
             chunk.startswith("```")
             or chunk.startswith("`")
+            # Code in an HTML table, where an added backslash or backtick would be shown.
+            or chunk.startswith("<code>")
             or chunk.startswith("<!--")
             or chunk.startswith("[")
             or chunk.startswith("http://")
@@ -19477,6 +19534,9 @@ def _drop_asset_id_column(md: str) -> str:
     return "\n".join(lines)
 
 
+_APPLICATION_WIDE_SOURCES = DEPLOYMENT_SOURCES | DEPENDENCY_SOURCES | COMPROMISE_SOURCES | SECRET_SOURCES
+
+
 def _resolve_phantom_component(threat: dict, components: list) -> str:
     """Resolve a threat whose ``component``/``component_id`` matches no registered
     component (a *phantom* — typically the hardcoded ``backend-api`` default that
@@ -19734,7 +19794,9 @@ def render(
             # does not dangle at `#backend-api` / `#c-00`. Only fires for
             # genuinely-unresolved ids; anything already matched above is
             # untouched.
-            if not t.get("component_id"):
+            # A finding of a check over the whole application, such as the dependency
+            # check, belongs to no component and is not a phantom.
+            if not t.get("component_id") and t.get("source") not in _APPLICATION_WIDE_SOURCES:
                 phantom_fix = _resolve_phantom_component(t, _components)
                 if phantom_fix:
                     t["component"] = phantom_fix
@@ -20287,6 +20349,8 @@ def render(
     # Last, once every producer has written its finding links: a link to a
     # finding without a card leads nowhere and fails toc_closure.
     rendered = _close_register_links(ctx, rendered)
+    # After every prose pass, so none of them changes the address.
+    rendered = _declared_addresses.name_address(ctx.yaml_data, rendered)
 
     # Report-integrity manifest: certify which sections rendered and which
     # fragments were wired, surfaced on the console and consumed by the QA

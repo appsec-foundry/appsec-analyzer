@@ -5842,6 +5842,7 @@ def _assessment_render(
     dependencies: dict | None = None,
     compromise: dict | None = None,
     secrets: dict | None = None,
+    addresses: dict | None = None,
     sbom: Path | None = None,
 ) -> list[str]:
     """Finish report authoring and all gates, optionally from a checked snapshot."""
@@ -5871,9 +5872,9 @@ def _assessment_render(
         before_summary=(lambda: before_summary(receipts)) if before_summary is not None else None,
         architecture_done=prepared is not None,
     )
-    if any(check is not None for check in (deployment, dependencies, compromise, secrets)):
-        # REQ-053, REQ-057, REQ-058, REQ-062: the deployment observation and the fixed checks join the model only after
-        # all model work, so no analysis or summary role sees them; composition and exports read them from here.
+    if any(check is not None for check in (deployment, dependencies, compromise, secrets, addresses)):
+        # REQ-053, REQ-057, REQ-058, REQ-062, REQ-070: the deployment observation and the fixed checks join the model
+        # only after all model work, so no analysis or summary role sees them; composition and exports read them from here.
         # It adds no enrichment, so a receipt that was current before stays current.
         from model import compromise_finding, dependency_finding, deployment_finding, secret_finding
         from model.enrichment_pass import EnrichmentContinuation
@@ -5894,6 +5895,9 @@ def _assessment_render(
             added = [*added, *filter(None, [compromise_finding.add(model)])]
         if secrets is not None:
             added = [*added, *filter(None, [secret_finding.add(model, secrets)])]
+        if addresses is not None:
+            # Presentation only: no finding, severity or score depends on a declared address.
+            model["meta"]["declared_addresses"] = addresses
         if added and isinstance(model.get("critical_findings"), list):
             from shared._critical_findings_sync import build_critical_findings
 
@@ -6648,6 +6652,15 @@ def assess_repositories(
                     console.preflight([(symbol, "Credentials", text)])
                 else:
                     say(f"Credentials in the source: {text}")
+                from appsec_analyzer import declared_addresses
+
+                # REQ-070: reads the source only and never contacts an address it finds.
+                addresses = declared_addresses.check(scope, _ScopeNames(scope))
+                symbol, text = declared_addresses.outcome(addresses)
+                if console:
+                    console.preflight([(symbol, "Addresses", text)])
+                else:
+                    say(f"Declared addresses: {text}")
                 from appsec_analyzer.platform_settings.projection import model_context as platform_context
 
                 platform = platform_context(platform_settings)
@@ -6801,6 +6814,7 @@ def assess_repositories(
                             sbom=state.directory / dependency_phase.SBOM if dependency_check else None,
                             compromise=compromise,
                             secrets=secrets,
+                            addresses=addresses,
                         )
                     )
                     _export_pentest_tasks_if_configured(workspace, settings)

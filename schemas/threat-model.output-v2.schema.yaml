@@ -46,6 +46,8 @@ properties:
         $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/deployment
       secret_check:
         $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/secret_check
+      declared_addresses:
+        $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/declared_addresses
       compromise_check:
         $ref: https://appsec-advisor/schemas/threat-model.output.schema.yaml#/properties/meta/properties/compromise_check
       dependency_check:

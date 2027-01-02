@@ -130,12 +130,25 @@ def test_no_line_opens_a_markdown_block():
         assert not re.match(r"(#|[-*+>=]|\d+[.)])(\s|$)", row), row
 
 
-def test_completion_summary_swaps_the_bullets_for_the_table(tmp_path):
+@pytest.mark.parametrize(
+    "overview",
+    [
+        "\n\n",
+        '<a id="threat-overview"></a>\n\n<picture><source srcset="t-dark.svg"><img src="t.svg" '
+        'alt="Threat Overview - What an attacker can do: Data read (Critical)"></picture>\n\n<br/>\n\n',
+        '<a id="threat-overview"></a>\n\n| What an attacker can do | Where | Weaknesses | First fix |\n'
+        "| --- | --- | --- | --- |\n| **Data read** (Critical) | API | SQL injection: F-011<br/>XSS: F-012 | See F-011 |"
+        "\n\n2 more high findings in the Findings Register.\n\n<br/>\n\n",
+    ],
+    ids=["none", "picture", "table"],
+)
+def test_completion_summary_swaps_the_bullets_for_the_table(tmp_path, overview):
     out = tmp_path / "run"
     out.mkdir()
     (out / "threat-model.md").write_text(
-        "# Threat Model\n\n## Management Summary\n\n### Verdict\n\n🔴 Not production-ready.\n\n\n\n"
-        "**What an attacker can do today, worst first:**\n\n\n"
+        "# Threat Model\n\n## Management Summary\n\n### Verdict\n\n🔴 Not production-ready.\n\n"
+        + overview
+        + "**What an attacker can do today, worst first:**\n\n\n"
         "- **Customer data exposed** — Anyone can dump every record. "
         "*(🔴 [F-011](#f-011) — Query built from input (`src/db/search.ts:23`) → [W-003](#w-003))*"
         " — ✓ verified attack path\n\n\n\n"
