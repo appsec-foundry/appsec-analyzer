@@ -276,7 +276,7 @@ class NamingRoute(Recording):
     def invoke(self, role, *args):
         reply = super().invoke(role, *args)
         if role == "fix_proposer":
-            for fix in reply.output["artifact"]["fixes"]:
+            for fix in reply.payload["artifact"]["fixes"]:
                 fix["check"] = "Send POST `/rest/login` without a name."
         return reply
 
