@@ -88,6 +88,8 @@ OUTPUT_FILES = (
     "threat-model.sarif.json",
     "threat-model.pdf",
     "pentest-tasks.yaml",
+    "pentest-guide.html",
+    "pentest-guide.yaml",
     "analysis-model.md",
 )
 

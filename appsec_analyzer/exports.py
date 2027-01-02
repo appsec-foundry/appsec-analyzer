@@ -20,7 +20,7 @@ from appsec_analyzer.saved_assessment import load_assessment as _load
 from appsec_analyzer.saved_assessment import validate_directory as _directory
 
 MAX_CONVERSION_BYTES = 32 * 1024 * 1024
-FORMATS = ("markdown", "yaml", "html", "pdf", "sarif", "threatdragon", "pentest-tasks", "svg")
+FORMATS = ("markdown", "yaml", "html", "pdf", "sarif", "threatdragon", "pentest-tasks", "pentest-guide", "svg")
 # REQ-014: the separate SVG diagrams go into this folder of the export, apart from the reports.
 DIAGRAM_DIR = "diagrams"
 
@@ -137,32 +137,40 @@ def _export_assessment(assessment: str, output: str, formats: tuple[str, ...]) -
             _documents(work, stem, files, formats)
             if "pdf" in formats:
                 warnings.append("The PDF keeps Mermaid source blocks as text; recorded SVG figures are embedded.")
+        # A format maps to its script, its input flag and the files the script writes, one per call.
         exporters = {
-            "sarif": ("exporters/export_sarif.py", stem + ".sarif.json", "--threat-model"),
-            "threatdragon": ("exporters/export_threat_dragon.py", stem + ".threatdragon.json", "--threat-model"),
-            "pentest-tasks": ("renderers/render_pentest_tasks.py", "pentest-tasks.yaml", "--threat-model"),
-            "html": ("exporters/export_html.py", stem + ".html", "--input"),
-            "pdf": ("exporters/export_pdf.py", stem + ".pdf", "--input"),
+            "sarif": ("exporters/export_sarif.py", "--threat-model", stem + ".sarif.json"),
+            "threatdragon": ("exporters/export_threat_dragon.py", "--threat-model", stem + ".threatdragon.json"),
+            "pentest-tasks": ("renderers/render_pentest_tasks.py", "--threat-model", "pentest-tasks.yaml"),
+            "pentest-guide": (
+                "renderers/render_pentest_guide.py",
+                "--threat-model",
+                "pentest-guide.html",
+                "pentest-guide.yaml",
+            ),
+            "html": ("exporters/export_html.py", "--input", stem + ".html"),
+            "pdf": ("exporters/export_pdf.py", "--input", stem + ".pdf"),
         }
         for format_ in formats:
             if format_ not in exporters:
                 continue
-            script, name, flag = exporters[format_]
-            target = work / ("new-" + name)
-            args = [
-                sys.executable,
-                str(resource_root() / "scripts" / script),
-                flag,
-                stem + (".md" if flag == "--input" else ".yaml"),
-                "--output",
-                str(target),
-            ]
-            if format_ in ("html", "pdf"):
-                args.append("--no-mermaid")
-            _run(args, work)
-            selected[name] = read_bounded(target, MAX_CONVERSION_BYTES)
+            script, flag, *names = exporters[format_]
+            for name in names:
+                target = work / ("new-" + name)
+                args = [
+                    sys.executable,
+                    str(resource_root() / "scripts" / script),
+                    flag,
+                    stem + (".md" if flag == "--input" else ".yaml"),
+                    "--output",
+                    str(target),
+                ]
+                if format_ in ("html", "pdf"):
+                    args.append("--no-mermaid")
+                _run(args, work)
+                selected[name] = read_bounded(target, MAX_CONVERSION_BYTES)
             # REQ-014: the HTML export draws Mermaid diagrams with the built-in renderer.
-            if format_ == "html" and (kept := selected[name].count(b'<pre class="mermaid"')):
+            if format_ == "html" and (kept := selected[names[0]].count(b'<pre class="mermaid"')):
                 warnings.append(
                     f"The HTML export shows {kept} Mermaid diagram(s) as text; the built-in renderer cannot draw them."
                 )

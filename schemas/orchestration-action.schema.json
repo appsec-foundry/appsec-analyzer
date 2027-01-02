@@ -184,6 +184,7 @@
           "verbose",
           "write_html",
           "write_pdf",
+          "write_pentest_guide",
           "write_pentest_tasks",
           "write_sarif",
           "write_threatdragon",

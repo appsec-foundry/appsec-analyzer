@@ -216,6 +216,8 @@ def test_assess_forwards_hyphenated_export_and_control_flags(tmp_path: Path, mon
             "--hard-budget",
             "1",
             "--pentest-tasks",
+            "--pentest-guide",
+        "--pentest-guide",
             "--no-requirements",
             "--skip-context",
             "--no-qa",
@@ -227,6 +229,7 @@ def test_assess_forwards_hyphenated_export_and_control_flags(tmp_path: Path, mon
     assert cli._assess(ns) == 0
     for flag in (
         "--pentest-tasks",
+        "--pentest-guide",
         "--no-requirements",
         "--skip-context",
         "--no-qa",
@@ -450,6 +453,7 @@ def test_assess_starts_full_assessment_with_headless_defaults(tmp_path: Path, mo
         "--keep-runtime-files",
         "--sarif",
         "--pentest-tasks",
+        "--pentest-guide",
         "--pentest-format",
         "strix",
         "--pentest-target",
@@ -473,6 +477,7 @@ def test_assess_starts_full_assessment_with_headless_defaults(tmp_path: Path, mo
         "--keep-runtime-files",
         "--sarif",
         "--pentest-tasks",
+        "--pentest-guide",
         "--threatdragon",
         "--pdf",
         "--html",

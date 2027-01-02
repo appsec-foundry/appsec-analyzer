@@ -196,6 +196,8 @@ The console and the report show costs only if you pay per API call. With a subsc
 
 `--pentest-tasks` exports tasks for a penetration test. `--pentest-format strix`, `--pentest-target URL`, and `--slug NAME` adjust that export. `--keep-runtime-files` keeps intermediate files for debugging.
 
+`--pentest-guide` writes a [test guide](#guide-for-penetration-testers) for people who test the application next.
+
 #### Use a ChatGPT plan
 
 Install Codex CLI 0.163.0 or newer on Linux or macOS and sign in with `codex login`. Then run:
@@ -733,6 +735,28 @@ appsec-analyzer verify ~/assessments/project/appsec-assessment.yaml --url http:/
 
 `assess` never starts these tests. Its closing summary shows the command for them.
 
+## Guide for penetration testers
+
+`--pentest-guide` writes a guide for penetration testers, without model calls. Use it with `assess` or create the guide later from a finished assessment:
+
+```sh
+appsec-analyzer export --assessment ~/assessments/project \
+  --output ~/assessments/project-guide --pentest-guide
+```
+
+`pentest-guide.html` is a short worksheet, and `pentest-guide.yaml` holds the same content with every detail. The guide concentrates on what the code could not settle:
+
+1. **Prepare:** the test accounts you need.
+2. **Settle the open findings:** the most severe first, each with the goal of the test, what is open, and the recorded request, comparison and expected result. Critical and High findings have full instructions, the others a table row. Where no request was recorded, the guide gives the check that a fixed application must pass.
+3. **Answer what the code left open:** code and security checks without a decision, questions for the team, and entry points for which the code does not show whether they need a login.
+4. **Try the open abuse cases:** attack steps the code could not decide, and cases that depend on open findings.
+5. **Explore what was not examined.**
+6. **What you can skip:** findings that the code already verifies, and those that no test of the running application can settle, such as dependency versions or unpinned images.
+
+Where the assessment recorded no request or entry point, the guide says so. It doesn't include results of `verify`. It gives no permission to test and describes attacks, so treat it like the report.
+
+`--pentest-tasks` is a different export: it writes tasks for automated testing tools.
+
 ## Review an assessment with AI
 
 `review` opens Claude Code or Codex with a finished assessment, so you can ask questions and plan fixes:
@@ -771,6 +795,7 @@ appsec-analyzer export --assessment /path/to/assessment \
 This writes HTML and YAML. Change the selection with:
 
 - `--svg` or `--pdf` to add diagrams or a PDF
+- `--pentest-guide` to add a [guide for penetration testers](#guide-for-penetration-testers)
 - `--formats` to choose the formats yourself, such as `--formats markdown yaml`
 
 **Requirements:**

@@ -96,6 +96,7 @@ GROUPS = {
         p2_structural_determinism
         p3_behavior_tuning
         p4_cross_reference_coverage
+        pentest_guide
         pentest_tasks
         pregenerate_fragments
         pregenerate_fragments_coverage
@@ -4869,7 +4870,17 @@ SOURCE_TESTS = {
         threat_fixture
         runtime_cleanup
     """),
+    "scripts/renderers/render_pentest_guide.py": _tests("""
+        pentest_guide
+        public_export_cli
+        render_completion_summary
+        render_completion_summary_config
+        result_guide
+        check_target_specificity
+    """),
+    "schemas/pentest-guide.schema.yaml": _tests("pentest_guide analyzer_distribution schemas"),
     "scripts/renderers/render_pentest_tasks.py": _tests("""
+        pentest_guide
         portable_model_readers
         render_completion_summary
         authnz_review_skill

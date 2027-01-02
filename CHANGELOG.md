@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - `appsec-analyzer verify` [tests the findings](docs/security-assessment.md#test-the-findings-in-the-running-application) of an assessment in the running application with AppSec Verifier, which is now part of this repository and installed separately. `assess` shows the command for it at the end.
 - A directory or Git URL is enough to start an assessment: `appsec-analyzer /path/to/project` is short for `assess --repo`.
+- `--pentest-guide` on `assess` and `export` writes a [guide for penetration testers](docs/security-assessment.md#guide-for-penetration-testers), as HTML and YAML: what the code could not settle, the most severe points first, with the goal and the steps of each test. It needs no model calls.
 
 ### Changed
 

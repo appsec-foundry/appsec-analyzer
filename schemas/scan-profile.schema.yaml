@@ -95,6 +95,7 @@ properties:
       - sarif
       - threatdragon
       - pentest-tasks
+      - pentest-guide
   abuse_case_files:
     description: Explicit YAML case files relative to the selected repository root.
     type: array

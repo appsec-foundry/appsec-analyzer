@@ -85,6 +85,8 @@ _ARTIFACT_GLOBS = (
     "threat-model.threatdragon.json",
     "threat-model.html",
     "pentest-tasks.yaml",
+    "pentest-guide.html",
+    "pentest-guide.yaml",
     ".threats-merged.json",
     ".merge-candidates.json",
     ".source-auth-findings.json",

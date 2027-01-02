@@ -1266,6 +1266,7 @@ def build_parser() -> argparse.ArgumentParser:
     # SARIF / pentest / requirements
     p.add_argument("--sarif", action="store_true")
     p.add_argument("--pentest-tasks", action="store_true")
+    p.add_argument("--pentest-guide", action="store_true")
     p.add_argument("--pentest-format", choices=("generic", "strix"), default="generic")
     p.add_argument("--pentest-target", default=None)
     # OWASP Threat Dragon v2 JSON. ALPHA and opt-in only — never implied by a
@@ -1703,6 +1704,7 @@ def resolve(
         "dry_run": ns.dry_run,
         "write_sarif": ns.sarif,
         "write_pentest_tasks": ns.pentest_tasks,
+        "write_pentest_guide": ns.pentest_guide,
         "pentest_format": ns.pentest_format,
         "pentest_target": ns.pentest_target,
         "write_threatdragon": bool(ns.threatdragon),

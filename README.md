@@ -120,7 +120,7 @@ For Critical and High findings, open `README.md` in the output directory. The HT
 
 *OWASP Juice Shop · [Full diagram of the build pipeline and supply chain](docs/images/figure1b-example.svg)*
 
-Add `--sarif` to `assess` for code scanning tools. [`export`](docs/security-assessment.md#exports-and-compatibility) writes HTML, YAML, PDF, or [individual SVG diagrams](docs/security-assessment.md#export-individual-svg-diagrams) from saved results without model calls.
+Add `--sarif` to `assess` for code scanning tools. [`export`](docs/security-assessment.md#exports-and-compatibility) writes HTML, YAML, PDF, or [individual SVG diagrams](docs/security-assessment.md#export-individual-svg-diagrams) from saved results without model calls. `--pentest-guide` adds a [guide for penetration testers](docs/security-assessment.md#guide-for-penetration-testers) that shows what the code left open and how to test it.
 
 ## Test the findings in the running application
 

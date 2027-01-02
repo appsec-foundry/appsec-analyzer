@@ -123,6 +123,8 @@ _ASSESSMENT_PRODUCT_PATTERNS = (
     "threat-model-*.pdf",
     "analysis-model.md",
     "pentest-tasks.yaml",
+    "pentest-guide.html",
+    "pentest-guide.yaml",
     "sbom.cdx.json",
     ".components.json",
     ".assets.json",

@@ -4103,6 +4103,32 @@ requirements:
       - tests/test_public_cli_help.py::test_a_command_wins_over_a_directory_of_the_same_name
       - tests/test_public_cli_help.py::test_anything_else_in_place_of_the_command_starts_nothing
       - tests/test_public_cli_help.py::test_missing_command_still_fails_and_shows_overview
+  REQ-071:
+    applies_to:
+      - scripts/renderers/render_pentest_guide.py
+      - schemas/pentest-guide.schema.yaml
+      - scripts/orchestrator/orchestration_controller.py
+      - appsec_analyzer/exports.py
+      - appsec_analyzer/cli.py
+    decisions: []
+    documents:
+      - docs/security-assessment.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/pentest-guide/proposal.md
+    coverage: direct
+    guards:
+      - tests/test_pentest_guide.py::test_open_findings_come_first_by_severity_and_verified_ones_are_only_listed
+      - tests/test_pentest_guide.py::test_missing_details_are_named_and_not_invented
+      - tests/test_pentest_guide.py::test_only_what_no_test_can_settle_is_left_out
+      - tests/test_pentest_guide.py::test_a_finding_without_a_request_still_says_what_to_do
+      - tests/test_pentest_guide.py::test_an_abuse_case_is_settled_only_with_its_findings
+      - tests/test_pentest_guide.py::test_checks_without_a_location_are_only_named
+      - tests/test_pentest_guide.py::test_the_worksheet_stays_short_and_the_data_complete
+      - tests/test_pentest_guide.py::test_an_empty_assessment_says_so_in_every_part
+      - tests/test_pentest_guide.py::test_text_from_the_model_stays_inert
+      - tests/test_pentest_guide.py::test_recorded_run_gives_the_same_findings_in_both_files
+      - tests/test_pentest_guide.py::test_export_writes_both_files_without_markdown
+      - tests/test_pentest_guide.py::test_a_model_without_findings_list_is_refused
   REQ-069:
     applies_to:
       - appsec_analyzer/cli.py

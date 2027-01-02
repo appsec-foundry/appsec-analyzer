@@ -1540,6 +1540,8 @@ _REQUESTABLE_DELIVERABLES: tuple[tuple[str, str, str], ...] = (
     ("write_sarif", "SARIF", "appsec-assessment.sarif.json"),
     ("write_threatdragon", "Threat Dragon", "appsec-assessment.threatdragon.json"),
     ("write_pentest_tasks", "Pentest tasks", "pentest-tasks.yaml"),
+    ("write_pentest_guide", "Pentest guide", "pentest-guide.html"),
+    ("write_pentest_guide", "Pentest guide data", "pentest-guide.yaml"),
     ("write_pdf", "PDF", "threat-model.pdf"),
     ("write_html", "HTML", "threat-model.html"),
 )
@@ -2675,6 +2677,8 @@ def patch_placeholders(output_dir: Path, stats: dict) -> int:
 _YAML_DERIVED_EXPORTS: tuple[tuple[str, str, str], ...] = (
     ("write_sarif", "exporters/export_sarif.py", "appsec-assessment.sarif.json"),
     ("write_threatdragon", "exporters/export_threat_dragon.py", "appsec-assessment.threatdragon.json"),
+    ("write_pentest_guide", "renderers/render_pentest_guide.py", "pentest-guide.html"),
+    ("write_pentest_guide", "renderers/render_pentest_guide.py", "pentest-guide.yaml"),
 )
 
 

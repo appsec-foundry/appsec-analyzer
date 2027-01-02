@@ -25,7 +25,7 @@ from appsec_analyzer.execution_limits import COPILOT_MAX_PARALLEL, DEFAULT_MAX_P
 
 BUILTINS = ("claude", "codex", "codex-cli", "copilot-cli", "lite", "bedrock")
 DEPTHS = ("quick", "standard", "thorough")
-OUTPUTS = ("markdown", "yaml", "html", "pdf", "sarif", "threatdragon", "pentest-tasks")
+OUTPUTS = ("markdown", "yaml", "html", "pdf", "sarif", "threatdragon", "pentest-tasks", "pentest-guide")
 ROLES = (
     "abuse_case_deriver",
     "abuse_case_verifier",

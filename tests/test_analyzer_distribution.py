@@ -370,6 +370,7 @@ print(json.dumps(result))
         "scripts/contexts/analyst_documents.py",
         "docs/authnz-review.md",
         "schemas/authnz-report.schema.json",
+        "schemas/pentest-guide.schema.yaml",
         "schemas/pentest-tasks.schema.yaml",
         "agents/appsec-authnz-analyzer.md",
         "docs/security-score.md",
