@@ -546,9 +546,11 @@ An assessment or Verifier command in first place is passed on as given; a result
 
 If no assessment is named, Analyzer shows the name, time and path of the newest one in the default results directory and uses it only after Enter or `y`. Results written with `--output` are not found there. Without a terminal, with `--non-interactive`, or under `CI`, it asks nothing and ends with exit 2 and the way to name the assessment.
 
-Without an installed Verifier, the call ends with exit 2 and the installation command, before any question. `assess` never starts the Verifier. Its closing summary names the `verify` command when the run published findings.
+Without an installed Verifier, the call ends with exit 2 and the installation command, before any question.
 
-Intended and negative cases cover unchanged arguments and exit code, a results directory, yes and no to the proposal, each situation without a question, a missing Verifier, a command in a relative `PATH` entry, and the closing summary with and without findings.
+When `assess` has published findings, its closing summary names the `verify` command. In an interactive terminal, Analyzer instead explains after the summary what the Verifier does and needs, and asks whether to start its guided setup. The question comes after the run has ended and its files are written. Only `y` or `yes` typed after the question starts the Verifier, with this assessment as its only argument; Enter, any other answer, Ctrl-C and the end of input decline, and Analyzer names the command for later. Without an installed Verifier it asks nothing and shows the commands to install and start it. It asks nothing under `CI`, without a terminal, with `--non-interactive`, `--quiet` or `--skip-verify`, after a run that stopped, or without findings. Where it would ask, the start checks say whether the Verifier is installed and otherwise name the installation command; a missing Verifier never stops or delays the assessment, and one installed during the run is offered at the end. Target, limits and confirmation stay with the Verifier. The exit code is that of the assessment, whatever the answer and however the Verifier ends.
+
+Intended and negative cases cover unchanged arguments and exit code, a results directory, yes and no to the proposal, each situation without a question, a missing Verifier, a command in a relative `PATH` entry, the closing summary with and without findings, each answer to the question after an assessment, each situation without it, and an unchanged exit code.
 
 ## REQ-070: See how the application can be reached
 
