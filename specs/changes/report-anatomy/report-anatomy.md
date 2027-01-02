@@ -48,10 +48,11 @@ Covers the overall verdict, the systemic weaknesses, the most important threats,
 
 - `## Management Summary` — always. Its blocks appear in this order:
   - `### Verdict` — always. A 🟢, 🟡, or 🔴 rating with a highlighted statement citing at least two findings, then **About this assessment**, **Method and limits**, the **Findings** count by severity, the number of findings **Dismissed by the code check** when there are any, and the security concerns behind the rating.
+  - `### Threat Overview` — only when a finding is rated Critical or High. One figure: the main types of threat by component, each with an example finding, its counts and its fix. Types left out stand below it with their numbers.
   - `### Remediation Priorities` — always. What to fix first: one row per mitigation, grouped under the top root causes. The root-cause cell spans its group's rows and names the lasting fix. Every mitigation that fixes a Critical finding is listed; one without a root cause appears under *No root cause linked*.
     - Table: `| Root cause → lasting fix | Do first | Resolves | Effort |` The HTML root-cause cell spans its group's rows.
   - `### Open Questions for the Team` — only when a decision is open that only the team can settle. At most three questions.
-  - `### Security Posture & Top Threats` — always. The threat table first, then **Figure 1a** (runtime architecture and threats), **Figure 1b** (supply chain and build, only when a build is evidenced), **Figure 2** (attack routes and impact), and the threat actors behind the routes. Every route in Figure 2 has exactly one table row, and every row links its Critical and High findings into §8 and counts the lighter ones.
+  - `### Security Posture & Top Threats` — always. The threat table first, then **Figure 2** (attack routes and impact), and the threat actors behind the routes. Every route in Figure 2 has exactly one table row, and every row links its Critical and High findings into §8 and counts the lighter ones.
     - Table: `| # | Threat | Risk and impact | Findings | Primary measures |`
   - `### AI / LLM Exposure` — only when the system has an LLM or AI surface. One sentence names the AI component, then one row per affected OWASP LLM Top 10 category with its meaning and findings, worst finding first.
     - Table, only when one component carries the AI risks: `| OWASP LLM risk | Meaning | Findings |`
@@ -80,7 +81,7 @@ Covers what the system is, what was analyzed and what was not, who interacts wit
 
 Covers the system from outside in: context, containers, and components. The diagrams are generated from the model, not written by the analysis.
 
-- `## 2. Architecture Diagrams` — always.
+- `## 2. Architecture Diagrams` — always. It opens with **Figure 1** (architecture and threats). When a build is evidenced, **Figure 1a** shows the runtime and **Figure 1b** the supply chain and build.
   - `### 2.1 System Context` — always. One diagram.
   - `### 2.2 Container Architecture` — always. One diagram.
   - `### 2.3 Components` — always. One table with each component's findings by severity, its weakest controls and top findings, closing with a **Key takeaway**.

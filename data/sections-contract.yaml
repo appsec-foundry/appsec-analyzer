@@ -331,6 +331,8 @@ sections:
     # Rendered order and blocks: specs/changes/report-anatomy/report-anatomy.md
     # → Management Summary.
     optional_subsections:
+      # REQ-012: absent when the model has no Critical or High finding.
+      - { id: threat_overview_ms,          condition: "has_critical_or_high" }
       - { id: open_questions_for_team,      condition: "has_open_questions" }
       # architectural_anti_patterns and systemic_posture no longer render as
       # Management Summary blocks (retired 2026-07-14). They stay listed so
@@ -357,6 +359,16 @@ sections:
       - "^Follow-up Actions$"
       - "^Overall Security Rating$"
       - "^⚠ Worst Case Scenarios$"
+
+  # The main types of threat by component, each with an example finding and its
+  # fix, directly after the Verdict (REQ-012). Drawn by
+  # `renderers/threat_overview.py`; a figure that fails its self-check renders as
+  # a table.
+  threat_overview_ms:
+    heading: "### Threat Overview"
+    heading_numbered: false
+    fragment_type: computed
+    conditional: "has_critical_or_high"
 
   # Deterministic questions selected from threat-model.yaml by the same module
   # that supplies the completion summary. It follows Remediation Priorities and
@@ -482,8 +494,7 @@ sections:
   # hero diagram).
   security_posture_at_a_glance:
     # 2026-05 — merged section. Renders: the attack-route overview (Figure 2,
-    # forward-only) + an optional architecture diagram (Figure 1, from
-    # `.fragments/top-threats-architecture.md`) + the **Top Threats** table
+    # forward-only) + the **Top Threats** table
     # (one threat-grouped row per attack class, replacing the former
     # Top Findings + Architecture Assessment). The standalone attack-path
     # bullet list is no longer rendered.
@@ -514,7 +525,7 @@ sections:
     # an entry here changes the QA gate semantics.
     # Categories (must match the checks implemented in
     # `validators/qa_checks.py check_security_posture_structure`):
-    #   A     = Figure 1 architecture stack (Data bottom / sink-band rules)
+    #   A     = Figure 1, which opens §2: architecture stack (Data bottom / sink-band rules)
     #   D-SVG = Figure 2 PRIMARY form: a portable hand-built SVG image
     #           (`renderers/figure2_svg.py`) — file exists + glyph parity via `data-glyphs`;
     #           version 2 also validates scenario data, visible references and geometry

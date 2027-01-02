@@ -4111,6 +4111,8 @@ _ASSESSMENT_UNSUPPORTED = (
 # renamed on publication; compose already names the figures it links to.
 _ASSESSMENT_PUBLISHED = (
     LEGACY_REPORT,
+    "appsec-assessment.figure-threats.svg",
+    "appsec-assessment.figure-threats-dark.svg",
     "appsec-assessment.figure1.svg",
     "appsec-assessment.figure1-dark.svg",
     "appsec-assessment.figure1-detail.svg",

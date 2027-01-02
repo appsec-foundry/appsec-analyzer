@@ -1133,6 +1133,7 @@ def gen_architecture_diagrams(
     figures: dict | None = None,
     people: list[dict] | None = None,
     supply_chain_anchor: str | None = None,
+    overview: str = "",
 ) -> str:
     """## 2. Architecture Diagrams — 3 required sub-sections. §2.2 and §2.3
     show the composer's detail view when ``figures`` carries one
@@ -1142,6 +1143,7 @@ def gen_architecture_diagrams(
 
     ``supply_chain_anchor`` is set when the report carries Figure 1b: the §2.2
     container diagram then leaves the build plane out and points there (RA-28).
+    ``overview`` is the composer's Figure 1 block, which opens the chapter.
     """
     figures = figures or {}
     meta = yaml_data.get("meta") or {}
@@ -1180,6 +1182,8 @@ def gen_architecture_diagrams(
         )
 
     lines = ["## 2. Architecture Diagrams", ""]
+    if overview:
+        lines += [overview, ""]
 
     # ----- 2.1 System Context ------------------------------------------------
     lines.append("### 2.1 System Context")

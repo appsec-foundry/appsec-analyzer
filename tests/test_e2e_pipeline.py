@@ -633,7 +633,9 @@ def test_composed_figures_stay_live_images_through_every_prose_pass(e2e_run: Pat
     assert figures, "the frozen run must render at least one figure as a file"
     for line in figures:
         assert "`<" not in line, line
-    assert len(re.findall(r"!\[Figure [^\]]*\]\([\w.-]+\.svg\)", light_images(rendered))) == len(figures)
+    assert len(re.findall(r"!\[(?:Figure|Threat Overview) [^\]]*\]\([\w.-]+\.svg\)", light_images(rendered))) == len(
+        figures
+    )
 
     after_prose, _ = apply_prose_fixes.apply_fixes(rendered)
     md = e2e_run / "threat-model.md"

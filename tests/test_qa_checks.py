@@ -1993,14 +1993,8 @@ class TestSecurityPostureStructureRegexes:
         """)
 
     def _with_figure1(self, fig1_mermaid: str) -> str:
-        figure1 = (
-            "**Figure 1 - Architecture & Top Threats**\n\n"
-            "```mermaid\n"
-            f"{fig1_mermaid.rstrip()}\n"
-            "```\n\n"
-            "**Figure 2 - Risk Flow: Actor → Tier → Impact**\n\n"
-        )
-        return self._CLEAN_POSTURE_SECTION.replace("```mermaid", figure1 + "```mermaid", 1)
+        figure1 = f"**Figure 1 - Architecture & Top Threats**\n\n```mermaid\n{fig1_mermaid.rstrip()}\n```\n\n"
+        return f"{self._CLEAN_POSTURE_SECTION}\n\n## 2. Architecture Diagrams\n\n{figure1}"
 
     # ---- _count_cards: standalone unit test of the card-counting helper ----
 

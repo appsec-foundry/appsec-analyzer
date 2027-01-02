@@ -2177,7 +2177,10 @@ def test_report_composer_publishes_compact_annotations_without_fallback(tmp_path
     facts = F.overview_facts(model, paths, taxonomy)
     intro = markdown.split("\n", 1)[0]
     assert f"has {facts['components']} components in {facts['layers']} layers" in intro
-    assert f"each of the {facts['scenarios']} attack scenarios below begins" in intro
+    assert (
+        f"each of the {facts['scenarios']} attack scenarios under [Top Threats](#security-posture--top-threats) begins"
+        in intro
+    )
     # The in-figure legend explains the notation; the introduction does not repeat it.
     assert "hexagon" not in intro and "not established" not in intro
     # A model within the overview caps publishes one figure: the overview.
