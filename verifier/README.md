@@ -19,11 +19,13 @@ AppSec Verifier tests whether the weaknesses [AppSec Analyzer](../README.md) fou
 
 ## Why start from the code?
 
-A web scanner or a black-box pentest explores the application from outside and tries attacks to find weak spots. AppSec Verifier starts with a specific suspicion: the Analyzer has read the code and says where the weakness is and why. The Verifier then tests whether it can be reproduced in the running application.
+A web scanner works outside-in: it explores the application and tries attacks on everything it discovers. That can trigger actions nobody intended, such as sent emails, test orders or changed data.
+
+AppSec Verifier works inside-out. The Analyzer has read the code and says where a weakness is and why. The Verifier sends only the requests it needs to test that finding, and by default only reading ones.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/outside-vs-code-dark.svg">
-  <img src="docs/images/outside-vs-code.svg" alt="Two ways to test an application: a web scanner sends requests to every route it discovers and can miss one; the Verifier starts from a finding at routes/search.ts line 23 and sends targeted requests to the one route it concerns" width="100%">
+  <img src="docs/images/outside-vs-code.svg" alt="Outside-in: a web scanner tries many requests on everything it discovers, which can send emails, create orders or change data, and it can miss a page. Inside-out: a finding at search.ts line 23 leads to targeted requests to the product search only; the Verifier only reads by default and writes only if you allow it" width="100%">
 </picture>
 
 In this [OWASP Juice Shop example](examples/juice-shop/result/verification.md#t-004), the Verifier sends `q=apple'` to the product search and gets a database error. With `q=apple''` it gets a normal answer. Only the broken syntax causes the error, so the input reaches the SQL query and the finding is *verified*.
@@ -31,10 +33,10 @@ In this [OWASP Juice Shop example](examples/juice-shop/result/verification.md#t-
 | | Web scanner | Analyzer and Verifier |
 | --- | --- | --- |
 | Question | Is there a weakness here? | Does this weakness show in the running application? |
-| Without a hit | nothing to report | the finding stays in the report, with the test result |
-| Can miss | routes it does not discover | weaknesses the Analyzer did not find |
+| Side effects | possible wherever it submits forms or calls an API | limited: writes need your permission, DELETE is never sent |
+| Can miss | pages it does not discover | weaknesses the Analyzer did not find |
 
-This does not replace a pentest: weaknesses missing from the assessment are not tested.
+The Verifier still sends attack requests, so use a test system where you can and read the [safety rules](#safety). It does not replace a pentest: weaknesses missing from the assessment are not tested.
 
 ## How it works
 

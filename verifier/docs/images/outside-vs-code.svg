@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 340" width="1000" height="340" role="img" aria-labelledby="title">
-<title id="title">Two ways to test an application. From outside, a web scanner sends requests to every route it discovers and can miss one. From the code, a finding at routes/search.ts line 23 leads to requests to one route, where the weakness is verified.</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 340" width="1040" height="340" role="img" aria-labelledby="title">
+<title id="title">Outside-in, a web scanner sends requests to every page it discovers. This can send emails, create orders or change data, and it can miss a page. Inside-out, a finding in the code leads to targeted requests to the one page it concerns; by default the Verifier sends only reading requests.</title>
 <style>
 text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
 .t { fill: #1b2330; font-size: 15px; }
@@ -17,44 +17,49 @@ text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Ar
 .ed { fill: none; stroke: #5a6575; stroke-width: 1.4; stroke-dasharray: 5 4; }
 .ev { fill: none; stroke: #ad440e; stroke-width: 2.4; }
 .sep { stroke: #c8cfd9; stroke-width: 1.5; }
+.eff { font-size: 14px; }
 .doc0 { fill: #f5f6f8; stroke: #c8cfd9; stroke-width: 1; }
 </style>
 <defs>
 <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path fill="#5a6575" d="M0 0 L10 5 L0 10 z"/></marker>
 <marker id="arv" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path fill="#ad440e" d="M0 0 L10 5 L0 10 z"/></marker>
 </defs>
-<text class="eb" fill="#5a6575" x="20" y="28">FROM OUTSIDE</text>
-<rect class="doc" x="20" y="128" width="130" height="64" rx="8"/><text class="h" x="85" y="165" text-anchor="middle">Web scanner</text>
-<rect class="box" x="240" y="50" width="230" height="230" rx="8"/>
-<text class="h" x="355" y="76" text-anchor="middle">Running application</text>
-<rect class="doc0" x="256" y="90" width="198" height="28" rx="6"/>
-<text class="mono" x="355" y="109" text-anchor="middle">/rest/user/login</text>
-<rect class="doc0" x="256" y="126" width="198" height="28" rx="6"/>
-<text class="mono" x="355" y="145" text-anchor="middle">/rest/products/search</text>
-<rect class="doc0" x="256" y="162" width="198" height="28" rx="6"/>
-<text class="mono" x="355" y="181" text-anchor="middle">/rest/basket/:id</text>
-<rect class="doc0" x="256" y="198" width="198" height="28" rx="6"/>
-<text class="mono" x="355" y="217" text-anchor="middle">/ftp</text>
-<rect class="ed" x="256" y="234" width="198" height="28" rx="6"/><text class="m" x="355" y="253" text-anchor="middle">route not discovered</text>
-<line class="e" x1="150" y1="160" x2="254" y2="104" marker-end="url(#arr)"/>
-<line class="e" x1="150" y1="160" x2="254" y2="140" marker-end="url(#arr)"/>
-<line class="e" x1="150" y1="160" x2="254" y2="176" marker-end="url(#arr)"/>
-<line class="e" x1="150" y1="160" x2="254" y2="212" marker-end="url(#arr)"/>
-<text class="t" x="245" y="316" text-anchor="middle">Tries many requests to find a weakness</text>
-<line class="sep" x1="495" y1="20" x2="495" y2="320"/>
-<text class="eb" fill="#ad440e" x="515" y="28">FROM THE CODE</text>
-<rect class="box-a" x="515" y="92" width="184" height="96" rx="8"/><text class="h" x="607" y="118" text-anchor="middle">Finding in the code</text><text class="mono" x="607" y="144" text-anchor="middle">routes/search.ts:23</text><text class="m" x="607" y="170" text-anchor="middle">SQL injection?</text>
-<rect class="box" x="750" y="50" width="230" height="230" rx="8"/>
-<text class="h" x="865" y="76" text-anchor="middle">Running application</text>
-<rect class="doc0" x="766" y="90" width="198" height="28" rx="6"/>
-<text class="mono" opacity="0.55" x="865" y="109" text-anchor="middle">/rest/user/login</text>
-<rect class="box-v" x="766" y="126" width="198" height="28" rx="6"/>
-<text class="mono" x="865" y="145" text-anchor="middle">/rest/products/search</text>
-<rect class="doc0" x="766" y="162" width="198" height="28" rx="6"/>
-<text class="mono" opacity="0.55" x="865" y="181" text-anchor="middle">/rest/basket/:id</text>
-<rect class="doc0" x="766" y="198" width="198" height="28" rx="6"/>
-<text class="mono" opacity="0.55" x="865" y="217" text-anchor="middle">/ftp</text>
-<rect class="doc0" x="766" y="234" width="198" height="28" rx="6"/><text class="m" opacity="0.7" x="865" y="253" text-anchor="middle">other routes</text>
-<line class="ev" x1="699" y1="140" x2="764" y2="140" marker-end="url(#arv)"/>
-<text class="t" x="750" y="316" text-anchor="middle">Tests one finding with targeted requests</text>
+<text class="eb" fill="#5a6575" x="16" y="26">OUTSIDE-IN</text>
+<rect class="doc" x="16" y="120" width="126" height="64" rx="8"/><text class="h" x="79" y="157" text-anchor="middle">Web scanner</text>
+<rect class="box" x="222" y="46" width="270" height="226" rx="8"/>
+<text class="h" x="357" y="71" text-anchor="middle">Running application</text>
+<rect class="doc0" x="238" y="84" width="238" height="28" rx="6"/>
+<text class="t" x="250" y="103">Product search</text>
+<rect class="doc0" x="238" y="120" width="238" height="28" rx="6"/>
+<text class="t" x="250" y="139">Contact form</text>
+<text class="eff" fill="#b42318" x="464" y="139" text-anchor="end">sends emails</text>
+<rect class="doc0" x="238" y="156" width="238" height="28" rx="6"/>
+<text class="t" x="250" y="175">Checkout</text>
+<text class="eff" fill="#b42318" x="464" y="175" text-anchor="end">creates orders</text>
+<rect class="doc0" x="238" y="192" width="238" height="28" rx="6"/>
+<text class="t" x="250" y="211">User profile</text>
+<text class="eff" fill="#b42318" x="464" y="211" text-anchor="end">changes data</text>
+<rect class="ed" x="238" y="228" width="238" height="28" rx="6"/><text class="m" x="250" y="247">page not discovered</text>
+<line class="e" x1="142" y1="152" x2="236" y2="98" marker-end="url(#arr)"/>
+<line class="e" x1="142" y1="152" x2="236" y2="134" marker-end="url(#arr)"/>
+<line class="e" x1="142" y1="152" x2="236" y2="170" marker-end="url(#arr)"/>
+<line class="e" x1="142" y1="152" x2="236" y2="206" marker-end="url(#arr)"/>
+<text class="h" x="254" y="300" text-anchor="middle">Tries many requests on everything it discovers</text><text class="m" x="254" y="323" text-anchor="middle">can cause side effects in the application</text>
+<line class="sep" x1="516" y1="16" x2="516" y2="326"/>
+<text class="eb" fill="#ad440e" x="540" y="26">INSIDE-OUT</text>
+<rect class="box-a" x="540" y="50" width="166" height="96" rx="8"/><text class="h" x="623" y="76" text-anchor="middle">Finding in code</text><text class="mono" x="623" y="102" text-anchor="middle">search.ts:23</text><text class="m" x="623" y="128" text-anchor="middle">SQL injection?</text>
+<rect class="box" x="754" y="46" width="270" height="226" rx="8"/>
+<text class="h" x="889" y="71" text-anchor="middle">Running application</text>
+<rect class="box-v" x="770" y="84" width="238" height="28" rx="6"/>
+<text class="t" x="782" y="103">Product search</text>
+<text class="eff" fill="#ad440e" x="996" y="103" text-anchor="end">tested</text>
+<rect class="doc0" x="770" y="120" width="238" height="28" rx="6"/>
+<text class="t" opacity="0.6" x="782" y="139">Contact form</text>
+<rect class="doc0" x="770" y="156" width="238" height="28" rx="6"/>
+<text class="t" opacity="0.6" x="782" y="175">Checkout</text>
+<rect class="doc0" x="770" y="192" width="238" height="28" rx="6"/>
+<text class="t" opacity="0.6" x="782" y="211">User profile</text>
+<rect class="doc0" x="770" y="228" width="238" height="28" rx="6"/><text class="t" opacity="0.6" x="782" y="247">Other pages</text>
+<line class="ev" x1="707" y1="98" x2="768" y2="98" marker-end="url(#arv)"/>
+<text class="h" x="782" y="300" text-anchor="middle">Sends targeted requests for this finding</text><text class="m" x="782" y="323" text-anchor="middle">only reads by default, writes only if you allow it</text>
 </svg>

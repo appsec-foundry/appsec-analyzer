@@ -124,7 +124,7 @@ Add `--sarif` to `assess` for code scanning tools. [`export`](docs/security-asse
 
 ## Test the findings in the running application
 
-A web scanner explores an application from outside to find weak spots. [AppSec Verifier](verifier/README.md) starts from the findings in the code and tests whether they can be reproduced in the running application ([why start from the code?](verifier/README.md#why-start-from-the-code)). A language model plans the requests for each finding. A finding counts as verified only when the Verifier's own code finds the proof in the responses.
+A web scanner tries attacks on everything it discovers from outside. [AppSec Verifier](verifier/README.md) starts from the findings in the code and sends only the requests it needs to test them in the running application. This is [more targeted and causes fewer side effects](verifier/README.md#why-start-from-the-code). A language model plans the requests for each finding. A finding counts as verified only when the Verifier's own code finds the proof in the responses.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="verifier/docs/images/analyzer-verifier-dark.svg">
