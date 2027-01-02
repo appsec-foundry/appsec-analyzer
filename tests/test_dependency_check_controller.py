@@ -83,7 +83,7 @@ def test_many_packages_become_one_finding_each_for_updates_and_malware(tmp_path,
     controls = text[text.index("### 6.11 Operations") : text.index("### 6.12 ")]
     assert "Malicious code in dependencies" in controls and "- None." not in controls
     # REQ-057: old packages are no attack on the build and leave that threat; reported malware is one.
-    overview = text[text.index("### Security Posture & Top Threats") : text.index("**Figure 1a")]
+    overview = text[text.index("### Security Posture & Top Threats") : text.index("### Operational Strengths")]
     assert f"#{malware['id'].lower().replace('t-', 'f-')}" in overview
     assert f"#{outdated['id'].lower().replace('t-', 'f-')}" not in overview
     from renderers.summarize_threat_model import completion_rows
