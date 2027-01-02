@@ -124,7 +124,12 @@ Add `--sarif` to `assess` for code scanning tools. [`export`](docs/security-asse
 
 ## Test the findings in the running application
 
-[AppSec Verifier](verifier/README.md) takes the finished assessment and tests its findings in the running application. A language model plans the requests for each finding. A finding counts as verified only when the Verifier's own code finds the proof in the responses.
+A web scanner explores an application from outside to find weak spots. [AppSec Verifier](verifier/README.md) starts from the findings in the code and tests whether they can be reproduced in the running application ([why start from the code?](verifier/README.md#why-start-from-the-code)). A language model plans the requests for each finding. A finding counts as verified only when the Verifier's own code finds the proof in the responses.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="verifier/docs/images/analyzer-verifier-dark.svg">
+  <img src="verifier/docs/images/analyzer-verifier.svg" alt="Diagram of the two stages: AppSec Analyzer reads the source code and writes appsec-assessment.yaml; AppSec Verifier reads that file, sends requests within scope to the running application and writes the verification report; with --annotate it adds its results to the Analyzer's report" width="100%">
+</picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="verifier/docs/images/console-dark.png">
