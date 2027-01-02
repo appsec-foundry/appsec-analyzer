@@ -19,7 +19,7 @@ AppSec Verifier tests whether the weaknesses [AppSec Analyzer](../README.md) fou
 
 ## How it works
 
-The tests are code-based: AppSec Analyzer first finds weaknesses in the source code, then the Verifier tests in the running application those that can be tested there.
+Testing is code-based: AppSec Analyzer finds weaknesses in the source code, then the Verifier tests them in the running application where it can.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/code-based-testing-dark.svg">
@@ -28,7 +28,7 @@ The tests are code-based: AppSec Analyzer first finds weaknesses in the source c
 
 *Three findings from a run on OWASP Juice Shop, with the ratings the report shows. [All ratings](#verdicts)*
 
-A web scanner works the other way round and tries attacks on everything it discovers from outside. That can send emails, create orders or change data. The Verifier sends only the requests a finding needs, and by default only reading ones. In return, it does not find weaknesses the Analyzer missed, so it does not replace a pentest.
+A web scanner tries attacks on everything it discovers, which can send emails, create orders or change data. The Verifier sends only the requests a finding needs, and by default only reading ones. It does not find what the Analyzer missed, so it does not replace a pentest.
 
 For each run, the Verifier goes through four steps:
 

@@ -52,6 +52,7 @@ from .poc import TARGET_DATA_NOTE
 from .report import (
     _RESULT_BADGE,
     _VERDICT_LABEL,
+    HOW_TESTED,
     VERIFIED_VERDICTS,
     _application,
     _display_id,
@@ -583,7 +584,7 @@ def _runtime_label(doc: dict, tested: list[dict]) -> str:
 def _summary(annotated: dict, doc: dict, tested: list[dict], placed: set, entries: list[dict]) -> list[str]:
     text = summary(doc, entries)
     target = (doc["meta"].get("target") or {}).get("base_url")
-    out = ["## Dynamic verification", ""]
+    out = ["## Dynamic verification", "", HOW_TESTED, ""]
     if text.stopped:
         out += [f"**{text.stopped}**", ""]
     out += [f"**{text.coverage}** against {_md_text(target)}", "",
@@ -988,7 +989,8 @@ def _html_summary(annotated: dict, doc: dict, tested: list[dict], placed: set, e
     e = html.escape
     text = summary(doc, entries)
     target = (doc["meta"].get("target") or {}).get("base_url")
-    out = ['<h2 id="dynamic-verification">Dynamic verification</h2>', '<div class="ver-summary">']
+    out = ['<h2 id="dynamic-verification">Dynamic verification</h2>', '<div class="ver-summary">',
+           f"<p>{e(HOW_TESTED)}</p>"]
     if text.stopped:
         out.append(f"<p><strong>{e(text.stopped)}</strong></p>")
     out.append(f"<p><strong>{text.coverage}</strong> against <code>{e(_one_line(target))}</code></p>")
