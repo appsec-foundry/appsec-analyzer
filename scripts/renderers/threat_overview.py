@@ -1,12 +1,13 @@
-"""Threat Overview: the main types of threat by component, each with an example finding and its fix (REQ-012).
+"""Threat Overview: the main types of threat by component, with what an attacker can do and the fixes (REQ-012).
 
 ``build_view`` selects what the overview shows, ``render`` draws it as an SVG and ``render_table`` is the
 Markdown form the report falls back to when a drawing fails its own check. Everything derives from the
 model with fixed rules, so the same model always gives the same picture.
 
-Selection: a type is one row of the Top Threats table. Every type with a Critical finding is shown; types
-with High findings fill up to ``FILL_TO`` in table order. Critical and High findings that belong to no row
-form a type of their own, so none is left uncounted. A type stands at the component of its example finding.
+Selection: a type is one row of the Top Threats table. Every type with a Critical or High finding is shown,
+in table order. Critical and High findings that belong to no row form a type of their own, so none is left
+uncounted. Findings of a type with the same effect share one line, and the worst of them gives its fix. A type
+stands at the component of its worst finding.
 
 Layout: one lane per component with its types to the right, all in fixed columns. Text wraps and is never
 cut, so only the number of shown types and the length of their texts set the height, not the size of the system.
@@ -24,7 +25,9 @@ from typing import Any
 
 from renderers.compact_tables import plain_text
 
-FILL_TO = 5
+ABILITIES = (2, 1)  # lines of each of the first types and of the others, besides those with a Critical finding
+DETAILED = 5  # how many types count as the first ones
+NAMED = 3  # finding IDs a line names before it counts the rest
 LISTED = 4  # names a summary box lists before it counts the rest
 OTHER_LABEL = "Other findings"
 SYSTEM_WIDE = "Whole system"
@@ -42,6 +45,11 @@ def _listed(names: Iterable[str], limit: int) -> str:
     names = list(dict.fromkeys(names))
     text = ", ".join(names[:limit])
     return text + (f" and {len(names) - limit} more" if len(names) > limit else "")
+
+
+def _ids(ids: list[str]) -> str:
+    """The first finding IDs and the number of the others, short enough to stand beside a text."""
+    return ", ".join(ids[:NAMED]) + (f" +{len(ids) - NAMED}" if len(ids) > NAMED else "")
 
 
 def _rank(value: Any, order: tuple[str, ...]) -> int:
@@ -65,19 +73,22 @@ def build_view(
     flows: list[dict[str, Any]],
     externals: list[dict[str, Any]],
     fix_title: Callable[[str], str],
+    ability: Callable[[str, str], str],
 ) -> dict[str, Any] | None:
     """What the overview shows, or None when the model has no Critical or High finding.
 
-    ``types`` are the threat rows in table order (``number``, ``label``, ``findings`` as visible IDs).
-    ``findings`` maps a visible ID to ``title``, ``severity``, ``elevated``, ``check``, ``component`` and
-    ``has_fix``. ``fix_title`` names the measure of a finding, or "".
+    ``types`` are the threat rows in table order (``number``, ``label``, ``class``, ``findings`` as visible IDs).
+    ``findings`` maps a visible ID to ``title``, ``severity``, ``component`` and, where known, ``elevated``,
+    ``before_policy``, ``check``, ``central``, ``impact``, ``likelihood``, ``distance``, ``places`` and ``has_fix``.
+    ``fix_title`` names the measure of a finding, or "". ``ability`` says what an attacker can do with a finding of a
+    class, or "" when only its title can say that.
     """
     by_id = {c["id"]: c for c in components}
     severe = {fid for fid, f in findings.items() if f["severity"] in SEVERITIES[:2]}
     if not severe:
         return None
     grouped = {fid for t in types for fid in t["findings"]}
-    types = [*types, {"number": "", "label": OTHER_LABEL, "findings": sorted(severe - grouped)}]
+    types = [*types, {"number": "", "label": OTHER_LABEL, "class": "", "findings": sorted(severe - grouped)}]
     shown: list[dict[str, Any]] = []
     hidden: list[dict[str, Any]] = []
     for order, kind in enumerate(types):
@@ -88,65 +99,63 @@ def build_view(
             "order": order,
             "number": kind["number"],
             "label": kind["label"],
+            "class": kind["class"],
             "counts": Counter(findings[fid]["severity"] for fid in members),
             "members": members,
         }
         (shown if severe.intersection(members) else hidden).append(entry)
-    critical = [e for e in shown if e["counts"]["Critical"]]
-    fill = [e for e in shown if not e["counts"]["Critical"]][: max(0, FILL_TO - len(critical))]
-    chosen = sorted([*critical, *fill], key=lambda e: e["order"])
-    hidden = sorted([*(e for e in shown if e not in chosen), *hidden], key=lambda e: e["order"])
 
     def preference(fid: str) -> tuple[Any, ...]:
+        """Worst first: severity, whether the code shows the attack, the severity before limits, reach, harm.
+
+        ``central`` counts the signs that much depends on a finding: a cause across the system, the start of an
+        attack chain. Conditions of an attack do not rank it lower, because they say nothing about its weight.
+        """
         f = findings[fid]
         number = re.search(r"\d+", fid)
         return (
             _rank(f["severity"], SEVERITIES),
-            _rank(f.get("elevated"), SEVERITIES),
-            _rank(f.get("check"), _CHECKS),
+            f.get("check") not in _CHECKS[:2],
+            min(_rank(f.get("elevated"), SEVERITIES), _rank(f.get("before_policy"), SEVERITIES)),
+            -int(f.get("central") or 0),
+            _rank(f.get("impact"), SEVERITIES),
+            _rank(f.get("likelihood"), SEVERITIES),
+            distance if isinstance(distance := f.get("distance"), int) and distance > 0 else 9,
+            -(places if isinstance(places := f.get("places"), int) else 1),
             not f.get("has_fix"),
             int(number[0]) if number else 0,
             fid,
         )
 
+    def abilities(entry: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+        """What an attacker can do with the severe findings of a type, worst first; same effect, one line."""
+        grouped: dict[str, list[str]] = {}
+        for fid in sorted(severe.intersection(entry["members"]), key=preference):
+            grouped.setdefault(ability(fid, entry["class"]) or findings[fid]["title"] or fid, []).append(fid)
+        return [
+            {"text": text, "findings": fids, "fix": fix_title(fids[0]) or f"No fix is recorded. See {fids[0]}."}
+            for i, (text, fids) in enumerate(grouped.items())
+            if i < limit or any(findings[fid]["severity"] == "Critical" for fid in fids)
+        ]
+
     lanes: dict[str, dict[str, Any]] = {}
-    for entry in chosen:
-        example = min((fid for fid in entry["members"] if fid in severe), key=preference)
-        home = findings[example]["component"] if findings[example]["component"] in by_id else ""
+    for place, entry in enumerate(shown):
+        entry["abilities"] = abilities(entry, ABILITIES[place >= DETAILED])
+        first = entry["abilities"][0]["findings"][0]
+        home = findings[first]["component"] if findings[first]["component"] in by_id else ""
         elsewhere = Counter(
             findings[fid]["component"]
             for fid in entry["members"]
             if findings[fid]["severity"] == "Critical" and findings[fid]["component"] in by_id
         )
         elsewhere.pop(home, None)
-        entry.update(
-            example=example,
-            title=findings[example]["title"] or example,
-            fix=fix_title(example) or f"No fix is recorded. See {example}.",
-            also=_listed([by_id[c]["name"] for c in sorted(elsewhere, key=lambda c: (-elsewhere[c], c))], 2),
-        )
+        entry["also"] = _listed([by_id[c]["name"] for c in sorted(elsewhere, key=lambda c: (-elsewhere[c], c))], 2)
         lanes.setdefault(home, {"types": []})["types"].append(entry)
 
-    external_names = {e["id"]: e["name"] for e in externals if e.get("kind") != "legitimate-role"}
     for cid, lane in lanes.items():
-        component = by_id.get(cid) or {"name": SYSTEM_WIDE, "tier": "", "tech": "", "id": ""}
-        out = [f for f in flows if cid and f.get("from") == cid]
-        stores = [by_id[f["to"]]["name"] for f in out if (by_id.get(f.get("to")) or {}).get("tier") == "data"]
-        services = [external_names[f["to_entity"]] for f in out if f.get("to_entity") in external_names]
-        lane.update(
-            name=component["name"],
-            tier=component["tier"],
-            facts=[
-                fact
-                for fact in (
-                    component["tech"] if cid else "Findings without a single component",
-                    f"Stores data in {_listed(stores, 2)}" if stores else "",
-                    f"Uses {_listed(services, 2)}" if services else "",
-                )
-                if fact
-            ],
-        )
-    ordered = [lanes[c] for c in sorted(lanes, key=lambda c: (not c, _rank(by_id.get(c, {}).get("tier"), _TIERS)))]
+        component = by_id.get(cid) or {"name": SYSTEM_WIDE, "tier": "", "tech": "Findings without a single component"}
+        lane.update(name=component["name"], tier=component["tier"], tech=component["tech"])
+    ordered = [lanes[c] for c in sorted(lanes, key=lambda c: (not c, min(e["order"] for e in lanes[c]["types"])))]
 
     criticals = Counter(f["component"] for f in findings.values() if f["severity"] == "Critical")
     rest = [c for c in components if c["id"] not in lanes]
@@ -350,11 +359,11 @@ class _Canvas:
         return found
 
 
-def _card(canvas: _Canvas, y: float, name: str, icon: str, facts: list[str], *, draw: bool, size: float = 17) -> float:
+def _card(canvas: _Canvas, y: float, name: str, icon: str, tech: str, *, draw: bool, size: float = 17) -> float:
     """The left part of a lane; returns the height it needs."""
     x, limit = LANE_X + 50, LANE_X + CARD_W - 16
     names = wrap(name, limit - x, size)
-    fact_lines = [line for fact in facts for line in wrap(fact, limit - x, 13)]
+    fact_lines = wrap(tech, limit - x, 13)
     if draw:
         canvas.icon(icon, LANE_X + 18, y + 17, CARD_INK)
         end = canvas.lines(x, y + 34, names, size, 22, CARD_INK, limit, bold=True)
@@ -363,42 +372,40 @@ def _card(canvas: _Canvas, y: float, name: str, icon: str, facts: list[str], *, 
 
 
 def _type(canvas: _Canvas, y: float, entry: dict[str, Any], *, draw: bool) -> float:
-    """One type of threat with its fix; returns the height it needs."""
+    """One type of threat: its name and numbers, then what an attacker can do and the fixes; returns the height it needs."""
     left, limit = LANE_X + CARD_W + 26, LANE_X + LANE_W - FIX_W - 24
     fix_x, fix_limit = LANE_X + LANE_W - FIX_W + 14, LANE_X + LANE_W - 20
-    label = wrap(" ".join(p for p in (entry["number"], entry["label"]) if p), limit - left, 13)
-    title = wrap(entry["title"], limit - left, 17)
-    fix = wrap(entry["fix"], fix_limit - fix_x, 16)
-    at = y + 28
-    if draw:
-        canvas.lines(left, at, label, 13, 18, MUTED, limit)
-    at += 18 * len(label) + 4
-    fix_y = at
-    if draw:
-        canvas.lines(left, at, title, 17, 22, INK, limit, bold=True)
-        canvas.lines(fix_x, fix_y, fix, 16, 22, GREEN, fix_limit, bold=True)
-    at += 22 * len(title) + 4
-    x = float(left)
-    for severity, (fill, ink) in CHIPS.items():
+    at, x = y + 27, float(fix_limit)
+    for severity in ("High", "Critical"):
+        fill, ink = CHIPS[severity]
         if n := entry["counts"][severity]:
             text = f"{n} {severity.lower()}"
-            width = text_width(text, 13) + 14
+            width = round(text_width(text, 13) + 14, 1)
+            x -= width
             if draw:
-                canvas.rect(x, at - 14, round(width, 1), 19, fill, rx=4)
-                canvas.text(x + 7, at, text, 13, ink, limit, bold=True)
-            x += round(width, 1) + 9
-    for note in (f"Example: {entry['example']}", f"Also in {entry['also']}" if entry["also"] else ""):
-        if note and x + text_width(note, 13) <= limit:
-            if draw:
-                canvas.text(x, at, note, 13, MUTED, limit)
-            x += text_width(note, 13) + 12
-        elif note:
-            for line in wrap(note, limit - left, 13):
-                at += 19
-                x = left + text_width(line, 13) + 12
-                if draw:
-                    canvas.text(left, at, line, 13, MUTED, limit)
-    return max(at + 20, fix_y + 22 * len(fix)) - y
+                canvas.rect(x, at - 14, width, 19, fill, rx=4)
+                canvas.text(x + 7, at, text, 13, ink, x + width, bold=True)
+            x -= 8
+    name = wrap(" ".join(p for p in (entry["number"], entry["label"]) if p), x - 8 - left, 13.5)
+    if draw:
+        canvas.lines(left, at, name, 13.5, 18, MUTED, x)
+    at += 18 * (len(name) - 1) + 25
+    for item in entry["abilities"]:
+        ability = wrap(item["text"], limit - left, 16)
+        fix = wrap(item["fix"], fix_limit - fix_x, 15)
+        ids, beside = _ids(item["findings"]), left + text_width(ability[-1], 16) + 10
+        fits = beside + text_width(ids, 13) <= limit
+        if draw:
+            end = canvas.lines(left, at, ability, 16, 21, INK, limit, bold=True)
+            canvas.text(beside if fits else left, end - 21 if fits else end - 2, ids, 13, MUTED, limit)
+            canvas.lines(fix_x, at, fix, 15, 20, GREEN, fix_limit)
+        at += max(21 * len(ability) + (0 if fits else 18), 20 * len(fix)) + 8
+    if entry["also"]:
+        also = wrap(f"Also critical in {entry['also']}", limit - left, 13)
+        if draw:
+            canvas.lines(left, at - 3, also, 13, 18, MUTED, limit)
+        at += 18 * len(also)
+    return at - y - 9
 
 
 def _lane_frame(canvas: _Canvas, y: float, height: float, card: str) -> None:
@@ -452,7 +459,7 @@ def render(view: dict[str, Any]) -> tuple[str, list[str]]:
     canvas.text(x + (4 if critical else 0), 19, rest.strip(), 16, MUTED, WIDTH)
     for column, name in (
         (1, "Where"),
-        (LANE_X + CARD_W + 26, "What can go wrong"),
+        (LANE_X + CARD_W + 26, "What an attacker can do"),
         (LANE_X + LANE_W - FIX_W + 14, "How to fix it"),
     ):
         canvas.text(column, 59, name, 14, INK, WIDTH, bold=True)
@@ -469,9 +476,9 @@ def render(view: dict[str, Any]) -> tuple[str, list[str]]:
     for lane in view["lanes"]:
         icon = lane["tier"] if lane["tier"] in _TIERS else "more" if not lane["tier"] else "application"
         heights = [_type(canvas, 0, entry, draw=False) for entry in lane["types"]]
-        height = max(sum(heights), _card(canvas, 0, lane["name"], icon, lane["facts"], draw=False))
+        height = max(sum(heights), _card(canvas, 0, lane["name"], icon, lane["tech"], draw=False))
         _lane_frame(canvas, y, height, CARD)
-        _card(canvas, y, lane["name"], icon, lane["facts"], draw=True)
+        _card(canvas, y, lane["name"], icon, lane["tech"], draw=True)
         at = y
         for i, (entry, needed) in enumerate(zip(lane["types"], heights, strict=True)):
             if i:
@@ -527,17 +534,20 @@ def render_table(view: dict[str, Any]) -> str:
     lines = [
         "".join(counts_text(view)) + ".",
         "",
-        "| Where | What can go wrong | How to fix it |",
+        "| Where | What an attacker can do | How to fix it |",
         "| --- | --- | --- |",
     ]
     for lane in view["lanes"]:
         for e in lane["types"]:
-            notes = f"{tally({s: e['counts'][s] for s in CHIPS})} · Example: [{e['example']}](#{e['example'].lower()})"
-            notes += f" · Also in {plain_text(e['also'])}" if e["also"] else ""
             kind = plain_text(" ".join(p for p in (e["number"], e["label"]) if p))
-            lines.append(
-                f"| {plain_text(lane['name'])} | {kind}<br/>**{plain_text(e['title'])}**<br/>{notes} | {plain_text(e['fix'])} |"
-            )
+            kind += f" ({tally({s: e['counts'][s] for s in CHIPS})})"
+            kind += f". Also critical in {plain_text(e['also'])}" if e["also"] else ""
+            for item in e["abilities"]:
+                ids = [f"[{fid}](#{fid.lower()})" for fid in item["findings"]]
+                lines.append(
+                    f"| {plain_text(lane['name'])} | {kind}<br/>**{plain_text(item['text'])}**<br/>{_ids(ids)} "
+                    f"| {plain_text(item['fix'])} |"
+                )
     if text := hidden_text(view):
         lines += ["", f"Not shown: {plain_text(text)}"]
     return "\n".join(lines)

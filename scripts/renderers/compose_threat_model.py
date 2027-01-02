@@ -3217,13 +3217,13 @@ def _reconcile_attack_path_membership(data: dict, taxonomy: dict, threats: list[
     gap_log: list[dict] = []
     appended: list[dict] = []
     merged_any = False
-    # A finding owned by an actor class leaves every other authored path; a path
-    # left without findings goes with it, so no scenario keeps a foreign title.
-    actor_slugs = {cls.get("id") for cls in classes_by_id.values() if cls.get("cwes_from")}
+    # A finding owned by an actor class or an exclusive one leaves every other authored path; a
+    # path left without findings goes with it, so no scenario keeps a foreign title.
+    owning_slugs = {cls.get("id") for cls in classes_by_id.values() if cls.get("cwes_from") or cls.get("exclusive")}
     owner = {
         _normalize_tid_to_fid(fid): slug
         for slug, fids in findings_by_class.items()
-        if slug in actor_slugs
+        if slug in owning_slugs
         for fid in fids
     }
     for slug, ap in list(path_by_slug.items()):
@@ -3239,8 +3239,8 @@ def _reconcile_attack_path_membership(data: dict, taxonomy: dict, threats: list[
                 "class": slug,
                 "moved_findings": moved[:8],
                 "moved_count": len(moved),
-                "source": "attack-paths actor-class ownership",
-                "reason": f"{len(moved)} finding(s) belong to the class of their only attributed actor group",
+                "source": "attack-paths class ownership",
+                "reason": f"{len(moved)} finding(s) belong to another class, which owns them",
             }
         )
         if not ap["findings"]:
@@ -3375,7 +3375,7 @@ def _build_finding_to_path_map(
     security-posture-attack-paths.schema.json), so every lookup missed and
     the cell rendered as a literal em-dash.
     """
-    glyphs = _load_attack_class_taxonomy().get("glyph_sequence") or ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧"]
+    glyphs = _load_attack_class_taxonomy().get("glyph_sequence") or ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨"]
     out: dict[str, tuple[str, str]] = {}
 
     # M-9: Build a bidirectional F↔T alias from threats so both namespaces
@@ -7005,7 +7005,14 @@ def _threat_overview_view(ctx: RenderContext) -> dict[str, Any] | None:
     ]:
         meta = class_meta.get(path.get("class"), {})
         label = meta.get("threat_label") or meta.get("label") or path.get("class") or ""
-        types.append({"number": number, "label": label, "findings": list(_path_members(threats, path))})
+        types.append(
+            {
+                "number": number,
+                "label": label,
+                "class": path.get("class") or "",
+                "findings": list(_path_members(threats, path)),
+            }
+        )
 
     def title(ref: str) -> str:
         return re.sub(r"\s*\(F-\d+\)$", "", ctx.lookup_label(ref)).replace("`", "").strip()
@@ -7034,7 +7041,13 @@ def _threat_overview_view(ctx: RenderContext) -> dict[str, Any] | None:
         fid = _finding_key(tid)
         owner = lookup.get(str(threat.get("component") or threat.get("component_id") or "").strip()) or {}
         findings[fid] = {
-            "title": title(fid),
+            "before_policy": str(threat.get("risk_before_policy") or "").strip().capitalize(),
+            "central": bool(threat.get("systemic")) + (threat.get("chain_role") == "keystone"),
+            "impact": str(threat.get("impact") or "").strip().capitalize(),
+            "likelihood": str(threat.get("likelihood") or "").strip().capitalize(),
+            "distance": threat.get("breach_distance"),
+            "places": threat.get("instance_count"),
+            "title": _title_without_location(str(threat.get("_title_source") or "")) or title(fid),
             "severity": _member_severity(ctx, threat).capitalize(),
             "elevated": str(threat.get("effective_severity") or "").strip().capitalize(),
             "check": _finding_state.code_check(threat),
@@ -7044,6 +7057,13 @@ def _threat_overview_view(ctx: RenderContext) -> dict[str, Any] | None:
 
     def fix_title(fid: str) -> str:
         return next((text for mid in _primary_measures(ctx, [fid]) if (text := title(mid))), "")
+
+    effects = _load_taxonomy("attacker-abilities.yaml")
+    by_cwe = {cwe: entry["text"] for entry in effects.get("abilities") or [] for cwe in entry["cwes"]}
+    cwes = {_finding_key(tid): str(threat.get("cwe") or "").strip().upper() for tid, threat in threats.items()}
+
+    def ability(fid: str, cls: str) -> str:
+        return by_cwe.get(cwes[fid]) or (effects.get("class_default") or {}).get(cls, "")
 
     data = ctx.yaml_data
     return build_view(
@@ -7057,6 +7077,7 @@ def _threat_overview_view(ctx: RenderContext) -> dict[str, Any] | None:
             if isinstance(e, dict) and e.get("id")
         ],
         fix_title,
+        ability,
     )
 
 
@@ -7078,7 +7099,7 @@ def _render_threat_overview(ctx: RenderContext) -> str:
     except Exception as exc:  # noqa: BLE001 — a renderer crash falls back to the table like a failed check
         svg, problems = "", [f"{type(exc).__name__}: {exc}"]
     intro = (
-        "Each row names one type of threat with an example finding and its fix. "
+        "Each row names a type of threat, what an attacker can do, and the fix for the most important finding. "
         "[Top Threats](#security-posture--top-threats) links the findings behind each number. "
         "[Architecture Diagrams](#2-architecture-diagrams) show the system in detail."
     )
@@ -9615,6 +9636,17 @@ def _strip_finding_location(title: str) -> str:
     return stripped or t
 
 
+_LOCATION = r"[\w./\\-]*\w\.[A-Za-z]{1,5}(?::\d+(?:-\d+)?)?"
+
+
+def _title_without_location(title: str) -> str:
+    """A finding's full title without the files at its end, in brackets or after "in" or a dash."""
+    text = (title or "").replace("`", "").strip()
+    text = re.sub(r"\s*\((?=[^()]*\w\.\w{1,5}(?::\d+|[,)\s]))[^()]*\)", "", text)
+    text = re.sub(rf"(?:\s+(?:in|at|—|–|-))?\s+(?=\S*(?:/|:\d)){_LOCATION}(?:(?:,| and)\s+{_LOCATION})*$", "", text)
+    return text.strip(" ,—–-") or title
+
+
 def _finding_chip(fid: str, title: str) -> str:
     """A linked finding ID with its title as a tooltip.
 
@@ -9633,7 +9665,7 @@ def _top_threat_numbers(ctx: RenderContext) -> dict[str, list[tuple[str, str]]]:
         return cached
     taxonomy = _load_attack_class_taxonomy()
     threats = _threat_lookup(ctx)
-    glyphs = taxonomy.get("glyph_sequence") or ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧"]
+    glyphs = taxonomy.get("glyph_sequence") or ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨"]
     paths = _load_attack_paths_fragment(ctx, taxonomy, list(threats.values())).get("attack_paths") or []
     numbers: dict[str, list[tuple[str, str]]] = {}
     for glyph, ap in zip(glyphs, paths):
@@ -9798,7 +9830,7 @@ def _compute_top_threats_rows(ctx: RenderContext) -> list[dict[str, Any]]:
 
     attack_paths_data = _load_attack_paths_fragment(ctx, taxonomy, list(threats.values()))
     paths = attack_paths_data.get("attack_paths") or []
-    glyphs = taxonomy.get("glyph_sequence") or ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧"]
+    glyphs = taxonomy.get("glyph_sequence") or ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨"]
 
     rows: list[dict[str, Any]] = []
     for idx, ap in enumerate(paths):

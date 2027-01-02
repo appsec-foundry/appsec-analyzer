@@ -5895,6 +5895,52 @@ def test_authored_paths_release_build_time_findings_to_the_supply_chain_path(tmp
     assert paths["supply-chain"]["actor"] == "build-time"
 
 
+@pytest.mark.parametrize(
+    ("cwe", "expected"),
+    [
+        ("CWE-306", "auth-bypass"),
+        ("CWE-347", "auth-bypass"),
+        ("CWE-384", "auth-bypass"),
+        ("CWE-640", "auth-bypass"),
+        ("CWE-639", "privilege-escalation"),
+        ("CWE-862", "privilege-escalation"),
+        ("CWE-321", "secrets-and-cryptography"),
+        ("CWE-798", "secrets-and-cryptography"),
+        ("CWE-916", "secrets-and-cryptography"),
+        ("CWE-89", "injection"),
+        ("CWE-400", None),
+    ],
+)
+def test_authentication_authorization_and_secrets_are_separate_types(cwe, expected):
+    taxonomy = compose._load_attack_class_taxonomy()
+    assert compose._classify_finding_class({"id": "T-001", "cwe": cwe}, taxonomy) == expected
+    listed = [c for cls in taxonomy["classes"] if not cls.get("cwes_from") for c in cls["cwes"]]
+    assert len(listed) == len(set(listed))  # one type per CWE, so the order of the classes decides nothing here
+
+
+def test_an_older_fragment_releases_secrets_listed_under_authentication(tmp_path):
+    ctx = _fig1_ctx(tmp_path)
+    threats = [
+        _attributed("T-001", "api", "CWE-347"),
+        _attributed("T-002", "api", "CWE-798"),
+        _attributed("T-003", "api", "CWE-89"),
+        _attributed("T-004", "api", "CWE-639"),
+    ]
+    ctx.yaml_data["threats"] = threats
+    data = {
+        "actors": ["internet-anon"],
+        "attack_paths": [
+            {"class": "auth-bypass", "actor": "internet-anon", "findings": ["F-001", "F-002"]},
+            {"class": "injection", "actor": "internet-anon", "findings": ["F-003", "F-004"]},
+        ],
+    }
+    compose._reconcile_attack_path_membership(data, compose._load_attack_class_taxonomy(), threats, ctx)
+    paths = {p["class"]: [f.replace("T-", "F-") for f in p["findings"]] for p in data["attack_paths"]}
+    assert set(paths["auth-bypass"]) == {"F-001"} and paths["secrets-and-cryptography"] == ["F-002"]
+    # Other classes keep what was authored for them.
+    assert {"F-003", "F-004"} <= set(paths["injection"])
+
+
 @pytest.mark.parametrize("registration", [True, False])
 @pytest.mark.parametrize("access", [True, False])
 def test_figure1_role_grouping_explanation_follows_image_only_when_drawn(tmp_path, registration, access):

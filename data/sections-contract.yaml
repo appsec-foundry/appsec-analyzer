@@ -360,7 +360,7 @@ sections:
       - "^Overall Security Rating$"
       - "^⚠ Worst Case Scenarios$"
 
-  # The main types of threat by component, each with an example finding and its
+  # The main types of threat by component, each with what an attacker can do and its
   # fix, directly after the Verdict (REQ-012). Drawn by
   # `renderers/threat_overview.py`; a figure that fails its self-check renders as
   # a table.

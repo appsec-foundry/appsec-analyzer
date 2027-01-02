@@ -1566,9 +1566,13 @@ requirements:
       - tests/test_compose_threat_model.py::test_every_consumer_numbers_the_sorted_paths
       - tests/test_compose_threat_model.py::test_the_overview_keeps_only_critical_and_high_threats_when_any_exists
       - tests/test_compose_threat_model.py::test_the_overview_shows_all_threats_without_critical_or_high_findings
-      - tests/test_threat_overview.py::test_every_type_with_a_critical_finding_is_shown_and_high_ones_fill_up_to_five
+      - tests/test_threat_overview.py::test_every_type_with_a_critical_or_high_finding_is_shown
+      - tests/test_threat_overview.py::test_every_effect_is_short_and_every_attack_class_has_one
+      - tests/test_threat_overview.py::test_findings_with_the_same_effect_share_one_line
+      - tests/test_compose_threat_model.py::test_authentication_authorization_and_secrets_are_separate_types
+      - tests/test_compose_threat_model.py::test_an_older_fragment_releases_secrets_listed_under_authentication
       - tests/test_threat_overview.py::test_severe_findings_outside_every_type_are_still_counted
-      - tests/test_threat_overview.py::test_the_example_is_the_worst_finding_with_the_best_evidence
+      - tests/test_threat_overview.py::test_the_first_finding_is_the_worst_with_the_best_evidence
       - tests/test_threat_overview.py::test_a_finding_without_a_known_component_keeps_its_type
       - tests/test_threat_overview.py::test_long_or_hostile_texts_wrap_inside_their_column
       - tests/test_threat_overview.py::test_the_picture_is_deterministic_and_does_not_grow_with_the_system

@@ -1,0 +1,90 @@
+# attacker-abilities.yaml: what an attacker can do with a weakness, in a few plain words (REQ-012).
+#
+# The Threat Overview groups the Critical and High findings of a type by these texts, so findings with the
+# same effect share one line. The text follows from the CWE alone, never from a title or a technology, and
+# must hold for every finding with that CWE: name the effect the weakness has anywhere, not the worst case.
+# Start with a verb, because the column heading supplies the subject ("What an attacker can do").
+#
+# A CWE stands in one entry. A CWE without an entry takes the text of its attack class under `class_default`
+# (ids of data/attack-class-taxonomy.yaml); outside every class the title of the finding is shown.
+
+schema_version: 1
+
+abilities:
+  - text: "Read or change data in the database"
+    cwes: [CWE-89, CWE-943]
+  - text: "Run commands on the server"
+    cwes: [CWE-77, CWE-78, CWE-88]
+  - text: "Run their own code on the server"
+    cwes: [CWE-94, CWE-95, CWE-502, CWE-1336]
+  - text: "Read internal files or systems through XML input"
+    cwes: [CWE-611]
+  - text: "Act as another user"
+    cwes: [CWE-287, CWE-289, CWE-290, CWE-294, CWE-302, CWE-303, CWE-305, CWE-345, CWE-347, CWE-384, CWE-565, CWE-1390]
+  - text: "Use functions without signing in"
+    cwes: [CWE-306]
+  - text: "Skip a security check"
+    cwes: [CWE-288, CWE-304, CWE-807]
+  - text: "Take over accounts through password change or reset"
+    cwes: [CWE-620, CWE-640]
+  - text: "Guess passwords or other sign-in data"
+    cwes: [CWE-258, CWE-307, CWE-308, CWE-521, CWE-1391, CWE-1392, CWE-1393]
+  - text: "Keep using an old session"
+    cwes: [CWE-613]
+  - text: "Lock users out of their accounts"
+    cwes: [CWE-645]
+  - text: "Access data of other users"
+    cwes: [CWE-566, CWE-639]
+  - text: "Use functions they have no right to"
+    cwes: [CWE-284, CWE-285, CWE-425, CWE-551, CWE-862, CWE-863, CWE-1220]
+  - text: "Gain more rights than intended"
+    cwes: [CWE-250, CWE-266, CWE-269, CWE-732]
+  - text: "Change data they must not change"
+    cwes: [CWE-915]
+  - text: "Use passwords or keys found in the code"
+    cwes: [CWE-259, CWE-321, CWE-547, CWE-798]
+  - text: "Recover passwords from stored data"
+    cwes: [CWE-256, CWE-257, CWE-261, CWE-328, CWE-759, CWE-760, CWE-916]
+  - text: "Predict tokens or keys"
+    cwes: [CWE-330, CWE-331, CWE-335, CWE-338, CWE-340]
+  - text: "Access files on the server"
+    cwes: [CWE-22, CWE-23, CWE-36, CWE-73, CWE-158, CWE-530, CWE-552]
+  - text: "Make the server call addresses they choose"
+    cwes: [CWE-918]
+  - text: "Read confidential data"
+    cwes: [CWE-200, CWE-209, CWE-213, CWE-215, CWE-312, CWE-359, CWE-497, CWE-532, CWE-538, CWE-548]
+  - text: "Read unprotected data"
+    cwes: [CWE-311, CWE-319, CWE-523]
+  - text: "Send users to a harmful website"
+    cwes: [CWE-601]
+  - text: "Run scripts in the browsers of other users"
+    cwes: [CWE-79, CWE-80, CWE-83, CWE-84, CWE-85, CWE-86]
+  - text: "Steal sessions once a script runs in the browser"
+    cwes: [CWE-922, CWE-1004]
+  - text: "Trigger actions on behalf of signed-in users"
+    cwes: [CWE-352]
+  - text: "Read answers of the application from another website"
+    cwes: [CWE-942]
+  - text: "Upload harmful files"
+    cwes: [CWE-434]
+  - text: "Reach internal services directly"
+    cwes: [CWE-668, CWE-1327]
+  - text: "Use debug functions in production"
+    cwes: [CWE-489]
+  - text: "Steer the AI into unintended actions"
+    cwes: [CWE-1427]
+  - text: "Exploit known flaws in dependencies"
+    cwes: [CWE-1395]
+  - text: "Get around business rules"
+    cwes: [CWE-840, CWE-841]
+
+class_default:
+  injection: "Change what a query or command does"
+  auth-bypass: "Get around the sign-in"
+  privilege-escalation: "Do more than they are allowed to"
+  sensitive-data-exposure: "Read confidential data"
+  remote-code-execution: "Change how the server code runs"
+  cross-site-scripting: "Run scripts in the browsers of other users"
+  cross-site-request-forgery: "Trigger actions on behalf of signed-in users"
+  supply-chain: "Bring their own code into the application"
+  secrets-and-cryptography: "Break or get around the encryption"
