@@ -6984,9 +6984,9 @@ def _render_architecture_overview(ctx: RenderContext) -> str:
 
 
 def _threat_overview_basename(ctx: RenderContext) -> str:
-    """`<stem>.figure1.svg` → `<stem>.figure-threats.svg`; the stamp and rebuild globs (`*.figure*.svg`) match it."""
+    """`<stem>.figure1.svg` → `<stem>.threats.svg`, which `stamp_threat_model` lists beside the numbered figures."""
     base = ctx.figure_basename or "figure1.svg"
-    return base.replace(".figure1.", ".figure-threats.") if ".figure1." in base else "figure-threats.svg"
+    return base.replace(".figure1.", ".threats.") if ".figure1." in base else "threats.svg"
 
 
 def _threat_overview_view(ctx: RenderContext) -> dict[str, Any] | None:

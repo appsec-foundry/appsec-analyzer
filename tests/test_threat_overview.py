@@ -197,27 +197,27 @@ def test_the_report_shows_the_overview_after_the_verdict_with_the_register_count
     headings = re.findall(r"^### (.+)$", report, re.MULTILINE)
     assert headings[headings.index("Verdict") + 1 :][:2] == ["Threat Overview", "Remediation Priorities"]
     section = _section(report, "Threat Overview")
-    assert 'src="appsec-assessment.figure-threats.svg"' in section
-    assert (run_dir / "appsec-assessment.figure-threats-dark.svg").is_file()
+    assert 'src="appsec-assessment.threats.svg"' in section
+    assert (run_dir / "appsec-assessment.threats-dark.svg").is_file()
     severities = Counter(t["risk"] for t in yaml.safe_load((run_dir / "threat-model.yaml").read_text())["threats"])
-    svg = (run_dir / "appsec-assessment.figure-threats.svg").read_text(encoding="utf-8")
+    svg = (run_dir / "appsec-assessment.threats.svg").read_text(encoding="utf-8")
     assert f"{severities['Critical']} critical and {severities['High']} high finding" in svg
     assert "](#security-posture--top-threats)" in section
 
 
 def test_a_figure_that_fails_its_check_renders_as_a_table(run_dir, monkeypatch):
     _rate(run_dir, "Critical", "High")
-    (run_dir / "appsec-assessment.figure-threats.svg").write_text("prior run")
+    (run_dir / "appsec-assessment.threats.svg").write_text("prior run")
     monkeypatch.setattr(overview, "render", lambda view: ("", ["forced geometry failure"]))
     section = _section(_compose(run_dir), "Threat Overview")
     assert "| Where | What can go wrong | How to fix it |" in section and "Example: [F-" in section.replace("🔴 ", "")
-    assert not (run_dir / "appsec-assessment.figure-threats.svg").exists()
+    assert not (run_dir / "appsec-assessment.threats.svg").exists()
 
 
 def test_without_critical_or_high_findings_there_is_no_overview(run_dir):
     _rate(run_dir, "Medium", "Low")
     assert "### Threat Overview" not in _compose(run_dir)
-    assert not list(run_dir.glob("*figure-threats*"))
+    assert not list(run_dir.glob("*threats*.svg"))
 
 
 def test_figure_1_opens_the_architecture_chapter(run_dir, monkeypatch):
