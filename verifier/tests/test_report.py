@@ -13,7 +13,7 @@ from appsec_verifier.limits import Limits
 from appsec_verifier.loader import FindingPlan
 from appsec_verifier.verify import build_annotations, run_verification, write_reports
 from appsec_verifier.verify import report as report_module
-from appsec_verifier.verify.report import annotate_assessment, to_markdown
+from appsec_verifier.verify.report import HOW_TESTED, annotate_assessment, to_markdown
 
 SCOPE = {"base_url": "https://app.example.com", "hosts": ["app.example.com"], "ports": [443],
          "schemes": ["https"], "window": {"from": "2026-01-01T00:00:00Z", "until": "2099-12-31T23:59:59Z"},
@@ -343,7 +343,8 @@ def _report():
 def test_the_summary_links_tested_findings_with_colour_rating_and_what_the_test_showed():
     md = _report()
     summary = md.split("## Summary", 1)[1].split("## Tested findings", 1)[0]
-    assert summary.splitlines()[2] == "🟥 **1 verified** · ▫ 1 not tested · 2 of 2 findings selected"
+    assert summary.splitlines()[2] == HOW_TESTED
+    assert summary.splitlines()[4] == "🟥 **1 verified** · ▫ 1 not tested · 2 of 2 findings selected"
     assert ("| 🟥 **Verified** | [T-037](#t-037) · Stored XSS | **🟠 High → 🔴 Critical** | "
             "The injected script ran in the browser. |") in summary
     assert "Ratings changed after verification: [T-037](#t-037)" in summary

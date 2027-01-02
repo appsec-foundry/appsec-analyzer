@@ -85,6 +85,9 @@ _VERDICT_LABEL = {
     "not-attempted": "not attempted",
 }
 VERIFIED_VERDICTS = ("confirmed", "shown-without-exploit")
+# Opens the summary of every report, for readers who do not know that the findings come from the source code.
+HOW_TESTED = ("AppSec Analyzer reported these findings from the source code. AppSec Verifier then tested those it "
+              "could in the running application. A finding that is not verified can still be a real weakness.")
 
 
 # Verdicts a resumed run keeps; a finding with any other result is tested again.
@@ -1245,7 +1248,7 @@ def _summary(tested, untested, threats: dict, ratings: dict, kinds: dict) -> lis
     changed = [(fid, ratings[fid]) for fid, _ in tested if ratings.get(fid) and ratings[fid]["changed"]]
     if any(ratings.values()) and not changed:
         counts.append("no rating changed")
-    lines = ["", "## Summary", "", " · ".join(counts)]
+    lines = ["", "## Summary", "", HOW_TESTED, "", " · ".join(counts)]
     lines += _management(tested, untested, threats, kinds)
     if tested:
         for n, (fid, rows) in enumerate(tested):

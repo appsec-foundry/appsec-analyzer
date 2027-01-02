@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 454" width="1000" height="454" role="img" aria-labelledby="title">
+<title id="title">Three OWASP Juice Shop findings, each from the code through the runtime test to its rating. SQL injection in product search: a broken quote causes a database error, a doubled quote does not; verified. User list without a role check: a customer gets all users, but no admin account was given to compare; confirmed in code. Passwords hashed with MD5: no runtime test; not tested.</title>
+<style>
+text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+.c { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace; font-size: 14px; white-space: pre; }
+</style>
+<text x="10" y="26" font-size="18" font-weight="600" fill="#2a58c9">1. Find in the code</text>
+<text x="340" y="26" font-size="15" fill="#5a6575" text-anchor="end">AppSec Analyzer</text>
+<text x="390" y="26" font-size="18" font-weight="600" fill="#ad440e">2. Test in the application</text>
+<text x="760" y="26" font-size="15" fill="#5a6575" text-anchor="end">AppSec Verifier</text>
+<text x="810" y="26" font-size="18" font-weight="600" fill="#1b2330">3. Rating</text>
+<rect x="10" y="44" width="330" height="118" rx="8" fill="#eef3fd" stroke="#2a58c9" stroke-width="1.5"/>
+<text x="26" y="72" font-size="16" font-weight="600" fill="#1b2330">SQL injection in product search</text>
+<rect x="26" y="86" width="298" height="30" rx="5" fill="#f1f3f6" stroke="#c8cfd9"/>
+<text x="36" y="106" class="c" font-size="14" font-weight="400" fill="#1b2330">name LIKE '%${criteria}%'</text>
+<text x="26" y="142" font-size="14" font-weight="400" fill="#5a6575">routes/search.ts:23</text>
+<path d="M348 103.0 H373" stroke="#5a6575" stroke-width="2" fill="none"/><path d="M382 103.0 l-11 -6 v12 z" fill="#5a6575"/>
+<path d="M768 103.0 H793" stroke="#5a6575" stroke-width="2" fill="none"/><path d="M802 103.0 l-11 -6 v12 z" fill="#5a6575"/>
+<rect x="390" y="44" width="370" height="118" rx="8" fill="#fdf3ec" stroke="#ad440e" stroke-width="1.5"/>
+<text x="406" y="72" font-size="16" font-weight="600" fill="#1b2330">Break the SQL syntax, then repair it</text>
+<rect x="406" y="86" width="338" height="60" rx="5" fill="#f1f3f6" stroke="#c8cfd9"/>
+<text x="416" y="110" class="c" font-size="14" font-weight="400" fill="#1b2330">q=apple'  → 500, database error</text>
+<text x="416" y="134" class="c" font-size="14" font-weight="400" fill="#1b2330">q=apple'' → 200, normal answer</text>
+<rect x="810" y="68" width="180" height="34" rx="6" fill="#b42318"/>
+<text x="900" y="90" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle">verified</text>
+<text x="900" y="124" font-size="14" font-weight="400" fill="#5a6575" text-anchor="middle">Reproduced with proof</text>
+<rect x="10" y="180" width="330" height="118" rx="8" fill="#eef3fd" stroke="#2a58c9" stroke-width="1.5"/>
+<text x="26" y="208" font-size="16" font-weight="600" fill="#1b2330">User list without a role check</text>
+<rect x="26" y="222" width="298" height="30" rx="5" fill="#f1f3f6" stroke="#c8cfd9"/>
+<text x="36" y="242" class="c" font-size="14" font-weight="400" fill="#1b2330">UserModel.findAll()</text>
+<text x="26" y="278" font-size="14" font-weight="400" fill="#5a6575">routes/authenticatedUsers.ts:12</text>
+<path d="M348 239.0 H373" stroke="#5a6575" stroke-width="2" fill="none"/><path d="M382 239.0 l-11 -6 v12 z" fill="#5a6575"/>
+<path d="M768 239.0 H793" stroke="#5a6575" stroke-width="2" fill="none"/><path d="M802 239.0 l-11 -6 v12 z" fill="#5a6575"/>
+<rect x="390" y="180" width="370" height="118" rx="8" fill="#fdf3ec" stroke="#ad440e" stroke-width="1.5"/>
+<text x="406" y="208" font-size="16" font-weight="600" fill="#1b2330">Read the user list as a customer</text>
+<rect x="406" y="222" width="338" height="60" rx="5" fill="#f1f3f6" stroke="#c8cfd9"/>
+<text x="416" y="246" class="c" font-size="14" font-weight="400" fill="#1b2330">customer  → 200, all users</text>
+<text x="416" y="270" class="c" font-size="14" font-weight="400" fill="#1b2330">admin     → no account given</text>
+<rect x="810" y="204" width="180" height="34" rx="6" fill="#1f5fbf"/>
+<text x="900" y="226" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle">confirmed in code</text>
+<text x="900" y="260" font-size="14" font-weight="400" fill="#5a6575" text-anchor="middle">Shown by the code,</text>
+<text x="900" y="279" font-size="14" font-weight="400" fill="#5a6575" text-anchor="middle">no runtime result</text>
+<rect x="10" y="316" width="330" height="118" rx="8" fill="#eef3fd" stroke="#2a58c9" stroke-width="1.5"/>
+<text x="26" y="344" font-size="16" font-weight="600" fill="#1b2330">Passwords hashed with MD5</text>
+<rect x="26" y="358" width="298" height="30" rx="5" fill="#f1f3f6" stroke="#c8cfd9"/>
+<text x="36" y="378" class="c" font-size="14" font-weight="400" fill="#1b2330">crypto.createHash('md5')</text>
+<text x="26" y="414" font-size="14" font-weight="400" fill="#5a6575">lib/insecurity.ts:41</text>
+<path d="M348 375.0 H373" stroke="#5a6575" stroke-width="2" fill="none"/><path d="M382 375.0 l-11 -6 v12 z" fill="#5a6575"/>
+<path d="M768 375.0 H793" stroke="#5a6575" stroke-width="2" fill="none"/><path d="M802 375.0 l-11 -6 v12 z" fill="#5a6575"/>
+<rect x="390" y="316" width="370" height="118" rx="8" fill="none" stroke="#c8cfd9" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text x="575" y="371.0" font-size="16" font-weight="600" fill="#5a6575" text-anchor="middle">No runtime test</text>
+<text x="575" y="395.0" font-size="14" font-weight="400" fill="#5a6575" text-anchor="middle">Hashing is not visible from outside</text>
+<rect x="810" y="340" width="180" height="34" rx="6" fill="#5a6575"/>
+<text x="900" y="362" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle">not tested</text>
+<text x="900" y="396" font-size="14" font-weight="400" fill="#5a6575" text-anchor="middle">Finding stays</text>
+<text x="900" y="415" font-size="14" font-weight="400" fill="#5a6575" text-anchor="middle">in the report</text>
+</svg>
