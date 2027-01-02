@@ -60,7 +60,10 @@ class Target:
             "/ext": '<html><body><script src="https://evil.example.net/x.js"></script></body></html>',
             "/live": "<html><body><script>new WebSocket('wss://shop.example.com/socket')</script>"
                      f"<p>Results for {q}</p></body></html>",
-            "/poll": "<html><body><script>fetch('/hold'); addEventListener('load', () => fetch('/hold'))</script>"
+            # The second poll leaves during the wait (0.3 s), not from the load handler itself: that request can reach
+            # the browser check before the load does and then rightly gets the time of a request before load.
+            "/poll": "<html><body><script>fetch('/hold');"
+                     "addEventListener('load', () => setTimeout(() => fetch('/hold'), 100))</script>"
                      f"<p>Results for {q}</p></body></html>",
             "/spin": f"<html><body><p>Results for {q}</p><script>while (true) {{}}</script></body></html>",
             "/dialog": f"<html><body><p>Results for {q}</p><div id=welcome style='position:fixed;inset:0;"
