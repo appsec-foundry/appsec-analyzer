@@ -630,15 +630,15 @@ class _AssessmentConsole:
     comes last, so its length never shifts a column; a ``done`` line's
     detail starts with the phase's duration. In the threat analysis, DETAIL
     starts with a column naming the method a line belongs to: Scanners, Survey
-    and, with verification, Verify. The run header explains the three; Survey
-    and Verify each have a start and a done line of their own. In the abuse
+    and, with verification, Code checks. The run header explains the three; Survey
+    and Code checks each have a start and a done line of their own. In the abuse
     cases, the same column names a group: Technical, Business or Custom. Their
     cases run side by side, so a group has no start or done line. A phase's
     start line names its scope, what the phase does and the agents that work
     in it with their models in parentheses (``(Sonnet 5.5)``). The threat
     analysis's start line names the methods the run header lists instead, and
     the abuse cases' start line the groups its case sources can fill; the
-    start lines of Survey and Verify name their agents' models.
+    start lines of Survey and Code checks name their agents' models.
 
     PROGRESS counts finished work. Once the component count is known
     (``plan_components``), Controls and STRIDE weigh per component. LEFT
@@ -841,12 +841,12 @@ class _AssessmentConsole:
     # The architect review adds to consolidation (Juice Shop thorough,
     # 2026-10-27: 11 jobs in about 7 minutes before the abuse cases started).
     ARCHITECT_REVIEW = 7
-    # How each threat analysis method examines the code, for the run header (REQ-040). Survey and Verify are
+    # How each threat analysis method examines the code, for the run header (REQ-040). Survey and Code checks are
     # separate approaches, not steps that build on each other; the scanners' hits are where both start.
     METHODS = {
         "Scanners": "deterministic code and configuration checks, no model calls; hits feed {starts}",
         "Survey": "STRIDE-based review per component: entry points, outbound calls, scanner hits",
-        "Verify": "fixed verification catalog",
+        "Code checks": "fixed verification catalog",
     }
     # The heading above each method's rows, whose method column has room for the short name only.
     HEADINGS = {
@@ -854,7 +854,7 @@ class _AssessmentConsole:
         "Survey": "Component survey",
         "Evidence": "Finding validation",
         "Dataflow": "Data flow analysis",
-        "Verify": "Security control verification",
+        "Code checks": "Security control checks",
     }
     # What each threat analysis method and the evidence review do, in plain words for readers who skipped the header:
     # the line under the method's heading. Each fits one line of UNKNOWN_COLUMNS.
@@ -863,7 +863,7 @@ class _AssessmentConsole:
         "Survey": "an AI model reads each component's code like a security reviewer, guided by the six STRIDE categories",
         "Evidence": "an AI model rechecks the findings against the code they cite",
         "Dataflow": "an AI model traces where values in injection findings come from and what protects them",
-        "Verify": 'an AI model answers fixed questions at every relevant place, such as "is access to a record limited to its owner?"',
+        "Code checks": 'an AI model answers fixed questions at every relevant place, such as "is access to a record limited to its owner?"',
     }
     # Marks the explanation in the progress file, whose records have no heading.
     EXPLAINED = "› "
@@ -872,14 +872,14 @@ class _AssessmentConsole:
     _CASE_GROUP_WIDTH = max(len(name) for name in CASE_GROUPS)
     # The plan comes before the survey, the start after it; both name the components and end with the job count.
     # Only the start is shown: the plan only weighs the phase.
-    _VERIFY_PLAN = re.compile(r"Verify (?:planned|start) · (\d+) components?(?: for | · ).* · (\d+) jobs?$")
-    _VERIFY_START = "Verify start · "
+    _VERIFY_PLAN = re.compile(r"Code checks (?:planned|start) · (\d+) components?(?: for | · ).* · (\d+) jobs?$")
+    _VERIFY_START = "Code checks start · "
     # The start's components and the rest after its aspects, which the run header already names.
     _VERIFY_SHOWN = re.compile(
-        r"Verify start · (\d+ components?)(?: for [^·]*?| · [A-Za-z][\w-]*(?:, [A-Za-z][\w-]*)*)?(?= · |$)(.*)$"
+        r"Code checks start · (\d+ components?)(?: for [^·]*?| · [A-Za-z][\w-]*(?:, [A-Za-z][\w-]*)*)?(?= · |$)(.*)$"
     )
     # The end, then one line per aspect; the console adds the step's duration and cost.
-    _VERIFY_DONE = "Verify done"
+    _VERIFY_DONE = "Code checks done"
     # What a component's survey found, at the end of its name.
     _FOUND = re.compile(r" · (\d+ findings?)$")
     # What the survey found, said when it ends; the console adds its duration and component count.
@@ -944,7 +944,7 @@ class _AssessmentConsole:
         # The aspects the depth verifies; until the plan arrives, they stand for its jobs.
         self.verify_aspects = 0
         self.verify_running: dict[str, dict] = {}
-        # Start times and durations of the threat analysis steps, Survey and Verify.
+        # Start times and durations of the threat analysis steps, Survey and Code checks.
         self.steps: dict[str, float] = {}
         self.step_times: dict[str, float] = {}
         # The finalization's running step: its name, its start and the corrections counted before it.
@@ -1022,7 +1022,7 @@ class _AssessmentConsole:
         return " ".join(part for part in (family.capitalize(), f"{major}.{minor}" if minor else major) if part)
 
     def _description(self, phase: str) -> str:
-        """What a phase does, for its start line; the threat analysis and abuse cases name their parts: ``Survey and Verify``."""
+        """What a phase does, for its start line; the threat analysis and abuse cases name their parts: ``Survey and Code checks``."""
         names = {"Threat analysis": self.methods, "Abuse cases": self.case_groups}.get(phase)
         if not names:
             return self.PHASE_DESCRIPTIONS.get(phase, "")
@@ -1542,30 +1542,30 @@ class _AssessmentConsole:
                     # The survey's own line, when it came, already ended its step.
                     if "Survey" in self.steps and "Survey" not in self.step_times:
                         self._survey_done(now)
-                    self.steps["Verify"] = now
-                    self._mark_step("Verify")
-                    self.method = "Verify"
+                    self.steps["Code checks"] = now
+                    self._mark_step("Code checks")
+                    self.method = "Code checks"
                     if "taken over" in text:
                         # The start already says so; its first taken-over job adds no line.
                         self.announced.add((self.phase, self.method))
                     self.current = f"0/{components} components done"
                     shown = self._VERIFY_SHOWN.match(text)
-                    agents = f" {models}" if (models := self.phase_agents("Verify")) else ""
+                    agents = f" {models}" if (models := self.phase_agents("Code checks")) else ""
                     # The cost estimate belongs to the start and takes its own line.
                     head, rest = (f"start · {shown[1]}{agents}", shown[2].removeprefix(" · ")) if shown else (text, "")
-                    self.record("·", "\n".join(part for part in (head, rest) if part), now, heading="Verify")
+                    self.record("·", "\n".join(part for part in (head, rest) if part), now, heading="Code checks")
                 self.shown = (self.current, round(100 * self.done))
                 return True
             if text.startswith(self._VERIFY_DONE):
                 rest = text[len(self._VERIFY_DONE) :]
-                if "Verify" in self.steps:
-                    self.step_times["Verify"] = now - self.steps["Verify"]
-                    took = _duration(self.step_times["Verify"]) + self._step_cost("Verify")
-                    earlier = self._earlier(self.method_reused["Verify"], self.verify_components_done)
+                if "Code checks" in self.steps:
+                    self.step_times["Code checks"] = now - self.steps["Code checks"]
+                    took = _duration(self.step_times["Code checks"]) + self._step_cost("Code checks")
+                    earlier = self._earlier(self.method_reused["Code checks"], self.verify_components_done)
                     rest = f" · {took}{earlier}{rest}"
                 self.current = ""
                 # The aspect lines that follow belong to verification too.
-                self.method = "Verify"
+                self.method = "Code checks"
                 self.record("·", "done" + rest, now)
                 return True
             job = self._VERIFY_JOB.match(text)
@@ -1633,7 +1633,7 @@ class _AssessmentConsole:
                 )
             # A component taken from the earlier run took no time worth naming; the done line counts it.
             if unit["reused"] >= total:
-                self.method_reused["Verify"] += 1
+                self.method_reused["Code checks"] += 1
             else:
                 # The budget used so far comes on the method's done line and the status line, not on each component.
                 parts.append(_duration(now - unit["started"]))

@@ -774,7 +774,7 @@ def completion_rows(output_dir: Path) -> list[tuple[str, str]]:
     if summary["totals"]["mitigations"]:
         rows.append(("Mitigations", mitigation_line(summary["totals"]["mitigations"], summary["backlog"])))
     if summary.get("test_case_counts"):
-        rows.append(("Verification", closing_test_case_line(summary["test_case_counts"])))
+        rows.append(("Code checks", closing_test_case_line(summary["test_case_counts"])))
         scopes = summary.get("test_case_scopes") or {}
         parts = [
             f"{scopes[key]} {label if scopes[key] != 1 else label.removesuffix('s')}"

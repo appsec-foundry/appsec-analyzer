@@ -157,7 +157,7 @@ class Sections:
             return self._columns(parts[0], (), [part for part in rest if not _NONE_FOUND.fullmatch(part)], took, run)
         if method == "Evidence":
             return self._columns(parts[0], (), rest, took, run)
-        if method == "Verify":
+        if method == "Code checks":
             for index in (2, 3):
                 if checks := _CHECKS.fullmatch(" · ".join(parts[index:])):
                     # An aspect of the verification, after its last row; a cost stands between its counts.
@@ -165,7 +165,7 @@ class Sections:
                     return self._columns(parts[0], (), counts, "", None)
         if event == "✓":
             name = f"{said} · {parts[0]}" if said else parts[0]
-            return self._columns(name, (), rest, took, run, quiet=method == "Verify")
+            return self._columns(name, (), rest, took, run, quiet=method == "Code checks")
         # A start only matters until its result comes.
         roles = ("muted",) if detail.startswith("started · ") else ()
         return self._text("·", "muted", detail, *roles, lead=said)

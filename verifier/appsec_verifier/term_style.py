@@ -28,6 +28,8 @@ import textwrap
 from collections.abc import Mapping
 from typing import IO
 
+from .invocation import called_as
+
 RESET = "\033[0m"
 TAGLINE = "Verifies assessment findings against a running app"
 
@@ -167,7 +169,7 @@ class Style:
 
 
 def logo(st: Style, detail: str, width: int | None = None) -> list[str]:
-    """The three-line logo of AppSec Analyzer, in red, with the Verifier's name, tagline and ``detail``.
+    """The three-line logo of AppSec Analyzer, in red, with the command typed, the Verifier's tagline and ``detail``.
 
     Shown only on a terminal. With ``width``, a ``detail`` too long for that many
     columns continues on further lines under its own column.
@@ -181,7 +183,7 @@ def logo(st: Style, detail: str, width: int | None = None) -> list[str]:
     top = rim("▄") + st("█", "iris") + rim("▄")
     middle = rim("█") + st("█", "iris") + st("█", "iris_core") + st("█", "iris") + rim("█")
     bottom = rim("▀") + st("█", "iris") + rim("▀")
-    name = st(st.gradient("appsec-verifier", "iris", "iris_bracket"), "bold")
+    name = st(st.gradient(called_as(), "iris", "iris_bracket"), "bold")
     return [
         f"   {bracket('╭')}  {top}  {bracket('╮')}  {name}",
         f"   {bracket('│')} {middle} {bracket('│')}  {st(TAGLINE, 'muted')}",

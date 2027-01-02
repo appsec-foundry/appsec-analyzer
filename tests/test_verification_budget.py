@@ -34,7 +34,7 @@ def test_a_covered_verification_says_so_and_leaves_no_note():
     text = assessment_test_cases._budget_statement(jobs, 19, ["AuthZ", "InputVal"], 3)
     # The console shows the components and weighs the jobs the line ends with.
     assert text == (
-        "Verify start · 3 components · AuthZ, InputVal · ≈ USD 7.60 needed, "
+        "Code checks start · 3 components · AuthZ, InputVal · ≈ USD 7.60 needed, "
         "USD 10.00 left after the share kept to finish the run · 19 jobs"
     )
     # Before the first verification job, a survey job's reserve stands in for one.
@@ -45,7 +45,7 @@ def test_an_uncovered_verification_warns_and_records_a_note():
     jobs = _Jobs(_Budget(0.5, 1.0))
     text = assessment_test_cases._budget_statement(jobs, 4, ["AuthZ"], 1)
     assert text == (
-        "Verify start · 1 component · AuthZ · ≈ USD 2.00 needed, but only USD 1.00 left after the share kept to "
+        "Code checks start · 1 component · AuthZ · ≈ USD 2.00 needed, but only USD 1.00 left after the share kept to "
         "finish the run; an aspect that cannot finish is marked incomplete · 4 jobs"
     )
     assert jobs.notes == [
@@ -96,5 +96,5 @@ def test_an_aspect_without_a_job_costs_nothing_and_keeps_its_item_results(monkey
     )
     assert pilot["results"] and {row["outcome"] for row in pilot["results"]} == {"not_applicable"}
     assert jobs.budget.charged == [()]
-    assert said[-2] == "Verify done · no aspect verified"
+    assert said[-2] == "Code checks done · no aspect verified"
     assert said[-1].startswith("AuthZ · 0 findings · ≈ USD 0.00 · ")

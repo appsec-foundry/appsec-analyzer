@@ -121,7 +121,7 @@ def plan_pilot(scope, architecture, scanned, test_cases, *, progress) -> dict:
     verified = list(dict.fromkeys(entry["component"]["id"] for entry, _ in work))
     if work:
         progress(
-            f"Verify planned · {_count_components(len(verified))} for {', '.join(worked)} after the survey"
+            f"Code checks planned · {_count_components(len(verified))} for {', '.join(worked)} after the survey"
             f" · {_count_jobs(len(work))}"
         )
     return {
@@ -338,7 +338,7 @@ def run_pilot(
     # What each aspect found and cost in this session, so a reader can weigh one against the other, and what its
     # items showed; the aspects' costs add up to the step's. The console adds the step's duration and cost.
     progress(
-        "Verify done"
+        "Code checks done"
         + (f" · {', '.join(planned['worked'])}" if planned["worked"] else " · no aspect verified")
         + (f" · incomplete for {', '.join(incomplete)} because {why}" if incomplete else "")
     )
@@ -423,7 +423,7 @@ def _budget_statement(
     call, so they stay out of the estimate. A run that cannot cover them all keeps going; the budget stops
     the jobs it cannot pay, and their aspects are marked incomplete. The job count closes the line for the
     console, which weighs the jobs and shows the components."""
-    subject = f"Verify start · {_count_components(components)} · {', '.join(aspects)}"
+    subject = f"Code checks start · {_count_components(components)} · {', '.join(aspects)}"
     budget = jobs.budget
     if reused >= count:
         return f"{subject} · results of an earlier run are taken over, no model calls expected · {_count_jobs(count)}"
@@ -527,7 +527,11 @@ def method_lines(threats, aspects, catalog) -> list[str]:
             for row in threats
             if "survey" in (row.get("found_by") or []) and not row.get("verification") and row.get("cwe") in cwes
         ]
-        parts = [f"{both} found by both", f"{len(verified) - both} only by Verify", f"{len(survey)} only by the survey"]
+        parts = [
+            f"{both} found by both",
+            f"{len(verified) - both} only by code checks",
+            f"{len(survey)} only by the survey",
+        ]
         if contradicted := sum(1 for row in survey if row.get("verification_contradicted")):
             parts.append(f"{contradicted} contradicted")
         lines.append(f"{aspect} · " + " · ".join(parts))
@@ -540,7 +544,7 @@ def method_total_line(threats, *, verified: bool) -> str:
     alone = Counter(next(iter(found)) for found in methods if len(found) == 1)
     parts = [f"{sum(1 for found in methods if len(found) > 1)} by several methods"]
     if verified:
-        parts.append(f"{alone['verification']} only by Verify")
+        parts.append(f"{alone['verification']} only by code checks")
     parts += [f"{alone['survey']} only by the survey", f"{alone['scanners']} only by the scanners"]
     return "All findings · " + " · ".join(parts)
 

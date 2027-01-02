@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+from .invocation import called_as
 from .version_info import installed_version, version_change, version_string
 
 PIPX_PACKAGE = "appsec-verifier"
@@ -78,7 +79,7 @@ def update_installation() -> int:
     print(f"Verifier was reinstalled from {source}.")
     after = version_change(before, installed_version())
     if after is None:
-        print("The new version could not be read; check it with `appsec-verifier --version`.")
+        print(f"The new version could not be read; check it with `{called_as()} --version`.")
     else:
         print(f"Installed version: {after}")
     return 0

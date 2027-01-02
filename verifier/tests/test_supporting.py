@@ -176,7 +176,7 @@ def test_console_reports_and_annotations_distinguish_support_without_changing_ra
         assert OBSERVED in " ".join(SGR.sub("", text).split())
     paths = {kind: tmp_path / kind for kind in ("html", "md", "yaml", "evidence")}
     summary = "\n".join(cli._verify_summary(st, doc, paths, []))
-    assert summary.count("undecided") == 1 and st("1 " + LABEL, "high") in summary
+    assert summary.count("undecided") == 1 and st(LABEL, "high") in summary
     out = io.StringIO()
     progress = RunProgress(out, env={}, live=False)
     progress.begin([ctx.plan])

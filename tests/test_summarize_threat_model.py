@@ -711,7 +711,7 @@ def test_completion_rows_count_test_case_outcomes_only_when_the_model_has_them(t
             - {test_case_id: TC-INFRA-02, outcome: undecidable}
     """
     _write_model(tmp_path, body)
-    assert ("Verification", "4 check results · 1 with findings · 2 controls · 1 undecidable") in stm.completion_rows(
+    assert ("Code checks", "4 check results · 1 with findings · 2 controls · 1 undecidable") in stm.completion_rows(
         tmp_path
     )
     assert all("incomplete" not in text for _, text in stm.completion_rows(tmp_path))
@@ -719,13 +719,13 @@ def test_completion_rows_count_test_case_outcomes_only_when_the_model_has_them(t
     nothing = "{test_case_id: TC-AUTHZ-01, outcome: undecidable, candidates: {applicable: 0, undecidable: 0}}"
     some = "{test_case_id: TC-DATA-01, outcome: undecidable, candidates: {applicable: 6, undecidable: 3}}"
     _write_model(tmp_path, body.rstrip(" ") + f"            - {nothing}\n            - {some}\n")
-    assert ("Verification", "6 check results · 1 with findings · 2 controls · 3 undecidable") in stm.completion_rows(
+    assert ("Code checks", "6 check results · 1 with findings · 2 controls · 3 undecidable") in stm.completion_rows(
         tmp_path
     )
     plain = tmp_path / "plain"
     plain.mkdir()
     _write_model(plain, "meta: {project: {name: Demo}}\nthreats:\n  - {t_id: T-001, risk: High}\n")
-    assert all(label != "Verification" for label, _ in stm.completion_rows(plain))
+    assert all(label != "Code checks" for label, _ in stm.completion_rows(plain))
 
 
 def test_closing_verification_line_counts_checks_and_keeps_every_outcome():
@@ -759,7 +759,7 @@ def test_closing_verification_distinguishes_component_results_from_repository_ru
     _write_model(tmp_path, yaml.safe_dump({"threats": [], "test_case_results": {"results": results}}))
     rows = stm.completion_rows(tmp_path)
     assert (
-        "Verification",
+        "Code checks",
         "288 check results · 48 with findings · 2 controls · 1 partial · 19 no finding · 30 undecidable · 188 not applicable",
     ) in rows
     assert ("", "279 component checks · 9 repository rule checks") in rows

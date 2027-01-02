@@ -14,6 +14,7 @@ from pathlib import Path
 
 import yaml
 
+from .invocation import called_as
 from .preflight import printable
 from .run_dirs import REPORT, RUN_NAME, data_base, hold_run, in_progress, remove_if_empty
 from .term_style import Style
@@ -74,14 +75,14 @@ def runs_command(remove: list[str] | None = None, older_than: int | None = None)
             return EXIT_OK
         print(f"Runs in {base}\n")
         print("\n".join(_listing(runs, st)))
-        print("\nTo remove runs: appsec-verifier runs --remove PROJECT/RUN … or --remove-older-than DAYS; "
+        print(f"\nTo remove runs: {called_as()} runs --remove PROJECT/RUN … or --remove-older-than DAYS; "
               "both ask first.")
         return EXIT_OK
     known = {run.key for run in runs}
     unknown = [name for name in remove or () if name not in known]
     if unknown:
-        print(f"appsec-verifier: error: no run {', '.join(printable(n) for n in unknown)} in {base}; "
-              "`appsec-verifier runs` lists them. Nothing was removed.", file=sys.stderr)
+        print(f"{called_as()}: error: no run {', '.join(printable(n) for n in unknown)} in {base}; "
+              f"`{called_as()} runs` lists them. Nothing was removed.", file=sys.stderr)
         return EXIT_BLOCKED
     now = time.time()
     chosen = [run for run in runs
@@ -98,7 +99,7 @@ def runs_command(remove: list[str] | None = None, older_than: int | None = None)
     print()
     interactive = sys.stdin is not None and sys.stdin.isatty() and sys.stdout.isatty()
     if os.environ.get("CI") or not interactive:
-        print("appsec-verifier: error: removing runs asks first and needs an interactive terminal. "
+        print(f"{called_as()}: error: removing runs asks first and needs an interactive terminal. "
               "Nothing was removed.", file=sys.stderr)
         return EXIT_BLOCKED
     print(f"Remove {_count(len(chosen))} ({_size(sum(run.size for run in chosen))})? Their reports and evidence "
@@ -129,7 +130,7 @@ def _remove(runs: list[Run]) -> int:
         remove_if_empty(run.path.parent)
     print(f"Removed {_count(removed)}, {_size(freed)}.")
     if failed:
-        print("appsec-verifier: error: not removed: " + "; ".join(failed), file=sys.stderr)
+        print(f"{called_as()}: error: not removed: " + "; ".join(failed), file=sys.stderr)
         return EXIT_BLOCKED
     return EXIT_OK
 

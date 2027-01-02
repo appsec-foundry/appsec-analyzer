@@ -6,6 +6,7 @@ the status line. Offline: a fake transport and planner."""
 
 from __future__ import annotations
 
+import contextlib
 import io
 import os
 import re
@@ -17,6 +18,7 @@ import pytest
 import yaml
 
 from appsec_verifier import cli, guided
+from appsec_verifier.invocation import as_called, called_as
 from appsec_verifier.preflight import Check, render
 from appsec_verifier.progress import _CLEAR, _FRAME_OPEN, console_log
 from appsec_verifier.term_style import Style, color_enabled, columns
@@ -126,24 +128,91 @@ def test_the_verdicts_after_done_have_the_names_and_colours_of_the_results_above
     for verdict, n in (("confirmed", 1), ("not-reproducible", 1), ("blocked-by-control", 1), ("inconclusive", 1)):
         from appsec_verifier.verify.report import _VERDICT_LABEL
 
-        assert st(f"{n} {_VERDICT_LABEL[verdict]}", cli._VERDICT_MARK[verdict][1]) in verdicts, verdict
-    assert st("1 not verified: blocked by a control", "muted") in verdicts
+        label = f"{_VERDICT_LABEL[verdict]:<{len('not verified: blocked by a control')}}"
+        assert f"{st(label, cli._VERDICT_MARK[verdict][1])}{st('  ', 'muted')}{n}\n" in verdicts, verdict
+    assert st("not verified: blocked by a control", "muted") in verdicts
 
 
-def test_the_coloured_summary_gives_the_verdicts_first_and_the_files_last():
-    doc = {"meta": {}, "results": [{"finding_ref": {"id": "T-1"}, "verdict": "confirmed"},
-                                   {"finding_ref": {"id": "T-2"}, "verdict": "inconclusive"}]}
+def test_the_coloured_summary_has_the_order_and_the_column_of_the_analyzers():
+    flagged = {"technical_review": {"status": "needs-attention"}}
+    doc = {"meta": {"model": "claude-sonnet-5-5"}, "results": [
+        {"finding_ref": {"id": "T-1"}, "verdict": "confirmed", **flagged},
+        {"finding_ref": {"id": "T-2"}, "verdict": "inconclusive", **flagged},
+        *({"finding_ref": {"id": f"T-{n}"}, "verdict": "not-attempted", "eligibility": {"status": "dynamic"}}
+          for n in range(3, 13))]}
     paths = {"md": "r.md", "html": "r.html", "yaml": "r.yaml", "evidence": "/nonexistent-evidence"}
-    extra = [("Run", "1m05s · 3 model calls · 7 requests"), ("Coverage", "2/2"), ("Guide", "README.md")]
-    rows = [SGR.sub("", row) for row in cli._verify_summary(Style(True), doc, paths, extra)]
-    assert rows[1] == "Verification finished in 1m05s" and not any("Done" in row for row in rows)
-    assert [row.split(maxsplit=1) for row in rows[3:]] == [
-        ["Verdicts", "1 verified"], ["1", "undecided"], ["Usage", "3 model calls · 7 requests"], ["Coverage", "2/2"],
-        ["Report", "r.html (HTML; Markdown: r.md)"], ["Data", "r.yaml (YAML, for --resume and export)"],
-        ["Guide", "README.md"]]
+    extra = [("Run", "1m05s · 3 model calls · 7 requests · $0.42 of $5.00 at API prices"), ("Coverage", "2/2"),
+             ("Confirmed in code, no runtime result", "1 stagnation"), ("Action log", "log.jsonl"),
+             ("Annotated", "a.yaml"), ("Annotated report", "a.html"), ("Guide", "README.md")]
+
+    def shown(**more):
+        return [SGR.sub("", row) for row in cli._verify_summary(Style(True), doc, paths, extra, **more)]
+
+    assert shown(project="demo", resume="appsec-verifier verify --resume") == [
+        "", "Verification of demo finished in 1m05s · claude-sonnet-5-5", "",
+        "  Findings     12 · 2 tested",
+        "               verified     1",
+        "               undecided    1",
+        "               not tested  10",
+        "  Review       T-1, T-2 (Technical QA needs attention)",
+        "  Cost         ≈ USD 0.42 of 5.00 at API prices · 3 model calls · 7 requests",
+        "  Coverage     2/2",
+        "  Details      Confirmed in code, no runtime result: 1 stagnation",
+        "  Report       r.html (also r.md, r.yaml)",
+        "  Annotated    a.yaml",
+        "               a.html",
+        "  Action log   log.jsonl",
+        "  Guide        README.md",
+        "  Next steps   appsec-verifier verify --resume",
+        "               continues this run: findings with a verdict keep it, the others are tested"]
+    extra[0] = ("Run", "1m05s · 3 model calls · 7 requests")
+    assert "  Usage        3 model calls · 7 requests" in shown()
     doc["meta"]["interrupted"] = True
-    assert "interrupted after 1m05s" in cli._verify_summary(Style(True), doc, paths, extra)[1]
+    assert shown()[1] == "Verification interrupted after 1m05s · claude-sonnet-5-5"
     assert "Done" in cli._verify_summary(Style(False), doc, paths, extra)
+
+
+@pytest.mark.parametrize(("row", "offered"), [
+    ({"verdict": "inconclusive"}, True),
+    ({"verdict": "not-attempted", "limits_hit": "cost"}, True),
+    ({"verdict": "not-attempted"}, False),          # a missing prerequisite: the same run would not test it either
+    ({"verdict": "confirmed"}, False),
+])
+def test_the_coloured_summary_names_resume_only_when_it_would_test_a_finding_again(row, offered):
+    doc = {"meta": {}, "results": [{"finding_ref": {"id": "T-1"}, **row}]}
+    paths = {"md": "r.md", "html": "r.html", "yaml": "r.yaml", "evidence": "/nonexistent-evidence"}
+    assert any("Next steps" in line for line in cli._verify_summary(Style(True), doc, paths, [], resume="x")) is offered
+
+
+def test_the_command_to_resume_keeps_the_settings_and_is_confirmed_again(tmp_path):
+    args = cli.build_guided_parser().parse_args(
+        [str(tmp_path / "a b.yaml"), "--url", "http://localhost:3000", "--overwrite", "--account", "jim"])
+    command = guided.resume_invocation(args)
+    assert command.startswith(f"appsec-verifier verify --assessment '{tmp_path}/a b.yaml' ")
+    assert "--url http://localhost:3000" in command and "--account jim" in command
+    assert command.split().count("--resume") == 1
+    assert not {"--overwrite", "--yes", "--non-interactive"} & set(command.split())
+
+
+def test_started_by_the_analyzer_the_console_names_its_command(monkeypatch, capsys):
+    monkeypatch.setenv("APPSEC_VERIFIER_CALLED_AS", "appsec-analyzer verify")
+    monkeypatch.setattr(cli, "_logo_shown", False)
+    title = [SGR.sub("", line) for line in cli._title(Style(True), "verify")]
+    assert title[0].endswith("  appsec-analyzer verify") and title[2].endswith(cli.version_string())
+    for argv in (["--help"], ["verify", "--help"], ["a.yaml", "--help"], ["preflight", "--help"], ["--nonsense"]):
+        with contextlib.suppress(SystemExit):
+            cli.main(argv)
+        out, err = capsys.readouterr()
+        # What is left names the data directory, not a command.
+        assert "appsec-analyzer verify" in out + err
+        assert "appsec-verifier" not in (out + err).replace("share/appsec-verifier/", "")
+        assert "verify verify" not in (out + err).replace("verify verify --help", "")
+
+
+@pytest.mark.parametrize("value", ["", "appsec-analyzer", f"x{HOSTILE} verify", "a; rm verify", "../x verify"])
+def test_any_other_name_for_the_command_is_ignored(monkeypatch, value):
+    monkeypatch.setattr("os.environ", {"APPSEC_VERIFIER_CALLED_AS": value})
+    assert called_as() == "appsec-verifier" and as_called("appsec-verifier runs") == "appsec-verifier runs"
 
 
 def test_results_strip_escapes_from_assessment_and_model_text(capsys):
@@ -306,7 +375,8 @@ def test_how_tos_wrap_at_spaces_only_so_paths_and_ids_stay_whole():
 def test_the_logo_appears_once_per_run_then_the_title_line():
     st = Style(True)
     first, second = cli._title(st, "assessment"), cli._title(st, "verify")
-    assert len(first) == 3 and "appsec-verifier" in first[0] and "assessment" in SGR.sub("", first[2])
+    assert len(first) == 4 and first[3] == ""
+    assert "appsec-verifier" in first[0] and "assessment" in SGR.sub("", first[2])
     assert [SGR.sub("", line) for line in second] == [f"▶ AppSec Verifier · verify · {cli.version_string()}"]
     assert cli._title(Style(False), "scope") == [f"▶ AppSec Verifier · scope · {cli.version_string()}"]
 
@@ -446,7 +516,7 @@ def test_the_console_log_is_plain_unless_color(tmp_path, monkeypatch, capsys):
     _verify(tmp_path, monkeypatch, "--url", URL, "--console-log")
     assert SGR.search(capsys.readouterr().out)          # the console keeps its colour
     log = (tmp_path / "out" / "console.log").read_text()
-    assert "\x1b" not in log and "Verification finished in " in log
+    assert "\x1b" not in log and re.search(r"^Verification of \S+ finished in ", log, re.M)
 
     _verify(tmp_path, monkeypatch, "--url", URL, "--console-log", "color", "--overwrite")
     assert SGR.search(capsys.readouterr().out) and SGR.search((tmp_path / "out" / "console.log").read_text())

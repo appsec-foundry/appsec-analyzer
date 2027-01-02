@@ -32,12 +32,13 @@ def started(monkeypatch, tmp_path):
     monkeypatch.setattr("builtins.input", lambda *a: pytest.fail("nothing may be asked"))
     monkeypatch.setattr(verify.shutil, "which", lambda name, path: f"/opt/bin/{name}")
 
-    def taken_over(program, argv):
+    def taken_over(program, argv, environment):
         assert argv[0] == "appsec-verifier"
+        assert environment == {**os.environ, "APPSEC_VERIFIER_CALLED_AS": "appsec-analyzer verify"}
         calls.append([program, *argv[1:]])
         raise SystemExit(7)
 
-    monkeypatch.setattr(verify.os, "execv", taken_over)
+    monkeypatch.setattr(verify.os, "execve", taken_over)
     return calls
 
 

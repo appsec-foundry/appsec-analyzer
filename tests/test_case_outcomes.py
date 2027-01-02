@@ -1110,8 +1110,8 @@ def test_the_consolidation_counts_each_aspect_as_the_report_combines_the_methods
     results = [{"test_case_id": "TC-AUTHZ-01", "control_locations": [{"file": "routes/payment.ts", "line": 30}]}]
     tcr.mark_contradicted(threats, results, catalog)
     assert assessment_test_cases.method_lines(threats, ["AuthZ", "DataProt"], catalog) == [
-        "AuthZ · 1 found by both · 1 only by Verify · 2 only by the survey · 1 contradicted",
-        "DataProt · 0 found by both · 0 only by Verify · 0 only by the survey",
+        "AuthZ · 1 found by both · 1 only by code checks · 2 only by the survey · 1 contradicted",
+        "DataProt · 0 found by both · 0 only by code checks · 0 only by the survey",
     ]
 
 
@@ -1127,7 +1127,7 @@ def test_the_method_total_counts_each_report_finding_once():
         {"found_by": ["scanners", "survey", "verification"]},
     ]
     assert assessment_test_cases.method_total_line(threats, verified=True) == (
-        "All findings · 2 by several methods · 2 only by Verify · 1 only by the survey · 1 only by the scanners"
+        "All findings · 2 by several methods · 2 only by code checks · 1 only by the survey · 1 only by the scanners"
     )
     # A run without verification has nothing to say about it.
     assert assessment_test_cases.method_total_line(threats[2:4], verified=False) == (

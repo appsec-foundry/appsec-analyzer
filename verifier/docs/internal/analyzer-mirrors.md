@@ -11,6 +11,8 @@ The rules for these parts are in [AGENTS.md](../../AGENTS.md#relation-to-appsec-
 | `agent/host_claude.py` | `scripts/runtime/analyst_host.py`; the Verifier is stricter and stays so |
 | `--profile` selection, cost limit and cost display in `cli.py` | `appsec_analyzer/cli.py` |
 | `term_style.py`, `progress.py` | `scripts/renderers/term_style.py`, `appsec_analyzer/assessment/console.py` |
+| `invocation.py` | `CALLED_AS` in `appsec_analyzer/verify.py` |
+| the closing summary in `cli.py` | `_print_completion` in `scripts/orchestrator/orchestration_controller.py`: same order and value column |
 | `budget_prompt.py` | `scripts/runtime/interactive_budget.py` |
 | `scripts/check_release_meta.py` | the file of the same name; both programs are released with one version and one tag ([release runbook](../../../docs/releasing.md)) |
 | `run_dirs.py` | `data_base` and `_slug` in `scripts/shared/assessment_location.py`: same platform data directories and name rule |
