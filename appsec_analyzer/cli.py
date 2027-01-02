@@ -770,7 +770,7 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
     output_group.add_argument(
         "--output",
         metavar="DIR",
-        help="Result directory outside the sources. Required for a Git URL or directory without Git; local checkouts default to the private user-data directory",
+        help="Result directory outside the sources. Required for a directory without Git; local checkouts and Git URLs default to the private user-data directory",
     )
     cost_group.add_argument(
         "--budget",

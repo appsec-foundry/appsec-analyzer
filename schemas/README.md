@@ -25,7 +25,7 @@ Two Markdown interfaces use separate validators: `.recon-summary.md` follows `ag
 | `recon-signals.schema.json` | `$OUTPUT_DIR/.recon-signals.json` | `appsec-recon-scanner` | actor resolution, trust-boundary input, and STRIDE bundle construction; v2 carries structured, repository-validated evidence locations |
 | `trust-boundary-selection.schema.json` | `$OUTPUT_DIR/.dispatch-context/trust-boundary-selection.json` | `scripts/contexts/prepare_trust_boundary_context.py` | STRIDE context dispatch and `scripts/model/build_threat_model_yaml.py` |
 | `stride-repository-registry.schema.json` | `$OUTPUT_DIR/.stride-repository-registry.json` | context-v2 controller via `contexts/build_stride_evidence_bundles.py` | evidence-bundle builder, manifest validator, and component repository projector |
-| `stride-dispatch-manifest.schema.yaml` | `$OUTPUT_DIR/.stride-dispatch-manifest.json` | `scripts/orchestrator/build_stride_dispatch_manifest.py` | Level-0 dispatcher and `scripts/validators/validate_dispatch_manifest.py` |
+| `stride-dispatch-manifest.schema.yaml` | `$OUTPUT_DIR/.stride-dispatch-manifest.json` | `scripts/orchestrator/build_stride_dispatch_manifest.py` | Level-0 dispatcher |
 | `stride-dispatch-waves.schema.json` | `$OUTPUT_DIR/.dispatch-waves.json` | `scripts/orchestrator/stride_dispatch_waves.py` | context-v2 controller and bounded STRIDE join waiter |
 | `orchestration-action.schema.json` | ephemeral controller stdout | `scripts/orchestrator/orchestration_controller.py` | thin skill runtimes |
 | `merge-candidates.schema.json` | `$OUTPUT_DIR/.merge-candidates.json` | `scripts/model/merge_threats.py collect` | threat merger and `scripts/model/merge_threats.py finalize` |

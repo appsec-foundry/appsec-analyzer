@@ -4,7 +4,7 @@ AppSec Analyzer reads source code and creates reports that can reveal security w
 
 ## Version and reporting
 
-Analyzer `0.1.0` is an early alpha release. Offline tests do not show that Analyzer is ready for production, that a real model host enforces access limits, or that its findings are reliable. This repository provides no support commitment for the earlier Advisor `0.10.x-beta` version.
+Analyzer is in alpha. Offline tests do not show that Analyzer is ready for production, that a real model host enforces access limits, or that its findings are reliable. This repository provides no support commitment for the earlier Advisor `0.10.x-beta` version.
 
 Report vulnerabilities privately with **Report a vulnerability** on the repository's [Security tab](https://github.com/appsec-foundry/appsec-analyzer/security). If the button is missing, open an issue that asks for a private contact and says nothing about the vulnerability. Include the affected revision, impact, and steps to reproduce the problem. Leave out real credentials and confidential assessment data. There is no guaranteed response time or patch release date.
 
@@ -15,9 +15,15 @@ Report vulnerabilities privately with **Report a vulnerability** on the reposito
 | `scan-sources` | Runs fixed checks without a model or model credentials. Downloads source when you select a Git URL. | Summary or JSON, optionally `scan-result.json`. Observations are unverified. |
 | `score REPO` | Four scanners read a checked source copy with recognized secrets masked. No model calls. Downloads source when you select a Git URL. | Text, JSON, or YAML on stdout. Writes nothing to the target checkout. Shows coverage and unverified observations. |
 | `assess` | Sends selected source excerpts, architecture information, context, and model responses through the selected model host. | Validated `appsec-assessment.md`, YAML, figures, and requested exports. |
+| `assess --sca` | Also downloads OSV-Scanner and its vulnerability database. Compares on your machine and sends no code, package names, or versions. | `sbom.cdx.json` and at most two findings. |
+| `check-https`, `assess --base-url` | Sends one anonymous GET to the address you name. No model sees the result. | Text or JSON, or a section of the report. |
+| `platform-settings`, `assess` with a Git URL | Sends read requests to the GitHub or GitLab API, and your token if you name one. In an assessment, the model host receives only fixed result fields. | Text, JSON, or YAML, or a section of the report. |
 | `audit-requirements` | Sends selected requirements, filenames, and limited source excerpts through Claude CLI. | Separate requirements verdict and optional Markdown report. |
-| `analyst` analysis / answer | Sends selected source, designs, context, and answers through Claude CLI. Optional exploration reads a source copy with recognized secrets masked. | Private job state and requested result files. |
-| `status`, `progress`, `stop`, `results` | Reads or updates local run state. No model analysis. | Run information or a cancellation request. |
+| `authnz-review` | Sends masked scanner evidence, route information, and a requirements catalog you select through Claude CLI. | Text, JSON, or YAML, and saved reports on request. |
+| `analyze-threats`, `analyst` | Sends selected source, designs, context, and answers through Claude CLI. Optional exploration reads a source copy with recognized secrets masked. | Private job state and requested result files. |
+| `review` | Opens Claude Code or Codex with a finished assessment. The assistant decides which files it reads and sends to its provider. | None. The saved assessment does not change. |
+| `verify` | Starts the separately installed AppSec Verifier, which sends requests to the running application, and findings and responses to its model provider. See [its safety rules](verifier/README.md#safety). | Verification report and evidence. |
+| `status`, `progress`, `stop`, `results`, `query`, `export` | Reads or updates local run state, or converts saved results. No model analysis. | Run information, converted files, or a cancellation request. |
 
 Analyzer masks recognized secrets in source excerpts, but can miss sensitive values. Business context, designs, catalogs, and answers can also contain confidential information. Check which data your organization allows you to send to the selected provider before starting. Review results separately before sharing them.
 
@@ -47,6 +53,6 @@ Full assessments mask recognized secrets and check output before publication. Th
 
 ## Qualification limits
 
-The inherited test suite and release targets still have failures from the engine extraction. See the [contributor guide](CONTRIBUTING.md) for supported checks and the [review record](docs/internal/analysis/repository-review-2026-10-17.md) for open issues. A passing assessment with a fake model host does not verify real provider behavior or every protection needed in production.
+The [contributor guide](CONTRIBUTING.md) describes the offline checks. A passing assessment with a fake model host does not verify real provider behavior or every protection needed in production.
 
 Use the retained mock server only for development with synthetic data. Keep real credentials, source excerpts, and confidential findings out of it.

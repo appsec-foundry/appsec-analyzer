@@ -8,7 +8,7 @@ appsec-analyzer assess --repo /path/to/project --profile codex --assessment-dept
 appsec-analyzer assess --repo /path/to/project --profile claude --assessment-depth quick
 ```
 
-`assess` uses standard depth and your scan profile `default`, if present, otherwise `claude`. Non-interactive runs require an explicit profile or compatible host selection. The `claude` and `codex` profiles default to USD 20; change that with `--budget USD` or a scan profile. Codex CLI uses ChatGPT plan allowance with local call and time limits. See [scan and model profiles](profiles.md) for settings and examples.
+Without a depth, `assess` asks in an interactive terminal and otherwise uses `standard`. Without a profile, it uses your scan profile `default`, if present, otherwise `claude`. Non-interactive runs require an explicit profile or compatible host selection. The `claude` and `codex` profiles default to USD 12, 20, or 40 for `quick`, `standard`, or `thorough`; change that with `--budget USD` or a scan profile. Codex CLI uses ChatGPT plan allowance with local call and time limits. See [scan and model profiles](profiles.md) for settings and examples.
 
 ## Codex profile
 
@@ -76,7 +76,7 @@ On 2026-10-26 and 2026-10-27, one run per depth assessed the same Juice Shop sou
 
 `standard` found all of these problems, verified the main security aspects, and checked abuse cases. At USD 0.14 per finding, it had the lowest cost per finding.
 
-`thorough` reported the widest coverage: 61 instead of 48 weakness types (CWEs), including an open redirect, unsigned coupon codes, and missing WebSocket handshake authentication that no other depth reported. With Claude, it uses Opus for the survey and for verification, which caused most of the additional cost. Each additional Critical or High finding cost about USD 1.70. The run needed about USD 40, twice the default `--budget` of USD 20. When the budget runs short, Analyzer skips later checks, such as verification and abuse cases, to complete the report. Check the run summary for skipped work before treating a completed report as fully verified.
+`thorough` reported the widest coverage: 61 instead of 48 weakness types (CWEs), including an open redirect, unsigned coupon codes, and missing WebSocket handshake authentication that no other depth reported. With Claude, it uses Opus for the survey and for verification, which caused most of the additional cost. Each additional Critical or High finding cost about USD 1.70. The run needed about USD 40, which is the default budget of this depth. When the budget runs short, Analyzer skips later checks, such as verification and abuse cases, to complete the report. Check the run summary for skipped work before treating a completed report as fully verified.
 
 Read the counts with care:
 

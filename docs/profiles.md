@@ -11,7 +11,7 @@ appsec-analyzer assess --repo /path/to/project --profile claude
 appsec-analyzer assess --repo /path/to/project --profile codex
 ```
 
-`claude` and `codex` use standard depth and a USD 20 budget; the budget follows the depth unless you set one. `claude` uses the Claude CLI and its configured login or external credentials. `codex` uses the OpenAI Responses API and `OPENAI_API_KEY`; it does not use a Codex CLI login. The API adapter remains experimental and has not passed live assessment qualification.
+`claude` and `codex` use standard depth and a USD 20 budget unless you choose otherwise; the budget follows the [depth](#what-each-depth-does) unless you set one. `claude` uses the Claude CLI and its configured login or external credentials. `codex` uses the OpenAI Responses API and `OPENAI_API_KEY`; it does not use a Codex CLI login. The API adapter remains experimental and has not passed live assessment qualification.
 
 The built-in `codex` and `codex-cli` model profiles use Luna for `recon_scanner` with low reasoning effort at every depth. All other roles use Sol with low effort at quick depth and high at thorough. Standard depth uses medium effort except for [selected Codex CLI tasks](model-selection.md#codex-cli-profile) that use low effort. The model aliases resolve through the installed [model catalog](../data/model-catalog.yaml). This split has offline routing coverage; assessment quality with Luna has not passed live qualification. Operator model defaults and role overrides still take precedence.
 
@@ -120,7 +120,7 @@ report:
 
 The filename supplies the name `release`. Names use lowercase letters, digits, and hyphens, starting with a letter. Use `.yaml` as the extension. `schema_version` describes the file format; it does not belong in the filename.
 
-`budget` is always USD and is available for `claude` and `codex`; `codex-cli` uses `max_calls` instead. `outputs` selects exports; Markdown and structured YAML are always retained as the base result, and the HTML report is written unless the run passes `--no-html`. Supported formats are `markdown`, `yaml`, `html`, `pdf`, `sarif`, `threatdragon`, and `pentest-tasks`. HTML and PDF still need the export tools described in the [assessment guide](security-assessment.md). An unavailable optional export produces a warning.
+`budget` is always USD; `codex-cli` and `copilot-cli` reject it and use `max_calls` instead. `outputs` selects exports; Markdown and structured YAML are always retained as the base result, and the HTML report is written unless the run passes `--no-html`. Supported formats are `markdown`, `yaml`, `html`, `pdf`, `sarif`, `threatdragon`, and `pentest-tasks`. HTML and PDF still need the export tools described in the [assessment guide](security-assessment.md). An unavailable optional export produces a warning.
 
 `max_parallel` limits how many jobs control analysis, trust-boundary review, the survey, verification, and abuse-case checks each run at once. It accepts integers from 1 to 16. Use 1 for serial processing. Codex CLI defaults to 4. The built-in Copilot profile sets 1 and custom Copilot profiles default to 2. Other profiles default to 4, or 3 when the number of components divides by three. A value you set always applies as given. Higher values can run into provider rate limits. For pauses and recovery, see [rate limits and connection failures](security-assessment.md#rate-limits-and-connection-failures).
 
@@ -248,7 +248,7 @@ Then set `model_profile: team-sol` in the scan profile. This example demonstrate
 
 The Recon override above matches the built-in OpenAI profiles. To use Sol for Recon too, set `roles.recon_scanner.model: gpt-sol` in your model profile.
 
-`base` accepts `claude`, `codex`, `codex-cli`, `lite`, or `bedrock`. User profiles cannot inherit from other user profiles. Alternatively, a complete model profile can specify `adapter: openai`, `claude-cli`, `codex-cli`, `lite`, or `bedrock` and supply its own defaults. Do not combine `base` and `adapter`. LiteLLM and Bedrock role models require their provider prefix and an alias in the separate connection file.
+`base` accepts `claude`, `codex`, `codex-cli`, `copilot-cli`, `lite`, or `bedrock`. User profiles cannot inherit from other user profiles. Alternatively, a complete model profile can specify `adapter: openai`, `claude-cli`, `codex-cli`, `copilot-cli`, `lite`, or `bedrock` and supply its own defaults. Do not combine `base` and `adapter`. LiteLLM and Bedrock role models require their provider prefix and an alias in the separate connection file.
 
 The user definition is applied after the built-in definition. Within each definition, settings are applied in this order: `defaults`, `depths.<depth>.defaults`, `roles.<role>`, then `depths.<depth>.roles.<role>`. Each block may set `model`, `reasoning_effort`, and, for OpenAI, an optional `max_output_tokens`. A field you omit retains its earlier value.
 
@@ -306,7 +306,7 @@ Select its scan file explicitly:
 appsec-analyzer assess --repo /path/to/project --profile /private/team-settings/profiles/release.yaml
 ```
 
-For an explicit scan path, model names resolve from the sibling `model-profiles` directory or the built-ins. Analyzer does not silently substitute a same-named model file from the user's configuration directory. The built-in names `claude`, `codex`, and `codex-cli` are reserved in both directories.
+For an explicit scan path, model names resolve from the sibling `model-profiles` directory or the built-ins. Analyzer does not silently substitute a same-named model file from the user's configuration directory. The built-in names `claude`, `codex`, `codex-cli`, `copilot-cli`, `lite`, and `bedrock` are reserved in both directories.
 
 Copyable examples are [developer.yaml](../examples/profiles/developer.yaml), [release.yaml](../examples/profiles/release.yaml), [team-sol.yaml](../examples/model-profiles/team-sol.yaml), and [team-claude.yaml](../examples/model-profiles/team-claude.yaml). The release example uses `team-sol`, so copy both files into their respective directories.
 

@@ -13,6 +13,7 @@ This file describes the Verifier's behaviour in full detail for maintainers and 
 | `preflight` | Checks assessment, scope, proxy, source checkout, target, logins and model profile; tests no finding (VER-032). | target, model provider; nothing with `--offline` |
 | `scope` | Resolves and validates a scope file and shows what is in and out of scope (VER-001). | nothing |
 | `export` | Converts the verdicts of a finished `verification.yaml` into a file meant for AppSec Analyzer, which does not read it yet; no re-verification (VER-021, VER-015). | nothing |
+| `analyze-run` | Summarizes one saved verification directory (see [`analyze-run`](#analyze-run)). | nothing |
 | `runs` | Lists the runs written without `--output` and removes the ones you name or older ones after you confirm (VER-064). | nothing |
 | `update` | Reinstalls a pipx installation of the Verifier after you confirm (VER-033). | the install source, through pipx |
 

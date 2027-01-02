@@ -12,14 +12,14 @@ flowchart LR
     B --> C["Show settings and test plan<br/>ask once"]
     C --> D["Pre-flight checks<br/>target, logins, model"]
     D --> E["Test each finding<br/>agent loop and proof check"]
-    E --> F["verification.md<br/>evidence/"]
+    E --> F["verification.html<br/>evidence/"]
 ```
 
 Nothing is sent to the target before the confirmation. Each finding is tested on its own, with a fresh agent, its own marker, its own step budget and its own proof check; results of other findings reach it only where the assessment lists them as dependencies. Up to four findings are tested at the same time (`--parallel`) under the run's shared limits; a finding that may send write requests is tested alone ([Limits](cli.md#limits)). A finding with several variants (different requests for the same weakness) tests each variant in a run of its own; after its first test the further ones wait until every other finding has been tested once. Once a variant confirms the finding, its remaining variants are not tested. Only a completed equivalent test with matching request, inputs, hypothesis, prerequisites and proof conditions permits reuse; a shared URL alone does not.
 
 ## Before the first request
 
-1. The Verifier reads the assessment and keeps the findings whose CWE has a runtime proof ([`data/verifiable-cwes.yaml`](../data/verifiable-cwes.yaml)): XSS, injection, access control, session cookies, open redirect, path traversal and SSRF. The guided run selects severity high and above by default and adds some lower findings, such as those that are quick to confirm; `verify` selects by its options, and without any it takes every finding it can test ([Choosing findings](cli.md#choosing-findings)). The most severe findings come first, and a prerequisite comes before the finding that depends on it.
+1. The Verifier reads the assessment and keeps the findings whose CWE has a runtime proof ([`data/verifiable-cwes.yaml`](../data/verifiable-cwes.yaml)): XSS, injection, access control, session cookies, open redirect, path traversal and SSRF. The guided run selects severity high and above by default; `verify` selects by its options, and without any it takes every finding it can test ([Choosing findings](cli.md#choosing-findings)). Findings that are quick to confirm come first, then the others, each group most severe first, and a prerequisite comes before the finding that depends on it. After the pre-flight checks, the model's [plan of the run](specification.md#plan-of-the-run-ver-084) can change this order.
 2. It prints the settings and a test plan with one line per finding and the requests the assessment names for it, also where its text names only a URL with a query. A finding in a page script such as a `.php` file that names no request says that its file path may name one. A finding that needs something the run lacks, such as a test identity, is listed with what it needs and not tested, and so is, with the Analyzer's reason in the report, one its code review contradicts.
 3. It asks once: `Proceed against this target? [y/N]`, or `[Y/n]` in the guided run, where Enter confirms. In CI, `--yes` gives the confirmation. Without a scope file or `--url`, or without the confirmation, the run stops and nothing has been contacted.
 4. The [pre-flight checks](cli.md#preflight) then send one GET to the target, sign in every identity once and give the model one fixed prompt without target data or findings. Only then does the first finding start.
@@ -281,7 +281,7 @@ The limits are enforced in code, outside the model ([limits.py](../appsec_verifi
 
 ## What you get
 
-- `verification.md`: per finding the result, what the checked proof showed (built from its steps, not from the model's text), the requests, the screenshot, for a verified finding its evidence images, and the proof of concept.
+- `verification.html`, and the same report as `verification.md`: per finding the result, what the checked proof showed (built from its steps, not from the model's text), the requests, the screenshot, for a verified finding its evidence images, and the proof of concept.
 - `verification.yaml`: the same results as data, for tools, `--resume` and `export`.
 - `evidence/`: the screenshots and per finding `<finding>-poc.har` with every request and answer, credentials redacted.
 - `agent-log.jsonl`: every step, every refused step, every limit and every verdict, without response bodies.

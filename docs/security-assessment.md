@@ -66,7 +66,7 @@ Excludes: SCA/CVE scanning, comprehensive secret scanning, and runtime testing
 
 ### What the report contains
 
-The report describes the application's components, data flows, trust boundaries, and protections. It then lists the findings, abuse cases, and fixes by priority. It covers the source code only, so have someone who knows the production system and the business rules review it.
+The report opens with the verdict and a Threat Overview, which shows the main types of threat by component. It describes the application's components, data flows, trust boundaries, and protections, and lists the findings, abuse cases, and fixes by priority. It covers the source code only, so have someone who knows the production system and the business rules review it.
 
 Each finding shows the affected lines and how to fix them. Where possible, the model also proposes a code change. Analyzer checks that the proposal matches the source, but doesn't test it. Review it before you apply it. These proposals add model cost that hasn't been measured yet.
 
@@ -260,6 +260,7 @@ If a repository has no link, `assess` names it. In a terminal, only `yes` contin
 | Bedrock | Format of the credentials and a secure connection to the regional endpoint |
 | Claude CLI | Login, or API or OAuth credentials |
 | Codex CLI | Version, required features, and ChatGPT login |
+| GitHub Copilot CLI | Version only |
 
 These checks send no source code. They don't show whether you have quota left or may use a model.
 
@@ -272,7 +273,7 @@ appsec-analyzer preflight --repo /path/to/project --profile claude --test-model 
 appsec-analyzer preflight --repo /path/to/project --profile codex-cli --test-model --max-calls 1
 ```
 
-The budget must be at least USD 0.01. A very small one can be too low for the test to finish. Codex CLI uses one call of your ChatGPT plan instead. The test stops after 30 seconds, isn't retried, and doesn't check the other models. It creates no assessment.
+The budget must be at least USD 0.01. A very small one can be too low for the test to finish. Codex CLI and Copilot CLI use one call of your plan instead. The test stops after 30 seconds, isn't retried, and doesn't check the other models. It creates no assessment.
 
 ## Survey and verification
 

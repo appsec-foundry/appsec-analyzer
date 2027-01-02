@@ -4,7 +4,7 @@ For a separate internal package that includes organization defaults and pins thi
 
 Analyzer is not published on PyPI. Build a release from its tag on `main` in a separate temporary clone to keep local files and test output out of the archive. Later Advisor integration is outside this repository’s current scope.
 
-Run `make release-check-analyzer BASE=<base-commit>` before building. Replace `<base-commit>` with the commit before the release changes under review. That commit must exist in the checkout, and `HEAD` checks only uncommitted changes. The gate checks requirement changes and the public contracts, and inventories a wheel and a source archive, including incremental build cleanup and the links in the installed guides. The inherited whole-suite and test-route catalog still need separate reconciliation before you can call this a full release gate.
+Run `make release-check-analyzer BASE=<base-commit>` before building. Replace `<base-commit>` with the commit before the release changes under review. That commit must exist in the checkout, and `HEAD` checks only uncommitted changes. The gate checks requirement changes and the public contracts, and inventories a wheel and a source archive, including incremental build cleanup and the links in the installed guides. It does not run the whole test suite, which the coverage workflow runs on every push to `dev` and `main`.
 
 ```sh
 git clone --no-hardlinks -b v0.1.0 /path/to/appsec-analyzer /tmp/analyzer-release-source
@@ -25,10 +25,10 @@ Inspect both archives before distribution. Exclude the temporary `scripts/run-he
 ## Qualification and compatibility limits
 
 - `assess` runs the full assessment and makes model calls; `scan-sources` and `score REPO` are deterministic commands without a model provider. The separate [score](security-score.md) is a limited indication and does not establish security approval.
-- `assess --host claude-cli` is a compatibility adapter with offline fake-host end-to-end tests. A real CLI session, model selection, and run cost have not been qualified.
+- `assess --host claude-cli` has offline end-to-end tests with a fake host. [Single runs](model-selection.md#choosing-a-depth) show its cost and results on one application; they do not qualify assessment quality.
 - The OpenAI Responses profiles can be selected with `--host openai`. They have offline tests for the wire format, decoding, network egress, and budgets. Their assessment quality has not been qualified in a live run. Fixed gateway routes are not available through the public command.
 - `codex-cli` supports Codex CLI 0.163.0 or newer with a ChatGPT login on Linux and macOS. It has offline tests, and the installed CLI passes a loopback-only wire test. Live assessment quality and plan consumption have not been qualified. See [setup and limits](profiles.md#use-your-chatgpt-plan-with-codex-cli).
-- `audit-requirements` accepts one local catalog and one repository. Remote catalogs, PDF output, and resume from the earlier Advisor audit are not available. The audit is not a complete security assessment.
+- `audit-requirements` accepts up to eight local catalogs and one repository. Remote catalogs, PDF output, and resume from the earlier Advisor audit are not available. The audit is not a complete security assessment.
 - Run directories from Advisor are not migrated. Resume needs compatible Analyzer state and an unchanged admitted source.
 
 The [extraction record](internal/extraction/phase-a-record.md) lists the frozen source commit, the mapping from Advisor, the checks, and the open work.

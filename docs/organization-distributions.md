@@ -93,14 +93,14 @@ Keep credentials, source checkouts and assessment output out of this repository.
 
 ```yaml
 schema_version: 1
-engine_version: 0.2.1.dev0
+engine_version: <installed engine version>
 interface_version: 1
 command: nordlicht-appsec
 scan_profile: profiles/standard.yaml
 org_profile: org-profile.yaml
 ```
 
-The engine and interface versions must match the installed Analyzer exactly. Resource paths must stay inside the package. Missing files, links, invalid profiles and incompatible versions stop the command with exit code 2; they do not select an upstream fallback.
+`distribution init` fills in the version of the installed engine. The engine and interface versions must match the installed Analyzer exactly. Resource paths must stay inside the package. Missing files, links, invalid profiles and incompatible versions stop the command with exit code 2; they do not select an upstream fallback.
 
 The default scan profile contains the everyday assessment settings:
 
@@ -166,7 +166,7 @@ python3 -m venv "$RELEASE_DIR/build-env"
   --outdir "$RELEASE_DIR/org-dist" "$RELEASE_DIR/org-source"
 ```
 
-The organization build produces `nordlicht_appsec-1.0.0-py3-none-any.whl` and its source archive. Its metadata requires the engine version that `organization.yaml` names, here `appsec-analyzer==0.2.1.dev0`. The Python package includes both profiles and their referenced data; the organization profile is not an extra file that users must copy after installation.
+The organization build produces `nordlicht_appsec-1.0.0-py3-none-any.whl` and its source archive. Its metadata requires exactly the engine version that `organization.yaml` names. The Python package includes both profiles and their referenced data; the organization profile is not an extra file that users must copy after installation.
 
 ## 4. Prepare and install the runtime release
 

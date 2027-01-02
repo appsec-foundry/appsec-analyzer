@@ -3046,7 +3046,7 @@ _PROFILE_HELP = ("claude (Claude CLI, default when interactive), codex-cli (Chat
                  "(Copilot login), codex (OPENAI_API_KEY), anthropic-api (ANTHROPIC_API_KEY), "
                  "kimi (MOONSHOT_API_KEY)")
 _EFFORT_HELP = ("reasoning effort of an agent CLI profile for this run: low, medium or high, with claude also xhigh "
-                "or max (default: claude the CLI's own, codex-cli and copilot-cli medium)")
+                "or max (default: claude low, codex-cli and copilot-cli medium)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -3397,7 +3397,7 @@ def _add_run_options(vf: argparse.ArgumentParser, *, guided: bool) -> None:
     out.add_argument(
         "--annotate",
         action="store_true",
-        help="also write copies of the assessment and of the Analyzer's Markdown report next to it, with the "
+        help="also write copies of the assessment and of the Analyzer's HTML and Markdown reports next to it, with the "
         "verdict, rating after verification and proof of each tested finding; the originals stay unchanged",
     )
     out.add_argument(

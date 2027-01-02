@@ -14,7 +14,7 @@ source .venv/bin/activate
 python -m pip install -e '.[requirements,dev]'
 ```
 
-The `dev` extra installs the same test, lint and build tools as CI. Activate the environment in each new shell so Make can find Ruff. The Makefile prefers `.venv/bin/python3`. Use the commands below because the inherited shell wrapper expects a missing `tests/requirements-test.txt` file.
+The `dev` extra installs the same test, lint and build tools as CI. Activate the environment in each new shell so Make can find Ruff. The Makefile prefers `.venv/bin/python3`. Use the commands below instead of `scripts/run-tests.sh`, which expects a missing `tests/requirements-test.txt` file.
 
 To replace your installed `appsec-analyzer` command with a build from GitHub, run `make install` for the latest release on `main` or `make install-dev` for the current `dev` branch. Both use pipx with Python 3.12. Afterwards, `appsec-analyzer update` follows the branch you installed last. These targets do not install your local checkout; to install local changes, see [Install](README.md#install).
 
@@ -28,7 +28,7 @@ Run the standalone gate when changing public command implementation or supported
 make check-analyzer BASE=HEAD
 ```
 
-`check-analyzer` first checks requirements, acceptance sections, proposals, and retired IDs against `BASE`, including committed, staged, unstaged, and untracked changes. It then runs the public contract tests, current prompt and command examples, and a wheel/sdist inventory test. It does not claim the inherited whole-repository suite passes. For a branch or release review, replace `HEAD` with the actual comparison commit; `HEAD` does not review already committed changes.
+`check-analyzer` first checks requirements, acceptance sections, proposals, and retired IDs against `BASE`, including committed, staged, unstaged, and untracked changes. It then runs the public contract tests, current prompt and command examples, and a wheel/sdist inventory test. It does not run the whole suite. For a branch or release review, replace `HEAD` with the actual comparison commit; `HEAD` does not review already committed changes.
 
 Choose additional explicit test files for changed producers and consumers. Requirement bindings help locate them but do not prove that the selection is complete. For changed Python files, run `ruff check <files>` and `ruff format --check <files>`.
 
@@ -45,21 +45,21 @@ Preview a focused run with `python3 scripts/run_tests.py --list --path appsec_an
 
 With `pytest-xdist` installed by the `dev` extra, `make test-analyzer`, `make check-analyzer` and `make test-controller` use four workers. Without it, they run serially. Append `LOCAL_PARALLEL=` to run serially or `LOCAL_PARALLEL="-n 2"` to use two workers with the plugin.
 
-The test-group catalog in `scripts/run_tests.py` assigns every test to a group and every script to a reviewed route. Some inherited tools still refer to missing Advisor files: `make lint` and `make release-check` invoke missing files. Use `make release-check-analyzer BASE=<base-commit>` for the standalone offline distribution gate. These are open extraction defects, not instructions to recreate excluded features. The [coverage workflow](.github/workflows/coverage.yml) runs the offline suite directly. This repository has no CODEOWNERS.
+The test-group catalog in `scripts/run_tests.py` assigns every test to a group and every script to a reviewed route. `make release-check-analyzer BASE=<base-commit>` is the offline gate for distributions; `make release-check` adds the release metadata and is described in the [release runbook](docs/releasing.md). The [coverage workflow](.github/workflows/coverage.yml) runs the offline suite directly. This repository has no CODEOWNERS.
 
 The active context-routing tests build the Analyzer package and run in the standalone gate. Tests dedicated to excluded Advisor hooks, plugin packaging, status helpers, and release tools have been removed. The standalone requirements catalog checker works independently of Claude hook registration.
 
-The whole suite now collects, but execution is not green. The first current failure is a logger test expecting the excluded root `config.json`. For a complete diagnostic run that retains any future collection errors:
+The coverage workflow runs the whole suite on every push to `dev` and `main`. For a complete local run that retains collection errors:
 
 ```sh
 PYTHONPATH=.:scripts python3 -m pytest tests --continue-on-collection-errors -q --tb=short
 ```
 
-Do not exclude remaining failing modules or reduce coverage thresholds to make that result pass. The inherited `make test` and `make coverage` commands measure `scripts/`. The CI command below measures both `scripts/` and the public `appsec_analyzer/` package. The [repository review](docs/internal/analysis/repository-review-2026-10-17.md) records cleanup work and verification limits. A focused green run does not qualify the complete distribution.
+Do not exclude failing modules or reduce coverage thresholds to make that result pass. The inherited `make test` and `make coverage` commands measure `scripts/`. The CI command below measures both `scripts/` and the public `appsec_analyzer/` package. The [repository review](docs/internal/analysis/repository-review-2026-10-17.md) records cleanup work and verification limits. A focused green run does not qualify the complete distribution.
 
 ## Coverage and Codecov
 
-The [coverage workflow](.github/workflows/coverage.yml) runs on pull requests, pushes to `main` and `dev`, and manual dispatch. It uses Python 3.12 and runs the offline pytest suite on four parallel workers per job. Live host tests stay disabled, and no provider credentials are supplied. Existing test failures and collection errors fail the test job; adding Codecov does not establish that the suite passes.
+The [coverage workflow](.github/workflows/coverage.yml) runs on pull requests, pushes to `main` and `dev`, and manual dispatch. It uses Python 3.12 and runs the offline pytest suite on four parallel workers per job. Live host tests stay disabled, and no provider credentials are supplied. Test failures and collection errors fail the test job.
 
 Pull requests and pushes to `dev` run the suite without coverage, because measuring makes it about three times slower. The full suite runs in four jobs at the same time, and each test runs in exactly one of them. Pushes to `main` and manual dispatch measure coverage in one job; the **suite** input of a manual run selects `full` or `fast` instead.
 
