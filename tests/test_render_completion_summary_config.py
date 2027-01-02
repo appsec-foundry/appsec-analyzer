@@ -69,6 +69,7 @@ def test_argv_cannot_make_the_summary_contradict_the_run(tmp_path, capsys):
         tmp_path,
         "--no-write-sarif",
         "--no-write-pentest-tasks",
+        "--no-write-pentest-guide",
         "--no-write-threatdragon",
         "--no-architect-review",
     )
@@ -162,25 +163,23 @@ def test_malformed_status_is_unreadable_not_a_crash(tmp_path, body):
 
 
 def test_backstop_covers_every_deliverable_the_controller_produces(tmp_path, monkeypatch):
-    produced = {key: script for key, script, _basename in oc._YAML_DERIVED_EXPORTS}
-    key, script, _basename = oc._PENTEST_TASKS_EXPORT
-    produced[key] = script
+    produced = [(key, script) for key, script, _basename in (*oc._YAML_DERIVED_EXPORTS, oc._PENTEST_TASKS_EXPORT)]
     (tmp_path / "threat-model.yaml").write_text("threats: []\n", encoding="utf-8")
     (tmp_path / ".threats-merged.json").write_text("[]", encoding="utf-8")
-    _write_config(tmp_path, **dict.fromkeys(produced, True))
+    _write_config(tmp_path, **{key: True for key, _script in produced})
     invoked: list[str] = []
     monkeypatch.setattr(
         rcs.subprocess,
         "run",
-        lambda argv, **_kw: invoked.append(
-            Path(argv[1]).relative_to(Path(rcs.__file__).resolve().parents[1]).as_posix()
-        )
-        or types.SimpleNamespace(returncode=1),
+        lambda argv, **_kw: (
+            invoked.append(Path(argv[1]).relative_to(Path(rcs.__file__).resolve().parents[1]).as_posix())
+            or types.SimpleNamespace(returncode=1)
+        ),
     )
 
     rcs._export_deliverables_if_configured(tmp_path)
 
-    assert sorted(invoked) == sorted(produced.values())
+    assert sorted(invoked) == sorted(script for _key, script in produced)
 
 
 def _identity_args(argv):

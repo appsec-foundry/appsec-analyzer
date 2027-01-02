@@ -33,6 +33,7 @@ Flags:
     --write-yaml / --no-write-yaml
     --write-sarif / --no-write-sarif
     --write-pentest-tasks / --no-write-pentest-tasks
+    --write-pentest-guide / --no-write-pentest-guide
     --write-threatdragon / --no-write-threatdragon
     --check-requirements / --no-check-requirements
     --architect-review / --no-architect-review
@@ -141,6 +142,7 @@ _RUN_SWITCHES: tuple[str, ...] = (
     "write_yaml",
     "write_sarif",
     "write_pentest_tasks",
+    "write_pentest_guide",
     "write_threatdragon",
     "write_pdf",
     "write_html",
@@ -2838,6 +2840,7 @@ def main(argv: list[str] | None = None) -> int:
     _bool_pair(p, "write-yaml", "write_yaml", True)
     _bool_pair(p, "write-sarif", "write_sarif", False)
     _bool_pair(p, "write-pentest-tasks", "write_pentest_tasks", False)
+    _bool_pair(p, "write-pentest-guide", "write_pentest_guide", False)
     _bool_pair(p, "write-threatdragon", "write_threatdragon", False)
     _bool_pair(p, "check-requirements", "check_requirements", False)
     _bool_pair(p, "architect-review", "architect_review", False)
@@ -2911,6 +2914,7 @@ def main(argv: list[str] | None = None) -> int:
         "write_yaml": args.write_yaml,
         "write_sarif": args.write_sarif,
         "write_pentest_tasks": args.write_pentest_tasks,
+        "write_pentest_guide": args.write_pentest_guide,
         "write_threatdragon": args.write_threatdragon,
         "check_requirements": args.check_requirements,
         "architect_review": args.architect_review,

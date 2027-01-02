@@ -217,7 +217,7 @@ def test_assess_forwards_hyphenated_export_and_control_flags(tmp_path: Path, mon
             "1",
             "--pentest-tasks",
             "--pentest-guide",
-        "--pentest-guide",
+            "--pentest-guide",
             "--no-requirements",
             "--skip-context",
             "--no-qa",
