@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - **The Verifier has moved into the AppSec Analyzer repository.** `appsec-verifier update` keeps reading the old repository until you reinstall once: `pipx install --force "git+https://github.com/appsec-foundry/appsec-analyzer.git@main#subdirectory=verifier"`, then repeat the `pipx inject` commands you used. Commands, options and saved runs stay the same.
 - `appsec-analyzer verify` of an installed AppSec Analyzer starts the Verifier and proposes your latest assessment. The console and the help then name that command.
+- With the `claude` profile, a finding no longer ends without a result when the model repeatedly gives wrong arguments while taking an action for a tool. The model is told what was wrong and goes on.
 - The closing summary in colour has the order of AppSec Analyzer's: results, cost, reports, next step. `Next steps` gives the command that continues a run with undecided or unfinished findings.
 
 ## 0.1.2 (2027-01-02)

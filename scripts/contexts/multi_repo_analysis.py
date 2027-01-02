@@ -2923,10 +2923,14 @@ def validate_evidence_review(
             "not supplied": sorted(set(supplied) - expected),
             "repeated": sorted({i for i in supplied if supplied.count(i) > 1}),
         }
-        raise ExchangeError(
+        exc = ExchangeError(
             "Evidence review must decide each finding exactly once; "
             + "; ".join(f"{label}: {', '.join(ids[:20])}" for label, ids in gaps.items() if ids)
         )
+        # Which of two decisions on one finding counts is open, so `follow_up_salvage` drops both.
+        surplus = {*gaps["not supplied"], *gaps["repeated"]}
+        exc.findings = tuple(i for i, local_id in enumerate(supplied) if local_id in surplus)
+        raise exc
 
     def cites_unretrieved(decision):
         try:
@@ -3042,12 +3046,20 @@ def validate_evidence_review(
                 "in the decision's evidence and explain any unknown source or safeguard.",
             ],
         )
-    validate_executable_evidence(
-        scope,
-        artifact,
-        "Review evidence does not cite an executable implementation",
-        absence_findings={f["local_id"] for f in findings if set(_cwes(f.get("cwe"))) & _MISSING_CONTROL_CWES},
-    )
+    try:
+        validate_executable_evidence(
+            scope,
+            artifact,
+            "Review evidence does not cite an executable implementation",
+            absence_findings={f["local_id"] for f in findings if set(_cwes(f.get("cwe"))) & _MISSING_CONTROL_CWES},
+        )
+    except Rejection as exc:
+        # As above, the message names the citation. Without anchors not every rejected row is known.
+        rejected = {id(row) for row, _problem in exc.anchors}
+        exc.findings = tuple(
+            i for i, decision in enumerate(artifact["decisions"]) if rejected & {id(r) for r in source_rows(decision)}
+        )
+        raise
 
 
 def validate_evidence_follow_up(
@@ -3112,8 +3124,9 @@ def validate_evidence_follow_up(
 def follow_up_salvage(artifact, exc):
     """A follow-up still rejected after the last correction, without the decisions the rejection names, or None.
 
-    A rejection names a decision by its ID or, for a citation, by its position. A job whose every decision
-    cites source it did not read has answered nothing, so it stays failed and is reported as a gap.
+    A rejection names a decision by its ID or, for a citation or a finding the job did not ask about or got
+    decided twice, by its position. A job whose every decision is rejected by position has answered nothing,
+    so it stays failed and is reported as a gap.
     """
     decisions = artifact.get("decisions") or []
     named = {error.split(":", 1)[0] for error in getattr(exc, "errors", ())}
@@ -3124,7 +3137,7 @@ def follow_up_salvage(artifact, exc):
     return {**artifact, "decisions": kept}
 
 
-follow_up_salvage.version = "follow-up-salvage-2"
+follow_up_salvage.version = "follow-up-salvage-3"
 
 
 def _value_path_error(source, decision, exploit):

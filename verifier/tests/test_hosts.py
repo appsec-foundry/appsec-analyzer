@@ -805,15 +805,30 @@ def test_an_action_called_as_a_tool_is_taken_as_the_step(action, args, expected)
     assert ctx.model_calls == [{"usd": 0.02, "called_as_tool": True}]
 
 
+@pytest.mark.parametrize("names, args, fault", [
+    (("http_request",), {"url": 1}, "'path' is a required property"),
+    (("http_request", "read_source"), {}, "'path' is a required property"),      # only the first call counts
+    (("submit_verdict",), {"verdict": "confirmed"}, "is a required property"),
+    (("http_request",), {"args_json": "{", "note": ""}, "args_json must be one JSON object"),
+])
+def test_wrong_arguments_of_an_action_called_as_a_tool_are_refused_like_those_of_an_answer(names, args, fault):
+    """VER-015: the slip costs a step, not the finding; nothing runs and the model is told what was wrong."""
+    host, run = _claude([_lines(CLAUDE_INIT, *_tool_call(*names, args=args), _claude_result(_GAVE_UP, cost=0.02))] * 3)
+    for n in (1, 2, 3):
+        ctx = _ctx()
+        step = HostPlanner(host).next_step(ctx, [])
+        assert step["refused"] == names[0] and fault in step["error"] and not {"tool", "verdict"} & set(step)
+        assert len(run.calls) == n and host.broken is None and not hasattr(ctx, "model_call_failed")
+        assert ctx.model_calls == [{"usd": 0.02, "called_as_tool": True}]
+
+
 @pytest.mark.parametrize("events", [
-    _tool_call("http_request", args={"url": 1}),                            # arguments of no such action
     _tool_call("http_request", args="/x"),
     _tool_call("http_request", args={"action": "read_source", "args_json": "{}"}),     # names two actions
     _tool_call("login_fields", args={}),                                    # an action this call does not offer
-    _tool_call("http_request", "read_source", args={}),                     # only the first call counts
     [*_tool_call("StructuredOutput")[:1], *_tool_call("http_request")],     # an answer before it: which one is meant?
 ])
-def test_an_action_called_as_a_tool_that_is_no_valid_step_is_asked_for_once_more(events):
+def test_an_action_called_as_a_tool_that_is_no_step_is_asked_for_once_more(events):
     """Refused: such a call never becomes a step, and neither does what the model answered after it."""
     host, run = _claude([_lines(CLAUDE_INIT, *events, _claude_result(_GAVE_UP, cost=0.02)),
                          _lines(CLAUDE_INIT, _claude_result(_wire("http_request", path="/y"), cost=0.01))])
@@ -839,7 +854,7 @@ def test_an_action_called_as_a_tool_in_a_review_is_no_review_answer():
 def test_an_action_called_as_a_tool_twice_ends_the_finding_and_names_the_cause():
     """Refused: no third call, and the model's claim that the tools are down is not the reason given. The provider
     answered, so the run's other findings go on however often it happens."""
-    slip = _lines(CLAUDE_INIT, *_tool_call("http_request", "read_source", args={}), _claude_result(_GAVE_UP))
+    slip = _lines(CLAUDE_INIT, *_tool_call("http_request", "read_source", args="/x"), _claude_result(_GAVE_UP))
     host, run = _claude([slip] * 4)
     for n in (2, 4):
         ctx = _ctx()
@@ -849,7 +864,7 @@ def test_an_action_called_as_a_tool_twice_ends_the_finding_and_names_the_cause()
 
 
 def test_the_second_try_after_an_action_called_as_a_tool_needs_a_call_left():
-    slip = _lines(CLAUDE_INIT, *_tool_call("http_request", args={}), _claude_result(_GAVE_UP))
+    slip = _lines(CLAUDE_INIT, *_tool_call("http_request", args="/x"), _claude_result(_GAVE_UP))
     host, run = _claude([slip] * 2)
     with pytest.raises(LimitExceeded) as stopped:
         HostPlanner(host).next_step(_ctx(Limits(max_calls=1)), [])

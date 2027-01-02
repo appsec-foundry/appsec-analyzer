@@ -311,6 +311,39 @@ def test_a_citation_nobody_read_discards_only_its_own_answer(tmp_path):
     assert one["follow_up"] == "contradicted" and two == {**OPEN, "follow_up": "open"}
 
 
+@pytest.mark.parametrize("surplus", ["twice", "not asked"])
+def test_a_decision_twice_or_on_another_finding_discards_only_itself(tmp_path, surplus):
+    first = [dict(OPEN, local_id="issue-1", evidence=[_cite("app.js", 1)]), OPEN]
+    answered = _decision("issue-1", "refuted", _cite("server.js", 1), reason="The route is never mounted.")
+    other = _decision("issue-2", "refuted", _cite("server.js", 2), reason="The ID is bound first.")
+    extra = [other, dict(other, reason="Another reading.")] if surplus == "twice" else [dict(other, local_id="issue-9")]
+    review = Review(tmp_path, [first], [READ_ROUTES, *[[answered, *extra]] * (host.MAX_CORRECTIONS + 1)])
+    one, two = review.run()["decisions"]
+    assert one["follow_up"] == "contradicted" and two == {**OPEN, "follow_up": "open"}
+    assert "exactly once" in json.dumps(review.packets[-1]["rejected_result"])
+    assert not review.jobs.gaps
+
+
+def test_a_citation_of_a_comment_discards_only_its_own_answer(tmp_path, monkeypatch):
+    monkeypatch.setitem(FILES, "guard.py", b"# the ID is bound first\nbind(user)\n")
+    review = Review(tmp_path, [])
+    good = _decision("issue-1", "refuted", _cite("guard.py", 2), reason="The ID is bound first.")
+    bad = _decision("issue-2", "refuted", _cite("guard.py", 1), reason="The ID is bound first.")
+    opened = [dict(OPEN, local_id="issue-1"), OPEN]
+    ranges = [dict(repository_id=RID, path="guard.py", sha256=good["evidence"][0]["sha256"], start_line=1, end_line=2)]
+
+    def rejected(*decisions):
+        artifact = dict(schema_version=2, **review.identity, decisions=list(decisions))
+        with pytest.raises(host.Rejection, match="executable implementation") as caught:
+            analysis.validate_evidence_follow_up(
+                review.scope, review.findings, opened, FP, artifact, ranges, {(RID, "guard.py")}
+            )
+        return analysis.follow_up_salvage(artifact, caught.value)
+
+    assert rejected(good, bad)["decisions"] == [good]
+    assert rejected(bad) is None  # nothing usable is left, so the job stays a reported gap
+
+
 def test_source_outside_the_review_settles_nothing(tmp_path, monkeypatch):
     """The follow-up reads and cites only source the first round could read."""
     monkeypatch.setitem(FILES, "other.js", b"module.exports = guard\n")
