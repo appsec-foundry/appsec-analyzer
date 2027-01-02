@@ -21,6 +21,9 @@ from pathlib import Path
 
 INTERFACE_VERSION = 1
 ENGINE_VERSION = "0.1.3.dev0"
+# `main` carries only releases, so a development version links to the files on `dev`.
+REPOSITORY_FILES = ("https://github.com/appsec-foundry/appsec-analyzer/blob/"
+                    f"{'dev' if '.dev' in ENGINE_VERSION else 'main'}/verifier")
 
 _RUNTIME_DIRS = ("schemas", "data")
 

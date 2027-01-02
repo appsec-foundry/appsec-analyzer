@@ -26,7 +26,7 @@ import httpx
 import pytest
 import yaml
 
-from appsec_verifier import cli, problem
+from appsec_verifier import cli, problem, version_info
 from appsec_verifier.agent import AgentTools, ToolError
 from appsec_verifier.agent.host_claude import ClaudeHost
 from appsec_verifier.agent.hosts import MAX_FAILED_CALLS, HostPlanner, HostReply
@@ -869,7 +869,11 @@ def test_the_report_address_leads_to_an_existing_readme_section_and_issue_form()
     root = Path(__file__).resolve().parents[1]
     readme = (root / "README.md").read_text(encoding="utf-8")
     headings = {line.lstrip("# ").lower().replace(" ", "-") for line in readme.splitlines() if line.startswith("## ")}
-    assert problem.REPORT_URL.partition("#")[2] in headings
+    address, _, section = problem.REPORT_URL.partition("#")
+    assert section in headings
+    # `main` carries only releases: a development version's files may not be there yet.
+    branch = "dev" if ".dev" in version_info.ENGINE_VERSION else "main"
+    assert address == f"https://github.com/appsec-foundry/appsec-analyzer/blob/{branch}/verifier/README.md"
     form = yaml.safe_load((root.parent / ".github/ISSUE_TEMPLATE/verifier-run-failure.yml").read_text(encoding="utf-8"))
     assert "issues/new?template=verifier-run-failure.yml" in readme
     required = {field["id"] for field in form["body"] if field.get("validations", {}).get("required")}
