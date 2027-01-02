@@ -128,7 +128,7 @@ Add `--sarif` to `assess` for code scanning tools. [`export`](docs/security-asse
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="verifier/docs/images/code-based-testing-dark.svg">
-  <img src="verifier/docs/images/code-based-testing.svg" alt="Code-based testing: AppSec Analyzer finds weaknesses in the code, then AppSec Verifier tests them in the running application. A SQL injection and exposed key files are verified; a weak password hash has no runtime test and is not tested" width="100%">
+  <img src="verifier/docs/images/code-based-testing.svg" alt="Three findings from the code through the runtime test to their rating. SQL injection in product search: a single quote causes a database error, two quotes do not, so it is verified. User list without a role check: a customer gets all users, but no admin account was given to compare, so it stays confirmed in code. Passwords hashed with MD5: no runtime test, so it is not tested" width="100%">
 </picture>
 
 <picture>

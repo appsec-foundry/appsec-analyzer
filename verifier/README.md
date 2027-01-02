@@ -23,10 +23,10 @@ The tests are code-based: AppSec Analyzer first finds weaknesses in the source c
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/code-based-testing-dark.svg">
-  <img src="docs/images/code-based-testing.svg" alt="Code-based testing: AppSec Analyzer finds weaknesses in the code, then AppSec Verifier tests them in the running application. A SQL injection and exposed key files are verified; a weak password hash has no runtime test and is not tested" width="100%">
+  <img src="docs/images/code-based-testing.svg" alt="Three findings from the code through the runtime test to their rating. SQL injection in product search: a single quote causes a database error, two quotes do not, so it is verified. User list without a role check: a customer gets all users, but no admin account was given to compare, so it stays confirmed in code. Passwords hashed with MD5: no runtime test, so it is not tested" width="100%">
 </picture>
 
-*Findings from OWASP Juice Shop, simplified*
+*Three findings from a run on OWASP Juice Shop, with the ratings the report shows. [All ratings](#verdicts)*
 
 A web scanner works the other way round and tries attacks on everything it discovers from outside. That can send emails, create orders or change data. The Verifier sends only the requests a finding needs, and by default only reading ones. In return, it does not find weaknesses the Analyzer missed, so it does not replace a pentest.
 
