@@ -10,7 +10,7 @@ AppSec Verifier tests whether the weaknesses [AppSec Analyzer](../README.md) fou
 > [!IMPORTANT]
 > **You need an assessment from [AppSec Analyzer](../README.md) first.** The Verifier reads its `appsec-assessment.yaml` and does not look for further weaknesses. Test only applications you are authorised to test.
 
-[Quick start](#quick-start) · [What it verifies](#what-it-verifies) · [Safety](#safety) · [Commands](#commands) · [Example report](examples/juice-shop/result/verification.md)
+[How it works](#how-it-works) · [Quick start](#quick-start) · [What it verifies](#what-it-verifies) · [Safety](#safety) · [Commands](#commands) · [Example report](examples/juice-shop/result/verification.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-dark.png">
@@ -19,10 +19,18 @@ AppSec Verifier tests whether the weaknesses [AppSec Analyzer](../README.md) fou
 
 ## How it works
 
+Testing is code-based: AppSec Analyzer finds weaknesses in the source code, then the Verifier tests them in the running application where it can.
+
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/analyzer-verifier-dark.svg">
-  <img src="docs/images/analyzer-verifier.svg" alt="Diagram of the two stages: AppSec Analyzer reads the source code and writes appsec-assessment.yaml; AppSec Verifier reads that file, sends requests within scope to the running application and writes the verification report; with --annotate it adds its results to the Analyzer's report" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/code-based-testing-dark.svg">
+  <img src="docs/images/code-based-testing.svg" alt="Three findings from the code through the runtime test to their rating. SQL injection in product search: a single quote causes a database error, two quotes do not, so it is verified. User list without a role check: a customer gets all users, but no admin account was given to compare, so it stays confirmed in code. Passwords hashed with MD5: no runtime test, so it is not tested" width="100%">
 </picture>
+
+*Three findings from a run on OWASP Juice Shop, with the ratings the report shows. [All ratings](#verdicts)*
+
+A web scanner tries attacks on everything it discovers, which can send emails, create orders or change data. The Verifier sends only the requests a finding needs, and by default only reading ones. It does not find what the Analyzer missed, so it does not replace a pentest.
+
+For each run, the Verifier goes through four steps:
 
 1. **Plan.** The Verifier lists the findings it can test. It contacts the target only after you confirm.
 2. **Test.** For each finding, the model proposes one step at a time, such as a request with a test value. The Verifier checks each step against your scope and limits before it runs it.

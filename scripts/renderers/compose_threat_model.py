@@ -145,6 +145,7 @@ from shared._manifest_readers import (
     read_readme_tags as _read_readme_tags,
 )
 from shared._register_titles import clamp_heading_title as _clamp_heading_title
+from shared._register_titles import concrete_fix_title
 from shared.artifact_names import MODEL, REPORT, published_name
 from shared.assessment_sources import runtime_details
 
@@ -329,6 +330,8 @@ class RenderContext:
     # persists it after the render. None when the verdict section did not
     # render (architecture document).
     verdict_export: dict[str, Any] | None = None
+    # "Security Posture & Top Threats" opens §3; a report without that chapter keeps it in the Management Summary.
+    posture_opens_walkthroughs: bool = False
     # Per-section render-outcome manifest — one dict per entry in document.order,
     # populated by the render loop. Persisted to .render-integrity.json so the
     # completion summary can show "Report integrity: N%" and aggregate_run_issues
@@ -2522,17 +2525,12 @@ def _render_verdict(ctx: RenderContext, env: jinja2.Environment, section: dict) 
     # system it covered without a second wording to drift.
     method_limits = _pregen_method_and_limits(ctx.yaml_data.get("meta") or {})
     fmap = _verified_chain_map(ctx)
-    # Each worst-case bullet gets a clickable citation (findings → weakness), so the
-    # executive scenarios name their evidence.
-    verified_suffixes = [
-        _verdict_bullet_refs_suffix(b.get("refs") or [], ctx) + _verdict_bullet_open_review(b.get("refs") or [], ctx)
-        for b in (data.get("bullets") or [])
-    ]
     # Resolve the verdict to reader-facing ids and stash it. compose is
     # read-only for threat-model.yaml (test_analysis_version_upgrade pins that a
     # render never rewrites the model), so model/emit_verdict_to_model.py does the
     # persisting; this only builds the payload, next to the code that renders it.
     ctx.verdict_export = _build_verdict_export(ctx, data, fmap)
+    view = _threat_overview_view(ctx)
     label = _severity_rollup.VERDICT_LABEL.get(str(data.get("severity") or "").strip().lower(), "")
     tpl = env.get_template(section["template"])
     return (
@@ -2542,7 +2540,8 @@ def _render_verdict(ctx: RenderContext, env: jinja2.Environment, section: dict) 
             risk_distribution=risk_distribution,
             method_limits=method_limits,
             intro_line=_pregen_assessment_intro(ctx.yaml_data),
-            verified_suffixes=verified_suffixes,
+            threat_overview=_render_threat_overview(ctx, view),
+            concerns=_verdict_concerns(ctx, data.get("bullets") or [], view),
         ).rstrip()
         + "\n"
     )
@@ -3218,13 +3217,13 @@ def _reconcile_attack_path_membership(data: dict, taxonomy: dict, threats: list[
     gap_log: list[dict] = []
     appended: list[dict] = []
     merged_any = False
-    # A finding owned by an actor class leaves every other authored path; a path
-    # left without findings goes with it, so no scenario keeps a foreign title.
-    actor_slugs = {cls.get("id") for cls in classes_by_id.values() if cls.get("cwes_from")}
+    # A finding owned by an actor class or an exclusive one leaves every other authored path; a
+    # path left without findings goes with it, so no scenario keeps a foreign title.
+    owning_slugs = {cls.get("id") for cls in classes_by_id.values() if cls.get("cwes_from") or cls.get("exclusive")}
     owner = {
         _normalize_tid_to_fid(fid): slug
         for slug, fids in findings_by_class.items()
-        if slug in actor_slugs
+        if slug in owning_slugs
         for fid in fids
     }
     for slug, ap in list(path_by_slug.items()):
@@ -3240,8 +3239,8 @@ def _reconcile_attack_path_membership(data: dict, taxonomy: dict, threats: list[
                 "class": slug,
                 "moved_findings": moved[:8],
                 "moved_count": len(moved),
-                "source": "attack-paths actor-class ownership",
-                "reason": f"{len(moved)} finding(s) belong to the class of their only attributed actor group",
+                "source": "attack-paths class ownership",
+                "reason": f"{len(moved)} finding(s) belong to another class, which owns them",
             }
         )
         if not ap["findings"]:
@@ -3376,7 +3375,7 @@ def _build_finding_to_path_map(
     security-posture-attack-paths.schema.json), so every lookup missed and
     the cell rendered as a literal em-dash.
     """
-    glyphs = _load_attack_class_taxonomy().get("glyph_sequence") or ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧"]
+    glyphs = _load_attack_class_taxonomy().get("glyph_sequence") or ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨"]
     out: dict[str, tuple[str, str]] = {}
 
     # M-9: Build a bidirectional F↔T alias from threats so both namespaces
@@ -5658,12 +5657,12 @@ def _embed_figures_enabled(ctx: RenderContext) -> bool:
     return bool(isinstance(config, dict) and config.get("embed_figures"))
 
 
-def _write_figure(ctx: RenderContext, basename: str, svg: str) -> None:
-    """Write a figure and its dark-background variant beside the report."""
+def _write_figure(ctx: RenderContext, basename: str, svg: str, dark: str | None = None) -> None:
+    """Write a figure and its dark-background variant, derived from the light one unless the figure drew its own."""
     from renderers.figure_theme import dark_basename, dark_svg
 
     (ctx.output_dir / basename).write_text(svg, encoding="utf-8")
-    (ctx.output_dir / dark_basename(basename)).write_text(dark_svg(svg), encoding="utf-8")
+    (ctx.output_dir / dark_basename(basename)).write_text(dark or dark_svg(svg), encoding="utf-8")
 
 
 def _remove_figure(ctx: RenderContext, basename: str) -> None:
@@ -6876,11 +6875,12 @@ def _verdict_bullet_open_review(refs: list[str], ctx: RenderContext) -> str:
     return " — left open by the evidence review: " + ", ".join(f"[{fid}](#{fid.lower()})" for fid in unproven)
 
 
-def _verdict_bullet_refs_suffix(refs: list[str], ctx: RenderContext) -> str:
+def _verdict_bullet_refs_suffix(refs: list[str], ctx: RenderContext, more: int = 0) -> str:
     """Clickable citation suffix for a Verdict worst-case bullet: the findings it
     cites and the systemic weakness(es) they roll up to (2026-07-14). The
     ms-verdict bullets carry `refs` but the LLM often omits the inline citation;
-    this renders it deterministically so every worst-case names its evidence."""
+    this renders it deterministically so every worst-case names its evidence.
+    ``more`` findings belong to it without a link."""
     if not refs:
         return ""
     fw = _get_finding_weakness_map(ctx)
@@ -6905,7 +6905,7 @@ def _verdict_bullet_refs_suffix(refs: list[str], ctx: RenderContext) -> str:
             wids.append(w["id"])
     if not flinks and not direct_wids:
         return ""
-    tail = ", ".join(flinks)
+    tail = ", ".join(flinks) + (f" and {more} more" if more else "")
     if wids:
         tail += " → " + ", ".join(f"[{wid}](#{wid.lower()})" for wid in wids)
     # Direct design-risk citations do not claim a finding → weakness relation.
@@ -6991,109 +6991,159 @@ def _threat_overview_basename(ctx: RenderContext) -> str:
 
 
 def _threat_overview_view(ctx: RenderContext) -> dict[str, Any] | None:
-    """What the Threat Overview shows, from the rows and severities the Top Threats table uses (REQ-012)."""
+    """What the Threat Overview shows, from the verdict's concerns and the registered findings (REQ-012)."""
+    from renderers.figure1_dfd import _project_name
     from renderers.threat_overview import build_view
 
     taxonomy = _load_attack_class_taxonomy()
-    class_meta = {c.get("id"): c for c in taxonomy.get("classes", []) if isinstance(c, dict)}
-    glyphs = taxonomy.get("glyph_sequence") or []
     threats = _threat_lookup(ctx)
     paths = _load_attack_paths_fragment(ctx, taxonomy, list(threats.values()))
-    types = []
-    for number, path in [
-        *zip(glyphs, paths.get("attack_paths") or [], strict=False),  # the table ends with the last glyph
-        *(("", p) for p in paths.get("other_attack_paths") or []),
-    ]:
-        meta = class_meta.get(path.get("class"), {})
-        label = meta.get("threat_label") or meta.get("label") or path.get("class") or ""
-        types.append({"number": number, "label": label, "findings": list(_path_members(threats, path))})
+    classes: dict[str, str] = {}
+    for path in [*(paths.get("attack_paths") or []), *(paths.get("other_attack_paths") or [])]:
+        for fid in _path_members(threats, path):
+            classes[fid] = path.get("class") or ""
 
-    def title(ref: str) -> str:
-        return re.sub(r"\s*\(F-\d+\)$", "", ctx.lookup_label(ref)).replace("`", "").strip()
-
+    lookup = _component_lookup(ctx)
     components = {}
-    for component in _component_lookup(ctx).values():
+    for component in lookup.values():
         cid = component.get("id") or component.get("_canonical_id")
-        tech = next(
-            (v for k in ("framework", "language") if (v := str(component.get(k) or "")) not in ("", "None")), ""
-        )
         components[cid] = {
-            "id": cid,
             "name": str(component.get("name") or cid),
             "tier": component.get("tier") or _pregen_classify_tier(component),
-            "tech": tech,
         }
-    lookup = _component_lookup(ctx)
-    with_fix = {
-        _finding_key(ref)
-        for m in _mitigation_lookup(ctx).values()
-        if m.get("kind") != "review"
-        for ref in m.get("addresses") or m.get("threat_ids") or []
-    }
+
+    data = _load_taxonomy("attacker-abilities.yaml")
+    effects = {cwe: entry for entry in data.get("abilities") or [] for cwe in entry["cwes"]}
+    by_text = {entry["text"]: entry for entry in data.get("abilities") or []}
+    weaknesses = {cwe: entry for entry in data.get("weaknesses") or [] for cwe in entry["cwes"]}
+    measures: dict[str, dict[str, Any]] = {}
+    for mid, measure in _mitigation_lookup(ctx).items():
+        if measure.get("kind") == "review":
+            continue
+        for ref in measure.get("addresses") or measure.get("threat_ids") or []:
+            row = {"id": mid, "priority": _PRIORITY_RANK.get(_mitigation_priority(measure), 9)}
+            if row["priority"] < measures.get(_finding_key(ref), {"priority": 10})["priority"]:
+                measures[_finding_key(ref)] = row
+
+    def label(ref: str) -> str:
+        return re.sub(r"\s*\(F-\d+\)$", "", ctx.lookup_label(ref)).replace("`", "").strip()
+
     findings = {}
     for tid, threat in threats.items():
         fid = _finding_key(tid)
+        cwe = str(threat.get("cwe") or "").strip().upper()
+        cls = classes.get(fid, "")
+        text = (effects.get(cwe) or {}).get("text") or (data.get("class_default") or {}).get(cls, "")
+        effect = by_text.get(text, {})
+        title = _title_without_location(str(threat.get("_title_source") or "")) or label(fid)
+        established = _finding_state.evidence_established(threat)
         owner = lookup.get(str(threat.get("component") or threat.get("component_id") or "").strip()) or {}
+        measure = measures.get(fid, {"id": "", "priority": 10})
         findings[fid] = {
-            "title": title(fid),
+            "title": title,
             "severity": _member_severity(ctx, threat).capitalize(),
-            "elevated": str(threat.get("effective_severity") or "").strip().capitalize(),
-            "check": _finding_state.code_check(threat),
+            "raised": established and str(threat.get("effective_severity") or "").strip().lower() == "critical",
+            "established": established,
+            "class": cls,
             "component": owner.get("id") or owner.get("_canonical_id") or "",
-            "has_fix": fid in with_fix,
+            "cause": (weaknesses.get(cwe) or {}).get("name") or title or fid,
+            "icon": (weaknesses.get(cwe) or {}).get("icon") or "warning",
+            "effect": text,
+            "effect_group": effect.get("same_as") or text or title,
+            "means": bool(effect.get("means")),
+            "reason": effect.get("reason") or "",
+            "file": _evidence_site(threat)[0],
+            "places": threat.get("instance_count") if isinstance(threat.get("instance_count"), int) else 1,
+            "fix": {
+                **measure,
+                "title": concrete_fix_title(threat.get("mitigation_title"))
+                or (label(measure["id"]) if measure["id"] else ""),
+            },
         }
-
-    def fix_title(fid: str) -> str:
-        return next((text for mid in _primary_measures(ctx, [fid]) if (text := title(mid))), "")
-
-    data = ctx.yaml_data
+    concerns = (ctx.verdict_export or ctx.yaml_data.get("verdict") or {}).get("bullets") or []
     return build_view(
-        types,
         findings,
-        list(components.values()),
-        [f for f in data.get("data_flows") or [] if isinstance(f, dict)],
         [
-            {**e, "name": str(e.get("name") or e["id"])}
-            for e in data.get("external_entities") or []
-            if isinstance(e, dict) and e.get("id")
+            {
+                "title": str(c.get("title") or "").replace("`", "").strip().rstrip("."),
+                "findings": [_finding_key(str(f)) for f in c.get("findings") or []],
+            }
+            for c in concerns
         ],
-        fix_title,
+        components,
+        _project_name(_figure1_display_data(ctx)) or "",
     )
 
 
-def _render_threat_overview(ctx: RenderContext) -> str:
-    """`### Threat Overview`: where the main types of threat are and how to fix them (REQ-012).
+def _render_threat_overview(ctx: RenderContext, view: dict[str, Any] | None) -> str:
+    """The Threat Overview of the verdict: what an attacker can do, why, and the fix to start with (REQ-012).
 
     A drawing that fails its self-check gives way to a table with the same content, so a flaw in the picture
-    neither hides a threat nor stops the report. Without Critical or High findings there is no overview.
+    neither hides a danger nor stops the report. Without Critical or High findings there is no overview.
     """
-    from renderers.threat_overview import counts_text, render, render_table
+    from renderers.threat_overview import render, render_table, summary
 
     basename = _threat_overview_basename(ctx)
-    view = _threat_overview_view(ctx)
     if view is None:
         _remove_figure(ctx, basename)
         return ""
+    anchor = '<a id="threat-overview"></a>'
     try:
         svg, problems = render(view)
+        dark, dark_problems = render(view, "dark")
+        problems = [*problems, *dark_problems]
     except Exception as exc:  # noqa: BLE001 — a renderer crash falls back to the table like a failed check
-        svg, problems = "", [f"{type(exc).__name__}: {exc}"]
-    intro = (
-        "Each row names one type of threat with an example finding and its fix. "
-        "[Top Threats](#security-posture--top-threats) links the findings behind each number. "
-        "[Architecture Diagrams](#2-architecture-diagrams) show the system in detail."
-    )
+        svg, dark, problems = "", "", [f"{type(exc).__name__}: {exc}"]
     if problems:
         _remove_figure(ctx, basename)
         ctx.warnings.append(
             f"threat overview: figure failed its checks ({'; '.join(problems[:3])}) — rendered as a table"
         )
-        body = render_table(view)
-    else:
-        _write_figure(ctx, basename, svg)
-        alt = "Threat Overview - " + "".join(counts_text(view))
-        body = _figure_image(alt, basename, svg, _embed_figures_enabled(ctx))
-    return f"### Threat Overview\n\n{intro}\n\n{body}\n"
+        return f"{anchor}\n\n{render_table(view)}"
+    _write_figure(ctx, basename, svg, dark)
+    return (
+        f"{anchor}\n\n{_figure_image(f'Threat Overview - {summary(view)}', basename, svg, _embed_figures_enabled(ctx))}"
+    )
+
+
+def _verdict_concerns(
+    ctx: RenderContext, bullets: list[dict[str, Any]], view: dict[str, Any] | None
+) -> list[dict[str, str]]:
+    """The explanations below the Threat Overview, in its order, each with links to its findings and its fix.
+
+    Each links the findings the verdict names, every Critical one, and those the picture names or takes the fix
+    from, and counts the others. Concerns of the verdict that the overview leaves out follow. A danger the verdict
+    does not name gets its explanation from the fixed list of effects.
+    """
+    from renderers.threat_overview import WEAKNESSES, dangers
+
+    def linked(danger: dict[str, Any], refs: list[str]) -> tuple[list[str], int]:
+        known = {_finding_key(str(r)) for r in refs}
+        named = {
+            *danger["critical"],
+            *(w["finding"] for w in danger["weaknesses"][:WEAKNESSES]),
+            danger["fix"]["finding"],
+        }
+        refs = [*refs, *(fid for fid in danger["findings"] if fid in named and fid not in known)]
+        return refs, len(set(danger["findings"]) - known - named)
+
+    def entry(title: str, body: str, refs: list[str], measure: str = "", more: int = 0) -> dict[str, str]:
+        suffix = _verdict_bullet_refs_suffix(refs, ctx, more)
+        if measure and suffix.endswith(")*"):
+            suffix = f"{suffix[:-2]}; first fix [{measure}](#{measure.lower()}))*"
+        return {"title": title, "body": body, "suffix": suffix + _verdict_bullet_open_review(refs, ctx)}
+
+    out, named = [], set()
+    for danger in dangers(view) if view else []:
+        place = danger["concern"]
+        refs, more = linked(danger, [] if place is None else bullets[place].get("refs") or [])
+        if place is None:
+            out.append(entry(danger["title"], danger["reason"], refs, danger["fix"]["id"], more))
+        else:
+            named.add(place)
+            bullet = bullets[place]
+            out.append(entry(bullet["title"], bullet["body"], refs, danger["fix"]["id"], more))
+    return out + [entry(b["title"], b["body"], b.get("refs") or []) for i, b in enumerate(bullets) if i not in named]
 
 
 def _render_security_posture_at_a_glance(ctx: RenderContext, env: jinja2.Environment, section: dict) -> str:
@@ -9616,6 +9666,17 @@ def _strip_finding_location(title: str) -> str:
     return stripped or t
 
 
+_LOCATION = r"[\w./\\-]*\w\.[A-Za-z]{1,5}(?::\d+(?:-\d+)?)?"
+
+
+def _title_without_location(title: str) -> str:
+    """A finding's full title without the files at its end, in brackets or after "in" or a dash."""
+    text = (title or "").replace("`", "").strip()
+    text = re.sub(r"\s*\((?=[^()]*\w\.\w{1,5}(?::\d+|[,)\s]))[^()]*\)", "", text)
+    text = re.sub(rf"(?:\s+(?:in|at|—|–|-))?\s+(?=\S*(?:/|:\d)){_LOCATION}(?:(?:,| and)\s+{_LOCATION})*$", "", text)
+    return text.strip(" ,—–-") or title
+
+
 def _finding_chip(fid: str, title: str) -> str:
     """A linked finding ID with its title as a tooltip.
 
@@ -9634,7 +9695,7 @@ def _top_threat_numbers(ctx: RenderContext) -> dict[str, list[tuple[str, str]]]:
         return cached
     taxonomy = _load_attack_class_taxonomy()
     threats = _threat_lookup(ctx)
-    glyphs = taxonomy.get("glyph_sequence") or ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧"]
+    glyphs = taxonomy.get("glyph_sequence") or ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨"]
     paths = _load_attack_paths_fragment(ctx, taxonomy, list(threats.values())).get("attack_paths") or []
     numbers: dict[str, list[tuple[str, str]]] = {}
     for glyph, ap in zip(glyphs, paths):
@@ -9799,7 +9860,7 @@ def _compute_top_threats_rows(ctx: RenderContext) -> list[dict[str, Any]]:
 
     attack_paths_data = _load_attack_paths_fragment(ctx, taxonomy, list(threats.values()))
     paths = attack_paths_data.get("attack_paths") or []
-    glyphs = taxonomy.get("glyph_sequence") or ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧"]
+    glyphs = taxonomy.get("glyph_sequence") or ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨"]
 
     rows: list[dict[str, Any]] = []
     for idx, ap in enumerate(paths):
@@ -10027,8 +10088,6 @@ def _render_management_summary(ctx: RenderContext, env: jinja2.Environment, sect
     sections = ctx.contract["sections"]
     for sid in (
         "verdict",
-        # REQ-012: where the main types of threat are and how to fix them, before the detail.
-        "threat_overview_ms",
         # architectural_anti_patterns RETIRED as a separate MS callout (2026-07-14):
         # the anti-patterns are the architecturally-framed view of the systemic
         # weaknesses and now fold INTO the §6 Weakness Register cards
@@ -10052,7 +10111,7 @@ def _render_management_summary(ctx: RenderContext, env: jinja2.Environment, sect
         # REQ-057: the dependency check, before the threats, because known vulnerabilities belong to none of them.
         "dependencies_ms",
         # security_posture_at_a_glance renders "### Security Posture & Top Threats"
-        # (the Top Threats table + Figure 2).
+        # (the Top Threats table + Figure 2). It opens §3 when the report has that chapter.
         "security_posture_at_a_glance",
         # ai_exposure_ms — optional AI/LLM-exposure callout, moved (2026-07-14) from
         # MS position #2 into the specialized-surface band AFTER Top Threats. On
@@ -10066,10 +10125,6 @@ def _render_management_summary(ctx: RenderContext, env: jinja2.Environment, sect
         "platform_deployment_ms",
         "operational_strengths",
     ):
-        if sid == "threat_overview_ms":
-            if sid in sections and (overview_ms := _render_threat_overview(ctx)):
-                parts.append(overview_ms.rstrip())
-            continue
         if sid == "dependencies_ms":
             if dependencies_ms := _dependency_check.summary_section(ctx.yaml_data):
                 parts.append(dependencies_ms)
@@ -10101,6 +10156,8 @@ def _render_management_summary(ctx: RenderContext, env: jinja2.Environment, sect
             questions_ms = _render_ms_open_questions(ctx)
             if questions_ms.strip():
                 parts.append(questions_ms.rstrip())
+            continue
+        if sid == "security_posture_at_a_glance" and ctx.posture_opens_walkthroughs:
             continue
         sec = sections.get(sid)
         if sec is None:
@@ -10455,6 +10512,14 @@ def _render_markdown_fragment(ctx: RenderContext, section_id: str, section: dict
         md = _declared_addresses.insert(ctx.yaml_data, md)
 
     return restore_figures(md).rstrip() + "\n"
+
+
+def _open_walkthroughs(body: str, posture: str) -> str:
+    """§3 with the Top Threats table and Figure 2 before its first walkthrough."""
+    first = re.search(r"^### ", body, re.MULTILINE)
+    at = first.start() if first else len(body)
+    parts = (body[:at].rstrip(), posture.strip(), body[at:].strip())
+    return "\n\n".join(part for part in parts if part) + "\n"
 
 
 _ATTACK_WALKTHROUGHS_DEFAULT_INTRO = (
@@ -19125,6 +19190,10 @@ def _card_fix_fields(
         first = not fixes
         label = "**Fix:**" if first else "_Also fix:_"
         title = _measure_title(ctx, mid)
+        if len(m.get("addresses") or m.get("threat_ids") or []) > 1:
+            # A shared measure has a general title; the card names the step for this finding (REQ-012).
+            own = concrete_fix_title(t.get("mitigation_title"))
+            title = re.sub(r"(?<!\\)\$", r"\\$", own) or title
         if not home:
             home_ref = ctx.linkify_with_label(plan.homes.get(mid, ""), compact=True)
             fixes.append(f"{label} same fix as {home_ref}: {title} ({mid})")
@@ -19956,6 +20025,11 @@ def render(
         return (not _cond) or eval_condition(_cond, ctx.eval_context)
 
     total_sections = sum(1 for raw in section_order if _passes_cond(raw))
+    opening = (contract["sections"].get("attack_walkthroughs") or {}).get("opening_subsection")
+    ctx.posture_opens_walkthroughs = bool(opening) and any(
+        (raw if isinstance(raw, str) else raw["id"]) == "attack_walkthroughs" and _passes_cond(raw)
+        for raw in section_order
+    )
     progress_idx = 0
     ctx.render_manifest = []
     for raw in section_order:
@@ -19991,6 +20065,8 @@ def render(
             )
             ctx.warnings.append(f"soft-skip section {sid}")
             degraded = True
+        if sid == "attack_walkthroughs" and ctx.posture_opens_walkthroughs:
+            body = _open_walkthroughs(body, _render_by_id(ctx, env, opening, contract["sections"][opening]))
         # Record the render outcome for .render-integrity.json. Classification
         # is driven by what actually reached the report, NOT by fragment
         # presence — `_SECTION_FRAGMENT_MAP` lists fragments a section *may*

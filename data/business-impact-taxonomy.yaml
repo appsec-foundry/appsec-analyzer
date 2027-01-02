@@ -61,6 +61,7 @@ impacts:
     triggered_by:
       - injection
       - auth-bypass
+      - secrets-and-cryptography
       - privilege-escalation
 
   - id: full-server-compromise
@@ -85,6 +86,7 @@ impacts:
     triggered_by:
       - injection
       - auth-bypass
+      - secrets-and-cryptography
       - privilege-escalation
       - sensitive-data-exposure
       - remote-code-execution

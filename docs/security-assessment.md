@@ -66,7 +66,7 @@ Excludes: SCA/CVE scanning, comprehensive secret scanning, and runtime testing
 
 ### What the report contains
 
-The report opens with the verdict and a Threat Overview, which shows the main types of threat by component. It describes the application's components, data flows, trust boundaries, and protections, and lists the findings, abuse cases, and fixes by priority. It covers the source code only, so have someone who knows the production system and the business rules review it.
+The report opens with the verdict and a Threat Overview, which shows the most important dangers: what an attacker can do, where, why, and which fix to start with. It describes the application's components, data flows, trust boundaries, and protections, and lists the findings, abuse cases, and fixes by priority. It covers the source code only, so have someone who knows the production system and the business rules review it.
 
 Each finding shows the affected lines and how to fix them. Where possible, the model also proposes a code change. Analyzer checks that the proposal matches the source, but doesn't test it. Review it before you apply it. These proposals add model cost that hasn't been measured yet.
 

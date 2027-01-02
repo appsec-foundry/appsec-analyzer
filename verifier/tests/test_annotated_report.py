@@ -17,7 +17,7 @@ from appsec_verifier.verify.annotated_report import (
     write_annotated_report,
 )
 from appsec_verifier.verify.annotation_view import summary
-from appsec_verifier.verify.report import _poc_markdown, annotate_assessment, to_markdown
+from appsec_verifier.verify.report import HOW_TESTED, _poc_markdown, annotate_assessment, to_markdown
 
 REPORT = """# Security Assessment Report - App
 
@@ -181,7 +181,7 @@ def test_the_summary_follows_the_management_summary_and_precedes_the_findings():
     copy = _copy()
     summary = _between(copy, "## Dynamic verification\n", "## 8. Findings Register")
     assert copy.index("## Management Summary") < copy.index("## Dynamic verification\n")
-    assert "**3 of 4 findings tested** against " in summary
+    assert f"{HOW_TESTED}\n\n**3 of 4 findings tested** against " in summary
     assert "- **2 verified**\n- **1 not verified**: blocked by a control\n" in summary
     assert "**1 not tested**: 1 other reason." in summary
     assert "may show target data; review before sharing" in summary
@@ -449,6 +449,7 @@ def test_html_marks_labels_and_summarises_the_run(tmp_path):
     assert page.count('<li><a href="#dynamic-verification">Dynamic verification</a></li>') == 2   # both contents
     assert page.index("<style>") < page.index("</head>")
     summary = _between(page, '<h2 id="dynamic-verification">', '<h2 id="findings-register">')
+    assert f"<p>{HOW_TESTED}</p>" in summary
     assert "may show target data; review before sharing" in summary
     assert "<strong>2 ratings changed</strong>: 1 raised, 1 lowered." in summary
     assert ('<td><a href="#t-001">F-001</a> Stored XSS</td>'

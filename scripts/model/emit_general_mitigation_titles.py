@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Rewrite mitigation TITLES into clear, general remediation labels.
+"""Rewrite mitigation TITLES into clear remediation labels.
+
+A measure for ONE finding keeps the concrete fix that finding names, as far as it
+reads as a label (``concrete_fix_title``, REQ-012), so the register and the Threat
+Overview name the same step. Everything below applies to the other measures: those
+that serve several findings, and those whose finding names no usable fix.
 
 Problem
 -------
@@ -26,7 +31,7 @@ and re-running never double-generalizes.
 
 Title style — THE mitigation-title contract (read before extending the map)
 ---------------------------------------------------------------------------
-Unlike finding titles, mitigation titles are NOT LLM-authored — the displayed
+Unlike finding titles, these mitigation titles are NOT LLM-authored — the displayed
 title is fully DERIVED from the addressed CWE by ``_GENERAL_TITLE_BY_CWE`` here.
 So there is no ``agents/shared`` authoring contract (that would guide an author
 whose text is discarded); THIS map IS the contract. When adding a CWE / class,
@@ -73,7 +78,7 @@ import sys
 from pathlib import Path
 
 import yaml
-from shared._register_titles import clamp_mitigation_title
+from shared._register_titles import clamp_mitigation_title, concrete_fix_title
 
 from model.enrichment_pass import EnrichmentContinuation
 
@@ -278,6 +283,18 @@ def generalize_title(original: str, cwe: str) -> str:
     return _clamp_mitigation_title(_generalize_fallback(original))
 
 
+def _own_fix(m: dict, threats_by_id: dict) -> str:
+    """The fix a finding names itself, for a measure that addresses only this finding; "" otherwise."""
+    ids = m.get("threat_ids") or m.get("addresses") or []
+    if len(ids) != 1:
+        return ""
+    return concrete_fix_title((threats_by_id.get(_threat_id(ids[0])) or {}).get("mitigation_title"))
+
+
+def _threat_id(ref: object) -> str:
+    return re.sub(r"^F-", "T-", str(ref or "").strip().upper())
+
+
 def reviewed_fix_titles(output_dir: Path) -> frozenset[tuple[str, str]]:
     """(t_id, title) of every fix the architect review accepted; those titles are owned by the review."""
     from analyzers.architect_review_runtime import load_review, review_transactions
@@ -320,7 +337,7 @@ def apply(data: dict, reviewed: frozenset[tuple[str, str]] = frozenset()) -> int
         if not original:
             continue
         cwe = _first_cwe(m, threats_by_id)
-        general = generalize_title(original, cwe)
+        general = _own_fix(m, threats_by_id) or generalize_title(original, cwe)
         if not general or general == (m.get("title") or "").strip():
             # Still stash the source so a later run with a better map can re-derive.
             m.setdefault("_title_source", original)
@@ -410,7 +427,8 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             original = (m.get("_title_source") or m.get("title") or "").strip()
             cwe = _first_cwe(m, threats_by_id)
-            print(f"{m.get('id')}: [{cwe or '—'}] {original!r} -> {generalize_title(original, cwe)!r}")
+            title = _own_fix(m, threats_by_id) or generalize_title(original, cwe)
+            print(f"{m.get('id')}: [{cwe or '—'}] {original!r} -> {title!r}")
         return 0
 
     continuation = EnrichmentContinuation(data)
