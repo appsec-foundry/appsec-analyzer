@@ -182,6 +182,7 @@ Choose the model provider with `--profile`:
 | `appsec-verifier ASSESSMENT` | Guided run: asks for missing settings, then runs `verify`. Also as `appsec-analyzer verify ASSESSMENT`. |
 | `verify` | Tests the selected findings. |
 | `preflight` | Checks files, target, logins and model, and shows which findings can be tested. Tests none. |
+| `check` | Shows which tests your machine is ready for and what is missing. |
 | `scope` | Checks a scope file. |
 | `analyze-run DIRECTORY` | Summarizes a saved run. |
 | `runs` | Lists earlier runs and removes the ones you choose. |
@@ -229,7 +230,7 @@ pipx inject appsec-verifier playwright==1.64.1
 pipx inject appsec-verifier 'anthropic>=0.87,<1'
 ```
 
-If pipx picks an older Python, add `--python python3.12`. Update later with `appsec-verifier update`.
+`appsec-verifier check` shows what is ready and what is missing. If pipx picks an older Python, add `--python python3.12`. Update later with `appsec-verifier update`.
 
 The proof browser needs Google Chrome on Linux, with `unshare` (util-linux) and unprivileged user namespaces. On other systems XSS findings cannot be confirmed.
 

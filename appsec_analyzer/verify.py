@@ -7,6 +7,7 @@ limits and confirmations are the Verifier's alone.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -14,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -23,6 +25,8 @@ from appsec_analyzer.version_info import build_info
 
 VERIFIER = "appsec-verifier"
 CALLED_AS = "APPSEC_VERIFIER_CALLED_AS"
+# The check starts the model host's CLI for its version and login, which takes a second or two.
+READINESS_TIMEOUT_S = 15
 _DEVELOPMENT_BRANCH = re.compile(r"dev(?:-\d+\.\d+)?")
 
 
@@ -132,10 +136,44 @@ def can_offer(*, non_interactive: bool, quiet: bool) -> bool:
     return can_prompt(non_interactive=non_interactive, quiet=quiet) and sys.stdout.isatty()
 
 
-def start_check() -> tuple[str, str, str]:
-    """The row of the start checks that says whether the Verifier can be offered after the assessment."""
-    if _installed():
-        return ("✓", "Verifier", "installed; offered after the assessment to test the findings")
+def _missing_parts(program: str, command: str) -> list[tuple[str, str]]:
+    """Name and explanation of each part the Verifier is not ready for, by its own `check`.
+
+    Empty also when it gives no usable answer in time, for example an older Verifier without this command: the
+    answer only informs, so the assessment goes on and the Verifier names a missing part itself.
+    """
+    try:
+        # A file, not a pipe: a process the Verifier started could keep a pipe open beyond the time limit.
+        with tempfile.TemporaryFile() as out:
+            subprocess.run(
+                [program, "check", "--json"],
+                env=_environment(command),
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.DEVNULL,
+                timeout=READINESS_TIMEOUT_S,
+                check=False,
+            )
+            out.seek(0)
+            answer = json.loads(out.read(65536))
+        if answer["kind"] != "readiness":
+            return []
+        return [
+            (field(part["name"]), field(part["detail"]).rstrip(".")) for part in answer["parts"] if not part["ready"]
+        ]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return []
+
+
+def start_check(*, command: str = "appsec-analyzer") -> tuple[str, str, str]:
+    """The row of the start checks that says whether the Verifier is installed and what it is not ready for."""
+    if program := _installed():
+        missing = _missing_parts(program, command)
+        if not missing:
+            return ("✓", "Verifier", "installed; offered after the assessment to test the findings")
+        names = ", ".join(name for name, _ in missing)
+        more = f". All: {command} verify check" if len(missing) > 1 else ""
+        return ("·", "Verifier", f"installed; not ready: {names}. {missing[0][1]}{more}")
     return ("·", "Verifier", f"not installed; optional, to test the findings afterwards: {install_command()}")
 
 

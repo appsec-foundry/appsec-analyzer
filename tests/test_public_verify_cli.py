@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -201,7 +203,7 @@ def assessed(monkeypatch, tmp_path):
 
         monkeypatch.setattr(controller, "assess_repositories", analysis)
         monkeypatch.setattr(
-            cli, "_assess", lambda ns, *, verifiable=None: controller.assess_main([], verifiable=verifiable)
+            cli, "_assess", lambda ns, *, verifiable=None, command: controller.assess_main([], verifiable=verifiable)
         )
         arguments = ["assess", "--repo", str(tmp_path), "--profile", "claude", "--assessment-depth", "quick", *options]
         with (
@@ -322,6 +324,7 @@ def test_the_start_checks_name_the_verifier_only_where_it_is_offered(monkeypatch
     monkeypatch.setattr(hosts, "claude_preflight", lambda: None)
     monkeypatch.setattr(verify, "can_offer", lambda **_: True)
     monkeypatch.setattr(verify, "_installed", lambda: "/opt/bin/appsec-verifier" if installed else None)
+    monkeypatch.setattr(verify, "_missing_parts", lambda *_: [])
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
     arguments = ["assess", "--repo", str(repo), "--output", str(tmp_path / "out"), "--profile", "claude"]
@@ -333,3 +336,41 @@ def test_the_start_checks_name_the_verifier_only_where_it_is_offered(monkeypatch
     assert ("verifiable" in settings) == asks and len(rows) == asks
     if asks:
         assert ("pipx install" in rows[0]) != installed
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the stand-in is a shell script")
+@pytest.mark.parametrize("missing", [(), ("XSS tests",), ("Model", "XSS tests")])
+def test_the_start_check_names_what_the_verifier_is_not_ready_for(monkeypatch, tmp_path, missing):
+    parts = [
+        {"name": name, "ready": name not in missing, "without": "x", "detail": f"{name} needs `a command`\\u001b[2J"}
+        for name in ("Model", "XSS tests")
+    ]
+    answer = json.dumps({"kind": "readiness", "ok": True, "parts": parts}).replace("\\\\u", "\\u")
+    (tmp_path / "answer").write_text(answer)
+    # Exit 2 means that no model is ready; the answer counts all the same.
+    _stand_in(monkeypatch, tmp_path, f'[ "$*" = "check --json" ] || exit 1\ncat "{tmp_path}/answer"\nexit 2')
+    mark, label, message = verify.start_check()
+    assert label == "Verifier" and message.startswith("installed") and "\x1b" not in message
+    assert mark == ("·" if missing else "✓")
+    assert [name for name in ("Model", "XSS tests") if f"{name} needs" in message] == list(missing[:1])
+    assert ("appsec-analyzer verify check" in message) == (len(missing) > 1)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the stand-in is a shell script")
+@pytest.mark.parametrize(
+    "script",
+    [
+        "echo 'unrecognized arguments: --json' >&2; exit 2",
+        "echo '[]'",
+        'echo \'{"kind": "readiness", "parts": [{"name": 1}]}\'',
+        "sleep 5",
+        # A process of the Verifier that outlives the time limit does not hold up the assessment.
+        "sleep 5 & wait",
+    ],
+)
+def test_a_verifier_without_a_usable_answer_counts_as_installed(monkeypatch, tmp_path, script):
+    _stand_in(monkeypatch, tmp_path, script)
+    monkeypatch.setattr(verify, "READINESS_TIMEOUT_S", 0.5)
+    started = time.monotonic()
+    assert verify.start_check() == ("✓", "Verifier", "installed; offered after the assessment to test the findings")
+    assert time.monotonic() - started < 4

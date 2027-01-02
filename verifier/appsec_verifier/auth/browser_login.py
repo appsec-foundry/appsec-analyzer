@@ -71,11 +71,13 @@ class Captured:
 
 def unavailable() -> str | None:
     """Why the sign-in browser cannot open here, or None: Playwright, Google Chrome and a display."""
-    from ..tools.browser import _chrome_binary, _playwright_install_command
+    from ..tools.browser import CONTAINER_MARKER, _chrome_binary, _playwright_install_command
 
     try:
         import playwright.sync_api  # noqa: F401
     except ImportError:
+        if os.environ.get(CONTAINER_MARKER):     # installing it there cannot help
+            return "the container image has no browser"
         return f"Playwright is not installed; run `{_playwright_install_command()}`"
     if sys.platform.startswith("linux"):
         if _chrome_binary() is None:

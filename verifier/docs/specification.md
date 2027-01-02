@@ -11,6 +11,7 @@ This file describes the Verifier's behaviour in full detail for maintainers and 
 | `appsec-verifier ASSESSMENT` | Guided run: asks for the `verify` settings that have no usable default, then runs `verify` (VER-031). | target, model |
 | `verify` | Tests findings of an assessment against a running target. | target, model |
 | `preflight` | Checks assessment, scope, proxy, source checkout, target, logins and model profile; tests no finding (VER-032). | target, model provider; nothing with `--offline` |
+| `check` | Shows whether the model profile, the proof browser and the browser sign-in can be used on this machine (VER-091). | nothing |
 | `scope` | Resolves and validates a scope file and shows what is in and out of scope (VER-001). | nothing |
 | `export` | Converts the verdicts of a finished `verification.yaml` into a file meant for AppSec Analyzer, which does not read it yet; no re-verification (VER-021, VER-015). | nothing |
 | `analyze-run` | Summarizes one saved verification directory (see [`analyze-run`](#analyze-run)). | nothing |
@@ -493,6 +494,22 @@ The offline checks run first; if one fails, nothing is contacted. The target and
 `--json` prints `{"kind": "preflight", "ok": …, "verification": "not_run", "checks": [{"check", "status", "message"}]}` on stdout, and the progress lines and the test plan on stderr. It never prompts, so contacting the target needs `--yes`.
 
 Messages never contain a secret, a token, a response body or a raw error text, which can hold proxy credentials (VER-016). Exit code `0` when no check failed, `2` otherwise.
+
+## `check` — what this machine is ready for (VER-091)
+
+```
+appsec-verifier check [--profile P] [--json]
+```
+
+Checks three parts of the installation with the rules the run itself applies. It reads no assessment, scope or identities file, contacts nothing, makes no model call and installs nothing.
+
+| Part | Ready when | Without it |
+| --- | --- | --- |
+| Model | The profile, `claude` by default, resolves: the CLI is present and logged in, or the key is set. Whether the provider accepts it is not checked; `preflight` does that for API profiles. | no finding can be tested |
+| XSS tests | Playwright and Google Chrome are installed and Chrome can run without network access, which needs Linux. | cross-site scripting cannot be confirmed, and reports have no screenshots |
+| Browser sign-in | Playwright and Google Chrome are installed and, on Linux, there is a display. | test accounts need an identities file or a pasted session |
+
+`--json` prints `{"kind": "readiness", "ok": …, "parts": [{"name", "ready", "without", "detail"}]}`; `ok` says whether the model is ready. AppSec Analyzer reads it at the start of an assessment. Exit code `0` when the model is ready, `2` otherwise, whatever the other parts are.
 
 ## `scope` — resolve and check a scope file
 

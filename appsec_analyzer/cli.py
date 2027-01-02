@@ -1492,7 +1492,7 @@ def _prepare_profile(ns: argparse.Namespace, default: str = "claude") -> None:
     ns.run_profile = profile
 
 
-def _assess(ns: argparse.Namespace, *, verifiable: list[Path] | None = None) -> int:
+def _assess(ns: argparse.Namespace, *, verifiable: list[Path] | None = None, command: str = "appsec-analyzer") -> int:
     check_catalog_files(requirements_sources(ns.requirements), urls=True)
     _prepare_profile(ns)
     host = _assessment_host(ns)
@@ -1709,7 +1709,7 @@ def _assess(ns: argparse.Namespace, *, verifiable: list[Path] | None = None) -> 
         from appsec_analyzer.verify import start_check
 
         # Named at the start, so that a missing Verifier can be installed while the assessment runs.
-        ns.preflight_checks = (*getattr(ns, "preflight_checks", ()), start_check())
+        ns.preflight_checks = (*getattr(ns, "preflight_checks", ()), start_check(command=command))
 
     def report_clone(number, total, remote, commit):
         # Shown with the other start checks, after the repository rows.
@@ -2191,12 +2191,12 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
             # The controller takes SIGTERM over while it runs; before and after, it unwinds like Ctrl-C.
             with _sigterm_as_interrupt():
                 if not getattr(ns, "console_log", None):
-                    code = _assess(ns, verifiable=verifiable)
+                    code = _assess(ns, verifiable=verifiable, command=parser.prog)
                 else:
                     from appsec_analyzer.assessment.console import console_log
 
                     with console_log(mode=ns.console_log):
-                        code = _assess(ns, verifiable=verifiable)
+                        code = _assess(ns, verifiable=verifiable, command=parser.prog)
             if verifiable:
                 # After the run has released its lock, signals and console log.
                 offer(verifiable[0], command=parser.prog)

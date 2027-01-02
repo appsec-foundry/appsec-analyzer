@@ -4168,6 +4168,7 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
       - specs/changes/verifier-in-one-repository/proposal.md
       - specs/changes/offer-verifier-after-assessment/proposal.md
+      - specs/changes/verifier-readiness-at-start/proposal.md
     coverage: direct
     guards:
       - tests/test_public_verify_cli.py::test_arguments_reach_the_verifier_unchanged_with_its_exit_code
@@ -4183,4 +4184,6 @@ requirements:
       - tests/test_public_verify_cli.py::test_a_missing_verifier_is_named_after_an_assessment_without_a_question
       - tests/test_public_verify_cli.py::test_ctrl_c_during_the_tests_is_left_to_the_verifier
       - tests/test_public_verify_cli.py::test_the_start_checks_name_the_verifier_only_where_it_is_offered
+      - tests/test_public_verify_cli.py::test_the_start_check_names_what_the_verifier_is_not_ready_for
+      - tests/test_public_verify_cli.py::test_a_verifier_without_a_usable_answer_counts_as_installed
       - tests/test_verifier_separation.py::test_neither_program_imports_the_other

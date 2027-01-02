@@ -17,6 +17,7 @@ Paths without a directory lie in `appsec_verifier/`. Keep this table aligned whe
 | `term_style.py` | console colour and logo, adapted from AppSec Analyzer; colour only after `printable` |
 | `progress.py` | `RunProgress`: the run's progress grid and live status line during `verify`, as in AppSec Analyzer |
 | `run_dirs.py`, `runs.py` | without `--output`, each run's own private directory in the user data directory, and the run `--resume` continues (VER-058); the lock of a run in progress, and `runs`: list and remove runs after a yes (VER-064) |
+| `readiness.py` | `check`: which tests this machine is ready for, offline; AppSec Analyzer reads its JSON (VER-091) |
 | `update.py`, `version_info.py` | `update`: pipx reinstall after a yes (VER-033); `--version` from the build stamp `build-info.json` (written by `setup.py`) or Git |
 | `tools/http.py` | `GuardedHttpClient`: every target request goes through scope and budget |
 | `auth/` | sessions per test identity (`sessions.py`), the token of a login answer (`login_token.py`); sign-ins in the operator's browser (`interactive.py`); the operator's sign-in in a Chrome the Verifier opens, renewed from its in-memory browser state (`browser_login.py`, VER-069); the login program (`program.py`); pasted sessions and hidden input (`paste.py`) |

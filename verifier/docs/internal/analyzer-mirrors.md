@@ -12,6 +12,7 @@ The rules for these parts are in [AGENTS.md](../../AGENTS.md#relation-to-appsec-
 | `--profile` selection, cost limit and cost display in `cli.py` | `appsec_analyzer/cli.py` |
 | `term_style.py`, `progress.py` | `scripts/renderers/term_style.py`, `appsec_analyzer/assessment/console.py` |
 | `invocation.py` | `CALLED_AS` in `appsec_analyzer/verify.py` |
+| `readiness.py`, the JSON of `check` (VER-091) | `_missing_parts` in `appsec_analyzer/verify.py` reads `kind`, and `name`, `ready` and `detail` of each part |
 | the closing summary in `cli.py` | `_print_completion` in `scripts/orchestrator/orchestration_controller.py`: same order and value column |
 | `budget_prompt.py` | `scripts/runtime/interactive_budget.py` |
 | `scripts/check_release_meta.py` | the file of the same name; both programs are released with one version and one tag ([release runbook](../../../docs/releasing.md)) |
