@@ -20,6 +20,7 @@ from appsec_analyzer.terminal import field
 from appsec_analyzer.version_info import build_info
 
 VERIFIER = "appsec-verifier"
+CALLED_AS = "APPSEC_VERIFIER_CALLED_AS"
 _DEVELOPMENT_BRANCH = re.compile(r"dev(?:-\d+\.\d+)?")
 
 
@@ -103,7 +104,9 @@ def run(arguments: list[str], *, command: str = "appsec-analyzer") -> int:
         return 0
     sys.stdout.flush()
     sys.stderr.flush()
+    # The Verifier shows this call in its logo, help and commands to copy.
+    environment = {**os.environ, CALLED_AS: f"{command} verify"}
     if os.name == "posix":
         # The Verifier takes this process over, with its terminal, signals and exit code.
-        os.execv(verifier, [VERIFIER, *passed])
-    return subprocess.run([verifier, *passed], check=False).returncode
+        os.execve(verifier, [VERIFIER, *passed], environment)
+    return subprocess.run([verifier, *passed], env=environment, check=False).returncode

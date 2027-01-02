@@ -33,7 +33,7 @@ _FIELD_MAX = 300
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _FINISHED = re.compile(r"(\d+)/(\d+|\?) ")
 # What a finished component's method did to it; the threat analysis names its method on each record.
-_FINISHED_BY = {"Survey": "surveyed", "Verify": "verified"}
+_FINISHED_BY = {"Survey": "surveyed", "Code checks": "verified"}
 # Lines of the command's output shown when no summary exists.
 LOG_LINES = 40
 

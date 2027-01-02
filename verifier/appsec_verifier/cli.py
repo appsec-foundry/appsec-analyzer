@@ -28,6 +28,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .auth.accounts import FROM_TARGET
+from .invocation import as_called, called_as
 from .limits import DEFAULT_PARALLEL, MAX_PARALLEL, SUBSCRIPTION_PARALLEL, Limits, RunBudget
 from .loader import AssessmentError, left_out_context, plans_from, read_assessment, repository_labels, select
 from .preflight import (
@@ -114,37 +115,42 @@ def _title(st: Style, mode: str) -> list[str]:
     global _logo_shown
     if st.enabled and not _logo_shown:
         _logo_shown = True
-        return logo(st, f"{version_string()} · {mode}", columns() - 1)
+        # Started as `appsec-analyzer verify`, the name above already says `verify`.
+        detail = [version_string(), *([] if called_as().endswith(f" {mode}") else [mode])]
+        return [*logo(st, " · ".join(detail), columns() - 1), ""]
     return [st(f"▶ AppSec Verifier · {mode} · {version_string()}", "bold")]
 
 
-def _facts(st: Style, rows: list[tuple], *, sep: str = ":") -> list[str]:
+def _facts(st: Style, rows: list[tuple], *, sep: str = ":", width: int = 11) -> list[str]:
     """Rows as `  Key        : value`. A row is (key, value) or (key, value, role);
     the value up to ` (` takes the role, the rest is muted. A value given as
-    [(text, role), …] is joined with ` · `. On a terminal a long value wraps
+    [(text, role), …] is joined with ` · `, or with the row's third part; a role
+    "" adds no colour. On a terminal a long value wraps
     under its own column, a list between its parts; a path or URL is never
     split there, so it can be copied. Where output is no terminal, as in a CI
     log, a path too long for a row breaks after a separator instead: the viewer
     would break it back at column 0. Values pass `printable` before they are
-    coloured. `sep` stands after each key."""
-    width = max([11, *(len(row[0]) + 1 for row in rows)])
-    fit = columns() - 1 - (2 + width + 2) if st.enabled else 0
+    coloured. `sep` stands after each key, in a column at least `width` wide."""
+    width = max([width, *(len(row[0]) + len(sep) for row in rows)])
+    fit = columns() - 1 - (2 + width + len(sep) + 1) if st.enabled else 0
+    paint = lambda text, role: st(text, role) if role else text  # noqa: E731
     lines = []
     for key, value, *given in rows:
-        role = (given and given[0]) or _FACT_ROLES.get(key, "bold")
+        role = given[0] if given and given[0] is not None else _FACT_ROLES.get(key, "bold")
         label = st(f"{key:<{width}}{sep}", "muted")
         if isinstance(value, list):
+            joiner = given[0] if given else " · "
             rows: list[list[str]] = [[]]
             used = 0
             for text, part_role in value:
                 text = printable(text)
-                if rows[-1] and fit > 20 and used + 3 + len(text) > fit:
+                if rows[-1] and fit > 20 and used + len(joiner) + len(text) > fit:
                     rows.append([])
-                used = (used + 3 if rows[-1] else 0) + len(text)
-                rows[-1].append(st(text, part_role))
-            joined = [st(" · ", "muted").join(row) for row in rows]
+                used = (used + len(joiner) if rows[-1] else 0) + len(text)
+                rows[-1].append(paint(text, part_role))
+            joined = [st(joiner, "muted").join(row) for row in rows]
             lines.append(f"  {label} {joined[0]}")
-            lines += [f"  {'':<{width}}  {row}" for row in joined[1:]]
+            lines += [f"  {'':<{width + len(sep)}} {row}" for row in joined[1:]]
             continue
         value = printable(value)
         if fit > 20 and not is_terminal(sys.stdout):
@@ -156,8 +162,8 @@ def _facts(st: Style, rows: list[tuple], *, sep: str = ":") -> list[str]:
         plain = len(value) if plain < 0 else plain
         for n, (a, b) in enumerate(spans):
             a, b = trim_break(value, a, b)
-            lead = f"  {label} " if n == 0 else f"  {'':<{width}}  "
-            lines.append((lead + st(value[a:min(b, plain)], role) + st(value[max(a, plain):b], "muted")).rstrip())
+            lead = f"  {label} " if n == 0 else f"  {'':<{width + len(sep)}} "
+            lines.append((lead + paint(value[a:min(b, plain)], role) + st(value[max(a, plain):b], "muted")).rstrip())
     return lines
 
 
@@ -912,7 +918,7 @@ def _verify(args: argparse.Namespace, invocation: str | None, default_yes: bool,
             return _blocked(
                 f"The scope file {scope_path} cannot be used",
                 errors,
-                f"correct it; `appsec-verifier scope --scope {scope_path}` checks it without a run",
+                f"correct it; `{as_called('appsec-verifier')} scope --scope {scope_path}` checks it without a run",
             )
     else:
         scope_path = None
@@ -1051,7 +1057,7 @@ def _verify(args: argparse.Namespace, invocation: str | None, default_yes: bool,
                                                                   interactive)
     if account_errors:
         return _blocked("The accounts cannot be used", account_errors,
-                        "see --account, --admin-account and --login-url in `appsec-verifier verify --help`")
+                        as_called("see --account, --admin-account and --login-url in `appsec-verifier verify --help`"))
     if login:
         identities, id_errors = account_ids, []
     elif browser_login:
@@ -1448,7 +1454,11 @@ def _verify(args: argparse.Namespace, invocation: str | None, default_yes: bool,
     if not args.quiet or args.print_results:
         print("\n".join(_results(st, doc, plans, blocked, verbose=args.verbose, full=args.print_results,
                                  browser_missing=browser_missing)))
-    print("\n".join(_verify_summary(st, doc, paths, extra)))
+    from .guided import resume_invocation
+    from .run_dirs import project_name
+
+    print("\n".join(_verify_summary(st, doc, paths, extra, project=project_name(source) if source else "",
+                                    resume=resume_invocation(args) if contact else "")))
     if doc["meta"].get("interrupted"):
         print(
             "\ninterrupted: the report holds the results so far; the findings not tested are marked not-attempted.",
@@ -2452,8 +2462,8 @@ def _test_cases(st, plans, blocked: dict[str, tuple[str, str]], hints: dict[str,
                 for i, piece in enumerate(pieces)
             ]
     if not full:
-        lines.append("  " + st("how to provide each, with lines to copy: appsec-verifier preflight, or docs/cli.md "
-                               "(Scope file)", "muted"))
+        lines.append("  " + st(as_called("how to provide each, with lines to copy: appsec-verifier preflight, or "
+                                         "docs/cli.md (Scope file)"), "muted"))
     return lines
 
 
@@ -2806,7 +2816,10 @@ def _run_usage(budget: RunBudget, seconds: float, agent_info: dict, show_costs: 
     return " · ".join(parts)
 
 
-def _verify_summary(st: Style, doc, paths, extra: list[tuple[str, str]]) -> list[str]:
+def _verify_summary(st: Style, doc, paths, extra: list[tuple[str, str]], *, project: str = "",
+                    resume: str = "") -> list[str]:
+    """The closing summary. `resume` is the command that continues the run, named when that would test a
+    finding again; in colour only, as the project and the order of AppSec Analyzer's summary."""
     from .verify.report import _VERDICT_LABEL, _display_group
 
     # VER-072: the stored summary counts variant rows. Use the same verdict per finding as Markdown.
@@ -2821,11 +2834,16 @@ def _verify_summary(st: Style, doc, paths, extra: list[tuple[str, str]]) -> list
     verdicts = (*((n, _VERDICT_LABEL[v], _VERDICT_MARK[v][1]) for v, n in counts),
                 (not_tested, "not tested", "muted"),
                 (code_only, "unsupported or incomplete", "muted"))
-    reviews = [printable(fid) + " (" + ", ".join(flags) + ")"
-               for fid, group in groups.items() if (flags := review_flags(group))]
+    flagged = {fid: ", ".join(flags) for fid, group in groups.items() if (flags := review_flags(group))}
+    reviews = [f"{printable(fid)} ({flags})" for fid, flags in flagged.items()]
     evidence = Path(paths["evidence"])
     if st.enabled:
-        return _coloured_summary(st, doc, paths, extra, [(n, *rest) for n, *rest in verdicts if n], reviews)
+        alike: dict[str, list[str]] = {}
+        for fid, flags in flagged.items():
+            alike.setdefault(flags, []).append(printable(fid))
+        return _coloured_summary(st, doc, paths, extra, [(n, *rest) for n, *rest in verdicts if n],
+                                 [f"{', '.join(ids)} ({flags})" for flags, ids in alike.items()],
+                                 project=project, resume=resume if _unfinished(groups) else "")
     rows = [
         ("Report", f"{paths['html']} (HTML; Markdown: {Path(paths['md']).name})", "bold"),
         ("Data", f"{paths['yaml']} (YAML, for --resume and export)"),
@@ -2838,32 +2856,70 @@ def _verify_summary(st: Style, doc, paths, extra: list[tuple[str, str]]) -> list
     return ["", st("Done", "bold"), *_facts(st, rows)]
 
 
-# The rows of the closing summary that name files, after the results and the run's usage.
+# The rows of the closing summary that name files, after the results and the run's cost.
 _SUMMARY_FILES = ("Action log", "Debug file", "Report bug", "Console", "Annotated", "Annotated report", "Guide")
+# The width of the labels in AppSec Analyzer's closing summary, "Key concerns".
+_SUMMARY_LABEL = 12
+_SPENT = re.compile(r"\$(\d+\.\d+) of \$(\d+\.\d+)(.*)")
 
 
-def _coloured_summary(st: Style, doc, paths, extra, verdicts, reviews) -> list[str]:
-    """The closing summary in colour: the results first, one verdict per line, then the run's effort, then the files.
-    Colour marks only verdicts, open questions and paths (VER-013, VER-073)."""
+def _coloured_summary(st: Style, doc, paths, extra, verdicts, reviews, *, project, resume) -> list[str]:
+    """The closing summary in colour, in the order of AppSec Analyzer's: the results, the run's cost, the reports,
+    and last the next step. Colour marks only verdicts, open questions and paths (VER-013, VER-073)."""
     run = next((value for key, value, *_ in extra if key == "Run"), "")
     took, _, usage = run.partition(" · ")
-    ended = "interrupted" if doc["meta"].get("interrupted") else "finished"
-    title = f"Verification {ended}" + (f" {'after' if ended == 'interrupted' else 'in'} {took}" if took else "")
-    width = max((len(str(n)) for n, *_ in verdicts), default=0)
-    results = [[(f"{n:>{width}} {label}", role)] for n, label, role in verdicts]
+    meta = doc["meta"]
+    ended = "interrupted" if meta.get("interrupted") else "finished"
+    title = " · ".join(part for part in (
+        "Verification" + (f" of {printable(project)}" if project else "") + f" {ended}"
+        + (f" {'after' if ended == 'interrupted' else 'in'} {took}" if took else ""),
+        printable(str(meta.get("model") or ""))) if part)
+    untested = ("not tested", "unsupported or incomplete")
+    total = sum(n for n, *_ in verdicts)
+    tested = sum(n for n, label, _ in verdicts if label not in untested)
+    names = max((len(label) for _, label, _ in verdicts), default=0)
+    count = max((len(str(n)) for n, *_ in verdicts), default=0)
     evidence = Path(paths["evidence"])
+    files = [(key, value) for key, value, *_ in extra if key in _SUMMARY_FILES]
+    annotated = [value for key, value in files if key.startswith("Annotated")]
+    effort = [(key, value, "") for key, value, *_ in extra if key != "Run" and key not in _SUMMARY_FILES]
+    # A longer name stands before its value, below the others, so the values keep the Analyzer's column.
+    named = [f"{key}: {value}" for key, value, _ in effort if len(key) > _SUMMARY_LABEL]
+    effort = [row for row in effort if len(row[0]) <= _SUMMARY_LABEL]
+    effort += [("Details" if i == 0 else "", value, "") for i, value in enumerate(named)]
     rows = [
-        *(("Verdicts" if i == 0 else "", value) for i, value in enumerate(results or [[("none", "muted")]])),
-        *([("Review", [(entry, "warn") for entry in reviews])] if reviews else []),
+        ("Findings", [(str(total), "bold"), (f"{tested} tested", "muted")]),
+        *(("", [(f"{label:<{names}}", role), (f"{n:>{count}}", "")], "  ") for n, label, role in verdicts),
+        *(("Review" if i == 0 else "", [(entry, "warn")]) for i, entry in enumerate(reviews)),
         *([("Model", refused)] if (refused := _refusal_facts(doc)) else []),
-        *([("Usage", usage)] if usage else []),
-        *((key, value) for key, value, *_ in extra if key != "Run" and key not in _SUMMARY_FILES),
-        ("Report", f"{paths['html']} (HTML; Markdown: {Path(paths['md']).name})", "accent"),
-        ("Data", f"{paths['yaml']} (YAML, for --resume and export)", "accent"),
-        *([("Evidence", f"{evidence}/", "accent")] if evidence.is_dir() and any(evidence.iterdir()) else []),
-        *((key, value, "accent") for key, value, *_ in extra if key in _SUMMARY_FILES),
+        *([_cost_row(usage)] if usage else []),
+        *effort,
+        ("Report", f"{paths['html']} (also {Path(paths['md']).name}, {Path(paths['yaml']).name})", "accent"),
+        *(("Annotated" if i == 0 else "", value, "accent") for i, value in enumerate(annotated)),
+        *([("Evidence", f"{evidence}/", "muted")] if evidence.is_dir() and any(evidence.iterdir()) else []),
+        *((key, value, "muted") for key, value in files if not key.startswith("Annotated")),
     ]
-    return ["", st(title, "bold"), "", *_facts(st, rows, sep=" ")]
+    if resume:
+        rows += [("Next steps", resume, "accent"),
+                 ("", "continues this run: findings with a verdict keep it, the others are tested", "muted")]
+    return ["", st(title, "bold"), "", *_facts(st, rows, sep="", width=_SUMMARY_LABEL)]
+
+
+def _unfinished(groups: dict[str, list]) -> bool:
+    """Whether `--resume` would test a finding again that this run started or did not get to."""
+    from .verify.report import RUN_LIMITS, VERIFIED
+
+    return any(not any(r["verdict"] in VERIFIED for r in rows)
+               and any(r["verdict"] == "inconclusive" or r.get("limits_hit") in RUN_LIMITS for r in rows)
+               for rows in groups.values())
+
+
+def _cost_row(usage: str) -> tuple[str, str, str]:
+    """What the run used, the spend first as in AppSec Analyzer: `≈ USD 0.42 of 5.00 · 23 model calls`."""
+    parts = usage.split(" · ")
+    spent = [f"≈ USD {m[1]} of {m[2]}{m[3]}" for part in parts if (m := _SPENT.fullmatch(part))]
+    return ("Cost" if spent else "Usage",
+            " · ".join([*spent, *(part for part in parts if not _SPENT.fullmatch(part))]), "")
 
 
 def _refusal_facts(doc) -> list[tuple[str, str]]:
@@ -2907,7 +2963,7 @@ _FILES = "--assessment appsec-assessment.yaml --scope scope.yaml"
 def _banner(st: Style) -> str:
     head = (logo(st, version_string(), columns() - 1) if st.enabled else
             [f"AppSec Verifier {version_string()} — verify static assessment findings against a running app."])
-    return "\n".join(head) + (
+    return "\n".join(head) + as_called(
         "\n\n"
         "Guided run:\n"
         "  appsec-verifier ASSESSMENT   asks only what has no default, then verifies\n\n"
@@ -2946,6 +3002,12 @@ class _Parser(argparse.ArgumentParser):
         super().__init__(*args, **kwargs)
         self.hint = hint or f"Options and examples: {self.prog} --help"
 
+    def format_usage(self):
+        return as_called(super().format_usage())
+
+    def format_help(self):
+        return as_called(super().format_help())
+
     def error(self, message):
         if message.startswith("unrecognized arguments: "):
             known = self._option_names()
@@ -2961,7 +3023,8 @@ class _Parser(argparse.ArgumentParser):
                 message += f"; did you mean {', '.join(meant)}?"
             if elsewhere:
                 message += f"; {', '.join(elsewhere)}"
-        self.exit(EXIT_BLOCKED, f"{self.format_usage()}{self.prog}: error: {message}\n{self.hint}\n")
+        self.exit(EXIT_BLOCKED,
+                  f"{self.format_usage()}{as_called(self.prog)}: error: {message}\n{as_called(self.hint)}\n")
 
     def _commands_with(self, option: str) -> list[str]:
         """The commands of this parser that take `option`, for an option given to the wrong command."""
@@ -3408,7 +3471,7 @@ def _main(argv: list[str] | None) -> int:
         try:
             return update_installation()
         except UpdateError as exc:
-            print(f"appsec-verifier: error: {exc}", file=sys.stderr)
+            print(f"{called_as()}: error: {exc}", file=sys.stderr)
             return EXIT_BLOCKED
     print(_banner(Style.for_stream(sys.stdout)))
     return EXIT_OK

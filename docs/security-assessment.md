@@ -488,7 +488,7 @@ The list **How it could be exploited** answers three questions with links to the
 ### Where to find the results
 
 - **In the report:** Each finding says which method found it. The appendix Verification Items lists the answers to all questions: problems first, then open questions and confirmed protections. It also names questions that were not examined.
-- **On the console:** The `Verification` row of the closing summary counts the results.
+- **On the console:** The `Code checks` row of the closing summary counts the results.
 - **In SARIF:** `ruleId` is the ID of the verification question, if there is one. The finding ID is in the property `findingId`.
 - **In `appsec-assessment.yaml`:**
 

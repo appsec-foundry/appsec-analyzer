@@ -103,7 +103,7 @@ def test_component_names_from_the_repository_never_reach_the_conversation():
         "  · 2/9 components surveyed  (~39% done · 8m elapsed · ~14m left (rough estimate))"
     ]
     # Verification names its components the same way; a record without a method says what was done in general.
-    assert console.render({**RUN[4], "method": "Verify", "detail": "3/5 API · AuthZ · 40s"}) == [
+    assert console.render({**RUN[4], "method": "Code checks", "detail": "3/5 API · AuthZ · 40s"}) == [
         "  · 3/5 components verified  (~39% done · 8m elapsed · ~14m left (rough estimate))"
     ]
     assert console.render({key: value for key, value in RUN[4].items() if key != "method"})[0].startswith(

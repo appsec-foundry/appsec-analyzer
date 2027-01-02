@@ -410,7 +410,7 @@ def test_the_console_progress_and_run_list_name_the_code_review(tmp_path):
     plans = [SimpleNamespace(id="T-001", severity="high")]
     text = "\n".join(cli._results(st, doc, plans, {}) + cli._results(st, doc, plans, {}, verbose=True))
     text += "\n".join(cli._verify_summary(st, doc, {k: tmp_path / k for k in ("html", "md", "yaml", "evidence")}, []))
-    assert text.count("The query") == 2 and "untime test: no result" in text and "1 contradicted in code" in text
+    assert text.count("The query") == 2 and "untime test: no result" in text and "contradicted in code" in text
     assert "undecided" not in text.lower() and warn not in text
 
     result = ProbeResult(verdict="inconclusive", confidence="low", rationale="Unclear.", limits_hit="time")

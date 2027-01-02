@@ -4722,7 +4722,7 @@ _PHASE_ROLES = {
     "Trust boundaries": ("trust_boundary_analyst",),
     "Controls": ("control_analyst",),
     "Survey": ("stride_analyzer", "evidence_verifier"),
-    "Verify": ("test_case_investigator", "open_reviewer"),
+    "Code checks": ("test_case_investigator", "open_reviewer"),
     "Consolidation": ("threat_merger", "triage_validator", "architect_reviewer", "actor_discoverer"),
     "Abuse cases": ("abuse_case_deriver", "abuse_case_verifier"),
     "Finalization": ("post_stride_synthesizer", "fix_proposer", "ms_renderer", "secarch_renderer"),
@@ -4812,10 +4812,10 @@ def _assessment_options(ns, cfg: dict[str, Any]) -> str:
 def _method_rows(test_cases, depth: str = "standard") -> list[tuple[str, str]]:
     """The header's threat analysis methods: how each examines the code, and the aspects verification covers (REQ-040).
 
-    Quick depth names Verify as skipped, because its shipped setting verifies nothing."""
+    Quick depth names Code checks as skipped, because its shipped setting verifies nothing."""
     methods = _AssessmentConsole.METHODS
     rows = [
-        ("Scanners", methods["Scanners"].format(starts="survey and verify" if test_cases else "the survey")),
+        ("Scanners", methods["Scanners"].format(starts="survey and code checks" if test_cases else "the survey")),
         (
             "Survey",
             methods["Survey"]
@@ -4829,9 +4829,11 @@ def _method_rows(test_cases, depth: str = "standard") -> list[tuple[str, str]]:
     ]
     if test_cases:
         aspects = test_cases.get("aspects") if isinstance(test_cases, dict) else None
-        rows.append(("Verify", f"{methods['Verify']} · " + (", ".join(aspects) if aspects else "scanner rules only")))
+        rows.append(
+            ("Code checks", f"{methods['Code checks']} · " + (", ".join(aspects) if aspects else "scanner rules only"))
+        )
     elif depth == "quick":
-        rows.append(("Verify", "skipped · quick depth runs the scanners and the survey only"))
+        rows.append(("Code checks", "skipped · quick depth runs the scanners and the survey only"))
     return rows
 
 
@@ -5491,7 +5493,7 @@ def _write_assessment_stage_stats(workspace: Path, timing: dict, budget=None, *,
         "trust_boundary_analyst": (7, "Trust Boundaries"),
         "control_analyst": (8, "Controls"),
         "stride_analyzer": (9, "Survey"),
-        "test_case_investigator": (9, "Verify"),
+        "test_case_investigator": (9, "Code checks"),
         # The review covers the findings of the survey and of verification, so it belongs to neither.
         "evidence_verifier": (9, "Evidence review"),
         "threat_merger": (10, "Scan Synthesis"),
