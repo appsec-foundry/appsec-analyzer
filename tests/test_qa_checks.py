@@ -3506,6 +3506,21 @@ class TestHeadingAttributeStrip:
         assert not report.fixes
         assert md.read_text() == before
 
+    @pytest.mark.parametrize("code", ["{@html}", "{html}", "/users/{id}", "{{name}}", "{}"])
+    def test_code_in_braces_at_the_end_keeps_its_links(self, tmp_path: Path, code: str):
+        slug = qa._github_render_slug(f"6.7.1 Output through {code}")
+        md = _write_minimal_model(tmp_path, f"- [6.7.1](#{slug})\n\n#### 6.7.1 Output through {code}\n")
+        before = md.read_text()
+        report, _ = qa.strip_heading_attribute_artifacts(md)
+        assert not report.fixes and md.read_text() == before
+        assert not qa.check_toc_closure(md).issues
+
+    @pytest.mark.parametrize("trailer", ["{#a}", "{.wide}", "{: #a}", "{#a .b key=v}", '{title="two words"}'])
+    def test_strips_every_form_of_attribute_list(self, tmp_path: Path, trailer: str):
+        md = _write_minimal_model(tmp_path, f"### 6.1 Overview {trailer}\n")
+        qa.strip_heading_attribute_artifacts(md)
+        assert "### 6.1 Overview\n" in md.read_text()
+
     def test_hygiene_flags_residual_attribute_syntax(self, tmp_path: Path):
         """If strip didn't run (or new variants slip through), hygiene
         must surface the issue rather than silently passing.
@@ -4478,34 +4493,6 @@ def test_qa_enrichment_keeps_open_question_refs_identical_to_console_refs(tmp_pa
     qa._annotate_id_refs(md)
 
     assert line in md.read_text(encoding="utf-8")
-
-
-def test_enrichment_skips_the_root_cause_fix_list(tmp_path: Path):
-    """The structural-fix list under Critical Findings by Root Cause lists bare
-    `[F-NNN]` ids; neither the dot retrofit nor the title-suffix pass may
-    decorate them (the graph above already carries id + title)."""
-    md = _write_tw_pair(
-        tmp_path,
-        "## Critical Findings by Root Cause\n\n"
-        "- **[W-001](#w-001)** — Use one query path _(closes [F-013](#f-013), [F-014](#f-014))_\n"
-        "- **No root cause linked** — [F-013](#f-013): see the [§8 Findings Register](#8-findings-register)\n\n"
-        "Normal prose ref to [F-013](#f-013) elsewhere.\n",
-    )
-    # Title-suffix pass.
-    _report, after_titles = qa.linkify_anchors(md)
-    md.write_text(after_titles)
-    # Dot retrofit.
-    qa._annotate_id_refs(md)
-    out = md.read_text()
-    fixes = [ln for ln in out.splitlines() if ln.startswith("- **")]
-    normal = next(ln for ln in out.splitlines() if "Normal prose" in ln)
-    assert len(fixes) == 2
-    for line in fixes:
-        assert "🔴 [F-013]" not in line
-        assert "Anonymous Attacker" not in line
-        assert line.count("[F-013](#f-013)") == 1
-    # A normal ref elsewhere still gets its dot + title.
-    assert "🔴 [F-013](#f-013) — Anonymous Attacker" in normal
 
 
 # ---------------------------------------------------------------------------

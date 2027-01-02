@@ -712,205 +712,6 @@ def _asi_pairs(rows: list[dict]) -> set[tuple[str, str]]:
     return pairs
 
 
-class TestCriticalAttackTree:
-    """Deterministic ms-critical-attack-tree.json generator
-    (gen_critical_attack_tree). Root-cause fix for the juice-shop 2026-06-27
-    contract gap: the MANDATORY-at-≥2-Critical section was only LLM-authored and
-    got skipped at quick depth (compose soft-warn vs section_integrity hard-fail).
-    """
-
-    _CRIT_YAML = {
-        "threats": [
-            {
-                "id": "T-001",
-                "title": "JWT in localStorage — interceptor.ts:13",
-                "risk": "Critical",
-                "stride": "Information Disclosure",
-            },
-            {
-                "id": "T-006",
-                "title": "SQL Injection in Login — routes/login.ts:34",
-                "risk": "Critical",
-                "stride": "Tampering",
-            },
-            {
-                "id": "T-012",
-                "title": "Remote Code Execution — routes/b2bOrder.ts:23",
-                "risk": "Critical",
-                "stride": "Elevation of Privilege",
-            },
-            {
-                "id": "T-020",
-                "title": "MD5 password hashing — lib/insecurity.ts:41",
-                "risk": "High",
-                "stride": "Information Disclosure",
-            },
-        ]
-    }
-
-    def test_returns_none_below_two_criticals(self):
-        # 1 Critical → section is out of scope (has_multi_critical is >=2).
-        d = {"threats": [{"id": "T-001", "title": "X — a.ts:1", "risk": "Critical", "stride": "Tampering"}]}
-        assert pf.gen_critical_attack_tree(d) is None
-
-    def test_gates_on_risk_not_effective_severity(self):
-        # Mirror compose._severity_counts EXACTLY: only `risk`/`severity` counts,
-        # NOT effective_severity. Two effective-critical-but-risk-High threats
-        # must NOT trip the section (compose would mark it out of scope).
-        d = {
-            "threats": [
-                {
-                    "id": "T-1",
-                    "title": "A — a.ts:1",
-                    "risk": "High",
-                    "effective_severity": "Critical",
-                    "stride": "Tampering",
-                },
-                {
-                    "id": "T-2",
-                    "title": "B — b.ts:1",
-                    "risk": "High",
-                    "effective_severity": "Critical",
-                    "stride": "Spoofing",
-                },
-            ]
-        }
-        assert pf.gen_critical_attack_tree(d) is None
-
-    def test_a_practice_evidence_site_links_its_critical_to_the_weakness(self):
-        # Same ownership as the §7 register: practice sites count, not only
-        # confirmed instances, so a practice-tier Critical is not shown as unlinked.
-        d = dict(
-            self._CRIT_YAML,
-            weaknesses=[
-                {
-                    "id": "W-001",
-                    "title": "Tokens live in script-readable storage",
-                    "structural_recommendation": "keep tokens in HttpOnly cookies",
-                    "observable_backing": {"practice_evidence": [{"id": "T-001", "file": "a.ts"}]},
-                },
-                {
-                    "id": "W-002",
-                    "title": "Queries are concatenated",
-                    "structural_recommendation": "parameterize every query",
-                    "instances": [{"id": "T-006"}, {"id": "T-012"}],
-                },
-            ],
-        )
-        data = json.loads(pf.gen_critical_attack_tree(d))
-        assert [(f["weakness"], f["findings"]) for f in data["fixes"]] == [
-            ("W-001", ["T-001"]),
-            ("W-002", ["T-006", "T-012"]),
-        ]
-        assert not any(n["class"] == "unassigned" for n in data["mermaid"]["nodes"])
-
-    def test_emits_tree_for_two_plus_criticals(self):
-        out = pf.gen_critical_attack_tree(self._CRIT_YAML)
-        assert out is not None
-        data = json.loads(out)
-        nodes = data["mermaid"]["nodes"]
-        leaves = [n for n in nodes if n["class"] == "leaf"]
-        # 3 risk=Critical threats → 3 leaves; the risk=High one is excluded.
-        assert len(leaves) == 3
-        leaf_ids = {n["id"] for n in leaves}
-        assert leaf_ids == {"T001", "T006", "T012"}
-        # Every leaf label carries its T-NNN token so compose's findings-pointer
-        # deriver (keyed on `[FT]-\d{3,4}` AND class == "leaf") picks it up — the
-        # exact bug a class:"crit" hand-authored fragment hit (empty pointer).
-        for n in leaves:
-            assert re.search(r"T-\d{3}", n["label"])
-
-    def test_output_is_schema_valid(self):
-        import jsonschema
-
-        schema_path = (
-            Path(__file__).resolve().parent.parent / "schemas" / "fragments" / "critical-attack-tree.schema.json"
-        )
-        schema = json.loads(schema_path.read_text(encoding="utf-8"))
-        data = json.loads(pf.gen_critical_attack_tree(self._CRIT_YAML))
-        jsonschema.validate(data, schema)
-        # Node ids must satisfy the schema pattern ^[A-Z][A-Z0-9_]*$.
-        for n in data["mermaid"]["nodes"]:
-            assert re.match(r"^[A-Z][A-Z0-9_]*$", n["id"])
-
-    @staticmethod
-    def _with_weaknesses(*weaknesses):
-        model = json.loads(json.dumps(TestCriticalAttackTree._CRIT_YAML))
-        model["threats"][1]["evidence"] = [{"file": "routes/login.ts", "line": 34}]
-        model["weaknesses"] = [
-            {"id": wid, "title": title, "structural_recommendation": fix, "instances": [{"id": t} for t in ids]}
-            for wid, title, fix, ids in weaknesses
-        ]
-        return model
-
-    def test_groups_criticals_under_their_weakness_records(self):
-        model = self._with_weaknesses(
-            ("W-002", "Queries are concatenated", "use one parameterised query path", ["T-006", "T-020"]),
-            ("W-001", "Interpreters evaluate input", "replace evaluation with a parser", ["T-012"]),
-        )
-        data = json.loads(pf.gen_critical_attack_tree(model))
-        nodes = {n["id"]: n for n in data["mermaid"]["nodes"]}
-        edges = {(e["from"], e["to"]) for e in data["mermaid"]["edges"]}
-        assert nodes["GOAL"]["label"] == "3 Critical findings"
-        assert [n["id"] for n in data["mermaid"]["nodes"] if n["class"] == "rootcause"] == ["W001", "W002"]
-        assert nodes["W002"]["label"] == "W-002 · Queries are concatenated"
-        assert {("T006", "W002"), ("T012", "W001"), ("W001", "GOAL"), ("W002", "GOAL")} <= edges
-        assert nodes["T006"]["detail"] == "login.ts"
-        # The High T-020 in W-002 is no leaf; T-001 has no weakness and lands in the unlinked node.
-        assert "T020" not in nodes and ("T001", "UNLINKED") in edges
-        assert nodes["UNLINKED"]["class"] == "unassigned"
-        assert data["fixes"] == [
-            {"weakness": "W-001", "recommendation": "replace evaluation with a parser", "findings": ["T-012"]},
-            {"weakness": "W-002", "recommendation": "use one parameterised query path", "findings": ["T-006"]},
-        ]
-
-    def test_a_critical_under_two_weaknesses_is_one_leaf_with_two_links(self):
-        model = self._with_weaknesses(
-            ("W-003", "Sessions are not bound", "bind sessions", ["T-001", "T-006"]),
-            ("W-007", "Inputs are not validated", "validate at the boundary", ["T-006", "T-012"]),
-        )
-        data = json.loads(pf.gen_critical_attack_tree(model))
-        leaves = [n["id"] for n in data["mermaid"]["nodes"] if n["class"] == "leaf"]
-        assert sorted(leaves) == ["T001", "T006", "T012"]
-        edges = {(e["from"], e["to"]) for e in data["mermaid"]["edges"]}
-        assert {("T006", "W003"), ("T006", "W007")} <= edges
-        assert not any(n["class"] == "unassigned" for n in data["mermaid"]["nodes"])
-
-    def test_reads_t_id_and_skips_criticals_without_an_id(self):
-        model = {
-            "threats": [
-                {"t_id": "T-004", "title": "Command injection — run.go:9", "risk": "Critical"},
-                {"t_id": "T-009", "title": "Path traversal — files.go:3", "risk": "Critical"},
-                {"title": "Unnumbered — x.go:1", "risk": "Critical"},
-            ],
-            "weaknesses": [{"id": "W-002", "title": "Paths are joined from input", "instances": [{"t_id": "T-009"}]}],
-        }
-        data = json.loads(pf.gen_critical_attack_tree(model))
-        assert data["critical_count"] == 2
-        assert {n["id"] for n in data["mermaid"]["nodes"] if n["class"] == "leaf"} == {"T004", "T009"}
-        assert ("T009", "W002") in {(e["from"], e["to"]) for e in data["mermaid"]["edges"]}
-
-    def test_without_weakness_records_every_critical_is_unlinked(self):
-        data = json.loads(pf.gen_critical_attack_tree(self._CRIT_YAML))
-        assert data["fixes"] == []
-        assert {e["from"] for e in data["mermaid"]["edges"] if e["to"] == "UNLINKED"} == {"T001", "T006", "T012"}
-
-    def test_many_criticals_stay_within_the_schema_caps(self):
-        import jsonschema
-
-        threats = [{"id": f"T-{i:03d}", "title": f"Finding {i} — a.py:{i}", "risk": "Critical"} for i in range(40)]
-        weaknesses = [
-            {"id": f"W-{w:03d}", "title": f"Weakness {w}", "instances": [{"id": f"T-{i:03d}"} for i in range(w, 40, 9)]}
-            for w in range(9)
-        ]
-        data = json.loads(pf.gen_critical_attack_tree({"threats": threats, "weaknesses": weaknesses}))
-        schema = json.loads((REPO_ROOT / "schemas" / "fragments" / "critical-attack-tree.schema.json").read_text())
-        jsonschema.validate(data, schema)
-        assert data["critical_count"] == 40
-        leaves = [n for n in data["mermaid"]["nodes"] if n["class"] == "leaf"]
-        assert 0 < len(leaves) < 40
-
-
 class TestVerdict:
     """Deterministic ms-verdict.json FLOOR generator (gen_verdict). Root-cause
     fix for the juice-shop 2026-07-16 gap: ms-verdict.json is the only MANDATORY
@@ -3078,9 +2879,8 @@ class TestCli:
             # Conditional generators are written ONLY when their gate fires,
             # which the minimal (threat-free) fixture does not trip:
             #   • ms-ai-exposure.json     — needs an LLM/AI surface
-            #   • ms-critical-attack-tree.json — needs ≥2 Critical findings
             #   • ms-verdict.json         — needs ≥1 citable threat (fixture has none)
-            if name in ("ms-ai-exposure.json", "ms-critical-attack-tree.json", "ms-verdict.json"):
+            if name in ("ms-ai-exposure.json", "ms-verdict.json"):
                 assert not (frag_dir / name).exists(), f"{name} must not be written when its gate is not tripped"
                 continue
             assert (frag_dir / name).is_file(), f"{name} not written"
@@ -3113,10 +2913,9 @@ class TestCli:
         result = _run_cli(str(output_dir), "--force")
         assert result.returncode == 0
         # The conditional generators (ms-ai-exposure.json — no LLM surface;
-        # ms-critical-attack-tree.json — <2 Criticals; ms-verdict.json — no
-        # citable threat) are not part of the written set even with --force,
+        # ms-verdict.json — no citable threat) are not part of the written set even with --force,
         # because their gate is not tripped by the minimal (threat-free) fixture.
-        conditional = {"ms-ai-exposure.json", "ms-critical-attack-tree.json", "ms-verdict.json"}
+        conditional = {"ms-ai-exposure.json", "ms-verdict.json"}
         unconditional = [n for n in pf.GENERATORS if n not in conditional]
         expected = f"wrote {len(unconditional)}"
         assert expected in result.stdout
@@ -3875,8 +3674,7 @@ class TestEmitV2GroupedControl:
         # A finding routed to the section by CWE alone is not attributed to this control;
         # the section lists it once (`_v2_insert_unattributed`).
         assert "[F-005](#f-005)" not in joined
-        # ...but the reader is pointed at the category's other findings.
-        assert "- None linked to this control; see the other findings of this category." in joined
+        assert "- None." in joined
 
     def test_grouped_block_no_findings_anywhere(self):
         lines: list[str] = []
@@ -4815,24 +4613,6 @@ def test_ranked_verdict_floor_matches_the_gate(tmp_path, offset, prefix):
     assert set(ids[-8:]) <= cited
 
 
-def test_root_cause_fragment_replaces_an_agent_written_copy_and_clears_a_stale_one(tmp_path):
-    """The fragment is model-owned: no --force is needed to replace an earlier copy."""
-    frag = tmp_path / ".fragments" / "ms-critical-attack-tree.json"
-    frag.parent.mkdir()
-    frag.write_text(json.dumps({"mermaid": {"orientation": "TD", "nodes": [], "edges": []}}))
-    model = {
-        "threats": [{"id": f"T-{i:03d}", "title": f"Finding {i} — a.rb:{i}", "risk": "Critical"} for i in (3, 8)],
-        "weaknesses": [{"id": "W-005", "title": "Uploads are trusted", "instances": [{"id": "T-008"}]}],
-    }
-    (tmp_path / "threat-model.yaml").write_text(yaml.safe_dump(model))
-    assert pf.main([str(tmp_path), "--only", "ms-critical-attack-tree.json"]) == 0
-    assert json.loads(frag.read_text())["critical_count"] == 2
-    model["threats"][0]["risk"] = "High"
-    (tmp_path / "threat-model.yaml").write_text(yaml.safe_dump(model))
-    assert pf.main([str(tmp_path), "--only", "ms-critical-attack-tree.json"]) == 0
-    assert not frag.exists()
-
-
 @pytest.mark.parametrize("wid,risk", [("W-031", "Critical"), ("W-204", "High")])
 def test_verdict_design_risk_has_its_own_evidence(tmp_path, wid, risk):
     import validators.validate_fragment as validate_fragment
@@ -4962,7 +4742,7 @@ def test_controls_list_only_their_findings_and_the_section_lists_the_rest_once()
     rest = re.search(r"\*\*Findings in this category without a control:\*\*\n\n((?:- .+\n)+)", section).group(1)
     assert re.findall(r"^- \[(F-\d+)\]\(#f-\d+\)$", rest, re.MULTILINE) == ["F-001", "F-003", "F-004", "F-005", "F-006"]
     assert section.count("[F-002]") == 1  # only under the control it is attributed to
-    assert "- None linked to this control; see the other findings of this category." in section
+    assert "- None." in section
 
 
 def test_a_section_whose_controls_are_all_missing_says_so_instead_of_inviting_an_inventory():

@@ -210,7 +210,7 @@ $defs:
         minItems: 1
         uniqueItems: true
         items:
-          enum: [AuthN, AuthNRoutes, SessionMgmt, AuthZ, InputVal, DataProt, AI]
+          enum: [AuthN, AuthNRoutes, SessionMgmt, AuthZ, InputVal, DataProt, SecretMgmt, AI]
       finding:
         type: object
         description: >

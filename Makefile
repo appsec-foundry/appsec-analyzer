@@ -156,6 +156,14 @@ test-ci:  ## Run all offline tests without coverage, as pull requests do; option
 	@APPSEC_LIVE_HOST=0 PYTHONPATH="$(CURDIR):$(CURDIR)/scripts" $(PYTHON) -m pytest tests \
 		--continue-on-collection-errors -q --tb=short $(PYTEST_ARGS)
 
+.PHONY: test-fast
+test-fast:  ## Run the offline tests a pull request runs: all but the slow ones
+	@$(MAKE) --no-print-directory test-ci PYTEST_ARGS="$(LOCAL_PARALLEL) --fast"
+
+.PHONY: slow-tests
+slow-tests:  ## Run the whole offline suite and write tests/slow-tests.txt from its durations
+	@$(MAKE) --no-print-directory test-ci PYTEST_ARGS="$(LOCAL_PARALLEL) --record-slow"
+
 .PHONY: test-incremental
 test-incremental:  ## Fast focused subset: incremental-scan reconciliation + 2-run main() E2E (no LLM)
 	@$(PYTHON) scripts/run_tests.py incremental -q

@@ -717,7 +717,7 @@ def _package_json_renovate(repo_root: Path, inventory: RepoInventory) -> list[st
     text = _read(repo_root / "package.json")
     try:
         config = (json.loads(text) or {}).get("renovate")
-    except (json.JSONDecodeError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):
         return []
     if not isinstance(config, dict) or config.get("enabled") is False:
         return []
@@ -971,7 +971,7 @@ def classify_install_scripts(repo_root: Path, inventory: RepoInventory | None = 
         text = _read(repo_root / rel)
         try:
             scripts = (json.loads(text) or {}).get("scripts")
-        except (json.JSONDecodeError, AttributeError):
+        except (ValueError, AttributeError, RecursionError):
             continue
         if not isinstance(scripts, dict):
             continue

@@ -508,6 +508,9 @@ def capture(scope, cfg: dict[str, Any], directory: Path) -> dict[str, Any]:
             directory,
         )
         path = directory / load_business_context.RUN_ONLY_NAME
+        # Model steps receive this document's hash. The loader's first line names the capture time, so a
+        # resumed run would otherwise ask every step again although the text is the same (REQ-016).
+        atomic_write_text(path, path.read_text(encoding="utf-8").partition("\n\n")[2])
         documents.append(
             _document("run-wide", None, None, None, _sha(path.read_bytes()), _bounded_lines(path, READ_LINE_LIMIT))
         )

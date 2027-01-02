@@ -392,11 +392,8 @@ class TestGeneratorsRich:
                 out = fn(rich_yaml_data, "standard")
             else:
                 out = fn(rich_yaml_data)
-            if name in ("ms-ai-exposure.json", "ms-critical-attack-tree.json"):
-                # Opt-out generators: return None ("write nothing") when their
-                # gate is not tripped — ms-ai-exposure needs an LLM/AI surface,
-                # ms-critical-attack-tree needs ≥2 Critical findings. The rich
-                # fixture may trip neither, so None here is the contract.
+            if name == "ms-ai-exposure.json":
+                # Opt-out generator: returns None ("write nothing") without an LLM/AI surface.
                 assert out is None or (isinstance(out, str) and out)
             else:
                 assert isinstance(out, str) and out
@@ -482,6 +479,8 @@ class TestHelperBranches:
     def test_attack_surface_method(self):
         assert pf._attack_surface_method({"method": "post"}) == "post"
         assert pf._attack_surface_method({"entry_point": "DELETE /x"}) == "DELETE"
+        assert pf._attack_surface_method({"entry_point": "ANY /x"}) == "ANY"
+        assert pf._attack_surface_route({"entry_point": "ANY /x"}) == "/x"
         assert pf._attack_surface_method({"entry_point": "weird thing"}) == "?"
         assert pf._attack_surface_method({}) == "?"
 

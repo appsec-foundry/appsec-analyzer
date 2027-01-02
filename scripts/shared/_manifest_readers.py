@@ -76,10 +76,51 @@ def read_package_json(ctx: RenderContext) -> dict[str, Any]:
         p = candidate / "package.json"
         if p.is_file():
             try:
-                return json.loads(p.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+                return _normalized(json.loads(p.read_text(encoding="utf-8")))
+            except (OSError, *_MALFORMED):
                 pass
     return {}
+
+
+# What reading a document of another shape than expected raises. JSON, TOML and Unicode errors are ValueErrors.
+_MALFORMED = (AttributeError, LookupError, RecursionError, TypeError, ValueError)
+_TEXT_FIELDS = ("name", "version", "description", "homepage", "runtime")
+
+
+def _text(value: Any) -> str | None:
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    return str(value).strip() or None
+
+
+def _texts_of(value: Any) -> dict[str, str]:
+    return {key: value[key] for key in value if isinstance(value[key], str)} if isinstance(value, dict) else {}
+
+
+def _normalized(document: Any) -> dict[str, Any]:
+    """The fields the report shows, each in the one shape its consumers read.
+
+    A manifest is the scanned repository's text and may hold any type anywhere.
+    A value of another shape is left out here, once, so that no consumer has to
+    check it and none can stop an assessment over a display field.
+    """
+    if not isinstance(document, dict):
+        return {}
+    out = {key: _text(document.get(key)) for key in _TEXT_FIELDS}
+    out["author"] = format_author(document.get("author"))
+    out["repository"] = extract_repo_url(document.get("repository"))
+    license_ = document.get("license")
+    if isinstance(license_, dict):
+        license_ = license_.get("type") or license_.get("text") or license_.get("file")
+    out["license"] = _text(license_)
+    keywords = document.get("keywords")
+    if isinstance(keywords, list):
+        keywords = [word for item in keywords if (word := _text(item))]
+    out["keywords"] = keywords if isinstance(keywords, (str, list)) else None
+    for key in ("engines", "dependencies"):
+        out[key] = _texts_of(document.get(key))
+    # A named but empty description stays, so that the README does not replace it.
+    return {key: value for key, value in out.items() if value or (key == "description" and key in document)}
 
 
 def read_project_manifest(ctx: RenderContext) -> dict[str, Any]:
@@ -98,30 +139,14 @@ def read_project_manifest(ctx: RenderContext) -> dict[str, Any]:
     if pkg:
         return pkg
 
-    data = _read_pyproject_toml(ctx)
-    if data:
-        data.setdefault("description", read_readme_description(ctx))
-        return data
-
-    data = _read_cargo_toml(ctx)
-    if data:
-        data.setdefault("description", read_readme_description(ctx))
-        return data
-
-    data = _read_go_mod(ctx)
-    if data:
-        data.setdefault("description", read_readme_description(ctx))
-        return data
-
-    data = _read_pom_xml(ctx)
-    if data:
-        data.setdefault("description", read_readme_description(ctx))
-        return data
-
-    data = _read_gradle(ctx)
-    if data:
-        data.setdefault("description", read_readme_description(ctx))
-        return data
+    for read in (_read_pyproject_toml, _read_cargo_toml, _read_go_mod, _read_pom_xml, _read_gradle):
+        try:
+            data = _normalized(read(ctx))
+        except (OSError, *_MALFORMED):
+            continue  # The next source may still name the project.
+        if data:
+            data.setdefault("description", read_readme_description(ctx))
+            return data
 
     desc = read_readme_description(ctx)
     return {"description": desc} if desc else {}
@@ -134,6 +159,10 @@ def manifest_display_name(pkg: dict[str, Any]) -> str | None:
         return None
     name = name.strip()
     return name if "/" in name else name.replace("-", " ").replace("_", " ").title()
+
+
+def _list(value: Any) -> list:
+    return value if isinstance(value, list) else []
 
 
 def _read_pyproject_toml(ctx: RenderContext) -> dict[str, Any]:
@@ -153,7 +182,7 @@ def _read_pyproject_toml(ctx: RenderContext) -> dict[str, Any]:
             proj = (data.get("tool") or {}).get("poetry") or {}
         if not proj:
             continue
-        authors = proj.get("authors") or []
+        authors = _list(proj.get("authors"))
         author = None
         if authors:
             first = authors[0]
@@ -171,10 +200,16 @@ def _read_pyproject_toml(ctx: RenderContext) -> dict[str, Any]:
         reqs = proj.get("requires-python")
         if reqs:
             runtime_parts.append(f"Python {reqs}")
-        deps = proj.get("dependencies") or []
-        for d in deps[:5]:
+        deps = proj.get("dependencies")
+        if isinstance(deps, dict):
+            # Poetry keeps a table of names, with the Python version among them.
+            python = deps.get("python")
+            if isinstance(python, str) and not reqs:
+                runtime_parts.append(f"Python {python}")
+            deps = [name for name in deps if name != "python"]
+        for d in _list(deps)[:5]:
             if isinstance(d, str):
-                name = re.split(r"[<>=~! ]", d, 1)[0].strip()
+                name = re.split(r"[<>=~! ]", d, maxsplit=1)[0].strip()
                 if name:
                     runtime_parts.append(name)
         return {
@@ -205,7 +240,8 @@ def _read_cargo_toml(ctx: RenderContext) -> dict[str, Any]:
         pkg = data.get("package") or {}
         if not pkg:
             continue
-        authors = pkg.get("authors") or []
+        # `authors.workspace = true` takes the value from the workspace manifest and is a table here.
+        authors = _list(pkg.get("authors"))
         author = authors[0] if authors else None
         rust_ver = pkg.get("rust-version")
         runtime = f"Rust {rust_ver}" if rust_ver else "Rust (Cargo)"
@@ -413,8 +449,8 @@ def format_author(author: Any) -> str | None:
     if isinstance(author, str):
         return author.strip() or None
     if isinstance(author, dict):
-        name = author.get("name") or ""
-        email = f" ({author['email']})" if author.get("email") else ""
+        name = _text(author.get("name")) or ""
+        email = f" ({author['email']})" if _text(author.get("email")) else ""
         return (name + email) if name else None
     if isinstance(author, list) and author:
         return format_author(author[0])
@@ -552,7 +588,7 @@ def extract_repo_url(repo: Any) -> str | None:
         return None
     if isinstance(repo, str):
         return repo
-    if isinstance(repo, dict) and repo.get("url"):
+    if isinstance(repo, dict) and isinstance(repo.get("url"), str):
         url = repo["url"]
         url = re.sub(r"^git\+", "", url)
         url = re.sub(r"\.git/?$", "", url)

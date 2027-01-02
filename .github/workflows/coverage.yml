@@ -5,25 +5,39 @@ on:
     branches: [main, dev]
   pull_request:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: "coverage: all tests with coverage, up to 90 minutes. full: all tests. fast: as in a pull request"
+        type: choice
+        options: [coverage, full, fast]
+        default: coverage
 
 permissions:
   contents: read
 
 concurrency:
-  group: coverage-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: coverage-${{ github.event.pull_request.number || github.ref }}-${{ inputs.suite }}
+  # A push to dev is where the slow tests run, so the next merge does not stop them.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  tests:
-    name: Offline tests and coverage
+  # A pull request to dev runs the fast tests (--fast in tests/conftest.py), a push to dev and a pull
+  # request to main all of them. Coverage is left out: it makes the suite about three times slower.
+  # Every test runs in exactly one part (--part).
+  parts:
+    name: Offline tests (${{ matrix.part }}/${{ strategy.job-total }})
+    if: >-
+      ${{ !(inputs.suite == 'coverage' ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(((github.event_name == 'pull_request' && github.base_ref != 'main') || inputs.suite == 'fast') && '[1, 2]' || '[1, 2, 3, 4]') }}
     env:
+      FAST: ${{ ((github.event_name == 'pull_request' && github.base_ref != 'main') || inputs.suite == 'fast') && '--fast' || '' }}
       APPSEC_LIVE_HOST: "0"
-      # Pull requests and pushes to dev skip coverage: it makes the suite about three times slower.
-      MEASURE_COVERAGE: >-
-        ${{ github.event_name == 'workflow_dispatch' ||
-            (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,14 +48,32 @@ jobs:
           python-version: "3.12"
       - name: Install test dependencies
         run: python -m pip install -e '.[requirements,dev]'
-      - name: Run offline suite
-        if: ${{ env.MEASURE_COVERAGE != 'true' }}
-        run: make test-ci PYTHON=python PYTEST_ARGS="-n 4"
+      - name: Run this part of the offline suite
+        run: make test-ci PYTHON=python PYTEST_ARGS="-n 4 --part ${{ matrix.part }}/${{ strategy.job-total }} $FAST"
+
+  coverage:
+    name: Measure coverage
+    if: >-
+      ${{ inputs.suite == 'coverage' ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      APPSEC_LIVE_HOST: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -e '.[requirements,dev]'
       - name: Run offline suite with coverage
-        if: ${{ env.MEASURE_COVERAGE == 'true' }}
         run: make coverage-ci PYTHON=python PYTEST_ARGS="-n 4"
       - name: Save coverage report even when tests fail
-        if: ${{ !cancelled() && env.MEASURE_COVERAGE == 'true' }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report
@@ -49,14 +81,33 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The one check for a branch rule: green only if the job this event needs succeeded.
+  tests:
+    name: Offline tests and coverage
+    needs: [parts, coverage]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check the results
+        env:
+          PARTS: ${{ needs.parts.result }}
+          COVERAGE: ${{ needs.coverage.result }}
+        run: |
+          echo "parts: $PARTS, coverage: $COVERAGE"
+          case "$PARTS $COVERAGE" in
+            "success skipped" | "skipped success") ;;
+            *) exit 1 ;;
+          esac
+
   codecov:
     name: Upload coverage
-    needs: tests
+    needs: coverage
     # Only runs where a report exists on main or dev: pull requests and pushes to dev
     # produce none, and forks and Dependabot have no access to the repository secret.
     # Keep the token on a fresh runner that never installs or runs project code.
     if: >-
-      ${{ !cancelled() && github.actor != 'dependabot[bot]' &&
+      ${{ !cancelled() && needs.coverage.result != 'skipped' && github.actor != 'dependabot[bot]' &&
           github.event_name != 'pull_request' &&
           (github.ref == 'refs/heads/main' ||
            (github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch')) }}

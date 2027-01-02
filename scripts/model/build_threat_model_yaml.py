@@ -79,11 +79,12 @@ from shared._atomic_io import atomic_write_text  # noqa: E402
 from shared._boundary_criticality import exposure_of as _boundary_exposure_of  # noqa: E402
 from shared._boundary_criticality import tier_of as _boundary_tier_of  # noqa: E402
 from shared._critical_findings_sync import build_critical_findings  # noqa: E402
-from shared._finding_state import code_check, code_proof, is_refuted  # noqa: E402
+from shared._finding_state import code_check, code_proof, is_refuted, is_review_contradicted  # noqa: E402
 from shared._paths import strip_dot_slash  # noqa: E402
 from shared._severity_policy import normalize_risks  # noqa: E402
 
 import model.triage_compute_ranking as triage_compute_ranking  # noqa: E402
+from model.finding_routes import add_handler_routes  # noqa: E402
 from model.merge_threats import normalize_cvss_v4 as _normalize_cvss_v4  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -2514,6 +2515,91 @@ def keep_published_route_refs(threats: list[dict], attack_surface: list[dict]) -
     return dropped
 
 
+_INVENTORY_REQUEST_SOURCES = frozenset({"stride", "known-vuln", "authnz"})
+_INVENTORY_REQUEST_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"})
+_INVENTORY_REQUEST_CAP = 12
+
+
+def _pentest_eligible_cwes() -> frozenset[str]:
+    """CWE IDs a runtime pentest task may target (data/pentest-eligible-cwes.yaml).
+
+    Same positive list renderers/render_pentest_tasks.py uses, read from the same
+    file, so a derived request (REQ-067) is added only to a finding the pentest
+    export would list as runtime-testable.
+    """
+    if yaml is None:
+        return frozenset()
+    try:
+        doc = yaml.safe_load((_SCRIPT_DIR.parent / "data" / "pentest-eligible-cwes.yaml").read_text(encoding="utf-8"))
+    except Exception:
+        return frozenset()
+    return frozenset(
+        e["cwe"] for e in (doc or {}).get("eligible_cwes") or [] if isinstance(e, dict) and isinstance(e.get("cwe"), str)
+    )
+
+
+def derive_inventory_requests(threats: list[dict], routes: dict | None) -> int:
+    """REQ-067: add a minimal request from a resolved route when a testable finding records none.
+
+    A finding a runtime test could check (an eligible source, a CWE on the pentest
+    positive list, neither refuted nor review-contradicted) whose verification
+    context holds no ``variants`` gains a ``derived_requests`` entry for each of its
+    ``route_ids`` that the inventory resolves to a concrete handler: the route's
+    method and path, marked ``origin: route-inventory`` (planning data, never
+    observed or confirmed exploitation), with no inputs and no hypothesis. A route
+    only inferred and not resolved to a handler, and a finding that already has a
+    request, are left unchanged. Method and path come only from the inventory, never
+    from model free text. Deterministic, no model call, no target contact.
+    Returns how many findings gained a derived request.
+    """
+    eligible_cwes = _pentest_eligible_cwes()
+    if not eligible_cwes:
+        return 0
+    resolved: dict[str, dict] = {}
+    for row in (routes or {}).get("routes") or []:
+        if not isinstance(row, dict):
+            continue
+        rid = row.get("route_id")
+        # A route resolves only when the inventory ties it to a concrete handler
+        # (the same test handler spans use in model/finding_routes.py).
+        if isinstance(rid, str) and row.get("handler_file") and type(row.get("handler_line")) is int:
+            resolved.setdefault(rid, row)
+    if not resolved:
+        return 0
+    added = 0
+    for threat in threats:
+        if threat.get("source") not in _INVENTORY_REQUEST_SOURCES:
+            continue
+        if threat.get("cwe") not in eligible_cwes:
+            continue
+        if is_refuted(threat) or is_review_contradicted(threat):
+            continue
+        vc = threat.get("verification_context")
+        if not isinstance(vc, dict) or vc.get("variants") or vc.get("derived_requests"):
+            continue
+        seen: set[tuple[str, str]] = set()
+        requests: list[dict] = []
+        for rid in threat.get("route_ids") or []:
+            row = resolved.get(rid)
+            if row is None:
+                continue
+            method = str(row.get("method") or "").upper()
+            path = str(row.get("path") or "")
+            if method not in _INVENTORY_REQUEST_METHODS or not path:
+                continue
+            key = (method, path)
+            if key in seen:
+                continue
+            seen.add(key)
+            requests.append({"method": method, "path": path, "route_id": rid, "origin": "route-inventory"})
+            if len(requests) >= _INVENTORY_REQUEST_CAP:
+                break
+        if requests:
+            vc["derived_requests"] = requests
+            added += 1
+    return added
+
+
 def build_threat_hypotheses(arch_cov: dict | None, hyp_start_id: int = 1) -> list[dict]:
     """Transform .architecture-coverage.json[threat_hypotheses] → yaml shape.
 
@@ -3420,6 +3506,9 @@ def main() -> int:
     attack_surface, as_warnings = build_attack_surface(routes, sidecar_as)
     if dropped_refs := keep_published_route_refs(threats, attack_surface):
         as_warnings.append(f"route references: dropped {dropped_refs} that name no published entry point")
+    add_handler_routes(threats, (routes or {}).get("routes") or [], attack_surface, repo_root)
+    if derived := derive_inventory_requests(threats, routes):
+        as_warnings.append(f"verification: added an inventory-derived request to {derived} finding(s) without one")
     for w in as_warnings:
         sys.stderr.write(f"  {w}\n")
     threat_hypotheses = build_threat_hypotheses(arch_cov)

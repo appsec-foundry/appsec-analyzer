@@ -800,7 +800,7 @@ def _packages(manifests: dict[str, str]) -> set[str]:
     for text in manifests.values():
         try:
             data = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         required = data.get("require") if isinstance(data, dict) else None
         out |= {str(name).lower() for name in required} if isinstance(required, dict) else set()

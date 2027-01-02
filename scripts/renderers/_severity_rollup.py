@@ -5,7 +5,7 @@ Three surfaces present the same model to the same reader and must agree
 (decision RA-7):
 
 * ``renderers/compose_threat_model.py`` renders the Management-Summary
-  ``**Risk distribution:**`` line and the §8 Findings Register.
+  ``**Findings:**`` line and the §8 Findings Register.
 * ``renderers/summarize_threat_model.py`` prints the ``show-security-assessment`` overview.
 * ``renderers/render_completion_summary.py`` prints the console ``Results`` block that
   closes a run — the mirror of the Management Summary, in the one place a
@@ -23,9 +23,10 @@ is a fourth basis however plausible it looks: it keeps insecure-practice
 sites that fold into the weakness register and drops design-risk weaknesses,
 which have no instance in ``threats[]``. A 2026-08 juice-shop run closed with
 "36 total | 17 High" while its own report led with "Total: 34 · High: 15".
-A new reader-facing tally calls :func:`risk_distribution_counts`; it does not
-re-derive the rule from ``threats[]``. Figure 1 (``renderers/figure1_dfd.py``) is bound
-the same way: its header total is :func:`risk_distribution_counts`, and its
+The report itself states one total, the cards of §8 (:func:`register_counts`);
+console and overview add :func:`risk_distribution_counts` as "Risks". No tally
+re-derives a rule from ``threats[]``. Figure 1 (``renderers/figure1_dfd.py``) is bound
+the same way: its header total is :func:`register_counts`, and its
 per-component severity counts and STRIDE strip use :func:`register_threats`
 with :func:`register_severity`.
 
@@ -61,8 +62,7 @@ Management-Summary basis
     :func:`folds_into_weakness`; any other practice site stays a finding),
     plus each ``design-risk`` weakness once at its heading severity
     (it has no confirmed instance in ``threats[]`` and would otherwise be
-    invisible). This is what :func:`risk_distribution_counts` computes and
-    what the report leads with.
+    invisible). This is what :func:`risk_distribution_counts` computes.
 """
 
 from __future__ import annotations
@@ -128,16 +128,6 @@ def register_severity(threat: dict | None) -> str:
         return ""
     label = raw[:1].upper() + raw[1:].lower()
     return label if label in SEVERITY_ORDER else raw
-
-
-def has_root_cause_section(yaml_data: dict) -> bool:
-    """Whether the report has the Critical Findings by Root Cause section: two or more Critical findings.
-
-    One finding has nothing to group. The section and every link to it use this one gate, so no
-    text names the section in a report that leaves it out.
-    """
-    threats = [t for t in yaml_data.get("threats") or [] if isinstance(t, dict)]
-    return sum(1 for t in threats if register_severity(t) == "Critical") >= 2
 
 
 def is_refuted(threat: dict | None) -> bool:
@@ -249,8 +239,7 @@ def _register_tallied(yaml_data: dict) -> list[tuple[dict, str]]:
 def register_counts(yaml_data: dict) -> dict[str, int]:
     """Severity tally of the findings the §8 register lists, one per card.
 
-    The verdict's Findings line counts these. The Risks line beside it is
-    :func:`risk_distribution_counts`.
+    The verdict's Findings line counts these.
     """
     counts = {k: 0 for k in DISTRIBUTION_KEYS}
     for _threat, key in _register_tallied(yaml_data):
@@ -350,18 +339,92 @@ def register_threats(yaml_data: dict) -> list[dict]:
     them here would silently drop real findings (a 2026-07 juice-shop
     run would have lost the Critical weak-password-hashing finding from "Top
     Critical"). Left out: refuted findings, self-declared duplicates of another
-    finding (``Duplicate of T-NNN``; §8 shows each weakness once), and
+    finding (``Duplicate of T-NNN``; §8 shows each weakness once), findings the
+    evidence review contradicted (:func:`dismissed_threats` lists those), and
     coverage-gap and anti-pattern placeholders (no code evidence).
     ``threats[]`` still carries them for the exports. The schema requires a
     severity, so every finding kept here has a :func:`card_tier`.
     """
-    threats = [t for t in (yaml_data.get("threats") or []) if isinstance(t, dict) and not is_refuted(t)]
+    threats = [
+        t
+        for t in (yaml_data.get("threats") or [])
+        if isinstance(t, dict) and not is_refuted(t) and not _finding_state.is_review_contradicted(t)
+    ]
     ids = {_threat_id(t) for t in threats}
     return [
         t
         for t in threats
         if not duplicate_target(t, ids) and (t.get("source") or "").strip() not in _PLACEHOLDER_SOURCES
     ]
+
+
+def dismissed_threats(yaml_data: dict) -> list[dict]:
+    """The findings the evidence review contradicted, in yaml order (REQ-040).
+
+    §8 lists them at its end with location and reason. They have an ``#f-nnn``
+    anchor but no card, and no count, threat, or fix includes them.
+    """
+    return [
+        t
+        for t in (yaml_data.get("threats") or [])
+        if isinstance(t, dict)
+        and _finding_state.is_review_contradicted(t)
+        and not is_refuted(t)
+        and (t.get("source") or "").strip() not in _PLACEHOLDER_SOURCES
+    ]
+
+
+# The parts of the model that describe the system and its open findings. The changelog, the abuse
+# cases, and the verification results record what a step did, so they keep every reference.
+_FINDING_REFERENCE_PARTS = (
+    "components",
+    "assets",
+    "trust_boundaries",
+    "security_controls",
+    "weaknesses",
+    "attack_surface",
+    "critical_findings",
+)
+
+
+def report_model(yaml_data: dict) -> dict:
+    """The model without the findings the evidence review contradicted, as every report section reads it (REQ-040).
+
+    References to them go too, and with them each measure that only they ask for. The input stays unchanged.
+    """
+    gone = {_threat_id(t) for t in yaml_data.get("threats") or [] if _finding_state.is_review_contradicted(t)}
+    if not gone:
+        return yaml_data
+    gone |= {display_id(tid) for tid in gone}
+
+    def names_gone(value: object) -> bool:
+        return isinstance(value, str) and value.strip().upper() in gone
+
+    def strip(value: object) -> object:
+        if isinstance(value, dict):
+            return {k: strip(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [strip(v) for v in value if not names_gone(v)]
+        return value
+
+    out = dict(yaml_data)
+    out["threats"] = [t for t in yaml_data["threats"] if not _finding_state.is_review_contradicted(t)]
+    for part in _FINDING_REFERENCE_PARTS:
+        if part in out:
+            out[part] = strip(out[part])
+    if isinstance(out.get("critical_findings"), list):
+        out["critical_findings"] = [
+            row for row in out["critical_findings"] if not (isinstance(row, dict) and names_gone(row.get("threat_id")))
+        ]
+    measures = []
+    for m in out.get("mitigations") or []:
+        kept = strip(m)
+        before = isinstance(m, dict) and (m.get("threat_ids") or m.get("addresses"))
+        if not before or kept.get("threat_ids") or kept.get("addresses"):
+            measures.append(kept)
+    if "mitigations" in out:
+        out["mitigations"] = measures
+    return out
 
 
 def uncarded_redirects(yaml_data: dict) -> dict[str, str]:

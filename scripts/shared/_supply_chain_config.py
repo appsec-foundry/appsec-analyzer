@@ -41,12 +41,12 @@ def renovate_configs(root: Path) -> list[tuple[str, dict]]:
             text = without_comments(path.read_text(encoding="utf-8"))
             try:
                 value = json.loads(text)
-            except ValueError:
+            except (ValueError, RecursionError):
                 text = re.sub(r"([{,]\s*)([A-Za-z_$][\w$]*)(\s*:)", r'\1"\2"\3', text)
                 value = yaml.safe_load(text)
             if isinstance(value, dict):
                 configs.append((rel, value))
-        except (OSError, ValueError, yaml.YAMLError):
+        except (OSError, ValueError, RecursionError, yaml.YAMLError):
             continue
     return configs
 

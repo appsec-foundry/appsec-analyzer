@@ -546,7 +546,7 @@ def test_the_authz_pilot_investigates_each_applicable_component_once_and_puts_it
 
     report = (tmp_path / "pilot" / "appsec-assessment.md").read_text()
     assert "## Verification Findings" not in report
-    assert re.search(r"(?m)^\*\*Reliability:\*\* .* · found by .*verification", report)
+    assert re.search(r"(?m)^\*\*Classification:\*\* .* · found by .*verification", report)
     # The appendix lists the item among the results that need attention, with its component and the
     # register's finding it is part of.
     attention = report.split("## Appendix: Verification Items")[1].split("\n### ")[1]
@@ -571,10 +571,10 @@ def test_a_profile_that_selects_authentication_gets_its_verification_jobs(tmp_pa
     assert len(owners) == 2
     assert sorted(host.investigations) == sorted([(cid, "AuthN") for cid in owners] + [(service["id"], "AuthNRoutes")])
     rows = {row["test_case_id"]: row for row in _component_rows(model) if row["component_id"] == service["id"]}
-    assert set(rows) == {f"TC-AUTHN-0{number}" for number in range(1, 9)}
+    assert set(rows) == {f"TC-AUTHN-{number:02}" for number in range(1, 11)}
     assert rows["TC-AUTHN-01"]["aspect"] == "AuthNRoutes" and rows["TC-AUTHN-02"]["aspect"] == "AuthN"
-    # Without SSO code, credentials in URLs, or a webhook route the sign-in, method, and webhook items do not apply.
-    assert {rows[case]["outcome"] for case in ("TC-AUTHN-06", "TC-AUTHN-07", "TC-AUTHN-08")} == {"not_applicable"}
+    # Without OAuth code, credentials in URLs, or a webhook route the OAuth, method, and webhook items do not apply.
+    assert {rows[f"TC-AUTHN-{number:02}"]["outcome"] for number in range(6, 11)} == {"not_applicable"}
     # The guard's token check is one candidate that names the order route running it, not a route candidate.
     listing = host.listed[host.investigations.index((service["id"], "AuthN"))]
     listed = {row["test_case_id"]: row["candidates"] for row in listing}

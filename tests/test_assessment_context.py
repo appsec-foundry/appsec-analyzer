@@ -109,6 +109,17 @@ def _cfg(**values):
     return {"skip_business_context": False, "business_context_source": None, "check_requirements": False, **values}
 
 
+def test_run_wide_context_is_the_same_at_every_capture(tmp_path):
+    """REQ-016: the capture time must not change what the model steps of a resumed run receive."""
+    run_wide = tmp_path / "combined.md"
+    run_wide.write_text(RUN_WIDE)
+    scope = _scope(tmp_path, {}, {}, NAMES[0])
+    captured = context.capture(scope, _cfg(business_context_source=str(run_wide)), tmp_path / "private")
+    (document,) = captured["business_context"]["documents"]
+    assert document["sha256"] == hashlib.sha256(RUN_WIDE.encode()).hexdigest()
+    assert document["text"].strip() == RUN_WIDE.strip()
+
+
 @pytest.mark.parametrize("names", NAMES)
 def test_each_document_and_declaration_stays_with_its_owning_repository(tmp_path, names):
     run_wide = tmp_path / "combined.md"

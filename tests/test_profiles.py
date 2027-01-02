@@ -143,7 +143,7 @@ def test_test_cases_default_follows_the_depth(home):
     assert plain["origins"]["settings"]["test_cases"] == "analyzer default for standard depth"
     assert profiles.resolve_scan("claude", depth="quick")["settings"]["test_cases"] is False
     assert profiles.resolve_scan("claude", depth="thorough")["settings"]["test_cases"] == {
-        "aspects": ["AuthN", "SessionMgmt", "AuthZ", "InputVal", "DataProt", "AI"],
+        "aspects": ["AuthN", "SessionMgmt", "AuthZ", "InputVal", "DataProt", "SecretMgmt", "AI"],
         "disable": [],
     }
     write(home, "scan", "cases", {"schema_version": 1, "test_cases": True})
@@ -161,7 +161,15 @@ def test_depth_values_override_single_depths_and_keep_the_others(home):
     assert standard["depth_settings"]["abuse_cases"] == 5
     assert profiles.resolve_scan("team", depth="quick")["settings"]["test_cases"] is False
     thorough = profiles.resolve_scan("team", depth="thorough")["settings"]
-    assert thorough["test_cases"]["aspects"] == ["AuthN", "SessionMgmt", "AuthZ", "InputVal", "DataProt", "AI"]
+    assert thorough["test_cases"]["aspects"] == [
+        "AuthN",
+        "SessionMgmt",
+        "AuthZ",
+        "InputVal",
+        "DataProt",
+        "SecretMgmt",
+        "AI",
+    ]
     assert thorough["depth_settings"] == depth_settings.shipped("thorough")
     write(
         home,
@@ -294,7 +302,10 @@ def test_test_case_object_is_normalized_and_keeps_its_own_identity(home):
 def test_a_test_case_object_without_aspects_keeps_the_depth_default(home):
     write(home, "scan", "cases", {"schema_version": 1, "test_cases": {"disable": [REASON]}})
     setting = profiles.resolve_scan("cases")["settings"]["test_cases"]
-    assert setting == {"aspects": ["AuthN", "SessionMgmt", "AuthZ", "InputVal", "AI"], "disable": [REASON]}
+    assert setting == {
+        "aspects": ["AuthN", "SessionMgmt", "AuthZ", "InputVal", "AI"],
+        "disable": [REASON],
+    }
     assert profiles.session_test_cases(setting) == setting
     # Quick depth runs the survey only, so its disables have nothing to apply to.
     assert profiles.resolve_scan("cases", depth="quick")["settings"]["test_cases"] is False

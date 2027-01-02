@@ -511,7 +511,12 @@ def analysis_targets(
     def list_routes(target, members, rid, path):
         listed = target.setdefault("routes", [])
         listed.extend(
-            {"method": route.get("method"), "path": route.get("path"), "line": line}
+            {
+                "method": route.get("method"),
+                "path": route.get("path"),
+                "line": line,
+                **({"graphql": route["graphql"]} if route.get("graphql") else {}),
+            }
             for line, route in members[: max(0, MAX_TARGET_ROUTES - len(listed))]
         )
         # MR-19: a guard registered earlier on the route's path may lie outside every preloaded window.
@@ -1046,6 +1051,7 @@ def model_integration_leads(scope, components: list[dict]) -> list[dict]:
     comment or blank line names the SDK but cannot evidence the call, and a
     lead on it invites a citation that rule rejects.
     """
+    from analyzers.ai_sdks import MCP_SIGNAL
     from validators.validate_fragment import _cited_line_problem
 
     repos = {r.repository_id: r for r in scope.repositories}
@@ -1053,7 +1059,7 @@ def model_integration_leads(scope, components: list[dict]) -> list[dict]:
     for component in components:
         strong = []
         for row in _owned_ai_signals(scope, component):
-            if row["strength"] != "strong":
+            if row["strength"] != "strong" or row["subcategory"] == MCP_SIGNAL:
                 continue
             problem = _cited_line_problem(row["text"], allow_imports=False)
             if problem is None:

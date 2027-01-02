@@ -71,6 +71,12 @@ def test_explicit_client_method_does_not_borrow_another_methods_guard():
     assert flow["authentication"]["scheme"] == "bearer"
 
 
+@pytest.mark.parametrize("word", ["ANY", "ALL"])
+def test_a_route_for_every_method_answers_any_client_call(word):
+    source = {"ui/api.ts": b"client.get(base + '/records')\n"}
+    assert set(client_calls(source, [route(word, "/records", 10), route("POST", "/records", 11)])) == {0}
+
+
 def test_routes_group_by_owner_and_proven_authentication():
     source = (
         "get = (id) => this.http.get(`${base}/api/orders/${id}`)\n"

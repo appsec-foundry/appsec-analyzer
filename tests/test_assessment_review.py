@@ -16,7 +16,7 @@ from jsonschema import Draft202012Validator
 from orchestrator import assessment_review as review
 from orchestrator.assessment_workspace import Namespaces
 from runtime.assessment_host import ExchangeError
-from runtime.multi_repo_scope import AssessmentScope
+from runtime.multi_repo_scope import AssessmentScope, RepositoryView
 
 from tests.test_architect_review import finding, merged
 from tests.test_architect_review_runtime import answer, model_for
@@ -27,13 +27,20 @@ SINK = "    return eval(request.args['expr'])"
 EDGE_APP = "\n".join([f"# line {n}" for n in range(1, 17)] + [SINK, "# end"]) + "\n"
 
 
+def _repository(rid, files):
+    """A repository whose files a test may still change, served like an admitted one."""
+    repo = SimpleNamespace(repository_id=rid, files=files)
+    repo.served_lines = lambda path: RepositoryView(rid, ROOT, "", "", repo.files).served_lines(path)
+    return repo
+
+
 class Scope:
     """The admitted-scope surface the review stages use."""
 
     read = AssessmentScope.read
 
     def __init__(self, files):
-        self.repositories = [SimpleNamespace(repository_id=rid, files=rows) for rid, rows in files.items()]
+        self.repositories = [_repository(rid, rows) for rid, rows in files.items()]
         labels = {EDGE: "edge", SERVICE: "service"}
         self.rows = [{"repository_id": rid, "label": labels[rid]} for rid in files]
 

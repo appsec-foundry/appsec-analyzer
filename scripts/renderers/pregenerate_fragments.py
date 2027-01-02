@@ -36,7 +36,6 @@ run regenerates them from the current model and removes a copy left from
 an earlier run when the generator finds nothing to show.
 
   *  ``ms-ai-exposure.json``      — AI/LLM Exposure callout (self-gates: no LLM surface → none)
-  *  ``ms-critical-attack-tree.json`` — Critical Findings by Root Cause (self-gates: <2 Criticals → none)
 
 Exit codes
 ----------
@@ -80,12 +79,13 @@ from shared._finding_locator import strip_trailing_locator, title_without_locato
 from shared.artifact_names import MODEL
 
 from renderers._severity_rollup import (
+    dismissed_threats,
     display_id,
-    has_root_cause_section,
     priority_severity,
     register_floor,
     register_severity,
     register_threats,
+    report_model,
     tiers_below_floor,
     verdict_basis,
     verdict_floor_ids,
@@ -2290,7 +2290,7 @@ def gen_assets(yaml_data: dict) -> str:
 # Generator: attack-surface.md
 # ---------------------------------------------------------------------------
 
-_HTTP_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD", "WS", "ALL", "GRAPHQL"}
+_HTTP_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD", "WS", "ALL", "ANY", "GRAPHQL"}
 
 
 def _attack_surface_route(entry: dict) -> str:
@@ -3859,7 +3859,7 @@ def _emit_v2_grouped_control(
         for link in agg:
             lines.append(f"- {link}")
     else:
-        lines.append(_no_attributed_finding_line(threats, heading))
+        lines.append("- None.")
     lines.append("")
 
 
@@ -3985,7 +3985,7 @@ def _emit_v2_subcontrol_block(
         for link in bullet_links:
             lines.append(f"- {link}")
     else:
-        lines.append(_no_attributed_finding_line(threats, heading))
+        lines.append("- None.")
     lines.append("")
 
 
@@ -4009,15 +4009,6 @@ def _implementation_facts(impl: str) -> str:
     carries locators and scanner wording ("Detected in scope: …").
     """
     return f"<!-- Model implementation note (facts for the intro): {impl.replace('--', '—')} -->" if impl else ""
-
-
-def _no_attributed_finding_line(threats: list, heading: str) -> str:
-    """Relevant-findings line for a control without its own linked finding."""
-    section = heading.split(" ", 1)[0]
-    in_category = any(
-        isinstance(t, dict) and (_v2_threat_section(t) or "").split(" ", 1)[0] == section for t in threats or []
-    )
-    return "- None linked to this control; see the other findings of this category." if in_category else "- None."
 
 
 # Flow-like mechanism tokens — if the control name matches one of these,
@@ -4184,7 +4175,7 @@ def _emit_v2_subcontrol_legacy(
         for link in links:
             lines.append(f"- {link}")
     else:
-        lines.append(_no_attributed_finding_line(threats, heading))
+        lines.append("- None.")
     lines.append("")
     return True
 
@@ -5298,7 +5289,7 @@ _LLM_SURFACE_RE = re.compile(
 
 # Fragments derived only from the canonical model: no agent authors them, so a
 # copy already on disk is never preferred over the current model's.
-_MODEL_OWNED_FRAGMENTS = frozenset({"ms-ai-exposure.json", "ms-critical-attack-tree.json"})
+_MODEL_OWNED_FRAGMENTS = frozenset({"ms-ai-exposure.json"})
 
 
 def gen_ai_exposure(yaml_data: dict):
@@ -5481,129 +5472,14 @@ def gen_ai_exposure(yaml_data: dict):
 
 
 # ---------------------------------------------------------------------------
-# Critical Findings by Root Cause (`ms-critical-attack-tree.json`)
-# ---------------------------------------------------------------------------
-# The section groups the Critical findings under the weakness records that
-# explain them, so a reader sees which structural fix closes which Criticals.
-# It is derived from the canonical model only: an agent-authored copy grouped
-# the Criticals by effective severity and its own capability guesses, which
-# contradicted the register's Critical count.
-
-_ROOT_CAUSE_TREE_MAX_NODES = 30  # schema caps on `mermaid.nodes` / `mermaid.edges`
-_ROOT_CAUSE_TREE_MAX_EDGES = 60
-
-
-def _mermaid_node_id(ref: str) -> str:
-    """``T-001`` / ``W-002`` → ``T001`` / ``W002`` (schema: ``^[A-Z][A-Z0-9_]*$``)."""
-    node = re.sub(r"[^A-Z0-9_]", "", ref.upper())
-    return node if re.match(r"^[A-Z]", node) else "N" + node
-
-
-def gen_critical_attack_tree(yaml_data: dict):
-    """Emit the Critical-findings-by-root-cause fragment, or ``None`` below two Criticals.
-
-    The Critical set is ``risk == Critical`` (the register severity the
-    composer's ``has_multi_critical`` gate counts), never ``effective_severity``.
-    """
-
-    def _ref(item: dict) -> str:
-        return str(item.get("id") or item.get("t_id") or "").strip()
-
-    def _id_key(item: dict) -> tuple:
-        m = re.search(r"(\d+)", _ref(item))
-        return (int(m.group(1)) if m else 1_000_000, _ref(item))
-
-    if not has_root_cause_section(yaml_data):
-        return None
-    threats = [t for t in yaml_data.get("threats") or [] if isinstance(t, dict) and _ref(t)]
-    crits = [t for t in threats if str(t.get("risk") or t.get("severity") or "").strip().lower() == "critical"]
-
-    crits = sorted(crits, key=_id_key)
-    crit_ids = [_ref(t) for t in crits]
-    by_id = dict(zip(crit_ids, crits))
-
-    groups: list[tuple[dict, list[str]]] = []
-    weaknesses = [w for w in yaml_data.get("weaknesses") or [] if isinstance(w, dict)]
-    for weakness in sorted(weaknesses, key=_id_key):
-        # Ownership matches the §7 register: confirmed instances plus practice-evidence sites.
-        sites = list(weakness.get("instances") or [])
-        sites += (weakness.get("observable_backing") or {}).get("practice_evidence") or []
-        members = {_ref(s) for s in sites if isinstance(s, dict)}
-        ids = [tid for tid in crit_ids if tid in members]
-        if ids and weakness.get("id") and weakness.get("title"):
-            groups.append((weakness, ids))
-    linked = {tid for _, ids in groups for tid in ids}
-    unlinked = [tid for tid in crit_ids if tid not in linked]
-
-    nodes: list[dict] = [{"id": "GOAL", "label": f"{len(crits)} Critical findings", "class": "goal"}]
-    edges: list[dict] = []
-    fixes: list[dict] = []
-    declared: set[str] = set()
-
-    def _add_leaf(tid: str, parent: str) -> None:
-        leaf = _mermaid_node_id(tid)
-        if leaf not in declared:
-            threat = by_id[tid]
-            node = {"id": leaf, "label": f"{tid} {_clean_finding_label(threat.get('title', ''))}", "class": "leaf"}
-            evidence = threat.get("evidence") or []
-            first = evidence[0] if evidence and isinstance(evidence[0], dict) else {}
-            if first.get("file"):
-                node["detail"] = str(first["file"]).rsplit("/", 1)[-1][:80]
-            nodes.append(node)
-            declared.add(leaf)
-        edges.append({"from": leaf, "to": parent})
-
-    def _fits(extra_nodes: int, extra_edges: int) -> bool:
-        # One node and one edge stay free for the unlinked node so a capped run still shows it.
-        reserve = 1 if unlinked else 0
-        return (
-            len(nodes) + extra_nodes <= _ROOT_CAUSE_TREE_MAX_NODES - reserve
-            and len(edges) + extra_edges <= _ROOT_CAUSE_TREE_MAX_EDGES - reserve
-        )
-
-    for weakness, ids in groups:
-        new_leaves = [tid for tid in ids if _mermaid_node_id(tid) not in declared]
-        if not _fits(1 + len(new_leaves), 1 + len(ids)):
-            break
-        parent = _mermaid_node_id(weakness["id"])
-        nodes.append({"id": parent, "label": f"{weakness['id']} · {weakness['title']}"[:120], "class": "rootcause"})
-        edges.append({"from": parent, "to": "GOAL"})
-        for tid in ids:
-            _add_leaf(tid, parent)
-        if weakness.get("structural_recommendation"):
-            fixes.append(
-                {
-                    "weakness": weakness["id"],
-                    "recommendation": str(weakness["structural_recommendation"])[:400],
-                    "findings": ids,
-                }
-            )
-    if unlinked:
-        nodes.append({"id": "UNLINKED", "label": "No root cause linked", "class": "unassigned"})
-        edges.append({"from": "UNLINKED", "to": "GOAL"})
-        for tid in unlinked:
-            if len(nodes) >= _ROOT_CAUSE_TREE_MAX_NODES or len(edges) >= _ROOT_CAUSE_TREE_MAX_EDGES:
-                break
-            _add_leaf(tid, "UNLINKED")
-
-    payload = {
-        "root_goal": f"{len(crits)} Critical findings",
-        "critical_count": len(crits),
-        "mermaid": {"orientation": "TD", "nodes": nodes, "edges": edges},
-        "fixes": fixes,
-    }
-    return json.dumps(payload, indent=2) + "\n"
-
-
-# ---------------------------------------------------------------------------
 # Management Summary Verdict (`ms-verdict.json`)
 # ---------------------------------------------------------------------------
 # Root cause it fixes (juice-shop 2026-07-16): ms-verdict.json is the ONLY
 # MANDATORY Management-Summary fragment without a deterministic backstop — unlike
-# its siblings ms-ai-exposure.json and ms-critical-attack-tree.json, which both
-# got gen_* generators to remove the Stage-2-renderer dependency. It is also the
+# its sibling ms-ai-exposure.json, which got a gen_* generator to remove the
+# Stage-2-renderer dependency. It is also the
 # most fragile: compose HARD-fails (`RENDER_FAILED: ms-verdict.json not found`)
-# when it is absent, whereas the siblings self-gate to "render nothing". So a
+# when it is absent, whereas the sibling self-gates to "render nothing". So a
 # single abnormal MS-renderer cutoff (observed: SESSION_STOP stop_reason=unknown
 # mid-exploration, before the agent's first Write) left the fragment missing and
 # forced a full renderer re-dispatch. This backstop derives a schema-valid
@@ -5709,7 +5585,7 @@ def gen_verdict(yaml_data: dict, triage: dict | None = None):
     registered = [t for t in register_threats(yaml_data) if t.get("id")]
     basis = verdict_basis(yaml_data)
     if not basis:
-        if not registered:
+        if not registered and not dismissed_threats(yaml_data):
             return None
         payload = {
             "severity": "green",
@@ -5820,14 +5696,8 @@ GENERATORS = {
     # Returns None (no file) on repos without an LLM/AI surface, so non-LLM
     # repos pay zero cost and the section renders nothing.
     "ms-ai-exposure.json": gen_ai_exposure,
-    # ms-critical-attack-tree.json — deterministic "## Critical Attack Tree".
-    # Returns None when <2 Critical findings (the section's has_multi_critical
-    # gate), so it self-gates exactly like the composer's scope decision. This
-    # removes the Stage-2 renderer dependency that left the MANDATORY section
-    # empty at quick depth (compose soft-warn vs section_integrity hard-fail).
-    "ms-critical-attack-tree.json": gen_critical_attack_tree,
     # ms-verdict.json — deterministic Management-Summary verdict FLOOR. Unlike
-    # its two siblings above this fragment is MANDATORY and compose HARD-fails
+    # its sibling above this fragment is MANDATORY and compose HARD-fails
     # without it, so an abnormal MS-renderer cutoff before the first Write used
     # to force a full re-dispatch. Idempotent (no --force): a richer LLM verdict
     # already on disk is preserved; this only fills a genuine gap. Returns None
@@ -5887,6 +5757,10 @@ def main(argv: list[str] | None = None) -> int:
     if not isinstance(yaml_data, dict):
         print(f"Error: {yaml_path} did not parse to a dict", file=sys.stderr)
         return 1
+    # REQ-040: no section describes a finding the evidence review contradicted. Only the verdict sees
+    # them, because "every finding was contradicted" is not the same as "no finding".
+    full_model = yaml_data
+    yaml_data = report_model(yaml_data)
 
     # Resolve depth: explicit --depth wins; otherwise read from
     # .skill-config.json so the skill propagates `--quick` automatically;
@@ -5985,7 +5859,7 @@ def main(argv: list[str] | None = None) -> int:
             elif name == "ms-verdict.json":
                 triage_path = output_dir / ".triage-flags.json"
                 triage = json.loads(triage_path.read_text(encoding="utf-8")) if triage_path.is_file() else None
-                content = gen_verdict(yaml_data, triage)
+                content = gen_verdict(full_model, triage)
             else:
                 content = GENERATORS[name](yaml_data)
         except Exception as exc:  # noqa: BLE001 — we want to keep going

@@ -43,11 +43,12 @@ a.to-contents:hover{text-decoration:none;background:#f6f8fa}
 h2,h3,h4{scroll-margin-top:16px}
 a.heading-link{visibility:hidden;margin-left:.35em;color:#8c959f;font-weight:400}
 h2:hover a.heading-link,h3:hover a.heading-link,h4:hover a.heading-link,a.heading-link:focus{visibility:visible}
-/* From 1200px the panel (280px, 24px gap) stands right of the page. print.css gives the page 1240px of content,
+/* From 1200px the panel (280px, 24px gap) stands right of the page and replaces the table of contents. print.css gives the page 1240px of content,
    1354px with padding and border; below a 1658px window the page narrows instead of the panel. */
 @media screen and (min-width:1200px){
 body{box-sizing:border-box;max-width:min(1354px,calc(100vw - 352px));margin-left:max(24px,calc((100vw - 1658px) / 2));margin-right:auto}
 a.to-contents{display:none}
+nav.toc{display:none}
 nav.report-nav{display:block;position:fixed;top:2.5rem;right:max(24px,calc((100vw - 1658px) / 2));width:280px;box-sizing:border-box;max-height:calc(100vh - 5rem);overflow-y:auto;background:#fff;border:1px solid #e3e6ea;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.06);padding:12px 8px 12px 6px;font-size:13.5px;line-height:1.35}
 nav.report-nav a{color:#374151}
 nav.report-nav a:hover{text-decoration:none;background:#f3f4f6}

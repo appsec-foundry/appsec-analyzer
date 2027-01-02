@@ -26,7 +26,10 @@ SURFACE_MAX_BYTES_RATCHET = {
     "post_stride_synthesizer_role": 12000,
     # 9000 -> 11200 (2026-12-08): accepts the added route-reference and
     # runtime-context rules.
-    "stride_analyzer_role": 11200,
+    # 11200 -> 11600 (REQ-066): one sentence (~230 bytes) telling the model to
+    # record a raw request body (XML/SOAP/XML-RPC) as input location `body` with
+    # a template and content type rather than a form field.
+    "stride_analyzer_role": 11600,
     "stride_lens_llm": 7000,
     "stride_lens_agentic": 8000,
     "stride_lens_rag": 2600,

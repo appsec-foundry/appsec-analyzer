@@ -130,8 +130,10 @@ GROUPS = {
         walkthrough_renderer
     """),
     "scanner": _tests("""
+        agent_tools
         authentication_uncertainty
         egress_flows
+        foreign_manifest_shapes
         handler_credentials
         scanner_cache
         spring_flows
@@ -163,7 +165,9 @@ GROUPS = {
         recon_patterns
         repo_profile
         repo_scan
+        declared_routes
         connexion_routes
+        graphql_operations
         php_routes
         ruby_routes
         route_inventory
@@ -384,6 +388,7 @@ GROUPS = {
         enrich_asset_links
         enrichment_pass
         finding_intake
+        finding_routes
         hydrate_mitigation_details
         merge_threats
         ms_input_digest
@@ -556,6 +561,7 @@ GROUPS = {
         platform_settings_controller
         dependency_check
         compromise_check
+        secret_check
         lockfile_check
         dependency_check_controller
         https_check
@@ -662,8 +668,12 @@ SOURCE_TESTS = {
     "appsec_analyzer/compromise_check.py": _tests("""
         compromise_check lockfile_check public_scan_cli
     """),
+    "appsec_analyzer/secret_check.py": _tests("""
+        secret_check multi_repo_scope model_secrets
+    """),
     "appsec_analyzer/lockfile_check.py": _tests("""
         compromise_check lockfile_check
+        foreign_manifest_shapes
     """),
     "appsec_analyzer/scanners/service.py": _tests("""
         compromise_check public_scan_cli remote_repositories plain_directory module_boundaries organization_distribution
@@ -694,6 +704,7 @@ SOURCE_TESTS = {
     "scripts/model/assessment_scanner_findings.py": _tests(
         "assessment_scanner_findings assessment_posture multi_repo_controller check_target_specificity"
     ),
+    "scripts/model/finding_routes.py": _tests("finding_routes build_threat_model_yaml threat_fixture"),
     "scripts/model/fix_proposals.py": _tests("evidence_follow_up fix_proposals multi_repo_assessment"),
     "scripts/model/assessment_posture.py": _tests(
         "assessment_posture assessment_declarations check_target_specificity"
@@ -787,6 +798,7 @@ SOURCE_TESTS = {
     """
     ),
     "scripts/analyzers/serving_units.py": _tests("""
+        foreign_manifest_shapes
         serving_units multi_repo_controller
     """),
     "schemas/architecture-serving-units.schema.json": _tests("""
@@ -2223,7 +2235,92 @@ SOURCE_TESTS = {
         actor_presentation
         build_threat_model_yaml
     """),
+    "scripts/analyzers/agent_tools.py": _tests("""
+        agent_tools
+        assessment_scanner_findings
+        authz_confirm
+        build_architecture_analysis_context
+        build_trust_boundary_assessment_input
+        check_target_specificity
+        credential_lifecycle_checks
+        crypto_path_xxe_checks
+        detect_impl_strategy
+        finalize_component_inventory
+        fragment_invariant_parity
+        gate_preconditions
+        handler_resolver
+        injection_depth
+        injection_paths
+        orchestration_controller
+        php_flow
+        reclassify_components
+        repo_scan
+        requirements_verification
+        run_path_guard
+        runtime_doc_cli_contract
+        scanner_review_regressions
+        security_score
+        source_auth_scanner
+        stride_outputs
+        threat_fixture
+        validate_assessment_architecture
+        validate_fragment
+        weakness_signals
+    """),
+    "scripts/analyzers/ai_sdks.py": _tests("""
+        agent_tools
+        assessment_scanner_findings
+        authz_confirm
+        build_architecture_analysis_context
+        build_trust_boundary_assessment_input
+        case_candidates
+        case_fixtures
+        case_postchecks
+        check_target_specificity
+        credential_lifecycle_checks
+        crypto_path_xxe_checks
+        detect_impl_strategy
+        discover_identity_providers
+        dispatch_manifest
+        embedded_store_access
+        finalize_component_inventory
+        flow_route_auth
+        foreign_manifest_shapes
+        fragment_invariant_parity
+        gate_preconditions
+        handler_resolver
+        injection_depth
+        injection_paths
+        orchestration_controller
+        php_flow
+        php_routes
+        reclassify_components
+        recon_patterns
+        reconcile_role_access
+        repo_scan
+        requirements_verification
+        review_multi_repo_connections
+        run_defect_fixes_2026_07_24
+        run_path_guard
+        runtime_doc_cli_contract
+        scanner_review_regressions
+        security_score
+        source_auth_scanner
+        source_usage
+        source_usage_delegated
+        stage1_coverage_recovery_2026_07_20
+        stage1_coverage_recovery_2026_08_02
+        stride_outputs
+        test_case_catalog
+        threat_fixture
+        topology_workloads
+        validate_assessment_architecture
+        validate_fragment
+        verification_budget
+        weakness_signals
+    """),
     "scripts/analyzers/source_auth_scanner.py": _tests("""
+        agent_tools
         injection_paths
         injection_depth
         assessment_scanner_findings
@@ -2432,6 +2529,7 @@ SOURCE_TESTS = {
         stride_outputs
     """),
     "scripts/analyzers/tech_stack.py": _tests("""
+        foreign_manifest_shapes
         tech_stack public_score_cli score_summary module_boundaries analyzer_distribution
         plain_directory remote_repositories check_target_specificity
     """),
@@ -2894,6 +2992,7 @@ SOURCE_TESTS = {
     "scripts/renderers/compose_threat_model.py": _tests("""
         code_proof
         evidence_follow_up
+        foreign_manifest_shapes
         injection_paths
         injection_depth
         multi_repo_assessment
@@ -3235,6 +3334,7 @@ SOURCE_TESTS = {
         stride_outputs
     """),
     "scripts/shared/_lib_manifest.py": _tests("""
+        foreign_manifest_shapes
         iac_resource_checks
         check_target_specificity
         compose_threat_model_cov2
@@ -3267,6 +3367,7 @@ SOURCE_TESTS = {
         e2e_pipeline
         enforcement_mutations
         figure1_dfd
+        foreign_manifest_shapes
         gate_preconditions
         manifest_readers
         p1_renderer_correctness
@@ -3640,6 +3741,7 @@ SOURCE_TESTS = {
     "scripts/shared/_supply_chain_config.py": _tests("""
         check_target_specificity
         emit_sca_practice
+        foreign_manifest_shapes
         gate_preconditions
         requirements_verification
         run_path_guard
@@ -3882,6 +3984,7 @@ SOURCE_TESTS = {
         stride_outputs
     """),
     "scripts/analyzers/authz_confirm.py": _tests("""
+        declared_routes
         assessment_scanner_findings
         authnz_report
         authz_confirm
@@ -3981,6 +4084,7 @@ SOURCE_TESTS = {
         stride_outputs
     """),
     "scripts/orchestrator/build_stride_dispatch_manifest.py": _tests("""
+        foreign_manifest_shapes
         validate_assessment_architecture review_multi_repo_connections
         topology_workloads
         build_architecture_analysis_context
@@ -4244,6 +4348,7 @@ SOURCE_TESTS = {
     "scripts/analyzers/detect_impl_strategy.py": _tests("""
         check_target_specificity
         detect_impl_strategy
+        foreign_manifest_shapes
         gate_preconditions
         requirements_verification
         run_path_guard
@@ -4463,6 +4568,7 @@ SOURCE_TESTS = {
     "scripts/model/emit_sca_practice.py": _tests("""
         check_target_specificity
         emit_sca_practice
+        foreign_manifest_shapes
         gate_preconditions
         requirements_verification
         run_defect_fixes_2026_07_24
@@ -5151,6 +5257,7 @@ SOURCE_TESTS = {
         orchestration_controller
     """),
     "scripts/analyzers/recon_patterns.py": _tests("""
+        foreign_manifest_shapes
         validate_assessment_architecture review_multi_repo_connections
         check_target_specificity
         discover_identity_providers
@@ -5458,6 +5565,7 @@ SOURCE_TESTS = {
         stride_outputs
     """),
     "scripts/analyzers/spring_security.py": _tests("""
+        declared_routes
         spring_security
         spring_flows
         route_inventory
@@ -5612,6 +5720,8 @@ SOURCE_TESTS = {
         figure1_security
     """),
     "scripts/analyzers/route_inventory.py": _tests("""
+        declared_routes
+        graphql_operations
         connexion_routes
         php_routes
         ruby_routes
@@ -5641,10 +5751,48 @@ SOURCE_TESTS = {
         source_usage
         source_usage_delegated
     """),
+    "scripts/analyzers/js_source.py": _tests("""
+        declared_routes
+        route_inventory
+    """),
+    "scripts/analyzers/nest_routes.py": _tests("""
+        declared_routes
+        route_inventory
+    """),
+    "scripts/analyzers/next_routes.py": _tests("""
+        declared_routes
+        route_inventory
+    """),
+    "scripts/analyzers/fastify_routes.py": _tests("""
+        declared_routes
+        route_inventory
+    """),
+    "scripts/analyzers/aspnet_routes.py": _tests("""
+        declared_routes
+        route_inventory
+    """),
+    "scripts/analyzers/django_routes.py": _tests("""
+        declared_routes
+        route_inventory
+        connexion_routes
+    """),
+    "scripts/analyzers/spring_declared.py": _tests("""
+        declared_routes
+        route_inventory
+        spring_security
+    """),
+    "scripts/analyzers/handler_span.py": _tests("""
+        declared_routes
+        route_inventory
+        authz_confirm
+        case_candidates
+        tech_stack
+    """),
     "scripts/analyzers/php_pages.py": _tests("""
         php_routes
     """),
     "scripts/analyzers/php_routes.py": _tests("""
+        foreign_manifest_shapes
         php_routes
     """),
     "scripts/analyzers/php_source.py": _tests("""
@@ -5656,12 +5804,32 @@ SOURCE_TESTS = {
     "scripts/analyzers/ruby_source.py": _tests("""
         ruby_routes
     """),
+    "scripts/analyzers/graphql_js.py": _tests("""
+        graphql_operations
+        route_inventory
+    """),
+    "scripts/analyzers/graphql_operations.py": _tests("""
+        graphql_operations
+        route_inventory
+    """),
+    "scripts/analyzers/graphql_python.py": _tests("""
+        graphql_operations
+        route_inventory
+    """),
+    "scripts/analyzers/graphql_sdl.py": _tests("""
+        graphql_operations
+        route_inventory
+    """),
     "scripts/analyzers/source_handlers.py": _tests("""
+        declared_routes
+        finding_routes
+        graphql_operations
         php_routes
         ruby_routes
         case_candidates
     """),
     "scripts/analyzers/source_route.py": _tests("""
+        declared_routes
         php_routes
         ruby_routes
         route_inventory
@@ -5682,6 +5850,7 @@ SOURCE_TESTS = {
         case_postchecks
     """),
     "scripts/analyzers/source_usage.py": _tests("""
+        foreign_manifest_shapes
         source_usage
         source_usage_delegated
         route_inventory
@@ -5985,6 +6154,7 @@ SOURCE_TESTS = {
         resolve_analyst_catalog
     """),
     "scripts/contexts/repository_links.py": _tests("""
+        foreign_manifest_shapes
         repository_links
         repository_link_check
         multi_repo_assessment
@@ -6440,9 +6610,17 @@ SOURCE_TESTS = {
     "scripts/model/compromise_finding.py": _tests("""
         assessment_sources
         compromise_check
+        secret_check
+    """),
+    "scripts/model/secret_finding.py": _tests("""
+        secret_check
+    """),
+    "scripts/renderers/secret_check.py": _tests("""
+        secret_check
     """),
     "scripts/renderers/compromise_check.py": _tests("""
         compromise_check
+        secret_check
     """),
     "scripts/model/dependency_finding.py": _tests("""
         assessment_sources
@@ -6450,6 +6628,7 @@ SOURCE_TESTS = {
         gate_preconditions
         dependency_check
         compromise_check
+        secret_check
         dependency_check_controller
         requirements_verification
         run_path_guard
@@ -6461,6 +6640,7 @@ SOURCE_TESTS = {
         gate_preconditions
         dependency_check
         compromise_check
+        secret_check
         dependency_check_controller
         https_check
         https_check_controller
@@ -6481,6 +6661,7 @@ SOURCE_TESTS = {
         evidence_follow_up
         gate_preconditions
         compromise_check
+        secret_check
         dependency_check_controller
         https_check_controller
         multi_repo_assessment
@@ -6512,6 +6693,7 @@ SOURCE_TESTS = {
         gate_preconditions
         dependency_check
         compromise_check
+        secret_check
         dependency_check_controller
         injection_depth
         injection_paths
@@ -6554,6 +6736,7 @@ SOURCE_TESTS = {
         gate_preconditions
         dependency_check
         compromise_check
+        secret_check
         dependency_check_controller
         https_check
         https_check_controller
@@ -6609,6 +6792,7 @@ SOURCE_TESTS = {
         gate_preconditions
         dependency_check
         compromise_check
+        secret_check
         dependency_check_controller
         https_check
         https_check_controller
@@ -6664,6 +6848,7 @@ SOURCE_TESTS = {
         gate_preconditions
         dependency_check
         compromise_check
+        secret_check
         dependency_check_controller
         https_check
         https_check_controller
@@ -6696,6 +6881,7 @@ SOURCE_TESTS = {
         evidence_follow_up
         gate_preconditions
         compromise_check
+        secret_check
         dependency_check_controller
         https_check_controller
         multi_repo_assessment

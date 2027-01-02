@@ -2162,6 +2162,7 @@ def test_report_composer_publishes_compact_annotations_without_fallback(tmp_path
         }
     )
     context = SimpleNamespace(
+        dismissed=[],
         yaml_data=model,
         output_dir=tmp_path,
         figure_basename="report.figure1.svg",
@@ -2608,6 +2609,7 @@ def test_composer_keeps_dfd_for_opposing_routes(tmp_path, prefix):
     model["threats"] = [{"id": "F-001", "component": f"{prefix}-2", "risk": "High", "stride": "Tampering"}]
     paths = {"attack_paths": [{"class": "tampering", "actor": "internet-anon", "findings": ["F-001"]}]}
     context = SimpleNamespace(
+        dismissed=[],
         yaml_data=model,
         output_dir=tmp_path,
         figure_basename="review.figure1.svg",
@@ -3452,7 +3454,7 @@ def test_a_single_attacker_needs_no_code_on_badges_or_arrowheads():
 def test_figure1_tallies_follow_the_report_basis(shape):
     import collections
 
-    from renderers._severity_rollup import register_severity, register_threats, risk_distribution_counts
+    from renderers._severity_rollup import register_counts, register_severity, register_threats
 
     model, paths, taxonomy = _model()
     first = model["threats"][0]
@@ -3475,7 +3477,7 @@ def test_figure1_tallies_follow_the_report_basis(shape):
         ratings = [rating for rating in ratings if rating]
         assert scenario["risk"] == (min(ratings, key=F.SEV_RANK.get) if ratings else "")
     svg, state = F._build(model, scenarios, actors, detail=False)
-    assert f"· {sum(risk_distribution_counts(model).values())} risks" in svg
+    assert f"· {sum(register_counts(model).values())} findings" in svg
     expected = collections.Counter((t["component"], register_severity(t)) for t in register_threats(model))
     for component in model["components"]:
         for severity in ("Critical", "High", "Medium"):

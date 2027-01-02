@@ -107,7 +107,7 @@ def _variants(name: str) -> set[str]:
 def _json(text: str) -> dict:
     try:
         document = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}
     return document if isinstance(document, dict) else {}
 
@@ -115,7 +115,7 @@ def _json(text: str) -> dict:
 def _toml(text: str) -> dict:
     try:
         return tomllib.loads(text)
-    except (tomllib.TOMLDecodeError, ValueError):
+    except (ValueError, RecursionError):
         return {}
 
 
@@ -154,7 +154,8 @@ def _manifests(texts) -> tuple[set[str], set[str]]:
             for name in (project.get("name"), poetry.get("name")):
                 if isinstance(name, str):
                     names.add(name)
-            for value in project.get("dependencies") or []:
+            declared = project.get("dependencies")
+            for value in declared if isinstance(declared, list) else ():
                 if isinstance(value, str) and (name := _requirement_name(value)):
                     needs.add(name)
             if isinstance(poetry.get("dependencies"), dict):

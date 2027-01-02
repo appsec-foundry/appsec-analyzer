@@ -18,6 +18,7 @@ Usage:
     validators/qa_checks.py fragments     <output-dir>
     validators/qa_checks.py contract      <threat-model.md> [<sections-contract.yaml>]
     validators/qa_checks.py final_structure <threat-model.md> [<sections-contract.yaml>]
+    validators/qa_checks.py repair_layout <threat-model.md> [<sections-contract.yaml>]
     validators/qa_checks.py repair_plan   <threat-model.md> <output-dir> [<sections-contract.yaml>]
     validators/qa_checks.py gate          <threat-model.md> <output-dir> <repo-root> [<sections-contract.yaml>]
     validators/qa_checks.py evidence_integrity <output-dir> <repo-root>
@@ -1371,8 +1372,6 @@ _VERDICT_BLOCKQUOTE_RE = re.compile(
     r"<blockquote\s+style=\"[^\"]*border-left:\s*3px\s+solid\s+#dc2626[^\"]*\"",
     re.IGNORECASE,
 )
-# Matches the canonical unnumbered promoted block above §1.
-_CRITICAL_CHAIN_RE = re.compile(r"^##\s+Critical Findings by Root Cause\s*$", re.MULTILINE)
 
 
 def _slice_management_summary(text: str) -> tuple[int, int, str] | None:
@@ -1411,7 +1410,6 @@ def check_ms_structure(md_path: Path) -> tuple[Report, str]:
     Flagged but NOT auto-rewritten (too destructive — require a full rerun):
         * Missing required sub-sections from the canonical set.
         * Missing red HTML blockquote inside the Verdict section.
-        * Missing `## Critical Findings by Root Cause` section after MS when ≥2 Criticals.
     """
     report = Report("ms_structure")
     original = md_path.read_text(encoding="utf-8")
@@ -1457,7 +1455,6 @@ def check_ms_structure(md_path: Path) -> tuple[Report, str]:
         "Risk Distribution": None,  # forbidden — strip entire heading
         "STRIDE Coverage": None,  # forbidden — strip entire heading
         "Critical Attack Tree": None,  # must be ## (promoted), not ### inside MS
-        "Critical Findings by Root Cause": None,  # must be ## (promoted), not ### inside MS
         "Overall Security Rating": None,  # Verdict already carries the rating
         "Executive Overview": "Verdict",  # narrative-only → rename, body usually works as Verdict prose
     }
@@ -1584,30 +1581,6 @@ def check_ms_structure(md_path: Path) -> tuple[Report, str]:
                 "Verdict section is missing the red HTML <blockquote "
                 'style="border-left: 3px solid #dc2626; …"> worst-case-scenarios block'
             )
-
-    # --- Check 4: Critical Findings by Root Cause is present.
-    # The cross-finding view is the standalone `## Critical Findings by Root
-    # Cause` block between the Management Summary and §1. Skipped when .skill-config.json sets
-    # SKIP_ATTACK_WALKTHROUGHS=true — a skip-notice stub is intentional then.
-    rd = RISK_DIST_RE.search(text)
-    critical_count = _rd_count(rd, 1)
-    _skip_walkthroughs = False
-    try:
-        import json as _json_ck
-
-        _cfg_path = md_path.parent / ".skill-config.json"
-        if _cfg_path.is_file():
-            _cfg = _json_ck.loads(_cfg_path.read_text(encoding="utf-8"))
-            _skip_walkthroughs = bool(_cfg.get("SKIP_ATTACK_WALKTHROUGHS") or _cfg.get("skip_attack_walkthroughs"))
-    except Exception:
-        pass
-    has_chain = bool(_CRITICAL_CHAIN_RE.search(text))
-    if critical_count >= 2 and not has_chain and not _skip_walkthroughs:
-        report.issues.append(
-            "Critical Findings by Root Cause missing — required when Critical count ≥ 2. "
-            "Expected the `## Critical Findings by Root Cause` section between the "
-            "Management Summary and §1."
-        )
 
     # --- Check 5: MS sub-sections should not carry numeric prefixes anymore.
     # (We auto-stripped above, but flag any residue — e.g. inside H4 sub-headers.)
@@ -1987,7 +1960,6 @@ CONTRACT_SECTION_FRAGMENTS: dict[str, list[str]] = {
     "security_architecture": [".fragments/security-architecture.md"],
     "requirements_compliance": [".fragments/requirements-compliance.md"],
     "threat_register": [".fragments/compound-chains.json"],
-    "critical_attack_tree": [".fragments/ms-critical-attack-tree.json"],
     "mitigation_register": [],  # from yaml mitigations[]
     "out_of_scope": [".fragments/out-of-scope.md"],
     "appendix_run_statistics": [],  # from yaml meta
@@ -5157,12 +5129,31 @@ def cmd_all(md_path: Path, repo_root: Path) -> int:
 # gate, and the run could only continue by overriding a release gate by hand
 # (2026-08-21 insecure-large-spring-app). Grade the advisory here too; every
 # structural issue still aborts.
-_TOC_ADVISORY_ISSUE_RE = re.compile(r"^duplicate explicit anchor id:")
+#
+# REQ-021: the same holds for every flaw that only affects navigation or layout.
+# A link without a target, a contents list that differs from the chapters, or
+# chapters out of order leave every statement of the report in place, and a run
+# that reached this gate has paid for its whole analysis. These do not block;
+# `cmd_repair_layout` repairs the links and names the rest. Missing, empty or
+# duplicated chapters and wrong table columns can hide content and still block.
+# Patterns match the messages of check_contract, check_toc_contract and check_toc_closure.
+_LAYOUT_ISSUES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"^(?:unresolved TOC/link anchor:|…and \d+ more unresolved anchors)"), "links without a target"),
+    (
+        re.compile(
+            r"^(?:TOC contract mismatch|TOC contract: `## Table of Contents` heading missing"
+            r"|expected section missing: '## Table of Contents')"
+        ),
+        "a table of contents that does not match its sections",
+    ),
+    (re.compile(r"^(?:section order violation|required subsection order violation)"), "sections out of order"),
+    (re.compile(r"^duplicate explicit anchor id:"), ""),  # links still reach the first one; not worth a note
+)
 
 
-def _toc_contract_blocking_issues(report: dict) -> list[str]:
-    """`toc_contract` issues that must still abort the release gate."""
-    return [i for i in report.get("issues", []) if not _TOC_ADVISORY_ISSUE_RE.match(i)]
+def _layout_flaw(issue: str) -> str | None:
+    """What a navigation or layout issue is called to the user ("" for not named), None when the issue blocks."""
+    return next((name for pattern, name in _LAYOUT_ISSUES if pattern.match(issue)), None)
 
 
 def final_structure_reports(
@@ -5180,11 +5171,15 @@ def final_structure_reports(
         "toc_contract": check_toc_contract(md_path, contract_path).as_dict(),
         "toc_closure": check_toc_closure(md_path).as_dict(),
     }
-    blocking = (
-        reports["contract"]["issue_count"]
-        + len(_toc_contract_blocking_issues(reports["toc_contract"]))
-        + reports["toc_closure"]["issue_count"]
-    )
+    blocking = 0
+    for report in reports.values():
+        # A stop names the issues; layout flaws beside them would read as its cause.
+        layout = [issue for issue in report["issues"] if _layout_flaw(issue) is not None]
+        report["issues"] = [issue for issue in report["issues"] if _layout_flaw(issue) is None]
+        report["issue_count"] = len(report["issues"])
+        if layout:
+            report["layout_issues"] = layout
+        blocking += report["issue_count"]
     return reports, blocking
 
 
@@ -5196,6 +5191,62 @@ def cmd_final_structure(
     reports, blocking = final_structure_reports(md_path, contract_path)
     print(json.dumps(reports, indent=2))
     return 0 if blocking == 0 else 1
+
+
+_ANCHOR_LINK_RE = re.compile(r"(?<!!)\[(?P<label>(?:\\.|[^\[\]\\]|\[[^\[\]]*\])*)\]\(#(?P<slug>[^)]+)\)")
+
+
+def _repair_dead_links(text: str) -> tuple[str, int, int]:
+    """Point links without a target to the one anchor of the same letters and digits, else keep only their text.
+
+    Returns the text and how many links were redirected and turned into text. A guess
+    among several anchors would lead the reader to the wrong finding, so none is made.
+    """
+    visible = _strip_code_and_comments(text)
+    anchors = _document_anchors(visible)
+    known = {anchor.lower() for anchor in anchors}
+    by_letters: dict[str, set[str]] = {}
+    for anchor in anchors:
+        by_letters.setdefault(re.sub(r"[\W_]", "", anchor.lower()), set()).add(anchor)
+    redirected = unlinked = 0
+
+    def fix(match: re.Match[str]) -> str:
+        nonlocal redirected, unlinked
+        slug = match["slug"].strip()
+        if not slug or slug.lower() in known:
+            return match[0]
+        same = by_letters.get(re.sub(r"[\W_]", "", slug.lower()), set())
+        if len(same) == 1:
+            redirected += 1
+            return f"[{match['label']}](#{next(iter(same))})"
+        unlinked += 1
+        return match["label"]
+
+    lines = text.splitlines(keepends=True)
+    shown = visible.splitlines()
+    for index, line in enumerate(lines):
+        # A line with code or a comment in it differs from its visible form and is left alone.
+        if index < len(shown) and line.rstrip("\r\n") == shown[index]:
+            lines[index] = _ANCHOR_LINK_RE.sub(fix, line)
+    return "".join(lines), redirected, unlinked
+
+
+def cmd_repair_layout(md_path: Path, contract_path: Path = DEFAULT_CONTRACT_PATH) -> int:
+    """Repair dead links in the finished report and print every navigation or layout flaw as a note (REQ-021)."""
+    text, redirected, unlinked = _repair_dead_links(md_path.read_text(encoding="utf-8"))
+    notes = []
+    if redirected or unlinked:
+        atomic_write_text(md_path, text)
+        _PrePass.reset()
+    if redirected:
+        notes.append(f"Links without a target in the report: {redirected} corrected.")
+    if unlinked:
+        notes.append(f"Links without a target in the report: {unlinked} shown as plain text.")
+    reports, _ = final_structure_reports(md_path, contract_path)
+    flaws = [_layout_flaw(issue) for report in reports.values() for issue in report.get("layout_issues", [])]
+    notes += [f"The report has {flaw}; its content is complete." for flaw in dict.fromkeys(flaws) if flaw]
+    print(json.dumps({"notes": notes}, indent=2))
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -5212,7 +5263,11 @@ _HEADING_RE = re.compile(r"^(?P<hashes>\s{0,3}#{1,6})\s+(?P<text>.*?)\s*$", re.M
 # upstream tooling or hallucinating LLM passes append to heading text.
 # These never belong in the visible heading — they break TOC slug
 # resolution and render as literal text in gfm. Stripped before hygiene.
-_HEADING_ATTR_TRAILER_RE = re.compile(r"\s*\{[^{}]*\}\s*$")
+# Only an attribute list counts (`#id`, `.class`, `key=value`): a title may end
+# in code such as `{@html}` or `/users/{id}`, which its links were built from.
+_HEADING_ATTR_TRAILER_RE = re.compile(
+    r"\s*\{:?\s*(?:#[\w:.-]+|\.[\w-]+|[\w:-]+=(?:\"[^\"{}]*\"|[^\s{}]+))(?:\s[^{}]*)?\}\s*$"
+)
 _HEADING_DATA_SOURCE_RE = re.compile(r"\s*\{?\s*#?[\w-]*\s*data-source-line\s*=[^}]*\}?\s*$")
 
 
@@ -8935,47 +8990,6 @@ def check_architectural_prose(md_path: Path) -> Report:
     return report
 
 
-_TREE_NODE_ID_RE = re.compile(r"\b(?:G|AND|OR|L)_[A-Z0-9_]{2,}\b")
-
-
-def check_attack_tree_node_id_leak(md_path: Path) -> Report:
-    """Warn when the `## Critical Attack Tree` prose exposes a raw Mermaid
-    node id (`G_ROOT`, `AND_JWT`, `OR_FORGE`, `L_T001`).
-
-    The reader sees the rendered diagram, not its source. A subtree must be
-    named by what it represents ("the offline token-forgery paths"), never
-    by its node id. The defect originated from an authoring example that
-    itself referenced `AND_JWT` in prose; this guard catches regressions.
-
-    Warning-only — node ids inside the ```mermaid``` fence are legitimate
-    and are stripped before scanning.
-    """
-    report = Report("attack_tree_node_id_leak")
-    text = _read_md(md_path)
-
-    m = re.search(r"^##\s+Critical (?:Attack (?:Tree|Chain)|Findings by Root Cause)\b.*$", text, re.MULTILINE)
-    if not m:
-        report.ok = 1
-        return report
-    start = m.end()
-    nxt = re.search(r"^(?:##\s|#\s)", text[start:], re.MULTILINE)
-    body = text[start : start + nxt.start()] if nxt else text[start:]
-
-    # Strip fenced blocks — node ids belong inside the diagram source.
-    prose = re.sub(r"```.*?```", "", body, flags=re.DOTALL)
-
-    leaked = sorted(set(_TREE_NODE_ID_RE.findall(prose)))
-    if leaked:
-        report.warnings.append(
-            "Critical Attack Tree prose exposes raw Mermaid node id(s) — "
-            f"{', '.join(leaked)}. Name the subtree by what it represents "
-            "(e.g. 'the offline token-forgery paths'), not by its node id."
-        )
-    else:
-        report.ok = 1
-    return report
-
-
 def check_finding_range_homogeneous(md_path: Path, output_dir: Path | None = None) -> Report:
     """arch3.md §4 + §6 — flag `[F-NNN](...)..[F-MMM](...)` range citations
     in §6 prose when the spanned findings belong to different primary
@@ -10327,8 +10341,10 @@ def check_yaml_md_consistency(md_path: Path, yaml_path: Path) -> Report:
         report.issues.append("yaml top-level is not a mapping")
         return report
 
+    # REQ-040: a measure that only contradicted findings ask for is not in the report.
+    yaml_data = _severity_rollup.report_model(yaml_data)
     # The findings with a §8 card: insecure-practice sites included, placeholders,
-    # self-declared duplicates and refuted findings not.
+    # self-declared duplicates, refuted and contradicted findings not.
     yaml_threats_all = _severity_rollup.register_threats(yaml_data)
     yaml_threat_count = len(yaml_threats_all)
     yaml_threat_ids: set[str] = set()
@@ -11423,6 +11439,12 @@ def main(argv: list[str]) -> int:
             return 2
         contract = Path(argv[3]) if len(argv) == 4 else DEFAULT_CONTRACT_PATH
         return cmd_final_structure(Path(argv[2]), contract)
+    if sub == "repair_layout":
+        if len(argv) not in (3, 4):
+            print("usage: validators/qa_checks.py repair_layout <md> [<contract.yaml>]", file=sys.stderr)
+            return 2
+        contract = Path(argv[3]) if len(argv) == 4 else DEFAULT_CONTRACT_PATH
+        return cmd_repair_layout(Path(argv[2]), contract)
     if sub == "repair_plan":
         if len(argv) not in (4, 5):
             print(
@@ -11483,13 +11505,6 @@ def main(argv: list[str]) -> int:
     # Warning-only structural guards retired from the `all` pre-pass (they
     # reached no actuator — not in build_repair_plan, no agent handoff action).
     # Kept callable as standalone subcommands for CI / manual regression use.
-    if sub == "attack_tree_node_id_leak":
-        if len(argv) != 3:
-            print("usage: validators/qa_checks.py attack_tree_node_id_leak <md>", file=sys.stderr)
-            return 2
-        report = check_attack_tree_node_id_leak(Path(argv[2]))
-        print(json.dumps(report.as_dict(), indent=2))
-        return 0 if not report.issues else 1
     if sub == "section_713_no_table":
         if len(argv) != 3:
             print("usage: validators/qa_checks.py section_713_no_table <md>", file=sys.stderr)

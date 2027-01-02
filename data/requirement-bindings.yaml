@@ -664,7 +664,9 @@ requirements:
       - tests/test_multi_repo_builder.py::test_verification_injection_source
       - tests/test_source_auth_scanner.py::test_sql_review_coverage
       - tests/test_summarize_threat_model.py::test_closing_verification_distinguishes_component_results_from_repository_rules
-      - tests/test_severity_rollup.py::test_a_contradicted_finding_stays_listed_but_supports_no_verdict_or_total
+      - tests/test_severity_rollup.py::test_a_contradicted_finding_supports_no_register_card_verdict_or_total
+      - tests/test_severity_rollup.py::test_the_report_model_describes_no_contradicted_finding
+      - tests/test_severity_rollup.py::test_walkthroughs_describe_no_contradicted_finding
       - tests/test_merge_threats.py::TestWeaknessRegister::test_a_contradicted_finding_backs_no_weakness
       - tests/test_emit_finding_fix_mitigations.py::test_a_finding_the_evidence_review_contradicted_gets_no_fix_card
       - tests/test_test_case_catalog.py::test_catalog_matches_its_schema
@@ -1177,12 +1179,12 @@ requirements:
       - tests/test_code_proof.py::test_a_data_flow_that_shows_the_only_value_is_not_repeated
       - tests/test_compose_threat_model.py::test_check_visible_before_opening
       - tests/test_compose_threat_model.py::test_confirmed_exploitation_names_its_static_origin_on_card_and_overview
-      - tests/test_compose_threat_model.py::test_card_and_overview_agree_on_a_contradicted_finding
+      - tests/test_compose_threat_model.py::test_a_contradicted_finding_is_listed_apart_and_counts_nowhere
       - tests/test_walkthrough_renderer.py::test_walkthrough_of_an_unconfirmed_finding_claims_no_exploitation
       - tests/test_walkthrough_renderer.py::test_walkthrough_of_a_confirmed_finding_keeps_its_claim_beside_an_unconfirmed_one
       - tests/test_export_sarif.py::test_sarif_result_carries_the_evidence_tier
       - tests/test_compose_threat_model.py::test_verdict_bullet_names_a_cited_finding_the_evidence_review_left_open
-      - tests/test_compose_threat_model.py::test_verdict_names_findings_and_risks_when_folding_changes_the_tally
+      - tests/test_compose_threat_model.py::test_verdict_names_one_total_when_practice_sites_fold
       - tests/test_evidence_exploit_conditions.py::test_lighter_depths_record_the_path_without_requiring_it
       - tests/test_evidence_exploit_conditions.py::test_unknown_review_depth_fails_closed
       - tests/test_profiles.py::test_builtins_have_complete_roles_without_output_caps
@@ -2088,6 +2090,8 @@ requirements:
       - tests/test_codex_schema.py::test_payload_diagnostics_identify_the_constraint_and_path_without_values
       - tests/test_assessment_state.py::test_runtime_change_cannot_reset_exhausted_resume_limits
       - tests/test_assessment_state.py::test_resume_after_a_plugin_change_continues_the_run_and_redoes_only_changed_jobs
+      - tests/test_platform_settings_controller.py::test_an_unchanged_platform_repeats_no_step_when_the_check_runs_again
+      - tests/test_assessment_context.py::test_run_wide_context_is_the_same_at_every_capture
       - tests/test_assessment_state.py::test_resume_after_a_plugin_change_still_stops_on_a_changed_artifact
       - tests/test_assessment_state.py::test_resume_takes_over_after_a_plugin_change_together_with_changed_settings
       - tests/test_assessment_state.py::test_the_header_says_resume_and_why_it_runs_as_a_new_run
@@ -2520,6 +2524,8 @@ requirements:
       - docs/internal/contracts/requirement-acceptance.md
     coverage: partial
     guards:
+      - tests/test_final_render_guards.py::test_navigation_and_order_flaws_are_named_and_do_not_stop_the_report
+      - tests/test_final_render_guards.py::test_missing_content_still_stops_a_report_with_layout_flaws
       - tests/test_backfill_scanner_remediation.py::test_credential_checks_supply_their_catalog_remediation
       - tests/test_multi_repo_assessment.py::test_publication_keeps_the_rendered_figure_1a_detail_and_its_stamped_link
       - tests/test_architect_review_runtime.py::test_tampered_transaction_and_foreign_run_are_rejected
@@ -3693,6 +3699,141 @@ requirements:
       - tests/test_compose_threat_model.py::test_the_register_counts_runtime_test_details_once_per_card
       - tests/test_compose_threat_model.py::test_an_empty_register_shows_no_runtime_test_count
 
+  REQ-060:
+    applies_to:
+      - data/code-sites.yaml
+      - data/test-cases.yaml
+      - schemas/test-cases.schema.yaml
+      - scripts/analyzers/agent_tools.py
+      - scripts/analyzers/ai_sdks.py
+      - scripts/analyzers/recon_patterns.py
+      - scripts/analyzers/source_auth_scanner.py
+      - scripts/contexts/multi_repo_analysis.py
+      - scripts/model/case_candidates.py
+      - scripts/model/merge_threats.py
+      - scripts/orchestrator/build_stride_dispatch_manifest.py
+    decisions: []
+    documents:
+      - docs/security-assessment.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/ai-features-and-agents/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_agent_tools.py::test_an_unchecked_python_tool_argument_is_reported
+      - tests/test_agent_tools.py::test_a_checked_or_fixed_python_tool_argument_is_not_reported
+      - tests/test_agent_tools.py::test_a_checking_helper_counts_by_what_it_does
+      - tests/test_agent_tools.py::test_the_argument_is_followed_into_functions_of_the_file
+      - tests/test_agent_tools.py::test_the_ways_python_code_declares_a_tool
+      - tests/test_agent_tools.py::test_an_ordinary_function_is_no_tool
+      - tests/test_agent_tools.py::test_an_unchecked_script_tool_argument_is_reported
+      - tests/test_agent_tools.py::test_a_checked_or_fixed_script_tool_argument_is_not_reported
+      - tests/test_agent_tools.py::test_the_scanner_reports_the_call_once_and_leaves_tests_out
+      - tests/test_case_candidates.py::test_ai_parts_show_by_their_libraries
+      - tests/test_case_candidates.py::test_names_that_only_look_like_ai_show_no_ai_part
+      - tests/test_case_candidates.py::test_an_mcp_server_without_a_model_call_gets_the_fitting_ai_items
+      - tests/test_dispatch_manifest.py::test_an_mcp_server_alone_selects_the_mcp_lens_only
+      - tests/test_multi_repo_analysis.py::test_an_mcp_server_is_no_model_integration
+      - tests/test_merge_threats.py::TestSourceAuthFindingToThreat::test_tool_argument_checks_name_excessive_agency_and_the_sink_stride
+
+  REQ-061:
+    applies_to:
+      - data/open-review-policy.md
+      - data/stride-analysis-policy.md
+      - data/test-case-investigation-policy.md
+      - schemas/route-inventory.schema.json
+      - scripts/analyzers/graphql_js.py
+      - scripts/analyzers/graphql_operations.py
+      - scripts/analyzers/graphql_python.py
+      - scripts/analyzers/graphql_sdl.py
+      - scripts/analyzers/handler_resolver.py
+      - scripts/analyzers/route_inventory.py
+      - scripts/analyzers/source_handlers.py
+      - scripts/contexts/multi_repo_analysis.py
+      - scripts/model/case_candidates.py
+      - scripts/orchestrator/assessment_test_cases.py
+    decisions: []
+    documents:
+      - docs/security-assessment.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/graphql-in-code/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_graphql_operations.py::test_schema_in_a_template_names_the_resolver_the_endpoint_and_the_arguments
+      - tests/test_graphql_operations.py::test_schema_file_operations_lead_to_resolvers_in_other_modules
+      - tests/test_graphql_operations.py::test_renamed_root_types_and_a_root_value
+      - tests/test_graphql_operations.py::test_schema_objects_in_javascript
+      - tests/test_graphql_operations.py::test_decorated_resolvers_replace_the_schema_file_written_from_them
+      - tests/test_graphql_operations.py::test_graphene_types_across_modules
+      - tests/test_graphql_operations.py::test_strawberry_and_ariadne
+      - tests/test_graphql_operations.py::test_a_schema_that_cannot_be_read_is_a_gap
+      - tests/test_graphql_operations.py::test_code_without_a_graphql_api_adds_nothing
+      - tests/test_graphql_operations.py::test_an_endpoint_the_source_leaves_open_is_not_named
+      - tests/test_graphql_operations.py::test_same_operation_in_two_services_keeps_its_own_resolver
+      - tests/test_graphql_operations.py::test_the_model_gets_the_request_and_a_sink_leads_to_its_operation
+      - tests/test_graphql_operations.py::test_a_token_check_by_name_is_a_guard_but_a_call_on_request_data_is_not
+      - tests/test_route_inventory.py::test_graphql_schema_operations_are_logical_entry_points
+
+  REQ-064:
+    applies_to:
+      - data/deployment-technology.yaml
+      - schemas/architecture-route-context.schema.json
+      - schemas/route-inventory.schema.json
+      - scripts/analyzers/aspnet_routes.py
+      - scripts/analyzers/authz_confirm.py
+      - scripts/analyzers/django_routes.py
+      - scripts/analyzers/fastify_routes.py
+      - scripts/analyzers/handler_resolver.py
+      - scripts/analyzers/handler_span.py
+      - scripts/analyzers/js_source.py
+      - scripts/analyzers/nest_routes.py
+      - scripts/analyzers/next_routes.py
+      - scripts/analyzers/route_inventory.py
+      - scripts/analyzers/source_handlers.py
+      - scripts/analyzers/source_route.py
+      - scripts/analyzers/spring_declared.py
+      - scripts/analyzers/spring_security.py
+      - scripts/analyzers/tech_stack.py
+      - scripts/model/build_threat_model_yaml.py
+      - scripts/model/finding_routes.py
+    decisions: []
+    documents:
+      - docs/security-assessment.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/declared-routes/proposal.md
+      - specs/changes/finding-entry-points/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_declared_routes.py::test_aspnet_actions_of_one_name_are_routes_of_their_own_unless_a_derived_class_replaces_them
+      - tests/test_finding_routes.py::test_a_line_in_a_handler_names_its_route
+      - tests/test_finding_routes.py::test_the_data_flow_counts_only_without_a_route_at_the_evidence
+      - tests/test_finding_routes.py::test_lines_that_show_no_request_name_no_route
+      - tests/test_finding_routes.py::test_a_route_the_finding_names_stays
+      - tests/test_declared_routes.py::test_a_guard_name_counts_only_for_what_it_says
+      - tests/test_declared_routes.py::test_a_guard_with_an_unclear_name_is_kept_as_unknown
+      - tests/test_declared_routes.py::test_nestjs_joins_prefix_version_and_class_path_and_reads_class_guards
+      - tests/test_declared_routes.py::test_nestjs_global_guard_covers_all_but_marked_routes_and_other_programs
+      - tests/test_declared_routes.py::test_nestjs_reads_composed_decorators_and_keeps_an_unknown_guard_open
+      - tests/test_declared_routes.py::test_nextjs_takes_paths_from_files_and_reads_session_checks
+      - tests/test_declared_routes.py::test_nextjs_server_actions_are_entry_points_and_their_component_is_not
+      - tests/test_declared_routes.py::test_nextjs_middleware_counts_only_where_its_matcher_is_read
+      - tests/test_declared_routes.py::test_files_named_like_nextjs_in_another_framework_are_no_routes
+      - tests/test_declared_routes.py::test_fastify_joins_plugin_prefixes_and_reads_hooks_and_the_full_form
+      - tests/test_declared_routes.py::test_fastify_autoload_uses_folders_as_prefix
+      - tests/test_declared_routes.py::test_spring_in_kotlin_reads_mappings_and_both_security_styles
+      - tests/test_declared_routes.py::test_spring_reads_mappings_of_an_implemented_interface
+      - tests/test_declared_routes.py::test_spring_functional_routes_take_the_path_of_their_blocks
+      - tests/test_declared_routes.py::test_spring_data_rest_exposes_repositories_only_when_the_application_uses_it
+      - tests/test_declared_routes.py::test_spring_custom_access_expression_stays_open
+      - tests/test_declared_routes.py::test_aspnet_controllers_with_attribute_and_conventional_routes
+      - tests/test_declared_routes.py::test_aspnet_groups_pass_path_and_rules_to_extension_methods
+      - tests/test_declared_routes.py::test_aspnet_fallback_policy_and_razor_pages
+      - tests/test_declared_routes.py::test_drf_routers_view_sets_generics_and_permissions
+      - tests/test_declared_routes.py::test_django_views_wrappers_mixins_and_included_packages
+      - tests/test_declared_routes.py::test_nested_drf_routers_that_reuse_a_name_end
+      - tests/test_declared_routes.py::test_the_end_of_a_handler
+      - tests/test_declared_routes.py::test_hostile_text_is_read_in_bounded_time
+      - tests/test_tech_stack.py::test_controllers_and_minimal_routes_count_for_the_same_technology
+
   REQ-059:
     applies_to:
       - scripts/analyzers/php_pages.py
@@ -3737,6 +3878,86 @@ requirements:
       - tests/test_ruby_routes.py::test_verbs_of_another_router_stay_a_gap
       - tests/test_route_inventory.py::test_route_files_without_extractor_are_listed_as_unsupported
 
+  REQ-062:
+    applies_to:
+      - appsec_analyzer/secret_check.py
+      - schemas/threat-model.output.schema.yaml
+      - schemas/threat-model.output-v2.schema.yaml
+      - scripts/exporters/export_sarif.py
+      - scripts/model/secret_finding.py
+      - scripts/orchestrator/assessment_workspace.py
+      - scripts/orchestrator/orchestration_controller.py
+      - scripts/renderers/compose_threat_model.py
+      - scripts/renderers/secret_check.py
+      - scripts/runtime/multi_repo_scope.py
+      - scripts/shared/_finding_state.py
+    decisions: [FE-5]
+    documents:
+      - README.md
+      - docs/security-assessment.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/secrets-in-source/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_secret_check.py::test_each_form_is_found_with_its_kind
+      - tests/test_secret_check.py::test_references_labels_and_public_values_are_neither_found_nor_counted
+      - tests/test_secret_check.py::test_test_and_placeholder_values_are_left_out_and_counted
+      - tests/test_secret_check.py::test_credentials_of_test_and_example_files_are_only_counted
+      - tests/test_secret_check.py::test_files_the_capture_leaves_out_are_read_and_unreadable_ones_named
+      - tests/test_secret_check.py::test_a_credential_another_finding_reports_is_not_reported_again
+      - tests/test_secret_check.py::test_the_rating_follows_the_kind
+      - tests/test_secret_check.py::test_a_long_generated_line_is_skipped_and_large_files_stay_fast
+      - tests/test_secret_check.py::test_a_run_reports_the_credentials_without_their_values
+      - tests/test_secret_check.py::test_without_a_hit_the_report_gives_no_all_clear
+      - tests/test_secret_check.py::test_a_file_name_cannot_break_out_of_the_report
+      - tests/test_secret_check.py::test_credentials_the_general_masking_misses_stay_out_of_model_input
+      - tests/test_secret_check.py::test_one_value_in_two_files_is_named_as_shared
+  REQ-065:
+    applies_to:
+      - data/code-sites.yaml
+      - data/test-cases.yaml
+      - schemas/test-cases.schema.yaml
+      - scripts/model/case_candidates.py
+      - scripts/renderers/compose_threat_model.py
+    decisions: []
+    documents:
+      - docs/security-assessment.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/oauth-insecure-use/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_case_candidates.py::test_each_oauth_role_starts_the_questions_that_fit_it
+      - tests/test_case_candidates.py::test_code_that_only_resembles_oauth_starts_no_oauth_question
+      - tests/test_case_candidates.py::test_a_realm_export_starts_at_each_client_of_the_application
+      - tests/test_case_candidates.py::test_sso_sign_in_starts_from_hand_built_flows_and_libraries
+      - tests/test_case_candidates.py::test_authentication_and_secret_site_patterns_take_linear_time_on_hostile_files
+      - tests/test_case_fixtures.py::test_the_vulnerable_fixture_gives_the_test_case_candidates
+      - tests/test_case_fixtures.py::test_a_language_variant_applies_by_its_own_signal
+      - tests/test_case_outcomes.py::test_what_only_the_identity_provider_decides_is_one_open_line
+
+  REQ-063:
+    applies_to:
+      - appsec_analyzer/profiles.py
+      - data/assessment-depths.yaml
+      - data/code-sites.yaml
+      - data/test-cases.yaml
+      - scripts/model/case_candidates.py
+      - scripts/orchestrator/assessment_test_cases.py
+      - scripts/renderers/compose_threat_model.py
+    decisions: []
+    documents:
+      - docs/profiles.md
+      - docs/security-assessment.md
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/secret-management/proposal.md
+    coverage: partial
+    guards:
+      - tests/test_case_candidates.py::test_every_code_site_kind_marks_its_examples_and_only_those
+      - tests/test_case_candidates.py::test_secret_sites_are_read_from_code_and_from_deployment_files
+      - tests/test_case_candidates.py::test_secret_management_does_not_apply_to_a_component_without_secrets
+      - tests/test_case_fixtures.py::test_the_vulnerable_fixture_gives_the_test_case_candidates
+      - tests/test_case_outcomes.py::test_the_appendix_names_what_the_source_cannot_answer_in_one_line
+      - tests/test_depth_settings.py::test_the_shipped_file_reproduces_each_depth_before_it_existed
   REQ-058:
     applies_to:
       - appsec_analyzer/compromise_check.py
@@ -3831,3 +4052,31 @@ requirements:
       - tests/test_dependency_check_controller.py::test_many_packages_become_one_finding_each_for_updates_and_malware
       - tests/test_dependency_check_controller.py::test_updates_alone_leave_the_verdict_to_the_other_findings
       - tests/test_dependency_check_controller.py::test_a_failed_check_warns_and_publishes
+  REQ-066:
+    applies_to:
+      - schemas/verification-context.schema.json
+      - data/stride-analysis-policy.md
+    decisions: []
+    documents:
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/raw-body-input/proposal.md
+    coverage: direct
+    guards:
+      - tests/test_verification_context.py::test_a_raw_body_input_validates_with_a_template_and_content_type
+      - tests/test_verification_context.py::test_a_raw_body_object_needs_both_template_and_content_type
+  REQ-067:
+    applies_to:
+      - scripts/model/build_threat_model_yaml.py
+      - schemas/verification-context.schema.json
+      - data/pentest-eligible-cwes.yaml
+    decisions: []
+    documents:
+      - docs/internal/contracts/requirement-acceptance.md
+      - specs/changes/inventory-derived-request/proposal.md
+    coverage: direct
+    guards:
+      - tests/test_verification_context.py::test_a_derived_request_carries_route_inventory_provenance
+      - tests/test_build_threat_model_yaml.py::test_a_resolved_route_without_a_request_gains_an_inventory_derived_one
+      - tests/test_build_threat_model_yaml.py::test_a_route_without_a_resolved_handler_gains_no_request
+      - tests/test_build_threat_model_yaml.py::test_a_finding_with_a_variant_is_left_unchanged
+      - tests/test_build_threat_model_yaml.py::test_a_non_testable_or_contradicted_finding_is_skipped

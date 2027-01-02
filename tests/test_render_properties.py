@@ -157,10 +157,8 @@ def _with_criticals(out: Path, count: int) -> None:
                 threat.update({key: "High" for key in ("risk", "severity") if key in threat})
     path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
     assert pregenerate_fragments.main([str(out), "--force", "--only", "attack-walkthroughs.md"]) == 0
-    assert pregenerate_fragments.main([str(out), "--only", "ms-critical-attack-tree.json"]) == 0
 
 
-# The root-cause section needs two Critical findings; its links must follow it either way.
 @pytest.mark.parametrize("criticals", [0, 1, 3])
 def test_every_link_target_resolves(tmp_path: Path, criticals: int) -> None:
     out = _prepare(tmp_path)
@@ -168,7 +166,6 @@ def test_every_link_target_resolves(tmp_path: Path, criticals: int) -> None:
     rendered, _ = compose.render(CONTRACT, out)
     declared = _anchors_declared(rendered)
     referenced = _anchors_referenced(rendered)
-    assert ("critical-findings-by-root-cause" in declared) is (criticals >= 2)
     # Allow a small set of structural anchors that are rendered inline in
     # the TOC but correspond to reference-like placeholders (8c/8d when
     # fragments absent — correctness gap, not a test defect).

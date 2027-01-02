@@ -10,6 +10,9 @@ An item can have further pairs in other languages, each in a subdirectory named 
 
 | Item | Language | `vulnerable/` | `safe/` |
 | --- | --- | --- | --- |
+| TC-AUTHN-03 | `spring/` | The settings of a Spring API name the issuer of the tokens but no audience. | The settings also name the audience. |
+| TC-AUTHN-06 | `python/` | A hand-written callback checks no state and finds the account by the provider's e-mail address, using only an access token. | Checks state, nonce, and the ID token, and finds the account by issuer and subject. |
+| TC-AUTHN-09 | `keycloak/` | A realm export allows any redirect address and the implicit and password grants for a public client. | One exact address, only the code flow, and PKCE. |
 | TC-INPUT-03 | `java/` | Runs `ping` through `sh -c` with the host appended, and evaluates a SpEL formula from the request body. | Validates an IPv4 address and runs `ping` without a shell; evaluates only fixed formulas in a read-only SpEL context. |
 | TC-INPUT-06 | `java/` | Reads any class with `ObjectInputStream` and binds JSON with Jackson default typing for any type. | Allows only the order list in an `ObjectInputFilter` and binds JSON to a fixed type. |
 
@@ -22,6 +25,8 @@ An item can have further pairs in other languages, each in a subdirectory named 
 | TC-AUTHN-06 | Hand-built implicit flow without state, with the redirect target from the query. | Authorization code flow with PKCE, state, nonce, and a fixed callback. |
 | TC-AUTHN-07 | API key in the query string over plain HTTP. | Basic authentication only over HTTPS, compared in constant time. |
 | TC-AUTHN-08 | A payment webhook trusts the request body without a signature check. | The provider's library checks the signature over the raw body, and the server refuses to start without the secret. |
+| TC-AUTHN-09 | An authorization server compares redirect addresses by prefix, accepts a code more than once and from any client, and offers the password grant. | Exact addresses, PKCE, and a code that one client can use once within a minute. |
+| TC-AUTHN-10 | Keeps the calendar provider's refresh token in `localStorage`, asks for access to all files, and leaves the connection open on disconnect. | Reads only the calendar, stores the refresh token encrypted on the server, replaces it when renewed, and revokes it on disconnect. |
 | TC-SESSION-01 | Session cookie readable by scripts, sent over HTTP, valid for 30 days; login keeps the old session ID and logout keeps the session. | HttpOnly, Secure, and SameSite cookie with a short lifetime; login issues a new session ID and logout destroys the session. |
 | TC-SESSION-02 | A form post changes the e-mail address with a `SameSite=None` session cookie and no token or origin check. | `SameSite=Strict` cookie, and state-changing requests from another origin are refused. |
 | TC-AUTHZ-01 | Reads an order by ID without checking its owner. | Reads the order only together with the caller's user ID. |
@@ -44,6 +49,10 @@ An item can have further pairs in other languages, each in a subdirectory named 
 | TC-DATA-03 | Signs sessions with a secret written in the code. | Reads the secret from the environment and refuses to start without it. |
 | TC-DATA-04 | Turns off certificate checks and sends the API key in the URL over a plain HTTP listener. | Sends the key in a header and serves HTTPS with HSTS. |
 | TC-DATA-05 | Logs payment bodies and returns stack traces and the request body on errors. | Stores and logs only needed fields and returns a reference on errors. |
+| TC-SECRET-01 | Falls back to the host name when the signing secret is missing. | Refuses to start without a secret of at least 32 characters. |
+| TC-SECRET-02 | One key signs sessions and partner tokens and is handed to partners; a cluster role reads all secrets. | Separate keys per purpose and partner; the role reads one named secret. |
+| TC-SECRET-03 | API tokens never expire and cannot be revoked. | Tokens expire, can be revoked, and name one of several accepted keys. |
+| TC-SECRET-04 | Logs the mail password and passes the registry token as a build argument. | Logs only the user name and mounts the registry credentials as a build secret. |
 | TC-AI-01 | Ticket text can make the model refund any order, and the refund runs at once. | The model can only propose a refund for the ticket's own customer, and staff approve it. |
 | TC-AI-02 | Inserts the model's answer into HTML unescaped. | Escapes the answer. |
 | TC-AI-03 | Reads any document the model names. | Accepts only the expected tool and reads only the caller's documents. |

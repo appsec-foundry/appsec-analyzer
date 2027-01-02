@@ -8,6 +8,39 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 <!-- Add entries here as work lands; promote them into a dated heading at release. -->
 
+## 0.2.6 (2027-01-02)
+
+### Added
+
+- Assessments [check](docs/security-assessment.md#what-each-depth-verifies) MCP servers, more agent frameworks, and vector stores with the AI questions, not only code that calls a known model library. This can add model calls for applications with such parts.
+- Scanner rules report tools of AI agents and MCP servers that pass an argument unchecked to code, a command, SQL, a request, or a file path, in Python, JavaScript, and TypeScript. Finding counts and scores of such applications can change.
+- Assessments and scanners read GraphQL queries, mutations, and subscriptions from [JavaScript, TypeScript, and Python code](docs/security-assessment.md#which-routes-are-read), not only from schema files, and name the endpoint and arguments. Findings, scores, and the cost of a run can change for applications with a GraphQL API.
+- Assessments and scanners read [more routes](docs/security-assessment.md#which-routes-are-read) and their access checks: ASP.NET Core controllers and Razor Pages, Django REST Framework, Next.js, Spring in Kotlin, on interfaces, as functional routes and with Spring Data REST, and NestJS and Fastify with their prefixes, guards, and hooks. Findings, scores, and the cost of a run can change for such applications.
+- `standard` and `thorough` assessments check OAuth and OpenID Connect for [insecure use](docs/security-assessment.md#sign-in-through-an-identity-provider): in more libraries and hand-written flows, in APIs that accept a provider's tokens, in an authorization server of the application's own, and in Keycloak exports and Terraform. This adds model calls for applications that use OAuth.
+- `thorough` assessments [check how secrets are managed](docs/security-assessment.md#secrets): how they reach the application, what happens when one is missing, separation, access rights, replacement, expiry, and leaks through logs and images. This adds model calls. A profile that selects `DataProt` needs `SecretMgmt` too to keep checking for embedded secrets.
+- Assessments report [passwords, keys, and tokens stored in the source](docs/security-assessment.md#secrets), including in `.env` files, with file and line but without the value. Finding totals and SARIF results can rise by one. Validators with a saved copy of the output schema need the current one.
+- Assessments of MCP servers check whether text that other people wrote, such as a ticket or a message, reaches the client's model through a tool and can trigger the server's privileged tools. Servers with many tools can need more model calls.
+
+### Changed
+
+- More findings name the [entry point](docs/security-assessment.md#data-for-further-tests) that reaches them, in the report and in `route_ids`, so that they can be tested in the running application. In Express applications this includes controllers that export an object or a class, and routes registered with `router.route(...)`; the analysis then also reads that code with the route, which can change findings and cost. When such a finding names a route the source resolves to a handler but records no request, the route's method and path are added as a request marked as derived from the route inventory.
+- A finding whose request takes a raw body, such as XML, SOAP, or XML-RPC, records it as that body with its content type and a template, not as form fields, so that a test reaches it with the right body.
+- Findings that the evidence review [contradicts](docs/security-assessment.md#follow-up-on-open-findings) no longer appear among the open findings of the report, whichever method found them. They stand with location and reason under "Dismissed by the code check" at the end of the findings register and count nowhere. Finding totals of a report can fall; YAML and SARIF are unchanged.
+- The report is easier to read: one count of findings instead of findings and risks, one line for code check and reliability on each finding, and notes about the analysis itself at the end of the findings register. The section "Critical Findings by Root Cause" is gone, because Remediation Priorities shows the same root causes. In a wide window the HTML report shows its contents only beside the text.
+
+### Fixed
+
+- A finished assessment no longer stops because of a flaw in the report's navigation or layout, such as a dead link or sections out of order. Analyzer corrects dead links or shows them as plain text, and names such flaws at the end of the run. Missing or empty sections and exposed secrets still stop it.
+- An assessment no longer stops at the final report check when a heading ends in code in braces, such as `{@html}` or `/users/{id}`. The report kept a link to the heading but removed the braces from it.
+- Continuing an interrupted assessment after an Analyzer update or with a higher limit no longer repeats and charges most finished steps when the repository was given as a GitHub or GitLab URL, or a business context file was supplied.
+- Express and Koa routes have their full path, such as `/api/users`, when the application passes its router to a function that adds the routes, or loads the router inside `use` with `require`. Before, the prefix was missing in findings and in requests for further tests.
+- ASP.NET Core actions with the same name, such as a form page and the request that submits it, are all listed as entry points, not only the first. This can add model calls for such applications.
+- Hard-coded fallbacks such as `process.env.KEY || '...'` and keys passed directly to a call are masked before source reaches a model.
+- Express routes behind a check named like `validateToken` or `authenticateJwt` no longer count as routes without a sign-in check.
+- A weakness that verification reports at another line than the survey, for example at an agent's tool instead of the function it calls, or at the same line under another weakness type, appears once in the report if a review of possible duplicates confirms that both are the same. This usually adds one model call; finding totals can fall.
+- Hidden instructions in a tool are no longer reported under the title of npm install scripts.
+- An assessment no longer stops because of an unusual `package.json`, `composer.json`, `pyproject.toml` or `Cargo.toml` in the project, for example a Poetry table of dependencies or a file that is not UTF-8. Values it cannot use are left out.
+
 ## 0.2.5 (2026-12-30)
 
 ### Changed

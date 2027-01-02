@@ -225,6 +225,29 @@ def test_appendix_lists_every_catalog_test_case_and_never_shows_an_unexamined_on
     assert "### Controls evidenced" not in out
 
 
+def test_the_appendix_names_what_the_source_cannot_answer_in_one_line(catalog, tmp_path):
+    """REQ-063: whether secrets are really replaced is a question for people, whatever the outcome of the items."""
+    from renderers import compose_threat_model as compose
+
+    from tests.test_compose_threat_model_cov import _mk_ctx
+
+    def appendix(*rows):
+        block = {**tcr.build_block(tmp_path, []), "results": list(rows)}
+        return compose._render_appendix_test_cases(_mk_ctx(tmp_path, yaml_data={"test_case_results": block}), None, {})
+
+    rows = [
+        tcr.component_outcome(_case(catalog, f"TC-SECRET-0{number}"), component, [_cand("control")])
+        for number in (1, 3)
+        for component in ("api", "web")
+    ]
+    (line,) = [line for line in appendix(*rows).splitlines() if "the source cannot show it" in line]
+    assert line.startswith("**Secret management, open") and "Are secrets replaced regularly" in line
+    # Nothing is open where no item of the aspect applied; the item on embedded secrets applies everywhere.
+    embedded = tcr.component_outcome(_case(catalog, "TC-DATA-03"), "api", [_cand("control")])
+    skipped = [{**row, "outcome": "not_applicable"} for row in rows]
+    assert "the source cannot show it" not in appendix(embedded, *skipped)
+
+
 def test_appendix_is_absent_without_results(tmp_path):
     from renderers import compose_threat_model as compose
 
@@ -516,6 +539,15 @@ def test_findings_below_the_threshold_are_counted_with_the_badge_below_it(tmp_pa
     out = _appendix(tmp_path, [row], meta={"register_severity_floor": "medium"})
     assert "🟢&nbsp;1 not reported" in out and "see [§11](#11-out-of-scope)" in out
     assert "TCF-009" not in out and "Item details" not in out
+
+
+def test_what_only_the_identity_provider_decides_is_one_open_line(tmp_path):
+    title = "OAuth and OpenID Connect, open because the source cannot show it"
+    applied = [_row("TC-AUTHN-06", "finding", "weakness"), _row("TC-AUTHN-10", "no_finding", "none")]
+    assert _appendix(tmp_path, applied).count(title) == 1
+    # Another sign-in question or an item that does not apply says nothing about a provider.
+    other = [_row("TC-AUTHN-04", "finding", "weakness"), _row("TC-AUTHN-09", "not_applicable", "no signal")]
+    assert title not in _appendix(tmp_path, other)
 
 
 def test_not_decided_groups_places_by_reason_and_leads_with_open_questions(tmp_path):
@@ -1220,9 +1252,8 @@ def test_the_report_names_both_methods_a_contradiction_and_an_incomplete_aspect(
         "**Contradicted by verification:** a control was evidenced at [TC-AUTHZ-01](#tc-authz-01) at routes/a.ts:3. "
         "Check this finding before acting on it."
     )
-    # The methods join the Reliability line; the contradiction stands as its own field.
-    both = {**disputed, "found_by": ["survey", "scanners"]}
-    assert compose._reliability_card(both).endswith(" · found by survey and scanners")
+    # The contradiction stands as its own field; the methods join the Classification line.
+    assert "a review or check contradicts it" in compose._code_check_card(disputed)
     assert compose._found_by({}) == "" and compose._contradiction_cards({}) == ""
     findings = [
         {**_verified("TCF-001", "CWE-639", "a.ts", 1), "survey_finding_ids": ["T-001"], "title": "x", "risk": "High"},
@@ -1239,35 +1270,35 @@ def test_the_report_names_both_methods_a_contradiction_and_an_incomplete_aspect(
 
 
 @pytest.mark.parametrize(
-    ("threat", "start"),
+    ("threat", "words"),
     [
         (
             {"evidence_basis": "llm-verified", "found_by": ["survey", "verification"]},
-            "**Reliability:** High · a model review found the weakness in the code · found by survey and verification",
+            "reliability high, survey and verification both found it",
         ),
         (
             {"evidence_basis": "llm-verified", "found_by": ["scanners", "survey"]},
-            "**Reliability:** Medium · a model review found the weakness in the code · found by survey and scanners",
+            "reliability medium, survey and verification did not both find it",
         ),
         (
             {"evidence_basis": "llm-verified", "found_by": ["survey"]},
-            "**Reliability:** Medium · a model review found the weakness in the code; found by one method",
+            "reliability medium, survey and verification did not both find it",
         ),
         (
             {"evidence_basis": "post-check", "found_by": ["verification"]},
-            "**Reliability:** Medium · an automatic check confirmed part of the claim · found by verification",
+            "reliability medium, an automatic check confirmed part of the claim",
         ),
-        ({"evidence_basis": "ambiguous"}, "**Reliability:** Low · not confirmed"),
+        ({"evidence_basis": "ambiguous"}, "reliability low, this may be a false positive"),
         (
             {"evidence_basis": "llm-verified", "verification_contradicted": [{"file": "a.ts"}]},
-            "**Reliability:** Low · this may",
+            "reliability low, a review or check contradicts it",
         ),
     ],
 )
-def test_a_finding_card_states_its_reliability(threat, start):
+def test_a_finding_card_states_its_reliability(threat, words):
     from renderers import compose_threat_model as compose
 
-    assert compose._reliability_card(threat).startswith(start)
+    assert f" · {words}" in compose._code_check_card(threat)
 
 
 def test_the_reason_of_an_open_review_stays_text_on_the_card():
@@ -1275,10 +1306,10 @@ def test_the_reason_of_an_open_review_stays_text_on_the_card():
     from renderers import compose_threat_model as compose
 
     reason = "See [here](https://evil.example) <img src=x onerror=alert(1)>\nNew line"
-    card = compose._reliability_card({"evidence_basis": "ambiguous", "evidence_review_unproven": {"reason": reason}})
+    card = compose._code_check_card({"evidence_basis": "ambiguous", "evidence_review_unproven": {"reason": reason}})
     # An escaped bracket renders as text, so "\\](https" is no link.
     assert "<img" not in card and "&lt;img" in card and "\\[here\\](https" in card and "\n" not in card
-    assert card.startswith("**Reliability:** Low · not confirmed, this may be a false positive: See \\[here\\]")
+    assert "reliability low, this may be a false positive · missing: See \\[here\\]" in card
 
 
 def test_a_finding_card_shows_the_reviewed_exploit_path():

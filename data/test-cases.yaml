@@ -11,7 +11,7 @@
 #
 # unmapped_rules lists scanner rules that are deliberately not a starting point.
 version: 1
-catalog_version: '8'
+catalog_version: '11'
 aspects:
 - id: AuthN
   title: Authentication
@@ -25,6 +25,9 @@ aspects:
   title: Input handling
 - id: DataProt
   title: Data protection
+- id: SecretMgmt
+  title: Secret management
+  open_question: Are secrets replaced regularly, do test and production use different ones, and who can read them, the logs, and older images?
 - id: Crypto
   title: Cryptography
 - id: FrontendSec
@@ -43,6 +46,10 @@ aspects:
   title: Supply chain and CI
 - id: DevTooling
   title: Developer tooling
+open_questions:
+- title: OAuth and OpenID Connect
+  question: Which redirect addresses, flows, token lifetimes, and additional sign-in factors does the identity provider allow for these applications?
+  test_cases: [TC-AUTHN-06, TC-AUTHN-09, TC-AUTHN-10]
 test_cases:
 - id: TC-AUTHN-01
   title: Sensitive routes, operations, and channels require authentication
@@ -136,7 +143,7 @@ test_cases:
     - AUTHZ-CS-003
     facts:
     - code_sites.token_handling
-  guidance: Distinguish explicitly disabled claim checks from library defaults and name the default when relying on it.
+  guidance: Distinguish explicitly disabled claim checks from library defaults and name the default when relying on it. An API that accepts a provider's tokens must check that they are meant for it, because the provider issues tokens to other clients too; Spring's issuer-uri alone checks the issuer but not the audience. An ID token is not a credential for an API.
   scope: component
   controls:
   - Session Token Expiry
@@ -234,14 +241,14 @@ test_cases:
   - CWE-345
   - CWE-347
   mode: seeded
-  objective: Determine whether every OAuth 2.0, OpenID Connect, or SAML sign-in uses the authorization code flow with PKCE or a confidential client, binds the response to its request with state or nonce, redirects only to exactly registered URIs, and validates the token, user info, or assertion it receives before it signs a user in.
+  objective: Determine whether every OAuth 2.0, OpenID Connect, or SAML sign-in uses the authorization code flow with PKCE or a confidential client, binds the response to its request with state or nonce, redirects only to exactly registered URIs, validates the token, user info, or assertion it receives before it signs a user in, and joins the identity with an existing account only on proof that both belong to the same person.
   applies_when:
   - signal: sso_usage
   starting_points:
     rules: []
     facts:
     - code_sites.sso_flow
-  guidance: Check the authorization request, the callback, the token exchange, and the step that turns the provider's answer into a local session, in browser and server code. The implicit flow and tokens in the URL fragment are weaknesses; a browser or mobile client needs PKCE. A library default counts as a control only when you name it and nothing disables it. Signing a user in from an access token or profile without checking that the provider issued it for this client is a weakness.
+  guidance: Check the authorization request, the callback, the token exchange, and the step that turns the provider's answer into a local session, in browser and server code. The implicit flow and tokens in the URL fragment are weaknesses; a browser or mobile client needs PKCE. A library default counts as a control only when you name it and nothing disables it. Signing a user in from an access token or profile without checking that the provider issued it for this client is a weakness. So is finding the local account by an e-mail address that the provider has not verified; the stable key is issuer and subject. Check that the page a user returns to after sign-in cannot be another site.
   scope: component
   controls:
   - Social Login Adapter (OAuth / OIDC)
@@ -310,6 +317,64 @@ test_cases:
   post: []
   references: []
   fixtures: tests/fixtures/test-cases/TC-AUTHN-08/
+- id: TC-AUTHN-09
+  title: An authorization server and its client settings allow only safe flows and addresses
+  aspect: AuthN
+  stride:
+  - Spoofing
+  - Elevation of Privilege
+  cwe:
+  - CWE-601
+  - CWE-287
+  - CWE-294
+  - CWE-613
+  mode: seeded
+  objective: Determine whether an authorization server that the component implements or configures, and the clients it registers at an identity provider, accept only exact redirect addresses, use the authorization code flow with PKCE, bind each code to its client and accept it once, authenticate confidential clients, and limit the lifetime and scope of tokens.
+  applies_when:
+  - signal: oauth_server
+  starting_points:
+    rules: []
+    facts:
+    - code_sites.oauth_server
+  guidance: Check the server's code, its library settings, and provider settings kept in the repository, such as a Keycloak realm export or Terraform. Wildcard redirect addresses, a prefix comparison, the implicit or password grant, a public client without PKCE, a code that can be used twice or by another client, and refresh tokens of public clients that are neither rotated nor bound are weaknesses. A library default counts as a control only when you name it and nothing disables it. An address on localhost in a development profile is no weakness, and neither is a grant that the client does not enable. What only the running provider decides is undecidable with external-control.
+  scope: component
+  controls:
+  - Social Login Adapter (OAuth / OIDC)
+  evidence:
+    finding: client registration, grant, or endpoint and the unsafe address, flow, or missing check
+    control: location of the exact address comparison, the PKCE requirement, or the grant and lifetime settings
+  post: []
+  references: []
+  fixtures: tests/fixtures/test-cases/TC-AUTHN-09/
+- id: TC-AUTHN-10
+  title: Tokens of an identity provider are limited, kept out of reach, renewed, and revoked
+  aspect: AuthN
+  stride:
+  - Information Disclosure
+  - Elevation of Privilege
+  cwe:
+  - CWE-522
+  - CWE-613
+  - CWE-272
+  mode: seeded
+  objective: Determine whether the component requests only the scopes it uses, keeps access and refresh tokens where scripts, other users, and logs cannot read them, sends them only to the intended service, and ends their use at logout or when an account is disconnected.
+  applies_when:
+  - signal: oauth_tokens
+  starting_points:
+    rules: []
+    facts:
+    - code_sites.oauth_token
+  guidance: Check where tokens go after the exchange. A refresh token in browser storage or in an unencrypted record that others can read, a scope that no code uses and that grants write or offline access, a token sent to an address the caller chooses, and a renewed refresh token that the code drops or does not replace are weaknesses. Access tokens in memory, an encrypted cookie, or a server session are controls. Do not report a missing revocation when the token expires within an hour and no refresh token is kept. The application's own session tokens belong to the session test cases.
+  scope: component
+  controls:
+  - Social Login Adapter (OAuth / OIDC)
+  - API Key / Bearer Token Authentication
+  evidence:
+    finding: place that requests, stores, sends, or keeps the token and the missing limit
+    control: location of the narrow scope, the protected storage, the renewal, or the revocation
+  post: []
+  references: []
+  fixtures: tests/fixtures/test-cases/TC-AUTHN-10/
 - id: TC-SESSION-01
   title: Session tokens are renewed at login and protected in storage, transport, lifetime, and logout
   aspect: SessionMgmt
@@ -937,7 +1002,7 @@ test_cases:
   fixtures: tests/fixtures/test-cases/TC-DATA-02/
 - id: TC-DATA-03
   title: Secrets are not embedded in code, client bundles, or deployment files
-  aspect: DataProt
+  aspect: SecretMgmt
   stride:
   - Information Disclosure
   cwe:
@@ -1029,6 +1094,119 @@ test_cases:
   - check: route-registered
   references: []
   fixtures: tests/fixtures/test-cases/TC-DATA-05/
+- id: TC-SECRET-01
+  title: Secrets reach the application by a protected way, and a missing one stops it
+  aspect: SecretMgmt
+  stride:
+  - Information Disclosure
+  - Spoofing
+  cwe:
+  - CWE-1188
+  - CWE-522
+  - CWE-1392
+  mode: seeded
+  objective: Determine whether passwords, keys, and tokens reach the component from the environment, a mounted file, or a secret store, and whether the component refuses to start or to serve the function when one is missing, empty, or still a default.
+  applies_when:
+  - signal: secret_usage
+  starting_points:
+    rules: []
+    facts:
+    - code_sites.secret_source
+  guidance: Follow each secret from where it is read to where it is used. A usable fallback value, a secret generated from guessable data, or a check that is skipped when the secret is missing is a weakness. Reading a secret from an environment variable is not a weakness, and neither is a repository that names no secret store. Where only the deployment decides how the value arrives, answer undecidable with external-control and name the question in the note. A literal secret without a fallback role belongs to TC-DATA-03.
+  scope: component
+  controls:
+  - Secret Management
+  evidence:
+    finding: place that reads the secret and what happens when it is missing or a default
+    control: location that refuses a missing or default secret
+  post: []
+  references: []
+  fixtures: tests/fixtures/test-cases/TC-SECRET-01/
+- id: TC-SECRET-02
+  title: Environments and purposes use separate secrets, readable only by those who need them
+  aspect: SecretMgmt
+  stride:
+  - Elevation of Privilege
+  - Information Disclosure
+  cwe:
+  - CWE-250
+  - CWE-522
+  - CWE-732
+  mode: seeded
+  objective: Determine whether one secret serves several purposes, tenants, or environments, and whether policies, roles, and workflows give access only to the secrets each identity needs.
+  applies_when:
+  - signal: secret_usage
+  starting_points:
+    rules: []
+    facts:
+    - code_sites.key_use
+    - code_sites.secret_access
+  guidance: Compare which secret each signing, encryption, session, and service call uses; the names of variables and settings show reuse, because values are masked. Report one key for unrelated purposes only where a leak or a feature of one purpose gives access to the other. Report a wildcard or a foreign path in an access policy for secrets. Whether production uses other values than test is visible only if the source names both; otherwise answer undecidable with external-control.
+  scope: component
+  controls:
+  - Secret Management
+  evidence:
+    finding: places that share the secret, or the policy that grants too much access
+    control: location of the separate secrets or of the narrow access policy
+  post: []
+  references: []
+  fixtures: tests/fixtures/test-cases/TC-SECRET-02/
+- id: TC-SECRET-03
+  title: Secrets can be replaced without a code change and do not stay valid forever
+  aspect: SecretMgmt
+  stride:
+  - Spoofing
+  - Information Disclosure
+  cwe:
+  - CWE-324
+  - CWE-613
+  - CWE-798
+  mode: seeded
+  objective: Determine whether keys, API tokens, and service credentials can be replaced without changing code and without breaking existing data, and whether credentials the component issues or creates expire and can be revoked.
+  applies_when:
+  - signal: secret_usage
+  starting_points:
+    rules: []
+    facts:
+    - code_sites.key_use
+  guidance: Look for a key identifier or a list of accepted keys, for an expiry and a way to revoke API tokens the component issues, and for static cloud access keys where the platform offers short-lived identities. A secret read from the environment can be replaced by a restart, so the lack of a key identifier alone is no weakness. Whether keys are actually replaced, and how often, is never visible in the source, so do not report it; answer undecidable with external-control. A user session that stays valid too long belongs to the session test cases.
+  scope: component
+  controls:
+  - Secret Management
+  evidence:
+    finding: credential that cannot be replaced, revoked, or that never expires
+    control: location of the expiry, key identifier, rotation, or revocation
+  post: []
+  references: []
+  fixtures: tests/fixtures/test-cases/TC-SECRET-03/
+- id: TC-SECRET-04
+  title: Secrets do not leak through logs, build output, command lines, or images
+  aspect: SecretMgmt
+  stride:
+  - Information Disclosure
+  cwe:
+  - CWE-532
+  - CWE-538
+  - CWE-214
+  mode: seeded
+  objective: Determine whether passwords, keys, or tokens can end up in application logs, error output, build and pipeline logs, process arguments, image layers, or files the build publishes.
+  applies_when:
+  - signal: secret_usage
+  starting_points:
+    rules:
+    - IAC-014
+    facts:
+    - code_sites.secret_output
+  guidance: Check whether the value itself is written, not only its name. Look at request and configuration dumps, error handlers, debug flags, build arguments and environment entries of an image, and command lines other local users can read. A pipeline platform masks registered secrets in its logs, but not values derived from them. A masked or shortened value that does not identify the secret is a control. Report only the kind and location of the secret, never its value.
+  scope: component
+  controls:
+  - Secret Management
+  evidence:
+    finding: place that writes the secret and who can read the output
+    control: location of the masking, or of the build secret mount
+  post: []
+  references: []
+  fixtures: tests/fixtures/test-cases/TC-SECRET-04/
 - id: TC-CRYPTO-01
   title: Cryptographic primitives are current and not hand-rolled
   aspect: Crypto
@@ -1264,22 +1442,26 @@ test_cases:
   objective: Determine whether untrusted content that reaches a model prompt can cause privileged actions.
   applies_when:
   - signal: llm_features
+  - signal: mcp_usage
   starting_points:
     rules: []
     abuse_cases:
     - AC-T-007
     facts:
     - code_sites.llm_call
-  guidance: Follow documents, web content, and user input into prompts and check which tools or data the model can then use. The candidates are code sites that fixed patterns found; examine other sites of the component too.
+    - code_sites.ai_tool
+  guidance: Follow documents, web content, and user input into prompts and check which tools or data the model can then use. A tool's result is such content too, also in an MCP server, whose client's model reads it. At a tool, check whether its result carries text that someone other than its caller wrote, such as a message, a ticket, or a web page, and which privileged tools the same model can then call without a confirmation or a limit in code. A tool that returns only the caller's own data or computed values, or whose model has no privileged action to call, is no finding. The candidates are code sites that fixed patterns found; examine other sites of the component too.
   scope: component
   controls:
   - LLM Output Filtering
   evidence:
-    finding: untrusted content path into a prompt and the privileged action it can cause
+    finding: untrusted content path into a prompt or a tool result and the privileged action it can cause
     control: location of the control that limits the action regardless of model output
   post:
   - check: site-reached
     site: llm_call
+  - check: site-reached
+    site: ai_tool
   references: []
   fixtures: tests/fixtures/test-cases/TC-AI-01/
 - id: TC-AI-02
@@ -1332,11 +1514,15 @@ test_cases:
   objective: Determine whether tools, objects, and destinations that a model selects are authorized for the caller and restricted by an allow-list.
   applies_when:
   - signal: llm_features
+  - signal: mcp_usage
   starting_points:
     rules:
     - AUTHZ-LLM-001
     - INJ-LLM-004
+    - INJ-TOOL-001
+    - INJ-TOOL-002
     facts:
+    - code_sites.ai_tool
     - code_sites.llm_call
   guidance: Check MCP servers and tool registries together with the authorization of each tool call. The candidates are code sites that fixed patterns found; examine other sites of the component too.
   scope: component
@@ -1348,6 +1534,8 @@ test_cases:
   post:
   - check: site-reached
     site: llm_call
+  - check: site-reached
+    site: ai_tool
   references: []
   fixtures: tests/fixtures/test-cases/TC-AI-03/
 - id: TC-AI-04
@@ -1364,9 +1552,11 @@ test_cases:
   objective: Determine whether retrieved documents and stored memories are limited to what the caller may access.
   applies_when:
   - signal: llm_features
+  - signal: vector_store
   starting_points:
     rules: []
     facts:
+    - code_sites.ai_retrieval
     - code_sites.llm_call
   guidance: Check access filters on vector queries and shared caches or memories across users. The candidates are code sites that fixed patterns found; examine other sites of the component too.
   scope: component
@@ -1378,6 +1568,8 @@ test_cases:
   post:
   - check: site-reached
     site: llm_call
+  - check: site-reached
+    site: ai_retrieval
   references: []
   fixtures: tests/fixtures/test-cases/TC-AI-04/
 - id: TC-AI-05
@@ -1393,6 +1585,7 @@ test_cases:
   objective: Determine whether a caller, or content the model reads, can make this component's language model features perform actions, reveal data or instructions, or grant benefits beyond what the caller may receive, by any path.
   applies_when:
   - signal: llm_features
+  - signal: mcp_usage
   starting_points:
     rules: []
   guidance: Start from the attacker's goal, not from a weakness class. List what the model can do or reveal in this component, such as the tools it may call, the data and system instructions in its context, and the decisions it makes for the caller, and check every way a caller or the content the model reads can steer it there. Add a candidate for each path that achieves a goal. A finding that another test case of this aspect covers belongs to that test case.
@@ -1406,6 +1599,8 @@ test_cases:
   post:
   - check: site-reached
     site: llm_call
+  - check: site-reached
+    site: ai_tool
   references: []
   fixtures: tests/fixtures/test-cases/TC-AI-05/
 - id: TC-INFRA-01

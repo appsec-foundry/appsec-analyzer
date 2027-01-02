@@ -797,7 +797,7 @@ def _compose_if_ready(output_dir: Path, repo_root: str) -> bool:
         str(SCRIPT_DIR / "renderers/pregenerate_fragments.py"),
         str(output_dir),
         "--only",
-        "ms-ai-exposure.json,ms-critical-attack-tree.json,ms-verdict.json",
+        "ms-ai-exposure.json,ms-verdict.json",
     )
     if not _step("renderers/compose_threat_model.py", "--output-dir", str(output_dir), "--strict"):
         return False
@@ -2982,6 +2982,9 @@ def _assessment_stride(
         excluded_verification=excluded_verification,
         started_at=started_at,
         review_groups=review_groups,
+        review_repeats=lambda verdict, groups: _assessment_merge_review(
+            jobs, verdict, groups, progress=progress, stage="repeat-merge"
+        ),
         combine_texts=lambda requests: _assessment_finding_combination(jobs, requests, progress=progress),
         review_verification=lambda ids: _assessment_verification_review(
             jobs,
@@ -3066,9 +3069,9 @@ def _merge_detail(before: int, threats: list[dict], review: Counter, *, verified
     if combined <= 0:
         return ""
     joined = sum(
-        len(row["verification"]["finding_ids"])
+        len(row["verification"]["finding_ids"]) - (set(row["found_by"]) == {"verification"})
         for row in threats
-        if row.get("verification") and set(row["found_by"]) != {"verification"}
+        if row.get("verification")
     )
     parts = [f"{combined} combined", f"{combined - review['reduced'] - joined} by rules"]
     if review["groups"]:
@@ -3136,11 +3139,12 @@ MERGE_REVIEW_GROUPS = 32
 COMBINATION_FINDINGS = 12
 
 
-def _assessment_merge_review(jobs, verdict: str, groups: list[dict], *, progress, late: bool = False) -> list[dict]:
+def _assessment_merge_review(jobs, verdict: str, groups: list[dict], *, progress, stage: str = "merge") -> list[dict]:
     """Run the legacy merger's judgment on the groups no deterministic rule decides.
 
-    ``late`` marks the review of findings that abuse cases added after the merge: its jobs get their own
-    selectors, and its progress line stays in the abuse-case phase.
+    ``stage`` gives each review its own job selectors and progress line: ``merge`` for the survey's and the
+    scanners' findings, ``repeat-merge`` for verification findings that may repeat another finding, and
+    ``late-merge`` for the findings abuse cases added after the merge.
     """
     from model.merge_threats import validate_agent_decision_document
     from runtime.assessment_host import Rejection
@@ -3149,7 +3153,11 @@ def _assessment_merge_review(jobs, verdict: str, groups: list[dict], *, progress
     batches = [groups[start : start + MERGE_REVIEW_GROUPS] for start in range(0, len(groups), MERGE_REVIEW_GROUPS)]
     decisions: list[dict] = []
     for number, batch in enumerate(batches, 1):
-        subject = "abuse-case findings against the merged findings" if late else "merge candidates"
+        subject = {
+            "merge": "merge candidates",
+            "repeat-merge": "verification findings that may repeat another finding",
+            "late-merge": "abuse-case findings against the merged findings",
+        }[stage]
         progress(f"Reviewing {subject} ({verdict}, {number}/{len(batches)})")
         context = {"evidence_verdict": verdict, "candidate_groups": batch}
 
@@ -3162,7 +3170,7 @@ def _assessment_merge_review(jobs, verdict: str, groups: list[dict], *, progress
 
         artifact = jobs.execute(
             role="threat_merger",
-            selector=f"{'late-merge' if late else 'merge'}:{verdict}:{number}/{len(batches)}",
+            selector=f"{stage}:{verdict}:{number}/{len(batches)}",
             instructions=_assessment_role_instructions(
                 "threat_merger",
                 "Return one decision per supplied candidate group. Every member shares one evidence verdict. "
@@ -5782,7 +5790,7 @@ def _assessment_prepare_render(
         if fix_inputs
         else None,
         merge_review=lambda verdict, groups: _assessment_merge_review(
-            jobs, verdict, groups, progress=progress, late=True
+            jobs, verdict, groups, progress=progress, stage="late-merge"
         ),
         progress=progress,
         concurrently=_assessment_components_concurrently,
@@ -5805,7 +5813,6 @@ def _assessment_prepare_render(
         [str(workspace), "--force", "--only", ",".join(FORCE_REGENERATED_FRAGMENTS)],
     )
     _require_section6_scaffold(workspace)
-    _run_script("renderers/pregenerate_fragments.py", [str(workspace), "--only", "ms-critical-attack-tree.json"])
     _run_script("renderers/ms_input_digest.py", [str(workspace)])
     return receipts
 
@@ -5828,6 +5835,7 @@ def _assessment_render(
     deployment: dict | None = None,
     dependencies: dict | None = None,
     compromise: dict | None = None,
+    secrets: dict | None = None,
     sbom: Path | None = None,
 ) -> list[str]:
     """Finish report authoring and all gates, optionally from a checked snapshot."""
@@ -5857,11 +5865,11 @@ def _assessment_render(
         before_summary=(lambda: before_summary(receipts)) if before_summary is not None else None,
         architecture_done=prepared is not None,
     )
-    if deployment is not None or dependencies is not None or compromise is not None:
-        # REQ-053, REQ-057, REQ-058: the deployment observation and both fixed checks join the model only after
+    if any(check is not None for check in (deployment, dependencies, compromise, secrets)):
+        # REQ-053, REQ-057, REQ-058, REQ-062: the deployment observation and the fixed checks join the model only after
         # all model work, so no analysis or summary role sees them; composition and exports read them from here.
         # It adds no enrichment, so a receipt that was current before stays current.
-        from model import compromise_finding, dependency_finding, deployment_finding
+        from model import compromise_finding, dependency_finding, deployment_finding, secret_finding
         from model.enrichment_pass import EnrichmentContinuation
         from shared._atomic_io import atomic_write_text
 
@@ -5878,6 +5886,8 @@ def _assessment_render(
         if compromise is not None:
             model["meta"]["compromise_check"] = compromise
             added = [*added, *filter(None, [compromise_finding.add(model)])]
+        if secrets is not None:
+            added = [*added, *filter(None, [secret_finding.add(model, secrets)])]
         if added and isinstance(model.get("critical_findings"), list):
             from shared._critical_findings_sync import build_critical_findings
 
@@ -5898,6 +5908,10 @@ def _assessment_render(
         raise ControllerError("combined report composition failed " + _compose_blocker(workspace))
     progress("Running the quality gates")
     _run_script("validators/redact_known_secrets.py", ["--repo-root", str(root), "--output-dir", str(workspace)])
+    # REQ-021: after the last change to the text, and before the gates, which check the repaired report.
+    layout = json.loads(
+        _run_script("validators/qa_checks.py", ["repair_layout", str(workspace / "threat-model.md")]).stdout
+    )
     _run_script("validators/qa_checks.py", ["unmasked_secrets", str(workspace / "threat-model.md"), str(workspace)])
     _run_script("validators/qa_checks.py", ["final_structure", str(workspace / "threat-model.md")])
     _run_script(
@@ -5907,9 +5921,12 @@ def _assessment_render(
     if cfg.get("architect_review"):
         _run_script("analyzers/architect_review_runtime.py", ["--output-dir", str(workspace)])
     return [
-        f"{receipt.split(':', 1)[0]} failed; the report lacks its deterministic checks"
-        for receipt in receipts
-        if receipt.endswith(BEST_EFFORT_FAILURE)
+        *layout["notes"],
+        *(
+            f"{receipt.split(':', 1)[0]} failed; the report lacks its deterministic checks"
+            for receipt in receipts
+            if receipt.endswith(BEST_EFFORT_FAILURE)
+        ),
     ]
 
 
@@ -6616,6 +6633,15 @@ def assess_repositories(
                     console.preflight([(symbol, "Compromise", text)])
                 else:
                     say(f"Signs of a compromise: {text}")
+                from appsec_analyzer import secret_check
+
+                # REQ-062: the values stay in memory; the report gets file, line and kind.
+                secrets = secret_check.check(scope, _ScopeNames(scope))
+                symbol, text = secret_check.outcome(secrets)
+                if console:
+                    console.preflight([(symbol, "Credentials", text)])
+                else:
+                    say(f"Credentials in the source: {text}")
                 from appsec_analyzer.platform_settings.projection import model_context as platform_context
 
                 platform = platform_context(platform_settings)
@@ -6768,6 +6794,7 @@ def assess_repositories(
                             dependencies=dependency_phase.report_block(dependency_check),
                             sbom=state.directory / dependency_phase.SBOM if dependency_check else None,
                             compromise=compromise,
+                            secrets=secrets,
                         )
                     )
                     _export_pentest_tasks_if_configured(workspace, settings)

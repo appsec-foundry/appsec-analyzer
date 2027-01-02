@@ -466,6 +466,18 @@ def test_a_stall_while_the_main_thread_works_records_every_stack_and_the_run_goe
     assert records(log)[-1]["event"] == "stall_stacks_recorded"
 
 
+def test_a_log_opened_while_another_is_still_open_records_the_main_threads_own_stack(tmp_path, monkeypatch):
+    monkeypatch.setattr(diagnostics, "STALL_SECONDS", 0.2)
+    left_open = diagnostics.DiagnosticLog(tmp_path / "first", "assessment-first")
+    log = diagnostics.DiagnosticLog(tmp_path / "second", "assessment-second")
+    try:
+        _busy_compiling(0.6)
+    finally:
+        log.close()
+        left_open.close()
+    assert (log.directory / diagnostics.STALL_STACKS).read_text().count("_busy_compiling") >= 2
+
+
 def test_closing_stops_the_timer_and_restores_the_previous_handler(tmp_path, monkeypatch):
     monkeypatch.setattr(diagnostics, "STALL_SECONDS", 30)
     previous = signal.getsignal(signal.SIGALRM)

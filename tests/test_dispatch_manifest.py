@@ -701,21 +701,6 @@ def test_no_renderer_authors_the_model_owned_ai_fragment():
     assert "### `ms-ai-exposure.json` authoring contract" not in threat_md
 
 
-def test_no_renderer_authors_the_model_owned_root_cause_fragment():
-    """ms-critical-attack-tree.json is generated from the Critical findings and
-    their weakness records. An agent-authored copy counted effective severity
-    and contradicted the register's Critical total."""
-    import renderers.pregenerate_fragments as pf
-
-    assert "ms-critical-attack-tree.json" in pf._MODEL_OWNED_FRAGMENTS
-    ms_md = (AGENTS_DIR / "appsec-ms-renderer.md").read_text(encoding="utf-8")
-    allowed = ms_md.split("You may write only", 1)[1].split("\n", 1)[0]
-    assert "ms-critical-attack-tree.json" not in allowed
-    threat_md = (AGENTS_DIR / "appsec-threat-renderer.md").read_text(encoding="utf-8")
-    assert "### `ms-critical-attack-tree.json` authoring contract" not in threat_md
-    assert "Do not write `.fragments/ms-critical-attack-tree.json`" in threat_md
-
-
 def test_owasp_llm07_grep_covers_cookie_tool_call_leakage():
     """LLM07 grep in owasp-llm-top10.md must cover cookie/flag-gated tool call disclosure.
 
@@ -2045,6 +2030,24 @@ def test_rag_mcp_and_agency_are_independent_evidenced_capabilities():
     assert lenses("llm-tools", "mcp-client", "rag-retrieval") == ["agentic", "llm", "mcp", "rag"]
     assert lenses("agent-delegation") == ["agentic", "llm"]
     assert bm._stride_lens_ids({"capabilities": [{"capability": "llm-tools", "evidence": []}]}, {}) == []
+
+
+def test_an_mcp_server_alone_selects_the_mcp_lens_only(tmp_path):
+    def lenses(*kinds):
+        findings = [
+            {"subcategory": kind, "strength": strength, "file": "src/run.py", "line": line}
+            for line, (kind, strength) in enumerate(kinds, 1)
+        ]
+        (tmp_path / ".recon-patterns.json").write_text(json.dumps({"categories": {"13": {"findings": findings}}}))
+        components = [{"id": "worker", "name": "Worker", "paths": ["src/run.py"]}]
+        (tmp_path / ".components.json").write_text(json.dumps({"schema_version": 1, "components": components}))
+        (row,) = bm.build(tmp_path, "thorough", {}, PLUGIN_ROOT)["components"]
+        return row["lens_ids"]
+
+    assert lenses(("mcp-sdk", "strong")) == ["mcp"]
+    # A weak word beside it, such as "tool use", shows no language model.
+    assert lenses(("mcp-sdk", "strong"), ("tool-use", "weak")) == ["mcp"]
+    assert lenses(("mcp-sdk", "strong"), ("llm-sdk", "strong")) == ["llm", "mcp"]
 
 
 def test_signal_location_name_cannot_activate_an_agentic_lens(tmp_path):

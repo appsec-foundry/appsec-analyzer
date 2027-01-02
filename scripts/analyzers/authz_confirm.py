@@ -62,9 +62,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from shared._path_guard import is_safe_to_read  # noqa: E402
 from shared._source_lex import code_only, without_comments  # noqa: E402
 
+from analyzers import handler_span  # noqa: E402
 from analyzers.handler_resolver import RESOLVED_FRAMEWORKS, HandlerResolver  # noqa: E402
 from analyzers.source_auth_scanner import _source_type_for  # noqa: E402  (reuse ext→enum map)
 from analyzers.source_route import FRAMEWORKS as UNREAD_FRAMEWORKS  # noqa: E402
+from analyzers.source_route import UNKNOWN_GUARD  # noqa: E402
 
 # --- handler-body extraction ------------------------------------------------
 
@@ -271,6 +273,13 @@ def _examine(repo_root: Path, inventory: dict) -> tuple[list[dict], list[str]]:
         route_path = r.get("path") or ""
 
         check_id = cwe = ft = title = None
+        if any(str(note).startswith(UNKNOWN_GUARD) for note in r.get("notes") or []) or (
+            r.get("framework") in handler_span.FRAMEWORKS and re.search(r"\b(?:self|this)\.\w+\s*\(", body)
+        ):
+            # A guard or a method of the same class may decide who may access the object.
+            if isinstance(r.get("route_id"), str):
+                unresolved.append(r["route_id"])
+            continue
         if r.get("missing_authz_suspect") and not has_ownership_predicate(body):
             if not _object_access(body):
                 # A service call may enforce policy out of view. Keep it open;
@@ -341,9 +350,26 @@ def _handler_body(repo_root: Path, resolver: HandlerResolver, route: dict) -> st
     # The ownership and object-access rules below do not know PHP or Ruby, so their routes stay unresolved.
     if route.get("framework") in UNREAD_FRAMEWORKS:
         return ""
+    # A reader that names the function saves the search for it from the registration.
+    if route.get("framework") in handler_span.FRAMEWORKS and route.get("handler_module_line"):
+        module = repo_root / str(route.get("handler_module") or "")
+        return _named_function(repo_root, module, route["handler_module_line"])
     if route.get("framework") in RESOLVED_FRAMEWORKS:
         return without_comments(resolver.handler_code(route) or "", python=path.suffix == ".py")
     return extract_body(lines, hl, path)
+
+
+def _named_function(repo_root: Path, path: Path, line: int) -> str:
+    """The code of the function at ``line``, without comments, or "" when it cannot be read."""
+    if not isinstance(line, int) or not path.is_file() or not is_safe_to_read(path, repo_root):
+        return ""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace") if path.stat().st_size <= 1_000_000 else ""
+    except OSError:
+        return ""
+    last = handler_span.handler_end(path.name, text, line)
+    lines = without_comments(text, python=path.suffix == ".py").splitlines()
+    return "\n".join(lines[line - 1 : last]) if last else ""
 
 
 def confirm_instances(repo_root: Path, inventory: dict) -> list[dict]:

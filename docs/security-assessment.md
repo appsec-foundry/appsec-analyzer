@@ -74,8 +74,8 @@ Each finding shows the affected lines and how to fix them. Where possible, the m
 
 `appsec-assessment.yaml` holds details that the report leaves out or only summarizes:
 
-- `verification_context` helps a tester check a finding in the running application. It describes the input, existing protections, and expected results. These are plans, not test results, and they don't permit you to test a system. A finding without them can still be testable.
-- `route_ids` names the routes a finding affects. The routes are listed under `attack_surface`.
+- `verification_context` helps a tester check a finding in the running application. It describes the input, existing protections, and expected results. A request whose body is a raw document, such as XML, SOAP, or XML-RPC, is recorded as that body with its content type and a template, not as form fields. When a finding a test could check names a route the source resolves to a handler but records no request, the route's method and path are added as a request marked as derived from the route inventory. These are plans, not test results, and they don't permit you to test a system. A finding without them can still be testable.
+- `route_ids` names the routes a finding affects. The routes are listed under `attack_surface`. They come from the analysis or from the source, when the finding's code or data flow lies in the code that handles a route.
 - `analysis_contributions` shows what each step found, changed, and cost. Several locations can belong to the same problem, so don't count them as separate weaknesses.
 
 Assessments from earlier versions can lack these fields.
@@ -85,7 +85,7 @@ Assessments from earlier versions can lack these fields.
 `assess`, `scan-sources`, `score`, and `audit-requirements` accept a local directory that lies in no Git repository. `authnz-review` and `analyze-threats` need a Git checkout. A subdirectory of a checkout is rejected, and so is a directory with a damaged `.git`. An empty `.git` directory is fine.
 
 - **Set `--output`** to a directory outside the selected one. Analyzer writes nothing into your source directory.
-- **Add a `.gitignore` first.** Without one, build output and dependencies count as source too. That raises the cost and sends more to the model. Files with secret names, such as `.env` or `*.pem`, always stay out.
+- **Add a `.gitignore` first.** Without one, build output and dependencies count as source too. That raises the cost and sends more to the model. Files with secret names, such as `.env` or `*.pem`, never reach the model. Analyzer only searches them on your machine for [stored secrets](#secrets).
 - **Leave the content unchanged** if you want to continue with `--resume`.
 
 Analyzer works on a private temporary copy and deletes it after the run. After a hard stop the copy stays, and the next run tells you. The report shows no commit.
@@ -321,14 +321,15 @@ Then Analyzer merges findings that name the same line and the same kind of weakn
 
 | Result | What you see in the report |
 | --- | --- |
-| Survey and verification found it | One finding with all locations and the highest severity, marked "found by survey and verification" |
-| Only verification found it | A separate finding, marked "found by verification" |
+| Survey and verification found it | One finding with all locations and the highest severity, "found by survey and verification" in its last line |
+| Survey and verification report it at different places, such as a tool and the function it calls | One finding if the review of possible duplicates confirms it, otherwise two |
+| Only verification found it | A separate finding, "found by verification" in its last line |
 | Only the survey found it | The survey finding, unchanged |
 | The survey found it, but verification found a protection there | The finding, marked "Contradicted by verification" |
-| The review speaks against a finding | The finding without a score, marked "Contradicted by the evidence review" |
+| The review speaks against a finding | No finding card. The finding stands under **Dismissed by the code check** at the end of the findings register, with its location and the reason, and counts nowhere. |
 | The review couldn't decide or didn't run | The finding without a score, marked as unproven |
 
-Read the code before you close a contradicted finding. The model can be wrong.
+Read the code before you close a contradicted or dismissed finding. The model can be wrong. The YAML and SARIF results keep dismissed findings with all details.
 
 The same weakness can appear twice if the methods cite different lines.
 
@@ -339,35 +340,36 @@ Sometimes the review lacks the code it needs to decide. At `standard` and `thoro
 | Result | What you see in the report |
 | --- | --- |
 | Settled | The new result in the finding's **Code check** line |
-| Contradicted | The finding with the reason, but without a score or proposed code change. It doesn't count toward the overall rating. |
+| Contradicted | The finding with the reason under **Dismissed by the code check** at the end of the register. It counts nowhere. |
 | Still open | The first result and what evidence is missing |
 
-The findings overview counts these results before duplicates are merged, so the numbers can be higher than the number of findings. The follow-up uses the same model as the review and reads code only. It is not a second opinion or a runtime test.
+The end of the findings register counts these results before duplicates are merged, so the numbers can be higher than the number of findings. The follow-up uses the same model as the review and reads code only. It is not a second opinion or a runtime test.
 
 ### What each depth verifies
 
 | Area | `quick` | `standard` | `thorough` |
 | --- | :---: | :---: | :---: |
-| Sign-in (`AuthN`) | – | ✓ | ✓ |
+| Sign-in, including [OAuth and OpenID Connect](#sign-in-through-an-identity-provider) (`AuthN`) | – | ✓ | ✓ |
 | Sessions, including cross-site request forgery (`SessionMgmt`) | – | ✓ | ✓ |
 | Access rights (`AuthZ`) | – | ✓ | ✓ |
 | Input handling (`InputVal`) | – | ✓ | ✓ |
-| Use of language models (`AI`) | – | ✓ | ✓ |
+| Language models, agents, and MCP servers (`AI`) | – | ✓ | ✓ |
+| [Secret management](#secrets) (`SecretMgmt`) | – | – | ✓ |
 | Data protection (`DataProt`) | – | – | ✓ |
 
-`AI` applies only to components that call a language model. No depth selects `AuthNRoutes`, which checks every route for a login. In Juice Shop, it added almost nothing to `AuthZ`. You can [change the selection](#configure-verification).
+`AI` applies only to components that use a language model, an agent framework, MCP, or a vector store. No depth selects `AuthNRoutes`, which checks every route for a login. In Juice Shop, it added almost nothing to `AuthZ`. You can [change the selection](#configure-verification).
 
 Before verification starts, `assess` estimates its cost and says whether the budget covers it. Checks that don't fit are skipped, and the report marks the area as incomplete.
 
 ### Configure verification
 
-Choose the areas per depth in a [scan profile](profiles.md#verification-settings). There is no command-line option for it. This example adds `AuthNRoutes` and `DataProt` at `standard` depth and checks access rights at `quick` depth:
+Choose the areas per depth in a [scan profile](profiles.md#verification-settings). There is no command-line option for it. This example adds `AuthNRoutes`, `DataProt`, and `SecretMgmt` at `standard` depth and checks access rights at `quick` depth:
 
 ```yaml
 schema_version: 1
 depths:
   standard:
-    verify: [AuthN, AuthNRoutes, SessionMgmt, AuthZ, InputVal, DataProt, AI]
+    verify: [AuthN, AuthNRoutes, SessionMgmt, AuthZ, InputVal, DataProt, SecretMgmt, AI]
   quick:
     verify: [AuthZ]
 ```
@@ -388,11 +390,16 @@ Verification can check only the routes that Analyzer finds in the source:
 
 | Language | Routes |
 | --- | --- |
-| JavaScript, TypeScript, Java, Kotlin, Scala, C#, GraphQL | Read from the source, including those that `finale-rest` and `epilogue` create |
-| Python | Including FastAPI with its prefixes, and Connexion if `add_api()` loads the OpenAPI file |
+| JavaScript, TypeScript | Express, Koa, hapi, Fastify with its plugins, NestJS, Next.js with its server actions, and the routes that `finale-rest` and `epilogue` create |
+| Java, Kotlin, Scala | JAX-RS and Spring, with mappings on interfaces, functional routes, and Spring Data REST, but not interfaces generated at build time |
+| C# | ASP.NET Core with controllers, minimal APIs, Razor Pages, and SignalR hubs |
+| Python | Flask, FastAPI with its prefixes, Django, Django REST Framework, and Connexion if `add_api()` loads the OpenAPI file |
 | PHP | Laravel, Symfony, Slim, and pages that a web server runs directly |
 | Ruby | Rails and Sinatra, but not routes that a package adds, such as `devise_for` |
+| GraphQL | Queries, mutations, and subscriptions from schema files and from JavaScript, TypeScript, and Python code, but not from Nexus, Pothos, `graphql-compose`, or `graphql-core` objects |
 | Go | Not read |
+
+Analyzer also reads the access checks that the source declares on a method, on a class, or centrally, for example `@UseGuards`, `[Authorize]`, `permission_classes`, or a Spring filter chain. They are a hint for the checks, not proof that access is protected.
 
 Some parts can stay unknown, such as a prefix from an environment variable or an access check with an unusual name.
 
@@ -402,13 +409,13 @@ Analyzer skips route checks for source files that the application only returns a
 
 ### How reliable a finding is
 
-The **Reliability** line on each finding says how likely the weakness is real. Severity says how bad it would be. A Critical finding with low reliability is serious if it turns out to be real.
+The **Code check** line on each finding also names its reliability. It says how likely the weakness is real. Severity says how bad it would be. A Critical finding with low reliability is serious if it turns out to be real.
 
 | Level | Meaning |
 | --- | --- |
 | High | A model review confirmed the finding, and the survey and verification both found it. |
 | Medium | A model review confirmed the finding, but only one method found it, or an automatic check confirmed part of it. |
-| Low | Nothing confirmed the finding, or a review contradicts it. |
+| Low | Nothing confirmed the finding, or verification contradicts it. |
 
 High is not proof, because the model can confirm a false claim. Check low findings before you act on them, and high ones before you base a release decision on them.
 
@@ -438,7 +445,7 @@ On the console, `Dataflow` shows this review and its results.
 
 #### What the review covers
 
-Scanner rules look for unsafe SQL, commands, outbound requests, and file paths in Python, JavaScript, TypeScript, Java, Go, C#, PHP, and Ruby. For Kotlin and Dart, they cover selected mobile SQL calls. C, C++, Rust, Scala, and Swift have no rules of this kind, but the survey and verification can still find such weaknesses.
+Scanner rules look for unsafe SQL, commands, outbound requests, and file paths in Python, JavaScript, TypeScript, Java, Go, C#, PHP, and Ruby. For Kotlin and Dart, they cover selected mobile SQL calls. C, C++, Rust, Scala, and Swift have no rules of this kind, but the survey and verification can still find such weaknesses. In Python, JavaScript, and TypeScript, the rules also look for tools offered to a language model or an MCP client that pass an argument unchecked to such a call. They don't follow the argument into another file.
 
 The review then follows the value through the code. The depth limits how far:
 
@@ -460,7 +467,7 @@ Yes, if you need to be sure. The **Code check** line shows what reading the code
 | 🔶 Verified in code, depends on … | The same, but the attack also depends on something the finding names, such as a setting or the deployment. |
 | ⚪ Weakness only | The weakness exists, but the review found no attack that works with it alone. The finding names what an attacker needs first. |
 | ❔ Not decided | The code that was read isn't enough. The finding names what is missing. |
-| ❌ Contradicted | The code speaks against the finding. It doesn't count toward the rating. |
+| ❌ Contradicted | The code speaks against the finding. The report lists it under **Dismissed by the code check** and doesn't count it. |
 
 Start runtime tests with 🔶 findings and check the named condition. All results are a model's judgment. They don't change the severity, but only verified findings can have a CVSS score.
 
@@ -537,6 +544,15 @@ This works for any provider, such as Keycloak, Microsoft Entra ID, Okta, or Auth
 
 A provider address that comes only from an environment variable isn't recognized this way, and token checks in Java and C# routes stay unknown. The figure shows which method is used, not whether it is implemented correctly.
 
+At `standard` and `thorough` depth, [verification](#verification) checks for insecure use. Depending on the part your application plays, it asks:
+
+- **Sign-in at a provider:** Does each response belong to its request, are redirect addresses fixed, and does a sign-in join an existing account only if both belong to the same person?
+- **APIs that accept a provider's tokens:** Are signature, issuer, audience, and expiry checked?
+- **An authorization server of your own, or provider settings in the repository:** Are only exact redirect addresses and safe flows allowed? Analyzer reads Keycloak realm exports, if `realm` or `keycloak` is part of the file or directory name, and Terraform.
+- **Tokens after the sign-in:** Are they limited to what the code needs, stored safely, renewed, and revoked?
+
+What you set only at the provider stays an open question. The report names it in one line under the verification items.
+
 ## Known threats
 
 List earlier findings and accepted risks in `docs/known-threats.yaml` of the assessed repository. Start with the [example](../examples/known-threats.yaml) or see the [schema](../schemas/known-threats.schema.yaml).
@@ -610,6 +626,25 @@ Confirm a malware report before you act on it. It can be wrong, or a private pac
 **Privacy and cost.** The comparison runs on your machine and sends no code, package names, or versions. It uses no model.
 
 If the check fails, the assessment continues with a warning. `--fail-on` ignores dependency findings.
+
+## Secrets
+
+Analyzer looks at secrets in two ways: which ones are stored in the source, and how the application handles them.
+
+**Stored secrets.** Every assessment searches code and configuration files, including `.env` files, for passwords, keys, and tokens. This needs no model, and nothing is sent or tried out. All hits form one finding with file, line, and kind, never the value. It is rated High if a private key, a provider's token, or a password in a connection address is among them, otherwise Medium. It doesn't change the overall verdict. A secret that another finding already reports is only linked.
+
+Likely test and placeholder values are left out, and the report says how many. The search can still be wrong in both directions, so read the places first. It doesn't cover the Git history and doesn't replace a full secret scan.
+
+**What to do:** Replace a secret that is or was in use. Deleting it from the file is not enough, because it stays in the Git history.
+
+**Secret management.** At `thorough` depth, [verification](#verification) asks for each component that handles secrets:
+
+- Do secrets arrive in a protected way, and does the application stop when one is missing?
+- Do purposes and environments use separate secrets, and who can read them?
+- Can secrets be replaced without a code change, and do they expire?
+- Do secrets end up in logs, build output, command lines, or images?
+
+Reading a secret from an environment variable is not a finding, and neither is a repository without a secret store. What only the running system shows, such as whether keys are actually replaced, stays an open question. The report names it in one line under the verification items.
 
 ## Signs of a compromised repository
 

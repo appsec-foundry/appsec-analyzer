@@ -868,6 +868,8 @@ _AUTHZ_TO_STRIDE: dict[str, str] = {
     "INJ-LLM-002": "Tampering",  # Model output rendered as active content
     "INJ-LLM-003": "Elevation of Privilege",  # Model output reaches an interpreter
     "INJ-LLM-004": "Information Disclosure",  # Model-selected URL/path
+    "INJ-TOOL-001": "Elevation of Privilege",  # Tool argument reaches an interpreter
+    "INJ-TOOL-002": "Information Disclosure",  # Tool argument chooses a URL or path
     "AUTHZ-LLM-001": "Elevation of Privilege",  # Model-selected object/tool without authz
 }
 
@@ -908,7 +910,7 @@ def _source_auth_finding_to_threat(f: dict, components: list | None = None) -> d
     cwe = cwes[0] if cwes else ""
     check_id = f.get("check_id") or ""
     stride = _AUTHZ_TO_STRIDE.get(check_id) or _CWE_TO_STRIDE.get(cwe) or "Tampering"
-    if check_id == "INJ-LLM-003" and cwe == "CWE-89":
+    if check_id in {"INJ-LLM-003", "INJ-TOOL-001"} and cwe == "CWE-89":
         stride = "Tampering"
     severity = f.get("severity") or "Medium"
     file_path = f.get("file") or ""
@@ -951,7 +953,7 @@ def _source_auth_finding_to_threat(f: dict, components: list | None = None) -> d
         threat["mechanism_id"] = "weak-cryptographic-primitives"
     if check_id.startswith("INJ-LLM-"):
         threat["owasp_llm_ids"] = ["LLM05"]
-    elif check_id == "AUTHZ-LLM-001":
+    elif check_id == "AUTHZ-LLM-001" or check_id.startswith("INJ-TOOL-"):
         threat["owasp_llm_ids"] = ["LLM06"]
     apply_intake(
         threat,
@@ -4081,8 +4083,8 @@ def _join_verification(
     ``evidence_review_contradicted``, because the review reads only bounded
     source windows; any other or no decision leaves it ambiguous, with the
     reason in ``evidence_review_unproven`` when the review gave one. Such
-    findings are never offered to the merge review: a wrong merge would hide
-    a finding only verification reported. An injection finding whose wording
+    findings take no part in the merge's own grouping; ``_fold_repeats`` asks
+    the merge review about those that cite another finding's code. An injection finding whose wording
     differs from the finding it repeats, but which names the same input and
     sink, or is the only one beside it at the same sink
     (``_operation_identities``; there an unproven caller on a route the
@@ -4329,6 +4331,155 @@ def single_repository_groups(groups: list[dict], components: list[dict]) -> list
     return [group for group in groups if len(repositories(group)) == 1 and None not in repositories(group)]
 
 
+# Findings count as reading the same code when they cite lines at most this far apart: one names a function, another
+# the statement in it.
+_SAME_CODE_LINES = 3
+# A line that more findings cite, such as a route table's loop, says nothing about whether two of them are one.
+_SAME_CODE_FINDINGS = 3
+
+
+def _cited_places(value) -> set[tuple]:
+    """Every (file, line) a finding's evidence, trace, exploit path or input source cites."""
+    if isinstance(value, list):
+        return set().union(*map(_cited_places, value))
+    if not isinstance(value, dict):
+        return set()
+    places = set().union(*map(_cited_places, value.values()))
+    if value.get("file") and type(value.get("line")) is int and value["line"] > 0:
+        places.add((value["file"], value["line"]))
+    return places
+
+
+def _repeat_groups(threats: list[dict]) -> list[tuple[dict, list[int]]]:
+    """For each finding only verification reported, the findings that may describe the same weakness (REQ-040).
+
+    No deterministic rule can join them: one analysis cites the tool and another the function it calls, or two
+    cite neighbouring lines of one operation. A group therefore only asks the merge review. It holds the
+    verification finding first and then every finding of the same component, threat category, CWE family and
+    evidence verdict that cites the place the other one reports. Two findings reported at exactly the same line
+    need no common CWE family: one may name what leaks and the other the missing check. Findings on different
+    named routes are different, and refuted or contradicted findings take no part.
+    """
+    cited = [
+        _cited_places([t.get(f) for f in ("evidence", "instances", "mechanism_trace", "exploit_path", "input_source")])
+        for t in threats
+    ]
+    own = [_cited_places([_primary_evidence(t), *_instances_of(t)]) for t in threats]
+    line = {id(t): _cited_places([_primary_evidence(t)]) for t in threats}
+    uses = Counter(place for places in cited for place in places)
+    order = {id(t): n for n, t in enumerate(threats)}
+
+    def components(threat: dict) -> set:
+        return {_component_of(row) for row in (threat, *_instances_of(threat))} - {""}
+
+    def near(first: set, second: set) -> set:
+        return {
+            a
+            for a in first
+            for b in second
+            if a[0] == b[0] and abs(a[1] - b[1]) <= _SAME_CODE_LINES and max(uses[a], uses[b]) <= _SAME_CODE_FINDINGS
+        }
+
+    def comparable(first: dict, second: dict) -> bool:
+        family = _cwe_family(first.get("cwe"))
+        routes = [set(t.get("route_ids") or []) for t in (first, second)]
+        return (
+            first.get("evidence_check") == second.get("evidence_check")
+            and _same_primary_threat_category([first, second])
+            and (
+                first.get("cwe") == second.get("cwe")
+                or (family != "other" and family == _cwe_family(second.get("cwe")))
+                or bool(line[id(first)] & line[id(second)])
+            )
+            and bool(components(first) & components(second))
+            and not (all(routes) and routes[0].isdisjoint(routes[1]))
+        )
+
+    open_findings = [t for t in threats if not is_refuted(t) and not is_review_contradicted(t)]
+    groups = []
+    for finding in open_findings:
+        if finding.get("found_by") != ["verification"]:
+            continue
+        here = order[id(finding)]
+        partners, shared = [], set()
+        for other in open_findings:
+            there = order[id(other)]
+            # Two verification findings are compared once, from the later one.
+            if there == here or (other.get("found_by") == ["verification"] and there > here):
+                continue
+            if comparable(finding, other) and (places := near(own[here], cited[there]) | near(own[there], cited[here])):
+                partners.append(there)
+                shared |= places
+        if partners:
+            members = [here, *partners]
+            names = json.dumps([_member_reference(threats[i]) for i in members])
+            meta = {
+                "group_id": f"GV-{hashlib.sha256(names.encode()).hexdigest()[:8]}",
+                "group_key": "verification_repeat",
+                "shared_code": [f"{file}:{line}" for file, line in sorted(shared)],
+            }
+            groups.append((meta, members))
+    return groups
+
+
+def _member_reference(threat: dict) -> list:
+    evidence = _primary_evidence(threat)
+    reference = threat.get("local_id") or threat.get("source_scan_ref") or threat.get("config_scan_ref")
+    return [threat.get("component_id"), reference, evidence.get("file"), evidence.get("line"), threat.get("cwe")]
+
+
+def _fold_repeats(threats: list[dict], components: list[dict], review) -> list[dict]:
+    """Fold each finding only verification reported into the one finding the merge review says it repeats.
+
+    ``review`` receives an evidence verdict and its ``_repeat_groups`` and returns merger decisions. A decision
+    counts only when it merges the verification finding with exactly one other finding that is still in the
+    register. The riskier of the two stays, on equal risk the one that was there; a systemic finding always
+    stays, and a finding it would hide with a proof or a higher rating stays beside it. Every location,
+    method and verification ID stays on the survivor. Without a decision all findings stay.
+    """
+    by_id = {}
+    pending: dict[str, list[dict]] = {}
+    for meta, members in _repeat_groups(threats):
+        group = {**meta, "member_count": len(members), "members": [_repeat_member(threats[i]) for i in members]}
+        if single_repository_groups([group], components):
+            by_id[meta["group_id"]] = members
+            pending.setdefault(str(threats[members[0]].get("evidence_check")), []).append(group)
+    decisions = [d for verdict, groups in sorted(pending.items()) for d in review(verdict, groups)]
+    rows: list[dict | None] = list(threats)
+    order = {group_id: n for n, group_id in enumerate(by_id)}
+    for decision in sorted(decisions, key=lambda d: order.get(d.get("group_id"), len(order))):
+        members = by_id.get(decision.get("group_id"))
+        if members is None or decision.get("action") != "merge":
+            continue
+        positions = _decision_positions(decision, members)
+        if positions is None or len(positions) != 2 or 0 not in positions:
+            continue
+        here, there = members[0], members[max(positions)]
+        finding, partner = rows[here], rows[there]
+        if finding is None or partner is None or not _can_merge_boundary_refs([partner, finding]):
+            continue
+        systemic = bool(partner.get("systemic"))
+        if systemic and _outranks_group(finding, partner):
+            continue
+        riskier = _risk_rank(finding.get("risk")) < _risk_rank(partner.get("risk"))
+        survivor = finding if riskier and not systemic else partner
+        _merge_member_metadata(survivor, [partner, finding], systemic=systemic)
+        rows[here], rows[there] = None, survivor
+    return [row for row in rows if row is not None]
+
+
+def _repeat_member(threat: dict) -> dict:
+    """The merger's view of a finding, with the trace that shows whether two findings mean one operation."""
+    member = _candidate_member(threat)
+    trace = threat.get("mechanism_trace")
+    if isinstance(trace, dict):
+        member["mechanism_trace"] = deepcopy(trace)
+    for field in ("route_ids", "affected_parameter"):
+        if threat.get(field):
+            member[field] = deepcopy(threat[field])
+    return member
+
+
 def merge_late_findings(
     threats: list[dict], late_ids, components: list[dict], review_groups=None
 ) -> tuple[list[dict], dict[str, str]]:
@@ -4472,6 +4623,7 @@ def merge_assessment(
     verification_threats: dict[str, list[dict]] | None = None,
     started_at=None,
     review_groups=None,
+    review_repeats=None,
     combine_texts=None,
     review_verification=None,
     excluded_verification=None,
@@ -4501,6 +4653,8 @@ def merge_assessment(
     verification IDs receives every link of each excluded site, including duplicates.
     ``review_groups`` receives the candidate groups no deterministic rule
     decides and returns merger decisions; without it those groups stay unmerged.
+    ``review_repeats`` receives, per verdict, the verification findings that cite another finding's code and
+    returns merger decisions (``_fold_repeats``); without it those findings stay separate.
     ``combine_texts`` receives the parts of every finding that several methods
     found and returns their rewritten texts (``_combine_texts``); without it
     such a finding keeps the text of its most severe part.
@@ -4689,6 +4843,9 @@ def merge_assessment(
             untainted=untainted,
             excluded_verification=excluded_verification,
         )
+        if review_repeats is not None:
+            threats = _fold_repeats(threats, components["components"], review_repeats)
+            normalize_risks(threats)
     finally:
         _COMBINING.reset(combining)
     _combine_texts(threats, combine_texts)

@@ -35,7 +35,7 @@ from shared.assessment_sources import source_rows
 from orchestrator import assessment_workspace as ws
 
 #: Aspects this step investigates; a profile may select further pilot aspects.
-INVESTIGATED_ASPECTS = ("AuthN", "AuthNRoutes", "SessionMgmt", "AuthZ", "InputVal", "DataProt", "AI")
+INVESTIGATED_ASPECTS = ("AuthN", "AuthNRoutes", "SessionMgmt", "AuthZ", "InputVal", "DataProt", "SecretMgmt", "AI")
 MULTI_REPOSITORY_REASON = "the pilot investigates only components of a single repository"
 NO_CANDIDATE_REASON = "no test case of the aspect has a starting candidate in the component, so no model job ran"
 #: Lines served from where a generated route's data model is defined: the fields its request body can set follow.
@@ -796,7 +796,12 @@ def _reaching_route(facts, rid: str, route_id: str) -> dict:
 
 def _route(facts, route_id: str) -> dict:
     route = facts["routes"][route_id]
-    return {"method": route["method"], "path": route["path"], **({"generated": True} if route["generated"] else {})}
+    return {
+        "method": route["method"],
+        "path": route["path"],
+        **({"generated": True} if route["generated"] else {}),
+        **({"graphql": route["graphql"]} if route.get("graphql") else {}),
+    }
 
 
 def _preload(scope, context, precheck, rid, facts, envelope, architecture, components, limit) -> list[tuple]:

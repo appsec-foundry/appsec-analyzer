@@ -41,6 +41,7 @@ import hashlib
 import re
 
 from analyzers.flow_route_auth import cited_routes, route_outcome
+from analyzers.source_route import ANY_METHOD
 
 MAX_CALL_EVIDENCE = 4
 MAX_ROUTE_EVIDENCE = 4
@@ -246,7 +247,7 @@ def client_calls(files: dict[str, bytes], routes: list[dict]) -> dict[int, list[
             continue
         for requested, method, number in _requests(files[path].decode("utf-8", "replace")):
             for index, pattern in patterns:
-                if routes[index].get("method") not in {method, "ALL"}:
+                if routes[index].get("method") not in {method, *ANY_METHOD}:
                     continue
                 rows = calls.setdefault(index, [])
                 if pattern.match(requested) and {"file": path, "line": number} not in rows:

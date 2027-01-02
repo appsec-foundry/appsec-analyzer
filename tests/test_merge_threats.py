@@ -125,6 +125,175 @@ def test_verification_does_not_fold_different_known_operations_at_one_location(m
 
 
 # ---------------------------------------------------------------------------
+# Verification findings that may repeat another finding (REQ-040)
+# ---------------------------------------------------------------------------
+
+_ONE_REPOSITORY = [{"id": "agent", "repository_ids": ["app"]}, {"id": "other", "repository_ids": ["app"]}]
+
+
+def _reviewed(local_id, file, line, *, method="survey", sink=None, **overrides):
+    """A reviewed authorization finding at one place, whose trace may name the function it calls elsewhere."""
+    finding = _threat(
+        local_id=local_id,
+        title=f"Finding {local_id}",
+        cwe="CWE-639",
+        threat_category_id="TH-06",
+        component_id="agent",
+        found_by=[method],
+        evidence_check="verified",
+        evidence_basis="llm-verified",
+        evidence={"file": file, "line": line},
+    )
+    if method == "verification":
+        finding["verification"] = {"finding_ids": [local_id], "test_case_ids": ["TC-AI-03"]}
+    if sink:
+        finding["mechanism_trace"] = {"sink": {"file": sink[0], "line": sink[1]}}
+    return finding | overrides
+
+
+def _merging(asked=None, action="merge", indices=(0, 1)):
+    def review(verdict, groups):
+        if asked is not None:
+            asked.extend((verdict, group) for group in groups)
+        decision = {"action": action, "member_indices": list(indices), "merge_target_index": 0, "rationale": "Same."}
+        return [{"group_id": group["group_id"], **decision} for group in groups]
+
+    return review
+
+
+def test_a_tool_and_the_function_it_calls_become_one_finding_when_the_review_says_so(mt):
+    survey = _reviewed("S-1", "lib/bookings.ts", 22, risk="Medium")
+    tool = _reviewed(
+        "TCF-001", "tools/index.ts", 38, method="verification", sink=("lib/bookings.ts", 23), cwe="CWE-285"
+    )
+    asked = []
+    (merged,) = mt._fold_repeats([survey, tool], _ONE_REPOSITORY, _merging(asked))
+    ((verdict, group),) = asked
+    assert verdict == "verified" and group["group_id"].startswith("GV-")
+    assert group["shared_code"] == ["lib/bookings.ts:22"]
+    assert group["members"][0]["mechanism_trace"]["sink"]["line"] == 23
+    # The riskier part stays; nothing either analysis reported is lost.
+    assert merged["risk"] == "High" and merged["found_by"] == ["survey", "verification"]
+    assert merged["verification"]["finding_ids"] == ["TCF-001"]
+    assert {(i["file"], i["line"]) for i in merged["instances"]} == {("lib/bookings.ts", 22), ("tools/index.ts", 38)}
+
+
+def test_two_verification_findings_of_one_operation_are_compared_once(mt):
+    first = _reviewed("TCF-001", "numbers.ts", 11, method="verification", cwe="CWE-95")
+    second = _reviewed("TCF-002", "numbers.ts", 11, method="verification", cwe="CWE-94")
+    asked = []
+    (merged,) = mt._fold_repeats([first, second], _ONE_REPOSITORY, _merging(asked))
+    assert len(asked) == 1
+    assert merged["verification"]["finding_ids"] == ["TCF-001", "TCF-002"]
+
+
+def test_two_names_for_the_defect_at_one_line_are_compared(mt):
+    """One analysis names what leaks, the other the access check that is missing."""
+    survey = _reviewed("S-1", "config.py", 42, cwe="CWE-200")
+    check = _reviewed("TCF-001", "config.py", 42, method="verification", cwe="CWE-862")
+    (merged,) = mt._fold_repeats([dict(survey), dict(check)], _ONE_REPOSITORY, _merging())
+    assert merged["found_by"] == ["survey", "verification"]
+    assert merged["verification"]["finding_ids"] == ["TCF-001"]
+    assert len(mt._fold_repeats([survey, check], _ONE_REPOSITORY, _merging(action="keep"))) == 2
+
+
+@pytest.mark.parametrize(
+    "other",
+    [{"threat_category_id": "TH-01"}, {"route_ids": ["delete"]}, {"component_id": "other"}, {"evidence": {}}],
+    ids=["category", "route", "component", "no-place"],
+)
+def test_one_line_alone_does_not_make_two_weaknesses_comparable(mt, other):
+    survey = _reviewed("S-1", "config.py", 42, **{"cwe": "CWE-200", "route_ids": ["read"], **other})
+    check = _reviewed("TCF-001", "config.py", 42, method="verification", cwe="CWE-862", route_ids=["read"])
+    assert mt._repeat_groups([survey, check]) == []
+
+
+@pytest.mark.parametrize(
+    "review",
+    [
+        _merging(action="keep"),
+        _merging(action="consolidate"),
+        _merging(indices=(0,)),
+        lambda verdict, groups: [],
+        lambda verdict, groups: [{"group_id": "GV-00000000", "action": "merge", "member_indices": [0, 1]}],
+    ],
+    ids=["keep", "consolidate", "one-member", "no-decision", "unknown-group"],
+)
+def test_without_a_clear_decision_both_findings_stay(mt, review):
+    rows = [_reviewed("S-1", "a.py", 10), _reviewed("TCF-001", "a.py", 11, method="verification")]
+    assert mt._fold_repeats(rows, _ONE_REPOSITORY, review) == rows
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"threat_category_id": "TH-01"},
+        {"cwe": "CWE-89"},
+        {"cwe": "CWE-400"},
+        {"component_id": "other"},
+        {"evidence_check": "ambiguous"},
+        {"evidence_check": "refuted"},
+        {"evidence_check": "ambiguous", "evidence_review_contradicted": {"reason": "The check exists."}},
+        {"route_ids": ["delete"]},
+        {"evidence": {"file": "a.py", "line": 30}},
+        {"evidence": {"file": "b.py", "line": 10}},
+    ],
+    ids=lambda value: "-".join(value) + str(list(value.values())[0])[:12],
+)
+def test_findings_that_differ_by_a_fact_are_never_offered_as_repeats(mt, other):
+    rows = [
+        _reviewed("S-1", "a.py", 10, **{"route_ids": ["read"], **other}),
+        _reviewed("TCF-001", "a.py", 11, method="verification", route_ids=["read"]),
+    ]
+    assert mt._repeat_groups(rows) == []
+
+
+def test_two_repositories_and_survey_findings_among_themselves_are_not_offered(mt):
+    rows = [_reviewed("S-1", "a.py", 10), _reviewed("TCF-001", "a.py", 11, method="verification")]
+    asked = []
+    unknown = [{"id": "agent", "repository_ids": []}]
+    mt._fold_repeats(rows, unknown[:0], _merging(asked))
+    assert asked == []
+    assert mt._repeat_groups([_reviewed("S-1", "a.py", 10), _reviewed("S-2", "a.py", 11)]) == []
+
+
+def test_a_line_many_findings_cite_makes_no_repeat(mt):
+    """A loop that registers every route is the place of many weaknesses, not one."""
+    rows = [_reviewed(f"TCF-{n:03}", "server.ts", 538, method="verification") for n in range(1, 5)]
+    assert mt._repeat_groups(rows) == []
+    assert len(mt._repeat_groups(rows[:3])) == 2
+
+
+def test_a_finding_joins_only_one_other_and_never_one_that_is_gone(mt):
+    rows = [
+        _reviewed("S-1", "a.py", 10),
+        _reviewed("TCF-001", "a.py", 11, method="verification"),
+        _reviewed("TCF-002", "a.py", 14, method="verification"),
+    ]
+
+    def last(verdict, groups):
+        return [
+            {"group_id": g["group_id"], "action": "merge", "member_indices": [0, len(g["members"]) - 1]} for g in groups
+        ]
+
+    kept = mt._fold_repeats([dict(row) for row in rows], _ONE_REPOSITORY, last)
+    # TCF-002 named TCF-001, which had already joined S-1.
+    assert [row["local_id"] for row in kept] == ["S-1", "TCF-002"]
+    # A decision over three findings does not say which of the two the first repeats.
+    three = [row for row in rows[:2]] + [_reviewed("S-2", "a.py", 12)]
+    assert len(mt._fold_repeats(three, _ONE_REPOSITORY, _merging(indices=(0, 1, 2)))) == 3
+
+
+def test_a_higher_rated_finding_stays_beside_a_systemic_one(mt):
+    places = [{"file": "a.py", "line": 10}, {"file": "b.py", "line": 20}]
+    group = _reviewed("S-1", "a.py", 10, systemic=True, instances=places, risk="Medium")
+    own = _reviewed("TCF-001", "b.py", 21, method="verification", risk="High")
+    assert len(mt._fold_repeats([dict(group), dict(own)], _ONE_REPOSITORY, _merging())) == 2
+    (merged,) = mt._fold_repeats([dict(group), own | {"risk": "Medium"}], _ONE_REPOSITORY, _merging())
+    assert merged["systemic"] and len(merged["instances"]) == 3
+
+
+# ---------------------------------------------------------------------------
 # Exact dedup
 # ---------------------------------------------------------------------------
 
@@ -2010,6 +2179,21 @@ class TestConsolidateByGroup:
         s = next(t for t in out if t.get("consolidation_group") == "npm-install-scripts")
         assert s["instance_count"] == 3  # 2 flattened + 1, NOT a nested instances list
 
+    def test_other_embedded_instructions_are_no_install_scripts(self, mt):
+        """Two poisoned MCP tools were reported as one finding about npm scripts (2026-12-31)."""
+        poisoned = [
+            _threat(cwe="CWE-506", title=title, evidence={"file": file, "line": 9}, component_id="mcp-server")
+            for title, file in (
+                ("Hidden instructions in tool description", "a.py"),
+                ("Rug pull in tool output", "b.py"),
+            )
+        ]
+        assert mt._consolidate_by_group(poisoned) == poisoned
+        groups = mt._load_consolidation_groups()
+        for title in ("Dependency Install Scripts Run at Build Time", "Unaudited npm Lifecycle Script"):
+            scripts = _threat(cwe="CWE-506", title=title, evidence={"file": "package.json", "line": 1})
+            assert mt._match_consolidation_group(scripts, groups)["id"] == "npm-install-scripts"
+
 
 class TestConsolidationGroupMatching:
     """Direct coverage of the catalog-matching predicates (the indirect group
@@ -2474,6 +2658,14 @@ class TestSourceAuthFindingToThreat:
         assert sql["owasp_llm_ids"] == process["owasp_llm_ids"] == ["LLM05"]
         assert tool["stride"] == "Elevation of Privilege"
         assert tool["owasp_llm_ids"] == ["LLM06"]
+
+    def test_tool_argument_checks_name_excessive_agency_and_the_sink_stride(self, mt):
+        def threat(check_id, cwe):
+            return mt._source_auth_finding_to_threat({"check_id": check_id, "cwe": [cwe], "file": "a.py", "line": 1})
+
+        rows = [threat("INJ-TOOL-001", "CWE-78"), threat("INJ-TOOL-001", "CWE-89"), threat("INJ-TOOL-002", "CWE-918")]
+        assert [row["stride"] for row in rows] == ["Elevation of Privilege", "Tampering", "Information Disclosure"]
+        assert all(row["owasp_llm_ids"] == ["LLM06"] for row in rows)
 
 
 class TestLoadSourceAuthFindings:
