@@ -58,6 +58,8 @@ PUBLISHED_ARTIFACTS = (
     "threat-model.threatdragon.json",
     "threat-model.html",
     "pentest-tasks.yaml",
+    "pentest-guide.html",
+    "pentest-guide.yaml",
 )
 
 # The credential keywords that make a nearby literal look like a credential.

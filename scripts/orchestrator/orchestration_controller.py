@@ -839,6 +839,8 @@ def _compose_if_ready(output_dir: Path, repo_root: str) -> bool:
 _YAML_DERIVED_EXPORTS: tuple[tuple[str, str, str], ...] = (
     ("write_sarif", "exporters/export_sarif.py", "appsec-assessment.sarif.json"),
     ("write_threatdragon", "exporters/export_threat_dragon.py", "appsec-assessment.threatdragon.json"),
+    ("write_pentest_guide", "renderers/render_pentest_guide.py", "pentest-guide.html"),
+    ("write_pentest_guide", "renderers/render_pentest_guide.py", "pentest-guide.yaml"),
 )
 # The document exports, converted from the published report.
 _DOCUMENT_EXPORTS: tuple[tuple[str, str, str, list[str]], ...] = (

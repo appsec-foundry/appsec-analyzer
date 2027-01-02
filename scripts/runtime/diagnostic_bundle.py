@@ -69,6 +69,8 @@ SENSITIVE_CONTENT = (
     "threat-model.pdf",
     "analysis-model.md",
     "pentest-tasks.yaml",
+    "pentest-guide.html",
+    "pentest-guide.yaml",
 )
 
 # Logs are the only file content copied — always through _scrub_line().

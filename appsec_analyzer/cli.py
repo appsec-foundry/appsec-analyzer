@@ -263,7 +263,7 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
         command.add_argument(
             "--outputs",
             nargs="+",
-            choices=("markdown", "yaml", "html", "pdf", "sarif", "threatdragon", "pentest-tasks"),
+            choices=("markdown", "yaml", "html", "pdf", "sarif", "threatdragon", "pentest-tasks", "pentest-guide"),
         )
     assess = commands.add_parser(
         "assess",
@@ -511,6 +511,11 @@ def _parser(*, organization=None) -> argparse.ArgumentParser:
     export.add_argument("--svg", action="store_true", help="Add separate finding data flow and abuse case diagrams")
     export.add_argument("--html", action="store_true", help="Add the HTML report (included by default)")
     export.add_argument("--pdf", action="store_true", help="Add the PDF report (requires WeasyPrint)")
+    export.add_argument(
+        "--pentest-guide",
+        action="store_true",
+        help="Add a test guide for penetration testers about what the code left open (HTML and YAML)",
+    )
     review = commands.add_parser(
         "review",
         help="Work on a saved assessment with Claude Code or Codex",
@@ -809,7 +814,7 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
     output_group.add_argument(
         "--outputs",
         nargs="+",
-        choices=("markdown", "yaml", "html", "pdf", "sarif", "threatdragon", "pentest-tasks"),
+        choices=("markdown", "yaml", "html", "pdf", "sarif", "threatdragon", "pentest-tasks", "pentest-guide"),
         help="Replace profile export selection; Markdown and YAML remain the base result",
     )
     provider_group.add_argument(
@@ -950,6 +955,11 @@ def _add_assessment_arguments(parser: argparse.ArgumentParser, *, default_repo: 
     )
     for flag in ("sarif", "threatdragon", "pdf", "pentest-tasks"):
         output_group.add_argument("--" + flag, action="store_true")
+    output_group.add_argument(
+        "--pentest-guide",
+        action="store_true",
+        help="Also write a test guide for penetration testers about what the code left open (HTML and YAML)",
+    )
     # REQ-014: the HTML report is written by default; --html stays accepted for existing commands.
     html_choice = output_group.add_mutually_exclusive_group()
     html_choice.add_argument("--html", action="store_true", help="Write the HTML report (the default)")
@@ -1652,6 +1662,7 @@ def _assess(ns: argparse.Namespace) -> int:
         "html",
         "no_markdown",
         "pentest_tasks",
+        "pentest_guide",
         "keep_runtime_files",
         "no_requirements",
         "skip_context",
@@ -2170,8 +2181,8 @@ def main(argv: list[str] | None = None, *, organization=None) -> int:
             from appsec_analyzer.exports import export_assessment
 
             formats = list(ns.formats)
-            for name in ("svg", "html", "pdf"):
-                if getattr(ns, name) and name not in formats:
+            for name in ("svg", "html", "pdf", "pentest-guide"):
+                if getattr(ns, name.replace("-", "_")) and name not in formats:
                     formats.append(name)
             print(json.dumps(export_assessment(ns.assessment, ns.output, tuple(formats)), sort_keys=True))
             return 0

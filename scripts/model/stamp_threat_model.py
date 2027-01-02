@@ -47,11 +47,13 @@ _SLUG_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 # alongside the others (its own prefix — it is not an assessment-stem file).
 _STATIC_SUFFIXES = [".md", ".yaml", ".pdf", ".html", ".sarif.json", ".threatdragon.json"]
 
+_OWN_NAMES = ("pentest-tasks.yaml", "pentest-guide.html", "pentest-guide.yaml", "sbom.cdx.json")
+
 # The numbered figures and the threat overview, each with its variants such as `-dark`.
 _FIGURE_PATTERNS = ("figure*.svg", "threats*.svg")
 
 # Known deliverable prefixes; none is a prefix of another, so the match is unambiguous.
-_STAMP_PREFIXES = ("appsec-assessment", "threat-model", "pentest-tasks", "sbom")
+_STAMP_PREFIXES = ("appsec-assessment", "threat-model", "pentest-tasks", "pentest-guide", "sbom")
 
 
 def _stem(src_dir: Path) -> str:
@@ -60,7 +62,7 @@ def _stem(src_dir: Path) -> str:
 
 
 def _static_basenames(stem: str) -> list[str]:
-    return [*(stem + suffix for suffix in _STATIC_SUFFIXES), "pentest-tasks.yaml", "sbom.cdx.json"]
+    return [*(stem + suffix for suffix in _STATIC_SUFFIXES), *_OWN_NAMES]
 
 
 def _stamped_name(basename: str, slug: str) -> str:
@@ -196,7 +198,7 @@ def main(argv: list[str] | None = None) -> int:
         # Repoint the pentest-tasks and SBOM prose references at the stamped copies so a
         # stamped bundle stays self-consistent in a shared collection dir.
         # Guarded on existence, mirroring the figure rule above.
-        for name in ("pentest-tasks.yaml", "sbom.cdx.json"):
+        for name in _OWN_NAMES:
             if (src_dir / name).is_file():
                 text = text.replace(name, _stamped_name(name, slug))
         atomic_write_text(md_dst, text, keep_mode=True)

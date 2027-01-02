@@ -15,6 +15,8 @@ files:
   appsec-assessment.threatdragon.json: A diagram projection for OWASP Threat Dragon; it leaves out most finding detail.
   sbom.cdx.json: Software bill of materials in CycloneDX, the package versions found in the dependency files.
   pentest-tasks.yaml: Test tasks for a penetration test, derived from the findings.
+  pentest-guide.html: A test guide for penetration testers, with what the code left open and the goal of each test.
+  pentest-guide.yaml: The same test guide as data, with every recorded detail.
   appsec-assessment.threats.svg: The threat overview, the most important dangers with their causes and first fixes.
   appsec-assessment.threats-dark.svg: The threat overview for dark backgrounds.
   appsec-assessment.figure1.svg: Figure 1, the components with their findings.
