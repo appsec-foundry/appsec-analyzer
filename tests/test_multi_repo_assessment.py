@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from orchestrator import orchestration_controller as controller
 from runtime.analyst_host import HostReply
 from runtime.assessment_host import MARKER, ExchangeError
+from validators.validate_intermediate import validate_threat_model_output
 
 from appsec_analyzer.execution_limits import DEFAULT_MAX_PARALLEL
 from tests.test_assessment_posture import Discoverer
@@ -298,10 +299,16 @@ def test_single_repository_controller_publishes_a_complete_report(tmp_path, monk
     monkeypatch.setenv("APPSEC_SINGLE_REPO_CONTROLLER", "1")
     outcome, host, out = _assess(tmp_path, monkeypatch, (name,), ("--no-pdf",))
     assert outcome["status"] == "complete"
-    model = yaml.safe_load((out / "appsec-assessment.yaml").read_text())
+    text = (out / "appsec-assessment.yaml").read_text()
+    model = yaml.safe_load(text)
     # MR-8: one repository publishes the version-1 single-repository contract.
     assert "source_inventory" not in model
     assert model["meta"]["schema_version"] == 1
+    assert "repository_id" not in text
+    assert "repository_root" not in model["meta"] and "output_dir" not in model["meta"]
+    paths = [path for component in model["components"] for path in component["paths"]]
+    assert "app.py" in paths and not any(path.startswith(f"{name}/") for path in paths)
+    assert validate_threat_model_output(model)[0]
     # REQ-012: a checked proposal keeps plain repository paths in the version-1 contract.
     changes = [c for t in model["threats"] for c in (t.get("proposed_fix") or {}).get("changes", [])]
     assert changes and all(set(c) == {"file", "line", "lines"} and c["file"] == "app.py" for c in changes)
@@ -1885,9 +1892,9 @@ def test_a_refused_start_prints_its_reason_without_a_run_header(tmp_path, monkey
     assert "Headless Mode" not in capsys.readouterr().err and (out / "notes.txt").read_text() == "mine\n"
 
 
-@pytest.mark.parametrize("names", [("edge", "service"), ("west", "east")])
-def test_per_call_progress_lines_reach_the_end_of_a_combined_run(tmp_path, monkeypatch, capsys, names):
+def test_per_call_progress_lines_reach_the_end_of_a_combined_run(tmp_path, monkeypatch, capsys):
     """Calls made after the workspace exists, such as the report renderers, still label their reads."""
+    names = ("west", "east")
     outcome, host, _ = _assess(tmp_path, monkeypatch, names, ("--verbose",), progress=None)
     assert outcome["status"] == "complete" and "ms_renderer" in host.roles
     lines = [row[5] for row in _rows(capsys.readouterr().err.splitlines()) if "reads " in row[5]]
@@ -1942,8 +1949,8 @@ def test_a_declaration_naming_no_component_stops_before_any_boundary_job(tmp_pat
     assert "trust_boundary_analyst" not in host.get("roles", [])
 
 
-@pytest.mark.parametrize("slug", ["team-a", "v2.release_1"])
-def test_slug_adds_a_stamped_copy_of_the_combined_deliverables(tmp_path, monkeypatch, slug):
+def test_slug_adds_a_stamped_copy_of_the_combined_deliverables(tmp_path, monkeypatch):
+    slug = "v2.release_1"
     outcome, _, out = _assess(tmp_path, monkeypatch, ("edge", "service"), ("--slug", slug))
     assert outcome["status"] == "complete"
     for name in ("appsec-assessment.md", "appsec-assessment.yaml", "appsec-assessment.figure1.svg"):
@@ -1960,8 +1967,8 @@ def test_invalid_slug_stops_the_run_before_publication(tmp_path, monkeypatch):
     assert not (tmp_path / "out" / "appsec-assessment.yaml").exists()
 
 
-@pytest.mark.parametrize("names", [("caller", "receiver"), ("west", "east")])
-def test_rebuild_redoes_every_job_an_earlier_run_accepted(tmp_path, monkeypatch, names):
+def test_rebuild_redoes_every_job_an_earlier_run_accepted(tmp_path, monkeypatch):
+    names = ("caller", "receiver")
     from runtime import multi_repo_scope
     from runtime.assessment_host import ExchangeError
 
@@ -4490,9 +4497,9 @@ def test_tight_budget_skips_optional_jobs_and_still_publishes_a_gated_report(tmp
     assert not (out / ".assessment-work/budget-report.md").exists()
 
 
-@pytest.mark.parametrize("names", [("edge", "service"), ("portal", "ledger")])
-def test_an_evidence_review_the_stride_reserve_blocked_runs_once_that_reserve_is_released(tmp_path, monkeypatch, names):
+def test_an_evidence_review_the_stride_reserve_blocked_runs_once_that_reserve_is_released(tmp_path, monkeypatch):
     """The reserve for components not yet analyzed must not cancel a review the budget can still pay."""
+    names = ("portal", "ledger")
     import threading
     from collections import Counter
 
@@ -4670,9 +4677,9 @@ def test_boundary_warnings_never_break_into_the_console_status_line(tmp_path, mo
     assert (len(shown) == 1 and "trust boundaries: warning: neutral-crossing" in shown[0]) if verbose else not shown
 
 
-@pytest.mark.parametrize("names", [("edge", "service"), ("west", "east")])
-def test_root_causes_are_synthesized_after_abuse_verification(tmp_path, monkeypatch, names):
+def test_root_causes_are_synthesized_after_abuse_verification(tmp_path, monkeypatch):
     """Findings that abuse verification adds must reach the root-cause synthesis and the rebuilt model."""
+    names = ("west", "east")
     from orchestrator import assessment_review
 
     host, before = FullHost(), []

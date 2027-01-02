@@ -38,7 +38,7 @@ def test_package_has_an_inert_initializer(package):
     "script",
     [
         "orchestrator/orchestration_controller.py",
-        "analyzers/repo_scan.py",
+        "analyzers/route_inventory.py",
         "renderers/compose_threat_model.py",
         "exporters/export_sarif.py",
         "runtime/diagnostic_bundle.py",

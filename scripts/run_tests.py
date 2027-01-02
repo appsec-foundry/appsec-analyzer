@@ -58,8 +58,6 @@ GROUPS = {
         actor_attribution
         actor_presentation
         component_labels
-        annotate_architecture
-        annotate_sequences
         build_plane
         build_supply_chain_view
         figure1b_compose
@@ -79,15 +77,11 @@ GROUPS = {
         export_sarif
         export_threat_dragon
         export_threat_model_skill
-        extract_report_section
         figure1_dfd
         figure1_detail
-        figure1_layout_harness
         figure1_security
         role_names
-        figure1_svg
         figure2_svg
-        figure_deployment
         figure_details
         figure_theme
         threat_overview
@@ -119,8 +113,6 @@ GROUPS = {
         render_properties
         render_requirements_banner
         result_guide
-        render_review_report
-        render_threat_model
         run_invariants
         sarif_validation
         section_condition_wiring
@@ -165,7 +157,6 @@ GROUPS = {
         php_flow
         recon_patterns
         repo_profile
-        repo_scan
         declared_routes
         connexion_routes
         graphql_operations
@@ -199,14 +190,9 @@ GROUPS = {
         assessment_budget_ceilings
         plain_directory
         acquire_lock_heartbeat
-        active_tool_calls
         agent_lifecycle
-        agent_logger
-        agent_logger_branches
-        agent_logger_checkpoint_abort
         analyst_catalog
         analyst_cli
-        assessment_console
         analyst_controller
         analyst_host
         assessment_checkpoint
@@ -255,8 +241,6 @@ GROUPS = {
         eval_analyst
         render_analyst_report
         resolve_analyst_catalog
-        agent_logger_cov
-        agent_logger_run_scope
         aggregate_run_issues
         artifact_stamp
         assert_completeness
@@ -266,29 +250,23 @@ GROUPS = {
         check_state_hung_aborted
         completion_contract
         completion_relay
-        context_window_report
         cost_running_total
-        cutoff_cause
         diagnostic_bundle
         dispatch_manifest
         dispatch_model_and_diagnostics
         dispatch_prompt_cache_order
         event_log
         gate_preconditions
-        headless_usage
         remote_repositories
         lens_coverage
-        live_run_holder
         log_agent_end
         log_event
         log_shape_contract
-        measure_run
         orchestration_controller
         refusal_aware_stride
         render_completion_summary
         render_completion_summary_config
         render_completion_summary_verdict
-        render_progress
         render_run_diagnosis
         run_defect_fixes_2026_07_24
         run_diagnostics_recovery_2026_07_20
@@ -297,7 +275,6 @@ GROUPS = {
         run_ownership
         run_path_guard
         run_statistics_appendix
-        run_summary
         run_timing
         runtime_cleanup
         runtime_doc_cli_contract
@@ -306,23 +283,19 @@ GROUPS = {
         stage1_coverage_recovery_2026_07_20
         stage1_coverage_recovery_2026_08_02
         stamp_threat_model
-        stride_attempt_writer
         stride_dispatch_waves
         stride_outputs
         stride_quick_profile
         term_style
-        terminate_run
         thin_runtime_regressions_2026_07_20
         validate_analyst
         verify_run_costs
         wait_agent_calls
-        watch_run
         write_stride_progress
     """),
     "incremental": _tests("""
         analysis_version_upgrade
         build_threat_model_yaml
-        persist_run_baseline
     """),
     "e2e": _tests("""
         e2e_pipeline
@@ -331,9 +304,6 @@ GROUPS = {
         architect_review_runtime
         architect_review
         build_architect_context
-        calibrate_architect_review
-        apply_content_repair
-        apply_content_repair_coverage
         apply_prose_fixes
         apply_prose_fixes_coverage
         eval_threat_model
@@ -342,8 +312,6 @@ GROUPS = {
         guard_evidence_verification
         inline_code_formatter
         mermaid_validator
-        qa_arch_coverage
-        qa_arch_coverage_coverage
         qa_checks
         qa_checks_cov_band1
         qa_checks_cov_band2
@@ -359,7 +327,6 @@ GROUPS = {
     """),
     "findings": _tests("""
         result_robustness
-        aggregate_threat_summary
         arch_coverage_bridge
         arch_coverage_bridge_coverage
         attack_step_quality
@@ -385,7 +352,6 @@ GROUPS = {
         emit_threat_vektors
         emit_verdict_to_model
         enforce_control_taxonomy
-        enforce_yaml_invariants
         enrich_asset_links
         enrichment_pass
         finding_intake
@@ -415,7 +381,6 @@ GROUPS = {
         detect_public_repo
         haiku_routing_per_depth
         load_business_context
-        model_lineup
         model_release_pricing
         org_profile_schema
         phase_budgets
@@ -463,7 +428,6 @@ GROUPS = {
         build_threat_modeling_context
         build_trust_boundary_assessment_input
         business_abuse_cases
-        canonicalize_component_id
         classify_component
         context_prompt_budgets
         context_routing
@@ -480,7 +444,6 @@ GROUPS = {
         resolve_abuse_cases
         resolve_actors
         slice_actors
-        slice_cross_repo_for_component
         stage1_context_edge_inventory
         topology_workloads
         validate_recon_summary
@@ -532,7 +495,6 @@ GROUPS = {
         e2e_spring_fixture_script
         full_run_e2e_driver
         full_run_fixture
-        integration
         single_repo_no_cross_repo_regression
         threat_fixture
         verify_full_run_oracle
@@ -616,7 +578,6 @@ FULL_SUITE_SOURCES = {
     "scripts/shared/_yaml_io.py": "Shared YAML I/O has an unmeasured consumer in model/migrate_v3_to_v4.py.",
     "scripts/model/migrate_v3_to_v4.py": "Legacy migration has no measured behavioral tests.",
     "scripts/mock-server.py": "Manual server behavior has no measured behavioral tests.",
-    "scripts/renderers/render_threat_model_schema.py": "Schema-document generation has no measured behavioral tests.",
 }
 
 # Each route lists every test module that executes the file, uses its
@@ -689,7 +650,6 @@ SOURCE_TESTS = {
         multi_repo_controller multi_repo_assessment single_repo_controller check_target_specificity
     """),
     "scripts/runtime/remote_repositories.py": _tests("remote_repositories"),
-    "scripts/poc/exploit_path_report.py": _tests("finding_state"),
     "scripts/orchestrator/assessment_context.py": _tests("assessment_context check_target_specificity"),
     "scripts/orchestrator/assessment_workspace.py": _tests(
         "multi_repo_assessment single_repo_controller assessment_context assessment_review assessment_posture check_target_specificity"
@@ -850,7 +810,7 @@ SOURCE_TESTS = {
         reconcile_multi_repo_architecture multi_repo_discovery schemas check_target_specificity
     """),
     "agents/appsec-authnz-analyzer.md": _tests(
-        f"{_AGENT_FILE_TESTS} agent_logger authnz_report authnz_review_skill fragment_invariant_parity"
+        f"{_AGENT_FILE_TESTS} authnz_report authnz_review_skill fragment_invariant_parity"
     ),
     "skills/authnz-review/SKILL.md": _tests(
         f"{_SKILL_FILE_TESTS} authnz_review_skill lazy_phase_group_loading runtime_doc_cli_contract "
@@ -860,7 +820,7 @@ SOURCE_TESTS = {
     ),
     "skills/authnz-review/HELP.txt": _tests(f"{_SKILL_FILE_TESTS}"),
     "skills/ask-security-assessment/SKILL.md": _tests(f"{_SKILL_FILE_TESTS} query_threat_model"),
-    "skills/appsec-analyzer/SKILL.md": _tests(f"{_SKILL_FILE_TESTS} assessment_console single_repo_controller"),
+    "skills/appsec-analyzer/SKILL.md": _tests(f"{_SKILL_FILE_TESTS} single_repo_controller"),
     "skills/appsec-analyzer/business-context.md": _tests(f"{_SKILL_FILE_TESTS} single_repo_controller"),
     "data/supply-chain-controls.yaml": _tests("""
         emit_sca_practice
@@ -937,7 +897,6 @@ SOURCE_TESTS = {
         "script_layout check_target_specificity gate_preconditions requirements_verification stride_outputs"
     ),
     "agents/appsec-architect-reviewer.md": _tests("""
-        agent_logger
         completion_contract
         fragment_invariant_parity
         requirements_verification
@@ -1026,7 +985,6 @@ SOURCE_TESTS = {
         architect_review
         architect_review_runtime
         build_architect_context
-        calibrate_architect_review
         check_target_specificity
         gate_preconditions
         run_path_guard
@@ -1040,7 +998,6 @@ SOURCE_TESTS = {
     "scripts/contexts/build_architect_context.py": _tests("""
         build_architect_context
         architect_review_runtime
-        calibrate_architect_review
         check_target_specificity
         gate_preconditions
         run_path_guard
@@ -1063,25 +1020,15 @@ SOURCE_TESTS = {
         requirements_verification
         schemas
     """),
-    "scripts/calibrate_architect_review.py": _tests("""
-        calibrate_architect_review
-        check_target_specificity
-        gate_preconditions
-        run_path_guard
-        stride_outputs
-        requirements_verification
-    """),
     "schemas/architect-review-context.schema.json": _tests("""
         build_architect_context
         architect_review_runtime
-        calibrate_architect_review
         check_target_specificity
         schemas
         requirements_verification
     """),
     "schemas/architect-review-calibration.schema.json": _tests("""
         architect_review_runtime
-        calibrate_architect_review
         check_target_specificity
         schemas
         requirements_verification
@@ -1093,7 +1040,6 @@ SOURCE_TESTS = {
         requirements_verification
     """),
     "tests/fixtures/architect-review/calibration.json": _tests("""
-        calibrate_architect_review
         requirements_verification
     """),
     "tests/fixtures/run_invariants/juice-shop-thorough/.architect-review.json": _tests("run_invariants"),
@@ -1105,7 +1051,6 @@ SOURCE_TESTS = {
         architect_review
         architect_review_runtime
         build_architect_context
-        calibrate_architect_review
         check_target_specificity
         schemas
         requirements_verification
@@ -1138,7 +1083,6 @@ SOURCE_TESTS = {
         architect_review
         architect_review_runtime
         build_architect_context
-        calibrate_architect_review
         multi_repo_builder
         multi_repo_exports
     """
@@ -1262,7 +1206,6 @@ SOURCE_TESTS = {
     """),
     "agents/appsec-ms-renderer.md": _tests("""
         agent_doc_shell_snippets
-        agent_logger
         aggregate_run_issues
         check_target_specificity
         completion_contract
@@ -1274,7 +1217,6 @@ SOURCE_TESTS = {
     """),
     "agents/appsec-trust-boundary-analyst.md": _tests("""
         agent_doc_shell_snippets
-        agent_logger
         check_target_specificity
         context_prompt_budgets
         dispatch_manifest
@@ -1303,22 +1245,17 @@ SOURCE_TESTS = {
     "scripts/run-headless.sh": _tests("""
         remote_repositories
         controller_e2e
-        agent_logger
         budget_watchdog
         check_target_specificity
         e2e_cross_repo_fixture_script
         e2e_fixture_script
         e2e_spring_fixture_script
         full_run_e2e_driver
-        headless_usage
-        model_lineup
         render_completion_summary
-        render_progress
         run_ownership
     """),
     "agents/appsec-secarch-renderer.md": _tests("""
         agent_doc_shell_snippets
-        agent_logger
         check_target_specificity
         completion_contract
         fragment_invariant_parity
@@ -1328,8 +1265,6 @@ SOURCE_TESTS = {
     """),
     "agents/appsec-threat-renderer.md": _tests("""
         agent_doc_shell_snippets
-        agent_logger
-        agent_logger_cov
         check_target_specificity
         completion_contract
         dispatch_manifest
@@ -1354,7 +1289,6 @@ SOURCE_TESTS = {
     """),
     "agents/appsec-evidence-verifier.md": _tests("""
         agent_doc_shell_snippets
-        agent_logger
         check_target_specificity
         completion_contract
         fragment_invariant_parity
@@ -1364,9 +1298,7 @@ SOURCE_TESTS = {
     """),
     "data/stride-analysis-policy.md": _tests("""
         active_stride_policy
-        active_tool_calls
         agent_doc_shell_snippets
-        agent_logger
         aggregate_run_issues
         budget_watchdog
         check_target_specificity
@@ -1404,12 +1336,10 @@ SOURCE_TESTS = {
         schema_integrity
         schemas
         stage1_coverage_recovery_2026_07_20
-        stride_attempt_writer
         stride_dispatch_waves
         validate_intermediate
         build_architect_context
         architect_review_runtime
-        calibrate_architect_review
         refusal_aware_stride
         multi_repo_builder
         multi_repo_exports
@@ -1470,7 +1400,6 @@ SOURCE_TESTS = {
         architect_review
         architect_review_runtime
         build_architect_context
-        calibrate_architect_review
         multi_repo_builder
         multi_repo_exports
     """
@@ -1486,7 +1415,6 @@ SOURCE_TESTS = {
     """),
     "scripts/model/schema_canonicalize.py": _tests("""
         validate_assessment_architecture
-        stride_attempt_writer
         topology_workloads
         check_target_specificity
         gate_preconditions
@@ -1512,7 +1440,6 @@ SOURCE_TESTS = {
         run_path_guard
         stage1_coverage_recovery_2026_07_20
         stage1_coverage_recovery_2026_08_02
-        stride_attempt_writer
         stride_dispatch_waves
         stride_outputs
         actor_presentation
@@ -1569,7 +1496,6 @@ SOURCE_TESTS = {
         source_auth_scanner
         stage1_coverage_recovery_2026_07_20
         stage1_coverage_recovery_2026_08_02
-        stride_attempt_writer
         stride_dispatch_waves
         stride_outputs
         threat_fixture
@@ -1579,7 +1505,6 @@ SOURCE_TESTS = {
         architect_review
         architect_review_runtime
         build_architect_context
-        calibrate_architect_review
         refusal_aware_stride
         multi_repo_builder
         multi_repo_exports
@@ -1773,8 +1698,6 @@ SOURCE_TESTS = {
         export_pdf
         figure1_detail
         figure1_dfd
-        figure1_layout_harness
-        figure1_svg
         figure2_svg
         fragment_authoring_fidelity
         gate_preconditions
@@ -1889,7 +1812,6 @@ SOURCE_TESTS = {
         figure1_detail
         figure1_dfd
         figure2_svg
-        figure_deployment
         figure_details
         gate_preconditions
         p1_renderer_correctness
@@ -1998,7 +1920,6 @@ SOURCE_TESTS = {
         threat_fixture
         component_labels
         compose_threat_model
-        figure1_svg
         pregenerate_fragments
     """),
     "scripts/renderers/walkthrough_renderer.py": _tests("""
@@ -2020,16 +1941,6 @@ SOURCE_TESTS = {
         stride_outputs
         walkthrough_renderer
     """),
-    "scripts/analyzers/repo_scan.py": _tests("""
-        script_layout
-        check_target_specificity
-        gate_preconditions
-        repo_scan
-        requirements_verification
-        run_path_guard
-        scanner_review_regressions
-        stride_outputs
-    """),
     "scripts/analyzers/config_iac_scanner.py": _tests("""
         agent_config_checks
         check_target_specificity
@@ -2037,7 +1948,6 @@ SOURCE_TESTS = {
         config_scanner_wireup
         gate_preconditions
         iac_resource_checks
-        repo_scan
         requirements_verification
         run_path_guard
         security_score
@@ -2055,7 +1965,6 @@ SOURCE_TESTS = {
         config_iac_scanner
         config_scanner_wireup
         gate_preconditions
-        repo_scan
         requirements_verification
         run_path_guard
         security_score
@@ -2068,7 +1977,6 @@ SOURCE_TESTS = {
         agent_config_checks
         check_target_specificity
         gate_preconditions
-        repo_scan
         requirements_verification
         run_path_guard
         security_score
@@ -2084,7 +1992,6 @@ SOURCE_TESTS = {
         check_target_specificity
         deployment_inventory
         e2e_pipeline
-        figure_deployment
         figure_details
         gate_preconditions
         requirements_verification
@@ -2094,26 +2001,6 @@ SOURCE_TESTS = {
         threat_fixture
         assessment_posture
     """),
-    "scripts/renderers/figure_deployment.py": _tests("""
-        analysis_version_upgrade
-        check_target_specificity
-        compose_threat_model
-        compose_threat_model_cov2
-        e2e_pipeline
-        enforcement_mutations
-        figure_deployment
-        figure_details
-        gate_preconditions
-        p1_renderer_correctness
-        reference_format
-        render_integrity
-        render_properties
-        requirements_mapping
-        requirements_verification
-        run_path_guard
-        stride_outputs
-        threat_fixture
-    """),
     "scripts/renderers/figure_details.py": _tests("""
         analysis_version_upgrade
         check_target_specificity
@@ -2121,7 +2008,6 @@ SOURCE_TESTS = {
         compose_threat_model_cov2
         e2e_pipeline
         enforcement_mutations
-        figure_deployment
         figure_details
         gate_preconditions
         p1_renderer_correctness
@@ -2155,7 +2041,6 @@ SOURCE_TESTS = {
         deployment_inventory
         e2e_pipeline
         enforcement_mutations
-        figure_deployment
         figure_details
         gate_preconditions
         p1_renderer_correctness
@@ -2175,7 +2060,6 @@ SOURCE_TESTS = {
         check_target_specificity
         deployment_inventory
         e2e_pipeline
-        figure_deployment
         figure_details
         requirements_verification
         threat_fixture
@@ -2185,7 +2069,6 @@ SOURCE_TESTS = {
         check_target_specificity
         deployment_inventory
         e2e_pipeline
-        figure_deployment
         figure_details
         requirements_verification
         schemas
@@ -2197,7 +2080,6 @@ SOURCE_TESTS = {
         gate_preconditions
         mass_assignment_scanner
         orchestration_controller
-        repo_scan
         requirements_verification
         run_path_guard
         scanner_review_regressions
@@ -2213,7 +2095,6 @@ SOURCE_TESTS = {
         gate_preconditions
         handler_resolver
         orchestration_controller
-        repo_scan
         requirements_verification
         route_inventory
         run_path_guard
@@ -2267,7 +2148,6 @@ SOURCE_TESTS = {
         orchestration_controller
         php_flow
         reclassify_components
-        repo_scan
         requirements_verification
         run_path_guard
         runtime_doc_cli_contract
@@ -2310,7 +2190,6 @@ SOURCE_TESTS = {
         reclassify_components
         recon_patterns
         reconcile_role_access
-        repo_scan
         requirements_verification
         review_multi_repo_connections
         run_defect_fixes_2026_07_24
@@ -2352,7 +2231,6 @@ SOURCE_TESTS = {
         orchestration_controller
         php_flow
         reclassify_components
-        repo_scan
         requirements_verification
         run_path_guard
         runtime_doc_cli_contract
@@ -2380,7 +2258,6 @@ SOURCE_TESTS = {
         run_path_guard
         runtime_doc_cli_contract
         stride_outputs
-        terminate_run
         thin_runtime_regressions_2026_07_20
         topology_workloads
     """),
@@ -2421,7 +2298,6 @@ SOURCE_TESTS = {
         emit_verdict_to_model
         enforcement_mutations
         figure1_dfd
-        figure1_layout_harness
         figure2_svg
         figure_details
         fragment_authoring_fidelity
@@ -2466,7 +2342,6 @@ SOURCE_TESTS = {
         run_path_guard
         runtime_doc_cli_contract
         stride_outputs
-        terminate_run
     """),
     "scripts/renderers/render_completion_summary.py": _tests("""
         architect_review_runtime
@@ -2489,13 +2364,10 @@ SOURCE_TESTS = {
     "scripts/runtime/verify_run_costs.py": _tests("""
         aggregate_run_issues
         check_target_specificity
-        context_window_report
         cost_running_total
         gate_preconditions
-        measure_run
         model_release_pricing
         orchestration_controller
-        persist_run_baseline
         recommend_fixes
         render_completion_summary
         requirements_verification
@@ -2504,7 +2376,6 @@ SOURCE_TESTS = {
         run_path_guard
         runtime_doc_cli_contract
         stride_outputs
-        terminate_run
         verify_run_costs
     """),
     "scripts/renderers/term_style.py": _tests("""
@@ -2516,30 +2387,18 @@ SOURCE_TESTS = {
         cost_running_total
         finding_state
         gate_preconditions
-        headless_usage
-        measure_run
         model_release_pricing
         multi_repo_assessment
         p1_renderer_correctness
-        persist_run_baseline
         render_completion_summary
         render_completion_summary_config
         render_completion_summary_verdict
         render_integrity
-        render_progress
         requirements_verification
         shared_paths
         stride_outputs
         team_questions
         term_style
-    """),
-    "scripts/renderers/render_progress.py": _tests("""
-        check_target_specificity
-        gate_preconditions
-        render_progress
-        requirements_verification
-        run_path_guard
-        stride_outputs
     """),
     "scripts/analyzers/tech_stack.py": _tests("""
         foreign_manifest_shapes
@@ -2549,18 +2408,10 @@ SOURCE_TESTS = {
     "scripts/analyzers/security_score.py": _tests("""
         check_target_specificity
         gate_preconditions
-        repo_scan
         requirements_verification
         run_path_guard
         runtime_doc_cli_contract
         security_score
-        stride_outputs
-    """),
-    "scripts/runtime/version_status.py": _tests("""
-        check_target_specificity
-        gate_preconditions
-        requirements_verification
-        run_path_guard
         stride_outputs
     """),
     "scripts/contexts/business_impact_scope.py": _tests("""
@@ -2579,7 +2430,6 @@ SOURCE_TESTS = {
         build_threat_modeling_context
         check_target_specificity
         compose_threat_model
-        figure1_layout_harness
         gate_preconditions
         load_business_context
         orchestration_controller
@@ -2670,7 +2520,6 @@ SOURCE_TESTS = {
         script_layout
         business_impact_scope
         architect_review_runtime
-        agent_logger_cov
         auto_emitter_pass
         check_target_specificity
         config_scanner_wireup
@@ -2735,7 +2584,6 @@ SOURCE_TESTS = {
     """),
     "agents/appsec-control-analyst.md": _tests("""
         agent_doc_shell_snippets
-        agent_logger
         check_target_specificity
         context_prompt_budgets
         fragment_invariant_parity
@@ -2746,8 +2594,6 @@ SOURCE_TESTS = {
     """),
     "agents/appsec-recon-scanner.md": _tests("""
         agent_doc_shell_snippets
-        agent_logger
-        agent_logger_branches
         budget_watchdog
         check_target_specificity
         completion_contract
@@ -2760,7 +2606,6 @@ SOURCE_TESTS = {
     """),
     "data/architecture-analysis-policy.md": _tests("""
         active_stride_policy
-        agent_logger
         context_prompt_budgets
         prompt_token_bounds
         schema_drift
@@ -2935,7 +2780,6 @@ SOURCE_TESTS = {
     """),
     "schemas/stride-analyst-context.schema.json": _tests("""
         agent_config_checks
-        agent_logger_cov
         build_threat_model_yaml
         check_target_specificity
         orchestration_controller
@@ -2945,7 +2789,6 @@ SOURCE_TESTS = {
         validate_intermediate
         build_architect_context
         architect_review_runtime
-        calibrate_architect_review
     """),
     "scripts/renderers/_severity_rollup.py": _tests("""
         actor_presentation
@@ -2966,7 +2809,6 @@ SOURCE_TESTS = {
         export_pdf
         figure1_detail
         figure1_dfd
-        figure1_svg
         figure2_svg
         figure_details
         gate_preconditions
@@ -3028,8 +2870,6 @@ SOURCE_TESTS = {
         emit_verdict_to_model
         enforcement_mutations
         figure1_dfd
-        figure1_layout_harness
-        figure1_svg
         figure2_svg
         figure_details
         fragment_authoring_fidelity
@@ -3182,11 +3022,7 @@ SOURCE_TESTS = {
         architect_review_runtime
         actor_attribution
         actor_presentation
-        agent_logger_branches
-        agent_logger_checkpoint_abort
         analysis_version_upgrade
-        annotate_architecture
-        annotate_sequences
         apply_prose_fixes_coverage
         atomic_io
         auto_emitter_pass
@@ -3211,7 +3047,6 @@ SOURCE_TESTS = {
         e2e_pipeline
         embedded_store_access
         emit_verdict_to_model
-        enforce_yaml_invariants
         enforcement_mutations
         enrichment_pass
         export_html
@@ -3237,7 +3072,6 @@ SOURCE_TESTS = {
         render_completion_summary
         render_integrity
         render_properties
-        repo_scan
         requirements_mapping
         requirements_trace
         requirements_verification
@@ -3246,7 +3080,6 @@ SOURCE_TESTS = {
         security_score
         severity_policy
         stride_outputs
-        terminate_run
         threat_fixture
         triage_validate_ratings
         validate_fragment
@@ -3254,7 +3087,6 @@ SOURCE_TESTS = {
         validate_recon_summary
         validate_threat_modeling_context
         weakness_signals
-        calibrate_architect_review
     """),
     "scripts/shared/_boundary_adjacency.py": _tests("""
         check_target_specificity
@@ -3263,7 +3095,6 @@ SOURCE_TESTS = {
         reclassify_components
         requirements_verification
         run_path_guard
-        slice_cross_repo_for_component
         stride_outputs
         threat_fixture
         validate_intermediate
@@ -3296,8 +3127,6 @@ SOURCE_TESTS = {
         export_threat_dragon
         export_threat_model_skill
         figure1_dfd
-        figure1_layout_harness
-        figure1_svg
         figure2_svg
         figure_details
         fragment_authoring_fidelity
@@ -3354,7 +3183,6 @@ SOURCE_TESTS = {
         deployment_inventory
         e2e_pipeline
         emit_known_bad_libs
-        figure_deployment
         figure_details
         gate_preconditions
         inline_code_formatter
@@ -3442,7 +3270,6 @@ SOURCE_TESTS = {
         orchestration_controller
         path_guard
         preflight_untrusted
-        repo_scan
         requirements_verification
         resolve_actors
         route_inventory
@@ -3456,7 +3283,6 @@ SOURCE_TESTS = {
         source_auth_scanner
         stride_outputs
         supply_chain_config
-        terminate_run
         threat_fixture
         weakness_signals
         build_supply_chain_view
@@ -3540,7 +3366,6 @@ SOURCE_TESTS = {
         recon_patterns
         reconcile_role_access
         redact_known_secrets
-        repo_scan
         requirements_verification
         route_inventory
         run_defect_fixes_2026_07_24
@@ -3612,7 +3437,6 @@ SOURCE_TESTS = {
         actor_attribution
         actor_presentation
         agent_config_checks
-        agent_logger_cov
         arch_coverage_bridge
         authz_confirm
         auto_emitter_pass
@@ -3649,8 +3473,6 @@ SOURCE_TESTS = {
         new_schemas
         orchestration_controller
         pentest_tasks
-        qa_arch_coverage
-        qa_arch_coverage_coverage
         qa_checks
         qa_checks_cov_band1
         reclassify_components
@@ -3675,7 +3497,6 @@ SOURCE_TESTS = {
         stage1_context_edge_inventory
         stage1_coverage_recovery_2026_07_20
         stage1_coverage_recovery_2026_08_02
-        stride_attempt_writer
         stride_dispatch_waves
         stride_outputs
         team_questions
@@ -3689,7 +3510,6 @@ SOURCE_TESTS = {
         architect_review
         architect_review_runtime
         build_architect_context
-        calibrate_architect_review
         refusal_aware_stride
         multi_repo_exports
     """),
@@ -3738,7 +3558,6 @@ SOURCE_TESTS = {
         handler_resolver
         mass_assignment_scanner
         orchestration_controller
-        repo_scan
         requirements_verification
         run_path_guard
         scanner_review_regressions
@@ -3810,7 +3629,6 @@ SOURCE_TESTS = {
         fetch_requirements
         gate_preconditions
         preflight_untrusted
-        repo_scan
         requirements_verification
         run_path_guard
         security_score
@@ -3830,12 +3648,7 @@ SOURCE_TESTS = {
         acquire_lock_heartbeat
         assessment_state
         multi_repo_controller
-        active_tool_calls
         agent_lifecycle
-        agent_logger
-        agent_logger_branches
-        agent_logger_cov
-        agent_logger_run_scope
         budget_watchdog
         check_target_specificity
         completion_relay
@@ -3848,7 +3661,6 @@ SOURCE_TESTS = {
         run_ownership
         run_path_guard
         stride_outputs
-        terminate_run
     """),
     "scripts/runtime/agent_config_checks.py": _tests("""
         iac_resource_checks
@@ -3858,26 +3670,18 @@ SOURCE_TESTS = {
         config_scanner_wireup
         gate_preconditions
         recon_patterns
-        repo_scan
         requirements_verification
         run_path_guard
         security_score
         stride_outputs
     """),
     "scripts/runtime/agent_lifecycle.py": _tests("""
-        active_tool_calls
         agent_lifecycle
-        agent_logger
-        agent_logger_branches
-        agent_logger_checkpoint_abort
-        agent_logger_cov
-        agent_logger_run_scope
         budget_watchdog
         check_target_specificity
         completion_relay
         dispatch_model_and_diagnostics
         gate_preconditions
-        integration
         model_release_pricing
         orchestration_controller
         refusal_aware_stride
@@ -3886,82 +3690,11 @@ SOURCE_TESTS = {
         run_diagnostics_recovery_2026_07_20
         run_path_guard
         stage1_coverage_recovery_2026_08_02
-        stride_attempt_writer
         stride_dispatch_waves
         stride_outputs
-        terminate_run
         wait_agent_calls
         write_stride_progress
         stage1_coverage_recovery_2026_07_20
-    """),
-    "scripts/runtime/agent_logger.py": _tests("""
-        active_tool_calls
-        agent_lifecycle
-        agent_logger
-        agent_logger_branches
-        agent_logger_checkpoint_abort
-        agent_logger_cov
-        agent_logger_run_scope
-        check_target_specificity
-        completion_relay
-        dispatch_model_and_diagnostics
-        gate_preconditions
-        integration
-        orchestration_controller
-        refusal_aware_stride
-        requirements_verification
-        run_defect_fixes_2026_07_24
-        run_diagnostics_recovery_2026_07_20
-        run_path_guard
-        stage1_coverage_recovery_2026_08_02
-        stride_outputs
-        terminate_run
-        thin_runtime_regressions_2026_07_20
-    """),
-    "scripts/model/aggregate_threat_summary.py": _tests("""
-        aggregate_threat_summary
-        check_target_specificity
-        gate_preconditions
-        requirements_verification
-        run_path_guard
-        single_repo_no_cross_repo_regression
-        stride_outputs
-    """),
-    "scripts/renderers/annotate_architecture.py": _tests("""
-        annotate_architecture
-        check_target_specificity
-        e2e_pipeline
-        gate_preconditions
-        requirements_verification
-        run_path_guard
-        stride_outputs
-    """),
-    "scripts/renderers/annotate_sequences.py": _tests("""
-        annotate_sequences
-        check_target_specificity
-        e2e_pipeline
-        gate_preconditions
-        requirements_verification
-        run_path_guard
-        stride_outputs
-    """),
-    "scripts/repairs/apply_content_repair.py": _tests("""
-        apply_content_repair
-        apply_content_repair_coverage
-        check_target_specificity
-        gate_preconditions
-        requirements_verification
-        run_path_guard
-        stride_outputs
-    """),
-    "scripts/runtime/appsec_status.py": _tests("""
-        portable_model_readers
-        check_target_specificity
-        gate_preconditions
-        requirements_verification
-        run_path_guard
-        runtime_doc_cli_contract
-        stride_outputs
     """),
     "scripts/analyzers/arch_coverage_to_threats.py": _tests("""
         arch_coverage_bridge
@@ -3979,7 +3712,6 @@ SOURCE_TESTS = {
         check_target_specificity
         gate_preconditions
         orchestration_controller
-        repo_scan
         requirements_verification
         run_path_guard
         scanner_review_regressions
@@ -4023,12 +3755,7 @@ SOURCE_TESTS = {
         stride_outputs
     """),
     "scripts/runtime/budget_watchdog.py": _tests("""
-        active_tool_calls
         agent_lifecycle
-        agent_logger
-        agent_logger_branches
-        agent_logger_cov
-        agent_logger_run_scope
         aggregate_run_issues
         budget_watchdog
         check_target_specificity
@@ -4037,9 +3764,7 @@ SOURCE_TESTS = {
         requirements_verification
         run_issues_pipeline
         run_path_guard
-        stride_attempt_writer
         stride_outputs
-        terminate_run
         verify_abuse_cases
         refusal_aware_stride
     """),
@@ -4188,14 +3913,6 @@ SOURCE_TESTS = {
         run_path_guard
         stride_outputs
     """),
-    "scripts/model/canonicalize_component_id.py": _tests("""
-        canonicalize_component_id
-        check_target_specificity
-        gate_preconditions
-        requirements_verification
-        run_path_guard
-        stride_outputs
-    """),
     "scripts/validators/check_fragment_registry.py": _tests("""
         check_fragment_registry
         check_target_specificity
@@ -4289,11 +4006,6 @@ SOURCE_TESTS = {
         refusal_aware_stride
     """),
     "scripts/runtime/completion_relay.py": _tests("""
-        active_tool_calls
-        agent_logger
-        agent_logger_branches
-        agent_logger_cov
-        agent_logger_run_scope
         check_target_specificity
         completion_relay
         gate_preconditions
@@ -4317,37 +4029,15 @@ SOURCE_TESTS = {
         stride_outputs
         refusal_aware_stride
     """),
-    "scripts/runtime/context_window_report.py": _tests("""
-        check_target_specificity
-        context_window_report
-        gate_preconditions
-        requirements_verification
-        run_path_guard
-        stride_outputs
-    """),
     "scripts/runtime/cost_running_total.py": _tests("""
         check_target_specificity
         cost_running_total
         gate_preconditions
         model_release_pricing
-        persist_run_baseline
         render_completion_summary
         requirements_verification
         run_path_guard
         stride_outputs
-    """),
-    "scripts/runtime/cutoff_cause.py": _tests("""
-        active_tool_calls
-        agent_logger
-        agent_logger_branches
-        check_target_specificity
-        cutoff_cause
-        gate_preconditions
-        orchestration_controller
-        requirements_verification
-        run_path_guard
-        stride_outputs
-        terminate_run
     """),
     "scripts/analyzers/database_privilege_separation.py": _tests("""
         check_target_specificity
@@ -4386,8 +4076,6 @@ SOURCE_TESTS = {
         export_pdf
         figure1_detail
         figure1_dfd
-        figure1_layout_harness
-        figure1_svg
         figure2_svg
         gate_preconditions
         orchestration_controller
@@ -4637,14 +4325,6 @@ SOURCE_TESTS = {
         run_path_guard
         stride_outputs
     """),
-    "scripts/model/enforce_yaml_invariants.py": _tests("""
-        check_target_specificity
-        enforce_yaml_invariants
-        gate_preconditions
-        requirements_verification
-        run_path_guard
-        stride_outputs
-    """),
     "scripts/model/enrich_asset_links.py": _tests("""
         auto_emitter_pass
         check_target_specificity
@@ -4705,30 +4385,21 @@ SOURCE_TESTS = {
         render_completion_summary
         architect_review_runtime
         acquire_lock_heartbeat
-        active_tool_calls
         actor_attribution
         agent_lifecycle
-        agent_logger
-        agent_logger_branches
-        agent_logger_cov
-        agent_logger_run_scope
         aggregate_run_issues
         auto_emitter_pass
         check_target_specificity
         completion_relay
         context_routing
-        cutoff_cause
         enforce_control_taxonomy
-        enforce_yaml_invariants
         event_log
         flow_route_auth
         gate_preconditions
         guard_evidence_verification
-        integration
         log_agent_end
         log_event
         log_shape_contract
-        measure_run
         model_release_pricing
         orchestration_controller
         reconcile_role_access
@@ -4736,21 +4407,11 @@ SOURCE_TESTS = {
         run_diagnostics_recovery_2026_07_20
         run_path_guard
         runtime_cleanup
-        stride_attempt_writer
         stride_dispatch_waves
         stride_outputs
-        terminate_run
         verify_run_costs
         write_stride_progress
         refusal_aware_stride
-    """),
-    "scripts/runtime/extract_report_section.py": _tests("""
-        check_target_specificity
-        extract_report_section
-        gate_preconditions
-        requirements_verification
-        run_path_guard
-        stride_outputs
     """),
     "scripts/requirements/catalog_formats.py": _tests("""
         catalog_formats
@@ -4787,14 +4448,6 @@ SOURCE_TESTS = {
         stride_outputs
         threat_fixture
         figure1b_compose
-    """),
-    "scripts/renderers/figure1_harness.py": _tests("""
-        check_target_specificity
-        figure1_layout_harness
-        gate_preconditions
-        requirements_verification
-        run_path_guard
-        stride_outputs
     """),
     "scripts/renderers/figure1_security.py": _tests("""
         validate_assessment_architecture review_multi_repo_connections
@@ -4837,17 +4490,6 @@ SOURCE_TESTS = {
         validate_intermediate
         figure1b_compose
     """),
-    "scripts/renderers/figure1_svg.py": _tests("""
-        check_target_specificity
-        compose_threat_model
-        e2e_pipeline
-        figure1_svg
-        gate_preconditions
-        requirements_verification
-        run_path_guard
-        stride_outputs
-        threat_fixture
-    """),
     "scripts/validators/guard_evidence_verification.py": _tests("""
         auto_emitter_pass
         check_target_specificity
@@ -4858,39 +4500,6 @@ SOURCE_TESTS = {
         requirements_verification
         run_path_guard
         stride_outputs
-    """),
-    "scripts/runtime/headless_usage.py": _tests("""
-        check_target_specificity
-        gate_preconditions
-        headless_usage
-        measure_run
-        persist_run_baseline
-        requirements_verification
-        run_path_guard
-        stride_outputs
-    """),
-    "scripts/runtime/hook_payload.py": _tests("""
-        active_tool_calls
-        agent_lifecycle
-        agent_logger
-        agent_logger_branches
-        agent_logger_checkpoint_abort
-        agent_logger_cov
-        agent_logger_run_scope
-        check_target_specificity
-        completion_relay
-        dispatch_model_and_diagnostics
-        gate_preconditions
-        integration
-        orchestration_controller
-        requirements_verification
-        run_defect_fixes_2026_07_24
-        run_diagnostics_recovery_2026_07_20
-        run_path_guard
-        stage1_coverage_recovery_2026_08_02
-        stride_outputs
-        terminate_run
-        refusal_aware_stride
     """),
     "scripts/model/hydrate_mitigation_details.py": _tests("""
         agent_config_checks
@@ -4926,25 +4535,14 @@ SOURCE_TESTS = {
         stride_outputs
     """),
     "scripts/runtime/log_event.py": _tests("""
-        agent_logger
-        agent_logger_cov
         check_target_specificity
         gate_preconditions
         log_event
         refusal_aware_stride
         requirements_verification
         run_path_guard
-        stride_attempt_writer
         stride_outputs
         write_stride_progress
-    """),
-    "scripts/runtime/measure_run.py": _tests("""
-        check_target_specificity
-        gate_preconditions
-        measure_run
-        requirements_verification
-        run_path_guard
-        stride_outputs
     """),
     "scripts/model/merge_threats.py": _tests(
         """
@@ -4973,7 +4571,6 @@ SOURCE_TESTS = {
         run_path_guard
         severity_policy
         source_auth_scanner
-        stride_attempt_writer
         stride_dispatch_waves
         stride_outputs
         threat_fixture
@@ -4991,14 +4588,6 @@ SOURCE_TESTS = {
         multi_repo_exports
     """
     ),
-    "scripts/runtime/model_lineup.py": _tests("""
-        check_target_specificity
-        gate_preconditions
-        model_lineup
-        requirements_verification
-        run_path_guard
-        stride_outputs
-    """),
     "scripts/model/normalize_security_architecture.py": _tests("""
         analysis_version_upgrade
         check_target_specificity
@@ -5063,29 +4652,14 @@ SOURCE_TESTS = {
         sanitize_perimeter_claims
         stride_outputs
     """),
-    "scripts/model/persist_run_baseline.py": _tests("""
-        check_target_specificity
-        gate_preconditions
-        persist_run_baseline
-        requirements_verification
-        run_path_guard
-        runtime_doc_cli_contract
-        stride_outputs
-    """),
     "scripts/runtime/phase_budgets.py": _tests("""
         script_layout
-        stride_attempt_writer
         topology_workloads
         architect_review_runtime
         acquire_lock_heartbeat
-        active_tool_calls
         actor_attribution
         agent_config_checks
         agent_lifecycle
-        agent_logger
-        agent_logger_branches
-        agent_logger_cov
-        agent_logger_run_scope
         aggregate_run_issues
         budget_watchdog
         check_state
@@ -5119,9 +4693,7 @@ SOURCE_TESTS = {
         stage1_coverage_recovery_2026_07_20
         stride_outputs
         team_questions
-        terminate_run
         threat_model_health
-        watch_run
         runtime_cleanup
     """),
     "scripts/validators/preflight_untrusted.py": _tests("""
@@ -5145,7 +4717,6 @@ SOURCE_TESTS = {
         export_threat_dragon
         figure1_detail
         figure1_dfd
-        figure1_svg
         fragment_invariant_parity
         gate_preconditions
         merge_threats
@@ -5156,7 +4727,6 @@ SOURCE_TESTS = {
         requirements_verification
         run_path_guard
         severity_policy
-        stride_attempt_writer
         stride_dispatch_waves
         stride_outputs
         threat_fixture
@@ -5171,15 +4741,6 @@ SOURCE_TESTS = {
         check_target_specificity
         gate_preconditions
         promote_verified_abuse_cases
-        requirements_verification
-        run_path_guard
-        stride_outputs
-    """),
-    "scripts/validators/qa_arch_coverage.py": _tests("""
-        check_target_specificity
-        gate_preconditions
-        qa_arch_coverage
-        qa_arch_coverage_coverage
         requirements_verification
         run_path_guard
         stride_outputs
@@ -5331,14 +4892,6 @@ SOURCE_TESTS = {
         run_path_guard
         stride_outputs
     """),
-    "scripts/renderers/render_review_report.py": _tests("""
-        check_target_specificity
-        gate_preconditions
-        render_review_report
-        requirements_verification
-        run_path_guard
-        stride_outputs
-    """),
     "scripts/renderers/render_run_diagnosis.py": _tests("""
         check_target_specificity
         gate_preconditions
@@ -5346,14 +4899,6 @@ SOURCE_TESTS = {
         requirements_verification
         run_path_guard
         runtime_doc_cli_contract
-        stride_outputs
-    """),
-    "scripts/renderers/render_threat_model.py": _tests("""
-        check_target_specificity
-        gate_preconditions
-        render_threat_model
-        requirements_verification
-        run_path_guard
         stride_outputs
     """),
     "scripts/analyzers/repo_profile.py": _tests("""
@@ -5365,17 +4910,6 @@ SOURCE_TESTS = {
         fragment_invariant_parity
         gate_preconditions
         repo_profile
-        repo_scan
-        requirements_verification
-        run_path_guard
-        runtime_doc_cli_contract
-        stride_outputs
-    """),
-    "scripts/runtime/assessment_console.py": _tests("assessment_console"),
-    "scripts/runtime/live_run_holder.py": _tests("live_run_holder"),
-    "scripts/runtime/report_plugin_issue.py": _tests("""
-        check_target_specificity
-        gate_preconditions
         requirements_verification
         run_path_guard
         runtime_doc_cli_contract
@@ -5386,13 +4920,6 @@ SOURCE_TESTS = {
         gate_preconditions
         requirements_gate
         requirements_report
-        requirements_verification
-        run_path_guard
-        stride_outputs
-    """),
-    "scripts/requirements/requirements_hook.py": _tests("""
-        check_target_specificity
-        gate_preconditions
         requirements_verification
         run_path_guard
         stride_outputs
@@ -5438,7 +4965,6 @@ SOURCE_TESTS = {
         emit_verdict_to_model
         enforcement_mutations
         figure1_dfd
-        figure1_layout_harness
         figure2_svg
         figure_details
         fragment_authoring_fidelity
@@ -5513,14 +5039,12 @@ SOURCE_TESTS = {
         multi_repo_config multi_repo_controller
         architect_review_runtime
         agent_config_checks
-        agent_logger_cov
         check_target_specificity
         compose_threat_model
         dispatch_manifest
         finalize_component_inventory
         gate_preconditions
         haiku_routing_per_depth
-        model_lineup
         orchestration_controller
         p3_behavior_tuning
         prepare_trust_boundary_context
@@ -5751,7 +5275,6 @@ SOURCE_TESTS = {
         handler_resolver
         multi_repo_boundaries
         orchestration_controller
-        repo_scan
         requirements_verification
         route_inventory
         run_path_guard
@@ -5872,14 +5395,6 @@ SOURCE_TESTS = {
         handler_resolver
         authz_confirm
     """),
-    "scripts/runtime/run_summary.py": _tests("""
-        check_target_specificity
-        gate_preconditions
-        requirements_verification
-        run_path_guard
-        run_summary
-        stride_outputs
-    """),
     "scripts/runtime/run_timing.py": _tests("""
         analysis_version_upgrade
         check_target_specificity
@@ -5889,7 +5404,6 @@ SOURCE_TESTS = {
         enforcement_mutations
         gate_preconditions
         p1_renderer_correctness
-        persist_run_baseline
         reference_format
         render_completion_summary
         render_completion_summary_config
@@ -5946,7 +5460,6 @@ SOURCE_TESTS = {
         recon_patterns
         reconcile_role_access
         redact_known_secrets
-        repo_scan
         requirements_verification
         route_inventory
         run_defect_fixes_2026_07_24
@@ -5979,7 +5492,6 @@ SOURCE_TESTS = {
         build_threat_model_yaml
         build_threat_modeling_context
         business_context_preview
-        calibrate_architect_review
         check_target_specificity
         compose_threat_model
         compose_threat_model_cov
@@ -6018,28 +5530,6 @@ SOURCE_TESTS = {
         security_relevance_filter
         stride_outputs
     """),
-    "scripts/analyzers/security_steering.py": _tests("""
-        check_target_specificity
-        gate_preconditions
-        integration
-        requirements_verification
-        run_path_guard
-        stride_outputs
-    """),
-    "scripts/runtime/session_banner.py": _tests("""
-        check_target_specificity
-        gate_preconditions
-        requirements_verification
-        run_path_guard
-        stride_outputs
-    """),
-    "scripts/runtime/skill_policy_gate.py": _tests("""
-        check_target_specificity
-        gate_preconditions
-        requirements_verification
-        run_path_guard
-        stride_outputs
-    """),
     "scripts/contexts/slice_actors.py": _tests("""
         check_target_specificity
         dispatch_manifest
@@ -6047,22 +5537,6 @@ SOURCE_TESTS = {
         requirements_verification
         run_path_guard
         slice_actors
-        stride_outputs
-    """),
-    "scripts/contexts/slice_cross_repo_for_component.py": _tests("""
-        check_target_specificity
-        gate_preconditions
-        requirements_verification
-        run_path_guard
-        single_repo_no_cross_repo_regression
-        slice_cross_repo_for_component
-        stride_outputs
-    """),
-    "scripts/spec_guard.py": _tests("""
-        check_target_specificity
-        gate_preconditions
-        requirements_verification
-        run_path_guard
         stride_outputs
     """),
     "scripts/model/stamp_threat_model.py": _tests("""
@@ -6095,14 +5569,6 @@ SOURCE_TESTS = {
         architect_review_runtime
         refusal_aware_stride
     """),
-    "scripts/runtime/terminate_run.py": _tests("""
-        check_target_specificity
-        gate_preconditions
-        requirements_verification
-        run_path_guard
-        stride_outputs
-        terminate_run
-    """),
     "scripts/threat_fixture.py": _tests("""
         check_target_specificity
         gate_preconditions
@@ -6132,7 +5598,6 @@ SOURCE_TESTS = {
     "scripts/validators/validate_config.py": _tests("""
         check_target_specificity
         gate_preconditions
-        integration
         requirements_resolution
         requirements_verification
         run_path_guard
@@ -6297,7 +5762,6 @@ SOURCE_TESTS = {
         orchestration_controller
     """),
     "agents/appsec-abuse-case-verifier.md": _tests("""
-        active_tool_calls
         aggregate_run_issues
         budget_watchdog
         completion_contract
@@ -6487,7 +5951,6 @@ SOURCE_TESTS = {
     "scripts/validators/validate_threat_modeling_context.py": _tests("""
         script_layout
         architect_review_runtime
-        agent_logger_cov
         build_threat_modeling_context
         check_target_specificity
         context_routing
@@ -6533,14 +5996,6 @@ SOURCE_TESTS = {
         wait_agent_calls
         refusal_aware_stride
         stride_dispatch_waves
-    """),
-    "scripts/runtime/watch_run.py": _tests("""
-        check_target_specificity
-        gate_preconditions
-        requirements_verification
-        run_path_guard
-        stride_outputs
-        watch_run
     """),
     "scripts/analyzers/weakness_classifier.py": _tests("""
         actor_attribution
@@ -6592,15 +6047,11 @@ SOURCE_TESTS = {
         stride_outputs
         weakness_signals
     """),
-    "scripts/runtime/stride_attempt_writer.py": _tests("""
-        stride_attempt_writer
-    """),
     "scripts/runtime/write_stride_progress.py": _tests("""
         check_target_specificity
         gate_preconditions
         requirements_verification
         run_path_guard
-        stride_attempt_writer
         stride_outputs
         write_stride_progress
     """),
@@ -6797,7 +6248,6 @@ SOURCE_TESTS = {
         evidence_follow_up
         export_html
         figure1_dfd
-        figure1_layout_harness
         figure1b_compose
         figure2_svg
         figure_details

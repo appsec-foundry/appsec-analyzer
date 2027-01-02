@@ -71,16 +71,6 @@ Terminal cleanup first emits `AGENT_FAILED` for any
 remaining calls, retires their counters and markers, then removes
 `.active-tool-calls/`.
 
-A run that does not finish cleanly still reaches one terminal state.
-`scripts/runtime/terminate_run.py` is that single terminator: it records `RUN_ABORTED`
-unless a controller verdict already stands, closes the checkpoint, terminalizes
-remaining calls, removes live markers, aggregates run issues, and releases the
-lock when the run owns it. All of that is scoped to the run that owns the
-directory: when the lock is held by a live run under a different run ID, the
-terminator changes nothing there — not the lock, and not the checkpoint, live
-markers or run issues that are the holder's state. The headless wrapper calls
-it when the operator interrupts a requirements audit.
-
 ## Semantic architect review
 
 When `architect_review` is enabled, the assessment reviews canonical findings after evidence handling and before triage; `scripts/analyzers/architect_review_runtime.py` plans the packets, collects the proposals and applies them in one transaction.

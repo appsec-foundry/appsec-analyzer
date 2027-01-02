@@ -55,6 +55,10 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = PLUGIN_ROOT / "schemas" / "org-profile.schema.yaml"
 
 
+# Skills that are no longer part of the repository. An existing profile that still names one stays valid.
+RETIRED_SKILLS = frozenset({"status"})
+
+
 def known_skills(plugin_root: Path | None = None) -> set[str]:
     """The skills a `skill_toggles` key may name — derived, never listed.
 
@@ -414,7 +418,7 @@ def _check_skill_toggles(profile: dict) -> list[str]:
     for skill, value in toggles.items():
         # An empty set means the skills directory could not be read; skip the
         # membership check rather than reject every toggle.
-        if known and skill not in known:
+        if known and skill not in known | RETIRED_SKILLS:
             errors.append(f"skill_toggles: '{skill}' is not a skill in this build; shipped: {sorted(known)}")
         if isinstance(value, dict):
             if value.get("enabled") is False and not (value.get("reason") or "").strip():

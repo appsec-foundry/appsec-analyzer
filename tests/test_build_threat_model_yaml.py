@@ -3723,10 +3723,17 @@ def test_a_meta_finding_whose_gap_a_finding_reports_is_dropped():
 # REQ-067: a testable finding whose route the inventory resolves to a handler but
 # that records no request gains a minimal request derived from the inventory.
 
+
 def _routes_with_handler():
     return {
         "routes": [
-            {"route_id": "R-038", "method": "POST", "path": "/api/upload", "handler_file": "src/routes/files.js", "handler_line": 8},
+            {
+                "route_id": "R-038",
+                "method": "POST",
+                "path": "/api/upload",
+                "handler_file": "src/routes/files.js",
+                "handler_line": 8,
+            },
             {"route_id": "R-099", "method": "GET", "path": "/api/guessed", "handler_file": None, "handler_line": None},
         ]
     }

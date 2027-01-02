@@ -229,7 +229,9 @@ def test_a_derived_request_carries_route_inventory_provenance():
     value = {
         "version": 1,
         "variants": [],
-        "derived_requests": [{"method": "POST", "path": "/api/upload", "route_id": "R-038", "origin": "route-inventory"}],
+        "derived_requests": [
+            {"method": "POST", "path": "/api/upload", "route_id": "R-038", "origin": "route-inventory"}
+        ],
     }
     assert _vc_validator().is_valid(value), list(_vc_validator().iter_errors(value))
     value["derived_requests"][0]["origin"] = "observed"

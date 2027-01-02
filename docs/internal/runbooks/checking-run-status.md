@@ -27,4 +27,4 @@ appsec-analyzer assess --repo /path/to/project --host claude-cli \
 
 The budget shown is an example requiring authorization. Changed source, incompatible settings, expired state, or unresolved cost accounting may prevent resume. Follow the reported reason; do not edit state files to bypass it. A deliberate `--rebuild` starts over and must respect existing user edits.
 
-These operations apply to full-assessment state. A source scan has a standalone JSON result; a requirements audit cannot resume. Focused analyst jobs use `analyst answer` and `analyst cancel`. The retained `runtime/appsec_status.py` depends on excluded Advisor modules and is not the current status interface.
+These operations apply to full-assessment state. A source scan has a standalone JSON result; a requirements audit cannot resume. Focused analyst jobs use `analyst answer` and `analyst cancel`.

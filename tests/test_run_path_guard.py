@@ -39,7 +39,6 @@ INVOCATIONS: dict[str, list[str]] = {
     "runtime/log_event.py": ["info", "EVENT", "detail"],
     "runtime/log_agent_end.py": ["agent", "model", "0"],
     "runtime/aggregate_run_issues.py": [],
-    "runtime/measure_run.py": [],
     "runtime/runtime_cleanup.py": [],
 }
 

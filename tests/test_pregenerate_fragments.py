@@ -2973,7 +2973,7 @@ class TestCli:
         result = _run_cli(str(output_dir), "--force", "--only", "security-architecture.md")
         assert result.returncode == 2
         assert "refusing to --force overwrite security-architecture.md" in result.stderr
-        assert "repairs/apply_content_repair.py" in result.stderr
+        assert "--allow-narrative-loss" in result.stderr
         assert filled.read_text() == before, "fragment must be untouched on refusal"
 
     def test_force_allow_narrative_loss_overwrites(self, output_dir):

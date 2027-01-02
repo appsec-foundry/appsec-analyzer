@@ -8,9 +8,6 @@ artifacts in the output. In particular, the deterministic helpers must:
   * contexts/load_related_repos.py            → empty result, no errors
   * contexts/build_cross_repo_register.py     → empty entries, ``skipped_sibling_discovery: true``
                                        when the workspace has 0/1 sibling dirs or is $HOME
-  * slice_cross_repo_for_component   → ``[]``
-  * aggregate_threat_summary         → single-repo summary, no shared_cwes,
-                                       no chain_candidates
 
 These guarantees protect the most common use case from regressions caused
 by future expansion of cross-repo discovery logic.
@@ -21,13 +18,9 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import yaml
-
 sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
 import contexts.build_cross_repo_register as bcrr  # noqa: E402
 import contexts.load_related_repos as lrr  # noqa: E402
-import contexts.slice_cross_repo_for_component as slicer  # noqa: E402
-import model.aggregate_threat_summary as ats  # noqa: E402
 
 
 def _make_single_repo(tmp_path: Path, name: str = "myrepo") -> Path:
@@ -65,46 +58,6 @@ class TestSingleRepoNoSpuriousArtifacts:
         assert reg["meta"]["skipped_sibling_discovery"] is True
         sibs = [e for e in reg["entries"] if e["source"] == "sibling"]
         assert sibs == []
-
-    def test_slicer_returns_empty_with_empty_register(self, tmp_path: Path) -> None:
-        repo = _make_single_repo(tmp_path)
-        reg = bcrr.build(repo, declared_json_path=None, recon_summary_path=None)
-        sliced = slicer.slice_for_component(
-            reg,
-            component_name="App",
-            interfaces=["HTTP /api/v1"],
-            trust_boundaries_file=None,
-        )
-        assert sliced == []
-
-    def test_aggregator_single_repo_has_no_shared_or_chain_artifacts(
-        self,
-        tmp_path: Path,
-    ) -> None:
-        repo = _make_single_repo(tmp_path)
-        (repo / "docs" / "security" / "threat-model.yaml").write_text(
-            yaml.safe_dump(
-                {
-                    "meta": {"generated": "2099-01-01T00:00:00Z", "git": {"commit_sha": "sha"}},
-                    "components": [{"name": "App"}],
-                    "threats": [
-                        {
-                            "id": "T-1",
-                            "severity": "Critical",
-                            "status": "open",
-                            "cwe": "CWE-89",
-                            "component": "App",
-                            "stride": "Tampering",
-                        },
-                    ],
-                }
-            )
-        )
-        summary = ats.aggregate([repo], min_severity="medium", open_only=False)
-        assert summary["shared_cwes"] == []
-        assert summary["chain_candidates"] == []
-        assert summary["shared_mitigations"] == []
-        assert len(summary["consolidated_findings"]) == 1
 
 
 class TestSingleRepoWithWorkspaceClutter:

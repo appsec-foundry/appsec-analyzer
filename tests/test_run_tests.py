@@ -220,14 +220,12 @@ def test_scanner_group_includes_architecture_producers_and_bridge():
         "tests/test_route_inventory.py",
         "tests/test_architecture_coverage_checks.py",
         "tests/test_arch_coverage_bridge.py",
-        "tests/test_repo_scan.py",
     } <= set(runner.select_tests("scanner"))
 
 
 def test_report_group_includes_qa_and_diagram_consumers():
     assert {
         "tests/test_qa_checks.py",
-        "tests/test_figure1_svg.py",
         "tests/test_figure2_svg.py",
         "tests/test_walkthrough_renderer.py",
     } <= set(runner.select_tests("report"))
@@ -769,10 +767,6 @@ def test_group_validator_cli_stops_on_inventory_drift(monkeypatch, capsys):
             },
         ),
         (
-            "scripts/analyzers/repo_scan.py",
-            {"tests/test_repo_scan.py", "tests/test_scanner_review_regressions.py"},
-        ),
-        (
             "scripts/run_tests.py",
             {"tests/test_run_tests.py"},
         ),
@@ -782,7 +776,6 @@ def test_group_validator_cli_stops_on_inventory_drift(monkeypatch, capsys):
                 "tests/test_aggregate_run_issues.py",
                 "tests/test_orchestration_controller.py",
                 "tests/test_recommend_fixes.py",
-                "tests/test_terminate_run.py",
             },
         ),
         (
@@ -803,7 +796,7 @@ def test_group_validator_cli_stops_on_inventory_drift(monkeypatch, capsys):
         ),
         (
             "scripts/analyzers/security_score.py",
-            {"tests/test_security_score.py", "tests/test_repo_scan.py"},
+            {"tests/test_security_score.py"},
         ),
         (
             "CHANGELOG.md",

@@ -3,7 +3,6 @@
 # Consumed by:
 #   - scripts/runtime/acquire_lock.py     (heartbeat-stale classification, M3.6)
 #   - scripts/runtime/check_state.py      (hung-state classification, M3.6)
-#   - scripts/runtime/watch_run.py        (live STALL detection)
 #   - scripts/runtime/aggregate_run_issues.py (post-run perf_anomaly flagging)
 #   - scripts/runtime/skill_watchdog.py   (per-component timeout escalation)
 #

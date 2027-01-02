@@ -20,7 +20,6 @@ if str(SCRIPTS) not in sys.path:
 import model.enforce_control_taxonomy as taxonomy  # noqa: E402
 import model.match_abuse_cases as mac  # noqa: E402
 import orchestrator.build_stride_dispatch_manifest as manifest  # noqa: E402
-import runtime.agent_logger as agent_logger  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # 1. Zone vocabulary — the analyst's tier-shaped tokens are recognised
@@ -129,68 +128,9 @@ def _transcript(tmp_path: Path, *stop_reasons: str | None) -> str:
     return str(path)
 
 
-def test_clean_session_is_detected_from_the_transcript(tmp_path: Path):
-    """A finished session ends on end_turn — it must NOT be reported as an
-    abort. This is the 11-false-WARN defect."""
-    reason = agent_logger._stop_reason_from_transcript(_transcript(tmp_path, "tool_use", "tool_use", "end_turn"))
-    assert reason == "end_turn"
-    assert reason in agent_logger._CLEAN_STOP_REASONS
-
-
-def test_cut_off_session_is_detected_from_the_transcript(tmp_path: Path):
-    """A session still in its tool loop was cut off — the signal that was
-    completely missing when both abuse verifiers burned their turn ceiling."""
-    reason = agent_logger._stop_reason_from_transcript(_transcript(tmp_path, "end_turn", "tool_use"))
-    assert reason == "tool_use"
-    assert reason not in agent_logger._CLEAN_STOP_REASONS
-
-
-def test_unreadable_transcript_yields_no_verdict(tmp_path: Path):
-    assert agent_logger._stop_reason_from_transcript("") == ""
-    assert agent_logger._stop_reason_from_transcript(str(tmp_path / "nope.jsonl")) == ""
-    assert agent_logger._stop_reason_from_transcript(_transcript(tmp_path)) == ""
-
-
-def test_non_assistant_records_are_ignored(tmp_path: Path):
-    path = tmp_path / "t.jsonl"
-    path.write_text(
-        json.dumps({"message": {"role": "user", "stop_reason": "tool_use"}})
-        + "\n"
-        + json.dumps({"message": {"role": "assistant", "stop_reason": "end_turn"}})
-        + "\n",
-        encoding="utf-8",
-    )
-    assert agent_logger._stop_reason_from_transcript(str(path)) == "end_turn"
-
-
 # ---------------------------------------------------------------------------
 # 4. wall_secs — a subagent's Stop runs under a different session id
 # ---------------------------------------------------------------------------
-
-
-def test_dispatch_time_is_redeemable_by_agent_name(tmp_path: Path, monkeypatch):
-    """The timestamp is recorded under the PARENT sid but redeemed in the
-    CHILD session, so the sid key never matched and wall_secs stayed '?'."""
-    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
-    agent_logger._DISPATCH_TIMES.clear()
-    for ts in (1000.0, 1010.0, 1020.0):
-        agent_logger._record_dispatch_time(f"agent:stride:{ts}", ts)
-
-    assert agent_logger._take_dispatch_time("childsid") is None
-    # FIFO: oldest dispatch first, so a parallel fan-out pairs up in order.
-    assert agent_logger._take_dispatch_time_for_agent("stride") == 1000.0
-    assert agent_logger._take_dispatch_time_for_agent("stride") == 1010.0
-    assert agent_logger._take_dispatch_time_for_agent("stride") == 1020.0
-    assert agent_logger._take_dispatch_time_for_agent("stride") is None
-
-
-def test_dispatch_time_lookup_is_scoped_to_the_agent(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
-    agent_logger._DISPATCH_TIMES.clear()
-    agent_logger._record_dispatch_time("agent:stride:1000.0", 1000.0)
-    assert agent_logger._take_dispatch_time_for_agent("renderer") is None
-    assert agent_logger._take_dispatch_time_for_agent("") is None
-    assert agent_logger._take_dispatch_time_for_agent("stride") == 1000.0
 
 
 # ---------------------------------------------------------------------------

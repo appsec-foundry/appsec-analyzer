@@ -3,7 +3,7 @@
 line format.
 
 Every structured event the pipeline emits — whether from a hook
-(``runtime/agent_logger.py``, ``analyzers/security_steering.py``, ``runtime/acquire_lock.py``), a CLI
+(``runtime/acquire_lock.py``), a CLI
 helper (``runtime/log_event.py``, ``runtime/log_agent_end.py``), or a guard/watchdog
 (``runtime/skill_watchdog.py``, ``enforce_*.py``, ``runtime/runtime_cleanup.py``) — is
 rendered through :func:`format_line` so the on-disk format never drifts.
